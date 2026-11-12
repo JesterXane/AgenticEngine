@@ -1,6 +1,7 @@
 //! Alarm through a flock or herd (M13-Q10 D): an animal that becomes alarmed gives a call,
 //! which is a noise like any other, and animals that see an alarmed one grow alarmed
-//! themselves. Both go through the senses already here, so walls, range and thresholds apply.
+//! themselves, for a short while after that one became alarmed. Both go through the senses
+//! already here, so walls, range and thresholds apply.
 //!
 //! The visual half follows Rosenthal et al., "Revealing the hidden networks of interaction in
 //! mobile animal groups allows prediction of complex behavioral contagion", PNAS 2015,
@@ -13,7 +14,7 @@
 
 use engine_core::vec::Vec2;
 
-use super::awareness::Alert;
+use super::awareness::{Alert, Awareness};
 use super::hearing::Noise;
 use super::sight::{Eye, SightSettings, Target};
 
@@ -26,9 +27,26 @@ pub struct AlarmSettings {
     /// The awareness gained per second from the sight of an alarmed animal that fills the
     /// view (an apparent size of 1 or more). 0 turns sight contagion off.
     pub contagion: f64,
+    /// For how many steps, from the one it became alarmed on, an animal spreads alarm by
+    /// sight ([`AlarmSettings::spreads`]). Past them it stays alarmed but passes nothing on, so
+    /// a herd that startled together can settle once the cause is gone (`DECISIONS.md`,
+    /// 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos"). 0 never spreads.
+    pub spread_steps: u32,
 }
 
 impl AlarmSettings {
+    /// A tuning default for `spread_steps`: one second at a 60-a-second step.
+    pub const DEFAULT_SPREAD_STEPS: u32 = 60;
+
+    /// Whether an animal with this `meter` spreads alarm by sight on `step`: it became alarmed
+    /// ([`Awareness::alarmed_since`]) fewer than `spread_steps` steps before. The game shows
+    /// this to the others, who [`AlarmSettings::catch`] it.
+    pub fn spreads<K: Copy + Ord>(&self, meter: &Awareness<K>, step: u32) -> bool {
+        meter
+            .alarmed_since()
+            .is_some_and(|since| step.saturating_sub(since) < self.spread_steps)
+    }
+
     /// The alarm call, if `source` gives one this step: only on the step its state becomes
     /// alarmed (`before` is what it was at the start of the step, `after` what it is now).
     /// The game sends the noise on its queue, where it is heard on the next step.

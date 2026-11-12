@@ -170,9 +170,9 @@ Tests: `tests/scent.rs` (run 2026-11-12, 11 passed): the still-air circle; downw
     - `alert(&settings)` is `Alert::Calm`, `Wary` or `Alarmed` by the settings' thresholds. A level equal to a threshold has reached it.
     - `sense(stimulus, step)` adds to the meter, which is full at 1.
     - `see(source, pos, &sighting, elapsed, step, &settings)` adds the sighting's rate × `elapsed` seconds and remembers the place. `hear(&heard, step, &settings)` adds the noise's stimulus at once and remembers where it was made.
-    - `settle(dt, step, &settings)` ends a step: the level decays, and old memories are dropped.
+    - `settle(dt, step, &settings)` ends a step: the level decays, and old memories are dropped. It also notes the step the level became alarmed: `alarmed_since()` is that step for as long as the animal stays alarmed, and `None` once a settle finds it below the threshold (added 2026-11-12 for fresh-alarm contagion, below).
     - `memory(source)`, `memories()` (sorted by source), `latest()` and `freshness(step, &settings)`.
-    - It has `StateHash`: the level, the step of the last stimulus, and the memories.
+    - It has `StateHash`: the level, the step of the last stimulus, the step it became alarmed, and the memories.
 - **`AwarenessSettings { wary, alarmed, decay, hold_steps, memory_slots, forget_steps }`.** `decay` is awareness lost per second, and 0 never decays, as Blacklist's guards don't ([P5]).
 - **`Memory { source, pos, step }`** is the last known position and the step, with `age(step)`.
 - **In M11's trees:** the game's `Context` answers conditions from `alert` and inputs from `level` and `freshness`, both already 0 to 1. There is no blackboard.
@@ -249,14 +249,17 @@ Tests: `tests/flock.rs`.
 
 Source for the visual half, opened again on Nov 11: Rosenthal et al., "Revealing the hidden networks of interaction in mobile animal groups allows prediction of complex behavioral contagion", PNAS 2015, https://pmc.ncbi.nlm.nih.gov/articles/PMC4403201 ([P18]). In fish schools a startle spreads by sight ("fish being unlikely to respond if the initiator is occluded from view, regardless of their proximity"), best predicted by "the logarithm of the metric distance to visible neighbors" and the initiator's rank by "the angular area subtended on the retina".
 
-- **`AlarmSettings { call_loudness, contagion }`** is an animal kind's alarm.
+- **`AlarmSettings { call_loudness, contagion, spread_steps }`** is an animal kind's alarm.
     - `call(before, after, pos, source)` returns the alarm call, a `Noise`, only on the step an animal's state becomes alarmed. The game sends it on the noise queue, so it is heard like any other noise.
     - `catch(&sight, &eye, mate, size, visible)` returns the awareness per second gained from seeing an alarmed animal: `contagion` × its apparent size (`size / distance`, at most 1) × `visible`, and 0 unless the eye sees the place by its sight zones.
+    - **Contagion from fresh alarms only** (`DECISIONS.md`, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos", M13 item). `spreads(&meter, step)` is true for the `spread_steps` steps from the one an animal became alarmed on (`Awareness::alarmed_since`), and the game shows that to the others in place of "alarmed", so they `catch` only from a fresh alarm. Past them the animal stays alarmed (and keeps fleeing) but passes nothing on, so a herd startles together and then settles once the cause is gone. Before this, an alarmed neighbour added 1.7 to 7.0 a second against a 0.15 a second decay in the hunt replay, and an alarmed herd never calmed. `spread_steps` 0 never spreads by sight. `AlarmSettings::DEFAULT_SPREAD_STEPS` is 60.
 - **Double buffering** (M13-Q11 A): every animal reads what the others showed and sounded on the step before, and the game flips both buffers once at the end of a step. So an alarm moves one hop a step, and the order the animals are updated in can't change the result.
     - **`NoiseQueue<K>`:** `send(noise)` makes a noise, `iter()` gives the noises made on the step before, and `flip()` ends the step. It has `StateHash`.
     - **`Snapshot<K, T>`:** `record(key, value)` writes what an animal shows, `get(key)` and `iter()` read what was shown at the end of the step before, and `flip()` ends the step. `T` is the game's: a `Boid` for `nearest`'s lookup, an alarmed flag, a size. It has `StateHash` when `K` and `T` do.
 
 **Mine, not asked:**
+- **`spread_steps` and its default of 60 steps (one second at a 60-a-second step) are mine.** The owner decided "a short while" without a length, and the design document gives no number. A tuning value in steps matches `hold_steps` and `forget_steps`. My reasoning for a second: at the hunt replay's contagion (1.0 to 2.0 a second at full apparent size) a single neighbour filling the view raises a calm animal by 1.0 to 2.0 in a second, enough to pass the alarmed threshold of 0.75, so a herd still startles together; and a second is short beside the decay, which takes 1.7 seconds at 0.15 a second to bring a full meter below 0.75 and about 5 seconds to bring it below wary, so the herd calms soon after. An animal that is still alarmed past its window does not spread again until it falls below alarmed and is alarmed anew.
+- **The alarm's clock starts at the settle** that finds the level alarmed. A stimulus sensed after a step's settle (the hunt replay's hits) is noted on the next step's.
 - **The call is made once,** on the step the state becomes alarmed, not for as long as the animal stays alarmed. An animal that calms down and is alarmed again calls again. A kind with `call_loudness` not above 0 is silent.
 - **The contagion formula** is my own, on the two things [P18] found to matter (distance and apparent size, through sight). It is not the paper's fitted model, which used the logarithm of distance and a rank.
 - **A sight zone's own rate does not scale contagion.** The zones only decide whether the alarmed animal is seen.
@@ -264,7 +267,7 @@ Source for the visual half, opened again on Nov 11: Rosenthal et al., "Revealing
 - **`NoiseQueue::flip` orders the noises by source** (a stable sort), and `Snapshot::flip` by key, so update order leaves no trace. A key should record once a step (checked in debug builds).
 - **The two buffers are engine types.** The design said "double-buffered" without saying who holds the buffers. In an ECS game they would be resources.
 
-Tests: `tests/alarm.rs`.
+Tests: `tests/alarm.rs`. Fresh-alarm contagion added `an_animal_spreads_alarm_only_for_a_while_after_it_became_alarmed`, `a_herd_alarmed_by_one_fright_startles_together_and_then_settles` (nine animals huddled in sight of each other, one fright: all alarmed within two seconds, then all calm and grazing by the hunt replay's tree within twenty), and a control, `a_herd_that_spreads_alarm_for_as_long_as_it_lasts_never_settles`; `tests/awareness.rs` added `settling_notes_the_step_the_meter_became_alarmed` and covers the new field in its hash test. Run 2026-11-12 natively and on WebAssembly in Node: `alarm.rs` 11, `awareness.rs` 16, `hunt_replay.rs` 7, `scent.rs` 11 and `sight.rs` 16, all passed.
 
 ### Local avoidance (`steer`, step 13, M13-Q8 A)
 
@@ -288,7 +291,7 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
 - **Every animal** sees the hunter (staggered, past the scenery by three rays), smells him downwind (staggered), hears footsteps, shots and alarm calls, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, steers through the budget, and is moved by M8 as an actor that solids stop.
 - **The shots are M9 projectiles** (rewritten Nov 11 after M9 was merged): a ball, twelve pellets from a `Spread` and an arrow with drag that passes through one animal. They fly in the same wind, are stopped by the ground and the trees, and hit the animals' hurt cards. A hit animal is wounded and its meter filled.
 - **Layers** show what the height spans and masks are for: the hedge stops sight only, the rail fence feet only, the trees everything, and the ground slab shots only.
-- **Its golden** (21 checkpoint hashes) was recorded natively on its first run, 2026-11-12, and matches on Wasm.
+- **Its golden** (21 checkpoint hashes) was recorded natively on its first run, 2026-11-12, and matches on Wasm. It was re-recorded the same day when alarm began to spread only from fresh alarms: every checkpoint moved, the first (step 0) because the awareness hash now covers the step an animal became alarmed, the rest because neighbours catch alarm only in the second after it begins. The new values match on Wasm.
 - It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises; that the hunter is smelt at least once and hidden by scenery at least once; that all 14 projectiles are launched, end, and that every wound is in the hit log; and that no animal leaves the field, enters a solid or outruns its kind.
 - **Still not in it:** M5's camera (hurt cards face a direction the test makes up) and M6's poses (no frame overrides).
 

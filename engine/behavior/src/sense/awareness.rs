@@ -62,6 +62,8 @@ pub struct Awareness<K> {
     level: f64,
     /// The step of the last stimulus, if there has been one.
     sensed: Option<u32>,
+    /// The step a settle first found the level alarmed, while it stays alarmed.
+    alarmed_since: Option<u32>,
     /// Sorted by source.
     memories: Vec<Memory<K>>,
 }
@@ -71,6 +73,7 @@ impl<K> Default for Awareness<K> {
         Awareness {
             level: 0.0,
             sensed: None,
+            alarmed_since: None,
             memories: Vec::new(),
         }
     }
@@ -185,7 +188,8 @@ impl<K: Copy + Ord> Awareness<K> {
 
     /// Ends a step, after the senses: once more than `hold_steps` steps have passed since the
     /// last stimulus, the level falls by `decay` per second, to 0 at the lowest; and memories
-    /// more than `forget_steps` old are dropped.
+    /// more than `forget_steps` old are dropped. It also notes the step the level became
+    /// alarmed ([`Awareness::alarmed_since`]).
     pub fn settle(&mut self, dt: f64, step: u32, settings: &AwarenessSettings) {
         let held = self
             .sensed
@@ -193,8 +197,22 @@ impl<K: Copy + Ord> Awareness<K> {
         if !held && settings.decay > 0.0 {
             self.level = (self.level - settings.decay * dt).max(0.0);
         }
+        if self.level < settings.alarmed {
+            self.alarmed_since = None;
+        } else if self.alarmed_since.is_none() {
+            self.alarmed_since = Some(step);
+        }
         self.memories
             .retain(|m| m.age(step) <= settings.forget_steps);
+    }
+
+    /// The step on which a settle first found this animal alarmed, for as long as it stays
+    /// alarmed; `None` when the last settle found it below the alarmed threshold. It is noted at
+    /// the settle, so it is the step on which the state became alarmed as
+    /// [`super::AlarmSettings::call`] sees it; a stimulus sensed after a step's settle is noted
+    /// on the next step's.
+    pub fn alarmed_since(&self) -> Option<u32> {
+        self.alarmed_since
     }
 
     /// What is remembered of `source`.
@@ -234,6 +252,8 @@ impl<K: StateHash> StateHash for Awareness<K> {
         self.level.hash_state(hasher);
         self.sensed.is_some().hash_state(hasher);
         self.sensed.unwrap_or(0).hash_state(hasher);
+        self.alarmed_since.is_some().hash_state(hasher);
+        self.alarmed_since.unwrap_or(0).hash_state(hasher);
         (self.memories.len() as u64).hash_state(hasher);
         for m in &self.memories {
             m.source.hash_state(hasher);
