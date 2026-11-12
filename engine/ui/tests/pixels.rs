@@ -271,6 +271,7 @@ fn the_touch_edit_screen_with_a_control_selected() {
     let fonts = fonts();
     let mut map = map();
     let mut scene = Scene::new();
+    untoned(&mut scene);
     let mut draw = TouchDraw::new(touch_look(), 50);
     let mut texts = TextChanges::default();
     let fire = controls.area(1).unwrap().center();

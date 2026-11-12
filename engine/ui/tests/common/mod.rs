@@ -433,10 +433,26 @@ pub fn touch_scene(
         controls.step();
     }
     let mut scene = engine_render::scene::Scene::new();
+    untoned(&mut scene);
     let mut draw = engine_ui::touch::TouchDraw::new(touch_look(), 50);
     scene.begin_step();
     draw.sync(&mut scene, &controls);
     (scene, fire)
+}
+
+/// Turns the scene's finish's tone map and dither off, as engine-render's own tests do for
+/// scenes that test other features (`docs/spec/render.md`, "Final pass"). With the default
+/// finish the world's clear colour goes through the final pass, tone mapped and dithered, so
+/// the background is not the colour the tests clear to (on lavapipe, (19, 23, 31) for
+/// (20, 24, 32)). The screen pass, where the UI draws, is untouched either way.
+pub fn untoned(scene: &mut engine_render::scene::Scene) {
+    use engine_render::finish::Finish;
+    let finish = Finish {
+        tone_map: false,
+        dither: false,
+        ..Finish::DEFAULT
+    };
+    scene.teleport_finish(finish).unwrap();
 }
 
 /// The controls' edit screen's look over the test atlas: the panel, and the focus ring's cell
