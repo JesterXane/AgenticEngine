@@ -284,3 +284,77 @@ fn a_detail_texture_multiplies_the_ground_s_own_twice_over() {
         );
     }
 }
+
+/// The quadrant floor standing at the start, turned `yaw` (radians) over one step, drawn at the
+/// current step with motion blur at `shutter` (0 is none), object-only motion when `objects_only`.
+/// The rendered pixels and how many motion passes the frame drew.
+fn turned(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    yaw: f64,
+    shutter: f64,
+    objects_only: bool,
+) -> (Vec<u8>, usize) {
+    use engine_render::motion::MotionBlur;
+    let ground = scenes::floor(400.0, 2000.0, scenes::TILE);
+    let mut scene = scenes::scene(scenes::eye_view(0.0, 0.0, 0.0, 0.0), ground);
+    scene
+        .teleport_motion_blur(MotionBlur::new(shutter))
+        .unwrap();
+    scene.set_object_motion_only(objects_only);
+    scene.begin_step();
+    scene.set_view(scenes::eye_view(0.0, 0.0, yaw, 0.0));
+    let rgba = draw(gpu, renderer, &scene);
+    let cost = renderer.last_frame_cost().unwrap();
+    let motion = cost.passes.iter().filter(|p| p.label == "motion").count();
+    (rgba, motion)
+}
+
+#[test]
+fn a_ground_only_group_blurs_when_the_eye_turns() {
+    // `docs/spec/render.md`, "First-person view": the ground's velocity pass gives each floor point
+    // its motion from the previous step's eye, so a group holding only the ground smears as the eye
+    // turns, and stays exact when the eye is still or with object-only motion (where both steps
+    // are seen through the current view).
+    for rasterizer in engine_testkit::pixels::native_rasterizers() {
+        let gpu = gpu(rasterizer).unwrap();
+        let mut renderer = renderer(&gpu);
+        // One layer group holding only the ground (motion blur is a layer group's).
+        renderer.set_groups(vec![LayerGroup::new(-1..=1)]).unwrap();
+        renderer
+            .add_ground_texture(&gpu, scenes::FLOOR, &scenes::quadrants())
+            .unwrap();
+        let (sharp, none) = turned(&gpu, &mut renderer, 0.1, 0.0, false);
+        assert_eq!(none, 0, "{rasterizer:?}: no motion pass without blur");
+        let (blurred, passes) = turned(&gpu, &mut renderer, 0.1, 1.0, false);
+        assert!(
+            passes > 0,
+            "{rasterizer:?}: the turned ground's group blurs"
+        );
+        // The quadrants' edges smear across the lower screen: a mean difference of several levels
+        // a channel (none against full blur was 0.075 levels in the M5 demo before the fix).
+        let lower = (SIZE.0 * 4 * 56) as usize..sharp.len();
+        let total: u64 = sharp[lower.clone()]
+            .iter()
+            .zip(&blurred[lower.clone()])
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        let mean = total as f64 / lower.len() as f64;
+        assert!(mean > 1.0, "{rasterizer:?}: mean difference {mean:.3}");
+        // A still eye gives the ground no motion.
+        let (still_sharp, _) = turned(&gpu, &mut renderer, 0.0, 0.0, false);
+        let (still, passes) = turned(&gpu, &mut renderer, 0.0, 1.0, false);
+        assert_eq!(passes, 0, "{rasterizer:?}: a still eye, no motion pass");
+        assert!(
+            still == still_sharp,
+            "{rasterizer:?}: a still eye draws exactly"
+        );
+        // With object-only motion the turn adds none.
+        let (only, passes) = turned(&gpu, &mut renderer, 0.1, 1.0, true);
+        assert_eq!(passes, 0, "{rasterizer:?}: object-only, no motion pass");
+        assert!(
+            only == sharp,
+            "{rasterizer:?}: object-only draws as unblurred"
+        );
+    }
+}
