@@ -17,7 +17,7 @@
 //! an image is.
 
 use crate::image::{Image, premultiply};
-use crate::scene::TextureId;
+use crate::scene::{Rect, TextureId};
 
 /// The usual atlas page, and the largest on the web. Natively, one image bigger than this gets a page
 /// its size, up to the device's limit (`DECISIONS.md`, "Web-era caps come off native").
@@ -127,6 +127,76 @@ fn decode_normal(texel: &[u8]) -> [f32; 3] {
     }
 }
 
+/// Names `source` (in texels of `image`, the atlas image `texture`) when it has no gutter
+/// (`DECISIONS.md`, 2026-11-12, "Track G, M2's demo: bleed between packed pieces"): smooth
+/// (linear) sampling at its edge reads the texels just outside it, and where those lie inside the
+/// image and differ from its own edge texels beside them, the drawn piece picks up a line of its
+/// neighbour. Edges on the image's border need none, since the atlas extrudes those. Texels are
+/// compared premultiplied, as they are sampled, so fully transparent texels all match; a corner's
+/// diagonal texel counts with the left or right side. A source is checked on the texels it
+/// covers; an empty or non-finite one draws nothing to bleed. One texel of gutter is enough at
+/// full size; this doesn't check mip levels. The text is for agents and tools.
+pub fn gutter_lint(texture: TextureId, image: &Image, source: Rect) -> Option<String> {
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = source;
+    if ![x, y, width, height].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let (w, h) = image.size();
+    let span = |from: f64, to: f64, max: u32| {
+        let clamp = |v: f64| v.clamp(0.0, max as f64) as i64;
+        (clamp(from.floor()), clamp(to.ceil()))
+    };
+    let (x0, x1) = span(x, x + width, w);
+    let (y0, y1) = span(y, y + height, h);
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    let rgba = image.rgba();
+    let texel = |tx: i64, ty: i64| {
+        let at = ((ty * w as i64 + tx) * 4) as usize;
+        premultiply([rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]])
+    };
+    // Left, right, top, bottom.
+    let mut sides = [false; 4];
+    for ty in (y0 - 1).max(0)..(y1 + 1).min(h as i64) {
+        for tx in (x0 - 1).max(0)..(x1 + 1).min(w as i64) {
+            let inside = (x0..x1).contains(&tx) && (y0..y1).contains(&ty);
+            if inside || texel(tx, ty) == texel(tx.clamp(x0, x1 - 1), ty.clamp(y0, y1 - 1)) {
+                continue;
+            }
+            let side = if tx < x0 {
+                0
+            } else if tx >= x1 {
+                1
+            } else if ty < y0 {
+                2
+            } else {
+                3
+            };
+            sides[side] = true;
+        }
+    }
+    let names: Vec<&str> = ["left", "right", "top", "bottom"]
+        .into_iter()
+        .zip(sides)
+        .filter_map(|(name, open)| open.then_some(name))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{texture:?}: source ({x}, {y}, {width}x{height}) has no gutter on its {}: smooth \
+         sampling at its edge reads its neighbour's texels in the image; give it a border of its \
+         own edge texels",
+        names.join(", ")
+    ))
+}
+
 /// How an atlas's pages are sampled (`DECISIONS.md`, "3b-C step 1"): `Linear` for painted art,
 /// `Nearest` for pixel art, whose texels then stay whole blocks at an integer scale.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -210,6 +280,33 @@ impl AtlasBuilder {
 
     pub fn sampling(&self) -> Sampling {
         self.sampling
+    }
+
+    /// Warnings, for agents and tools, about sub-rectangles of this atlas's images that have no
+    /// gutter ([`gutter_lint`]), each `(texture, source)` once. None when the atlas samples
+    /// [`Sampling::Nearest`], which reads no neighbour; sources of images not in this atlas are
+    /// left to the atlas that holds them. Nothing is drawn or packed differently.
+    pub fn gutter_lints(
+        &self,
+        sources: impl IntoIterator<Item = (TextureId, Rect)>,
+    ) -> Vec<String> {
+        let mut lints = Vec::new();
+        if self.sampling == Sampling::Nearest {
+            return lints;
+        }
+        let mut seen: Vec<(TextureId, Rect)> = Vec::new();
+        for (id, source) in sources {
+            if seen.contains(&(id, source)) {
+                continue;
+            }
+            seen.push((id, source));
+            if let Some((_, image)) = self.images().find(|(i, _)| *i == id)
+                && let Some(lint) = gutter_lint(id, image, source)
+            {
+                lints.push(lint);
+            }
+        }
+        lints
     }
 
     /// Mip levels below the full size.

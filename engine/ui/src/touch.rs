@@ -17,7 +17,7 @@ use engine_platform::input::touch::{Drawn, TouchControls, TouchPrefs};
 use engine_platform::input::{InputFrame, MouseButton};
 use engine_platform::viewport::Insets;
 use engine_render::color::Color;
-use engine_render::scene::{NodeId, Pass, Scene};
+use engine_render::scene::{NodeId, Pass, Rect as Source, Scene, TextureId};
 
 /// How the controls look: sprites from the game's atlas, each stretched over its control.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +34,25 @@ pub struct TouchLook {
     pub icons: Vec<(u32, SpriteStyle)>,
     /// An icon's side as a part of its button's shorter side.
     pub icon_scale: f64,
+}
+
+impl TouchLook {
+    /// Every sub-rectangle the look draws from, for the gutter lint
+    /// (`engine_render::atlas::AtlasBuilder::gutter_lints`): the stick's base and knob, the
+    /// button and its pressed look, then each icon in order.
+    pub fn sources(&self) -> Vec<(TextureId, Source)> {
+        let pieces = [
+            &self.stick_base,
+            &self.stick_knob,
+            &self.button,
+            &self.button_pressed,
+        ];
+        pieces
+            .into_iter()
+            .chain(self.icons.iter().map(|(_, icon)| icon))
+            .map(|style| (style.texture, style.source))
+            .collect()
+    }
 }
 
 /// What a piece is: the control's kind and id, and which of its sprites.
