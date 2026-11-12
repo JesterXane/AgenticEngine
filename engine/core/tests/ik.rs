@@ -266,3 +266,58 @@ fn fabrik_respects_joint_limits() {
         );
     }
 }
+
+// CCD (3c-A step 4c).
+
+#[test]
+fn fabrik_and_ccd_both_reach_reachable_targets() {
+    let s = tail();
+    for target in [(20.0, 25.0), (30.0, -10.0), (-10.0, 20.0), (5.0, 5.0)] {
+        for c in [
+            Constraint::Fabrik(chain(target, vec![None; 4])),
+            Constraint::Ccd(Chain {
+                iterations: 200,
+                ..chain(target, vec![None; 4])
+            }),
+        ] {
+            let mut pose = s.setup_pose();
+            solve(&s, &mut pose, Affine::IDENTITY, std::slice::from_ref(&c));
+            let w = s.world(&pose, Affine::IDENTITY);
+            assert!(
+                near(s.end(&w, 3), target, 1e-4),
+                "{target:?} {:?}",
+                s.end(&w, 3)
+            );
+            assert!(lengths(&s, &pose).iter().all(|l| (l - 10.0).abs() < 1e-9));
+        }
+    }
+}
+
+#[test]
+fn ccd_respects_joint_limits_and_its_cap() {
+    let s = tail();
+    let limits = vec![
+        None,
+        Some((-0.3, 0.3)),
+        Some((-0.3, 0.3)),
+        Some((-0.3, 0.3)),
+    ];
+    let mut pose = s.setup_pose();
+    let c = Constraint::Ccd(chain((-5.0, 5.0), limits));
+    solve(&s, &mut pose, Affine::IDENTITY, std::slice::from_ref(&c));
+    for i in 1..4 {
+        assert!(
+            pose.local[i].rotation.abs() <= 0.3 + 1e-9,
+            "joint {i}: {:?}",
+            pose.local[i]
+        );
+    }
+    // No passes at all leaves the chain where it was.
+    let mut still = s.setup_pose();
+    let Constraint::Ccd(mut none) = c else {
+        unreachable!()
+    };
+    none.iterations = 0;
+    solve(&s, &mut still, Affine::IDENTITY, &[Constraint::Ccd(none)]);
+    assert_eq!(still, s.setup_pose());
+}

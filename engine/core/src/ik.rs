@@ -63,6 +63,7 @@ pub enum Constraint {
     Aim(Aim),
     TwoBone(TwoBone),
     Fabrik(Chain),
+    Ccd(Chain),
 }
 
 fn origin(m: &Affine) -> (f64, f64) {
@@ -122,6 +123,12 @@ pub fn solve(skeleton: &Skeleton, pose: &mut Pose, root: Affine, constraints: &[
                     continue;
                 }
                 fabrik(skeleton, pose, root, chain);
+            }
+            Constraint::Ccd(chain) => {
+                if chain.mix <= 0.0 || chain.bones.is_empty() {
+                    continue;
+                }
+                ccd(skeleton, pose, root, chain);
             }
         }
     }
@@ -343,6 +350,59 @@ fn fabrik(skeleton: &Skeleton, pose: &mut Pose, root: Affine, chain: &Chain) {
                 );
             }
             forward(&mut j, start);
+        }
+    }
+    place(skeleton, pose, root, chain, &j);
+}
+
+/// Turns the joints after `i` about joint `i` by the turn with cosine and sine `cs`.
+fn turn_after(j: &mut Joints, i: usize, cs: (f64, f64)) {
+    let pivot = j.points[i];
+    for k in i + 1..j.points.len() {
+        let v = turn(sub(j.points[k], pivot), cs);
+        j.points[k] = (pivot.0 + v.0, pivot.1 + v.1);
+    }
+}
+
+/// The turn taking unit direction `from` to unit direction `to`: its cosine and sine.
+fn turn_between(from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
+    (dot(from, to), cross(from, to))
+}
+
+fn ccd(skeleton: &Skeleton, pose: &mut Pose, root: Affine, chain: &Chain) {
+    let world = skeleton.world(pose, root);
+    let mut j = joints(skeleton, &world, root, chain);
+    let n = j.lengths.len();
+    let target = chain.target;
+    for _ in 0..chain.iterations {
+        if length(sub(j.points[n], target)) <= chain.tolerance {
+            break;
+        }
+        // From the last joint back to the root: turn the tip toward the target about each.
+        for i in (0..n).rev() {
+            let to_tip = sub(j.points[n], j.points[i]);
+            let to_target = sub(target, j.points[i]);
+            let (a, b) = (length(to_tip), length(to_target));
+            if a > 0.0 && b > 0.0 {
+                let cs = (
+                    dot(to_tip, to_target) / (a * b),
+                    cross(to_tip, to_target) / (a * b),
+                );
+                turn_after(&mut j, i, cs);
+            }
+            // Its limit, against the segment before it (or the parent's x axis).
+            if let Some((low, high, span)) = j.arcs[i] {
+                let reference = if i == 0 {
+                    j.base
+                } else {
+                    unit(sub(j.points[i], j.points[i - 1]))
+                };
+                let dir = unit(sub(j.points[i + 1], j.points[i]));
+                let kept = clamp_to_arc(dir, turn(reference, low), turn(reference, high), span);
+                if kept != dir {
+                    turn_after(&mut j, i, turn_between(dir, kept));
+                }
+            }
         }
     }
     place(skeleton, pose, root, chain, &j);
