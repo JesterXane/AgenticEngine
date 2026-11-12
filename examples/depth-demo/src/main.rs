@@ -73,8 +73,21 @@ fn run() -> Result<(), String> {
     Err("a native tool; the browser's renders come from tests/web_shots.rs".into())
 }
 
+/// The stack the shots run on. Windows gives the main thread 1 MB, which a debug build runs
+/// through on WARP (its software driver works on the calling thread); test threads get 2 MB.
+const STACK_BYTES: usize = 16 << 20;
+
 fn main() -> std::process::ExitCode {
-    match run() {
+    let ran = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(run)
+        .map_err(|e| e.to_string())
+        .and_then(|shots| {
+            shots
+                .join()
+                .unwrap_or_else(|_| Err("the shots panicked".into()))
+        });
+    match ran {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("FAILED: {e}");
