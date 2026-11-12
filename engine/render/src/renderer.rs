@@ -12513,35 +12513,57 @@ impl Renderer {
                     _ => match depth_view {
                         None => resources.draw(&mut pass, draws, &setup, timer, &query),
                         Some(_) => {
-                            // Marked draws first, back to front reversed (front to back), writing
-                            // depth; the other sprites and meshes in their order, testing it.
-                            let marked = |d: &&Draw| {
+                            // Layer by layer, in painter's order: each layer's marked draws first,
+                            // reversed (roughly front to back), writing depth; then its other
+                            // sprites and meshes in their order, testing it. Draws split where
+                            // their instances' layer changes.
+                            let layer_of = |n: u32| {
+                                batches.instance_layer.get(n as usize).copied().unwrap_or(0)
+                            };
+                            let marked = |d: &Draw| {
                                 batches
                                     .instance_depth
                                     .get(d.instances.start as usize)
                                     .is_some_and(|r| r[3] >= 2.0)
                             };
-                            let opaque: Vec<Draw> = all
-                                .iter()
-                                .filter(|d| is_item(d) && marked(d))
-                                .rev()
-                                .cloned()
-                                .collect();
-                            let tested: Vec<Draw> = all
-                                .iter()
-                                .filter(|d| is_item(d) && !marked(d))
-                                .cloned()
-                                .collect();
+                            let mut layers: Vec<(i32, Vec<Draw>, Vec<Draw>)> = Vec::new();
+                            for d in all.iter().filter(|d| is_item(d)) {
+                                let mut start = d.instances.start;
+                                while start < d.instances.end {
+                                    let layer = layer_of(start);
+                                    let mut end = start + 1;
+                                    while end < d.instances.end && layer_of(end) == layer {
+                                        end += 1;
+                                    }
+                                    let part = Draw {
+                                        source: d.source,
+                                        instances: start..end,
+                                    };
+                                    if layers.last().is_none_or(|l| l.0 != layer) {
+                                        layers.push((layer, Vec::new(), Vec::new()));
+                                    }
+                                    let current = layers.last_mut().expect("just pushed");
+                                    if marked(&part) {
+                                        current.1.push(part);
+                                    } else {
+                                        current.2.push(part);
+                                    }
+                                    start = end;
+                                }
+                            }
                             let write = Setup {
                                 depth: Some(DepthMode::Write),
                                 ..setup
                             };
-                            resources.draw(&mut pass, &opaque, &write, timer, &query);
                             let test = Setup {
                                 depth: Some(DepthMode::Test),
                                 ..setup
                             };
-                            resources.draw(&mut pass, &tested, &test, timer, &query);
+                            for (_, mut opaque, tested) in layers {
+                                opaque.reverse();
+                                resources.draw(&mut pass, &opaque, &write, timer, &query);
+                                resources.draw(&mut pass, &tested, &test, timer, &query);
+                            }
                             drop(pass);
                             if !after.is_empty() {
                                 let color = (&offscreen.view, msaa);
@@ -13159,10 +13181,11 @@ impl Renderer {
         );
     }
 
-    /// Uploads each instance's depth record normalized for its group (M4 step 8): a depth-pass
-    /// group's keyed sprites and meshes map the span of their keys (each sprite's four corners;
-    /// a lying mesh's plane at its local origin and one unit along) onto 0.02 to 0.98, farther keys
-    /// deeper; unkeyed records stay 0, in front.
+    /// Uploads each instance's depth record normalized for its group (M4 step 8). A depth-pass
+    /// group's layers keep painter's order between them: each layer of its sprites and meshes
+    /// gets its own band of depths, later layers nearer, splitting 0.02 to 0.98. Inside a band the
+    /// layer's keys map their span (each sprite's four corners; a lying mesh's plane at its local
+    /// origin and one unit along), farther keys deeper; its unkeyed items sit at the band's front.
     fn upload_depths(
         &mut self,
         gpu: &Gpu,
@@ -13171,48 +13194,62 @@ impl Renderer {
         runs: &[std::ops::Range<usize>],
     ) {
         let mut out = vec![[0.0f32; 4]; batches.instances.len()];
+        let layer_of = |n: u32| batches.instance_layer.get(n as usize).copied().unwrap_or(0);
+        let record = |n: u32| {
+            batches
+                .instance_depth
+                .get(n as usize)
+                .copied()
+                .unwrap_or([0.0; 4])
+        };
         for (g, run) in groups.iter().zip(runs) {
             if !g.group.depth_pass {
                 continue;
             }
-            let items = || {
-                batches.draws[run.clone()]
-                    .iter()
-                    .filter(|d| {
-                        matches!(
-                            d.source,
-                            Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. }
-                        )
-                    })
-                    .flat_map(|d| d.instances.clone())
-                    .filter(|&n| {
-                        batches
-                            .instance_depth
-                            .get(n as usize)
-                            .is_some_and(|r| r[3] >= 1.0)
-                    })
-            };
-            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-            for n in items() {
-                let [k, du, dv, _] = batches.instance_depth[n as usize];
-                for k in [k, k + du, k + dv, k + du + dv] {
-                    lo = lo.min(k as f64);
-                    hi = hi.max(k as f64);
+            let items: Vec<u32> = batches.draws[run.clone()]
+                .iter()
+                .filter(|d| {
+                    matches!(
+                        d.source,
+                        Source::Page(_) | Source::SwayPage(_) | Source::Mesh { .. }
+                    )
+                })
+                .flat_map(|d| d.instances.clone())
+                .collect();
+            let mut layers: Vec<i32> = items.iter().map(|&n| layer_of(n)).collect();
+            layers.sort_unstable();
+            layers.dedup();
+            let bands = layers.len() as f64;
+            for (j, &layer) in layers.iter().enumerate() {
+                // This layer's band: the first (drawn first) is the farthest.
+                let far = 0.02 + 0.96 * (bands - j as f64) / bands;
+                let near = 0.02 + 0.96 * (bands - 1.0 - j as f64) / bands;
+                let inset = (far - near) * 0.02;
+                let mine = || items.iter().copied().filter(|&n| layer_of(n) == layer);
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for n in mine().filter(|&n| record(n)[3] >= 1.0) {
+                    let [k, du, dv, _] = record(n);
+                    for k in [k, k + du, k + dv, k + du + dv] {
+                        lo = lo.min(k as f64);
+                        hi = hi.max(k as f64);
+                    }
                 }
-            }
-            if !lo.is_finite() {
-                continue;
-            }
-            let (a, b) = if hi > lo {
-                let b = 0.96 / (hi - lo);
-                (0.02 - b * lo, b)
-            } else {
-                (0.5, 0.0)
-            };
-            for n in items() {
-                let [k, du, dv, flags] = batches.instance_depth[n as usize];
-                let scale = |v: f32| (b * v as f64) as f32;
-                out[n as usize] = [(a + b * k as f64) as f32, scale(du), scale(dv), flags];
+                let (a, b) = if hi > lo {
+                    let b = (far - near - 2.0 * inset) / (hi - lo);
+                    (near + inset - b * lo, b)
+                } else {
+                    ((near + far) / 2.0, 0.0)
+                };
+                for n in mine() {
+                    let [k, du, dv, flags] = record(n);
+                    let scale = |v: f32| (b * v as f64) as f32;
+                    out[n as usize] = if flags >= 1.0 {
+                        [(a + b * k as f64) as f32, scale(du), scale(dv), flags]
+                    } else {
+                        // Unkeyed: at the front of its layer's band.
+                        [near as f32, 0.0, 0.0, 1.0]
+                    };
+                }
             }
         }
         let bytes: Vec<u8> = out.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();

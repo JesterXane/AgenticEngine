@@ -658,6 +658,9 @@ pub struct Batches {
     /// its height (a mesh's per local unit along x and y), and flags: 1 when keyed, plus 2 when
     /// marked opaque. All 0 for lights and anything unkeyed ([`item_depth`]).
     pub instance_depth: Vec<[f32; 4]>,
+    /// Beside each of `instances`, its item's layer (0 for lights), so a depth pass keeps painter's
+    /// order between layers (M4 step 8).
+    pub instance_layer: Vec<i32>,
     pub text_instances: Vec<TextInstance>,
     pub light_instances: Vec<LightInstance>,
     pub ray_instances: Vec<RayInstance>,
@@ -759,6 +762,10 @@ impl Batches {
         let mut depths = other.instance_depth;
         depths.resize(theirs, [0.0; 4]);
         self.instance_depth.extend(depths);
+        self.instance_layer.resize(mine, 0);
+        let mut layers = other.instance_layer;
+        layers.resize(theirs, 0);
+        self.instance_layer.extend(layers);
         self.instances.extend(other.instances);
         self.text_instances.extend(other.text_instances);
         self.light_instances.extend(other.light_instances);
@@ -1089,6 +1096,7 @@ pub fn batch_passes_at<'a>(
     }
     let n = out.instances.len();
     out.instance_depth.resize(n, [0.0; 4]);
+    out.instance_layer.resize(n, 0);
     finish_stats(&mut out);
     out
 }
@@ -1314,6 +1322,8 @@ fn batch_items<'a>(
             let depth = item_depth(item);
             let n = out.instances.len() as u32;
             out.instance_depth.resize(n as usize, [0.0; 4]);
+            out.instance_layer.resize(n as usize, 0);
+            out.instance_layer.push(item.layer);
             // Marked and unmarked instances never share a draw: a depth pass draws them apart.
             let marked = |d: [f32; 4]| d[3] >= 2.0;
             let split = n > 0 && marked(out.instance_depth[n as usize - 1]) != marked(depth);
