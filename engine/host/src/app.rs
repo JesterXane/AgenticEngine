@@ -18,6 +18,18 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
+/// The inline style the host gives the canvas it creates on the web: it fills its parent
+/// (winit reports the size in device pixels), and the browser's own pan and zoom gestures are
+/// off on it, so on-screen controls get every touch even on a page without the
+/// `canvas { touch-action: none; }` rule (track G, M2; `DECISIONS.md`, 2026-11-11, "Track G,
+/// the modules' second passes").
+pub const CANVAS_STYLE: [(&str, &str); 4] = [
+    ("display", "block"),
+    ("width", "100%"),
+    ("height", "100%"),
+    ("touch-action", "none"),
+];
+
 /// Runs `game` in a native window, or in a canvas appended to the page on the web.
 /// Natively this returns when the window closes or the game quits; on the web it returns at
 /// once and the browser drives the frames.
@@ -394,10 +406,9 @@ impl<G: Game> ApplicationHandler for App<G> {
         {
             use winit::platform::web::WindowExtWeb;
             if let Some(canvas) = window.canvas() {
-                // Fill the parent; winit reports the size in device pixels.
-                let _ = canvas.style().set_property("display", "block");
-                let _ = canvas.style().set_property("width", "100%");
-                let _ = canvas.style().set_property("height", "100%");
+                for (property, value) in CANVAS_STYLE {
+                    let _ = canvas.style().set_property(property, value);
+                }
             }
         }
         let size = window.surface_size();

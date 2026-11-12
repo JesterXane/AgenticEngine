@@ -26,7 +26,7 @@ mod web_storage;
 pub mod web_fetch;
 pub mod web_threads;
 
-pub use app::run;
+pub use app::{CANVAS_STYLE, run};
 pub use audio::{AudioInfo, AudioSetup};
 pub use clock::{HostClock, HostWallClock};
 pub use game::{Config, Game, Graphics, GraphicsConfig, HdrSignal};

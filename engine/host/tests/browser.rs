@@ -316,6 +316,14 @@ mod host {
                 viewport.rect.width > 0,
                 "the canvas has a size: {viewport:?}"
             );
+            // The host turned the browser's own gestures off on its canvas (track G, M2).
+            assert_eq!(
+                canvas()
+                    .style()
+                    .get_property_value("touch-action")
+                    .as_deref(),
+                Ok("none")
+            );
             // The host reads the safe area each frame; desktop headless Chrome has none.
             assert_eq!(
                 viewport.safe,

@@ -46,3 +46,21 @@ fn every_page_turns_the_browsers_gestures_off_on_the_canvas() {
         assert!(rule.contains("touch-action: none;"), "{page}: {rule}");
     }
 }
+
+/// The host sets the same on the canvas element it creates, so a game page that forgets the
+/// rule is still covered (`DECISIONS.md`, 2026-11-11, "Track G, the modules' second passes").
+/// The browser test in `tests/browser.rs` reads it back from the real canvas.
+#[test]
+fn the_host_styles_its_canvas_to_fill_its_parent_with_the_browsers_gestures_off() {
+    let style = engine_host::CANVAS_STYLE;
+    let value = |property: &str| {
+        style
+            .iter()
+            .find(|(name, _)| *name == property)
+            .map(|(_, value)| *value)
+    };
+    assert_eq!(value("touch-action"), Some("none"));
+    assert_eq!(value("display"), Some("block"));
+    assert_eq!(value("width"), Some("100%"));
+    assert_eq!(value("height"), Some("100%"));
+}
