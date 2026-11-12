@@ -141,8 +141,9 @@ fn a_scene_keeps_a_trailed_node_s_places_at_each_step() {
     scene.begin_step();
     scene.teleport(n, Transform::at(100.0, 0.0));
     let frame = scene.frame(1.0, (100.0, 100.0));
-    let item = frame.world.items.iter().find(|i| i.node == n).unwrap();
-    assert!(item.trail.as_ref().is_none_or(|t| t.points.len() < 2));
+    // Fewer than two points: a trailed group has nothing to draw, so no item.
+    let item = frame.world.items.iter().find(|i| i.node == n);
+    assert!(item.is_none_or(|i| i.trail.as_ref().is_none_or(|t| t.points.len() < 2)));
 }
 
 #[test]
@@ -168,6 +169,7 @@ fn a_trail_on_real_time_keeps_moving_through_hitstop() {
         scene.set_transform(n, Transform::at(step as f64, 0.0));
     }
     let frame = scene.frame(1.0, (100.0, 100.0));
-    let item = frame.world.items.iter().find(|i| i.node == n).unwrap();
-    assert!(item.trail.as_ref().is_none_or(|t| t.points.len() < 2));
+    // Fewer than two points: a trailed group has nothing to draw, so no item.
+    let item = frame.world.items.iter().find(|i| i.node == n);
+    assert!(item.is_none_or(|i| i.trail.as_ref().is_none_or(|t| t.points.len() < 2)));
 }

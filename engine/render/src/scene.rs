@@ -1268,8 +1268,6 @@ impl Scene {
                 Visual::Light(_) | Visual::Distortion(_) | Visual::Water(_) | Visual::Shaft(_)
             );
             let light = world_only && pass == Pass::Screen;
-            // Its trail's points, head first, the head where it is now (`DECISIONS.md`, "3c step
-            // 5, ribbons, trails and smears"); none with fewer than two.
             // Its velocity over the last step, on its clock (`DECISIONS.md`, "3c step 5,
             // ribbons, trails and smears").
             let step = match clock {
@@ -1288,6 +1286,8 @@ impl Scene {
                 Clock::Scaled => times.0,
                 Clock::Real => times.1,
             };
+            // Its trail's points, head first, the head where it is now (`DECISIONS.md`, "3c step
+            // 5, ribbons, trails and smears"); none with fewer than two.
             let trail = node.trail.and_then(|t| {
                 let head = transform.apply(t.offset);
                 let points = crate::trail::trail_points(&t, &node.history, now, head);
