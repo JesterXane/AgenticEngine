@@ -553,6 +553,9 @@ struct Node {
     sort_root: Option<bool>,
     /// Its clock; none inherits its parent's (a root's is scaled).
     clock: Option<Clock>,
+    /// Its draw order inside its sort-root unit; none inherits its parent's there (0 at the
+    /// unit's top) (`DECISIONS.md`, "3c-A step 3, slot draw order").
+    draw_order: Option<i32>,
     /// Its flash; none inherits its parent's.
     flash: Option<Flash>,
     /// Its trail (`DECISIONS.md`, "3c step 5, ribbons, trails and smears"), and where its
@@ -693,6 +696,7 @@ impl Scene {
             sort_root: None,
             clock: None,
             flash: None,
+            draw_order: None,
             trail: None,
             history: std::collections::VecDeque::new(),
             smear: None,
@@ -920,6 +924,14 @@ impl Scene {
     /// until marked.
     pub fn set_sort_root(&mut self, handle: NodeId, sort_root: bool) -> bool {
         self.update(handle, |n| n.sort_root = Some(sort_root))
+    }
+
+    /// The node's draw order inside its sort-root unit (`DECISIONS.md`, "3c-A step 3, slot draw
+    /// order"): items inside one unit draw by draw order, then tree order; none inherits its
+    /// parent's inside the unit (0 at the unit's top). Units keep their place against each other.
+    /// A rig gives each slot's attachments its slot index.
+    pub fn set_draw_order(&mut self, handle: NodeId, order: Option<i32>) -> bool {
+        self.update(handle, |n| n.draw_order = order)
     }
 
     /// The world's sorted layer ranges, in layer order.
@@ -1223,17 +1235,26 @@ impl Scene {
         // inherits (its parent's clock and flash).
         let identity = (Affine::IDENTITY, Affine::IDENTITY, Affine::IDENTITY);
         type Zs = (Option<f64>, Option<f64>, Option<f64>);
+        // Each entry's unit (`DECISIONS.md`, "3c-A step 3, slot draw order"): the index of the
+        // outermost sort root above it, in the order units are met, and the draw order it inherits
+        // inside that unit.
         type Entry = (
             NodeId,
             (Affine, Affine, Affine),
             Zs,
             Option<SortPoint>,
             (Clock, Option<Flash>),
+            (Option<usize>, i32),
         );
+        let mut units = 0usize;
+        let mut orders: Vec<(usize, i32)> = Vec::new();
         let mut stack: Vec<Entry> = self.roots[pass.index()]
             .iter()
             .rev()
-            .map(|&h| (h, identity, (None, None, None), None, (Clock::Scaled, None)))
+            .map(|&h| {
+                let inherited = (Clock::Scaled, None);
+                (h, identity, (None, None, None), None, inherited, (None, 0))
+            })
             .collect();
         while let Some((
             handle,
@@ -1241,6 +1262,7 @@ impl Scene {
             parent_zs,
             unit,
             (parent_clock, parent_flash),
+            (parent_unit, parent_order),
         )) = stack.pop()
         {
             let node = self.nodes.get(handle).expect("tree links stay valid");
@@ -1262,6 +1284,18 @@ impl Scene {
             let point = (z, (transform.m[4], transform.m[5]));
             let sort_root = node.sort_root.unwrap_or(node.parent.is_none());
             let unit = unit.or(if sort_root { Some(point) } else { None });
+            // Its sort-root unit and its draw order inside it (inherited there, else its own or 0).
+            let unit_id = parent_unit.or_else(|| {
+                sort_root.then(|| {
+                    units += 1;
+                    units - 1
+                })
+            });
+            let order = node.draw_order.unwrap_or(if parent_unit.is_some() {
+                parent_order
+            } else {
+                0
+            });
             // Groups draw nothing, and the screen pass is never lit or bent.
             let world_only = matches!(
                 node.visual,
@@ -1328,32 +1362,50 @@ impl Scene {
                     sim: None,
                 });
                 points.push(unit.unwrap_or(point));
+                // An item outside any sort root is a unit of its own.
+                let own = unit_id.unwrap_or_else(|| {
+                    units += 1;
+                    units - 1
+                });
+                orders.push((own, order));
             }
             let chain = (transform, previous, current);
             stack.extend(
                 node.children
                     .iter()
                     .rev()
-                    .map(|&h| (h, chain, zs, unit, (clock, flash))),
+                    .map(|&h| (h, chain, zs, unit, (clock, flash), (unit_id, order))),
             );
         }
         if pass == Pass::World && !self.sorting.is_empty() {
             // By layer, then a sorted layer's keys from the biggest (farthest); stable, so equal
             // keys and unsorted layers keep tree order. Adding 0 makes -0 a plain 0, so the two
             // tie.
-            let mut keyed: Vec<(f64, DrawItem)> = items
+            // Inside a key, by unit then draw order (`DECISIONS.md`, "3c-A step 3, slot draw
+            // order"); a unit's items share its key.
+            let mut keyed: Vec<(f64, (usize, i32), DrawItem)> = items
                 .into_iter()
                 .zip(points)
-                .map(|(item, (z, origin))| {
+                .zip(orders)
+                .map(|((item, (z, origin)), order)| {
                     let key = sort::axis_at(&self.sorting, item.layer)
                         .map_or(0.0, |axis| sort::key(axis, z, origin) + 0.0);
-                    (key, item)
+                    (key, order, item)
                 })
                 .collect();
-            keyed.sort_by(|a, b| a.1.layer.cmp(&b.1.layer).then(b.0.total_cmp(&a.0)));
-            items = keyed.into_iter().map(|(_, item)| item).collect();
+            keyed.sort_by(|a, b| {
+                a.2.layer
+                    .cmp(&b.2.layer)
+                    .then(b.0.total_cmp(&a.0))
+                    .then(a.1.cmp(&b.1))
+            });
+            items = keyed.into_iter().map(|(_, _, item)| item).collect();
         } else {
-            items.sort_by_key(|item| item.layer);
+            // By layer, then unit and draw order inside it; stable, so tree order otherwise.
+            let mut ordered: Vec<((usize, i32), DrawItem)> =
+                orders.into_iter().zip(items).collect();
+            ordered.sort_by_key(|(order, item)| (item.layer, *order));
+            items = ordered.into_iter().map(|(_, item)| item).collect();
         }
         PassFrame {
             view,

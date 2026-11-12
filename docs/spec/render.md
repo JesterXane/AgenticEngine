@@ -551,6 +551,10 @@ Tests: `tests/depth.rs` (defaults, s exactly, factors multiplying, groups at or 
 
 Tests: `tests/depth_fog.rs` (defaults, the depth ramp, the larger of the two at every height for rising, falling and flat ramps, refusals, blending, instances' folded fog, a group's depth counting), `tests/gpu_depth.rs` (squares at three depths, WARP and lavapipe; golden to record).
 
+## Draw order inside a sort root (`scene`, 3c-A step 3a)
+
+`DECISIONS.md`, "3c-A step 3, slot draw order". `set_draw_order(handle, Some(n))` gives a node a draw order inside its sort-root unit (the outermost sort root above it, or itself); its descendants inside the unit inherit it, and a unit's top is 0 without one. Items sort by layer, then (in sorted layers) their key, then unit (in the order units are met), then draw order; the sort is stable, so equal ones keep tree order. Units keep their place against each other, so a draw order never moves an item out of its unit. With none set, frames are as before (the glassworks renders byte-identical). Test: `tests/scene.rs`, `draw_order_reorders_items_inside_a_sort_root_only` (written, not yet run).
+
 ## Rigs (`rig`, 3c-A step 2d)
 
 `DECISIONS.md`, track G "M6 rest" (rigs are node hierarchies with front and back copies); design `docs/design/g-animation-particles.md`, M6-Q17 C.

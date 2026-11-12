@@ -463,3 +463,35 @@ fn the_screen_flash_is_off_by_default_checked_and_blended_between_steps() {
         "a bad flash changes nothing"
     );
 }
+
+// Draw order inside a sort root (`DECISIONS.md`, "3c-A step 3, slot draw order").
+
+#[test]
+fn draw_order_reorders_items_inside_a_sort_root_only() {
+    use engine_render::scene::{Pass, Scene, Visual};
+    use engine_render::transform::Transform;
+    let mut scene = Scene::new();
+    let mesh = |id| Visual::Mesh {
+        mesh: engine_render::scene::MeshId(id),
+        tint: engine_render::color::Color::WHITE,
+    };
+    // Rig A: a child bone's art (drawn first by tree order) given a higher draw order than its
+    // parent's art; then rig B after it.
+    let a = scene.add(Pass::World, None, 0, Visual::Group, Transform::IDENTITY);
+    let bone = scene.add(Pass::World, Some(a), 0, Visual::Group, Transform::IDENTITY);
+    let arm = scene.add(Pass::World, Some(bone), 0, mesh(1), Transform::IDENTITY);
+    let body = scene.add(Pass::World, Some(a), 0, mesh(2), Transform::IDENTITY);
+    let b = scene.add(Pass::World, None, 0, mesh(3), Transform::IDENTITY);
+    let order = |scene: &Scene| -> Vec<_> {
+        let frame = scene.frame(1.0, (100.0, 100.0));
+        frame.world.items.iter().map(|i| i.node).collect()
+    };
+    assert_eq!(order(&scene), [arm, body, b], "tree order by default");
+    assert!(scene.set_draw_order(bone, Some(2)));
+    assert!(scene.set_draw_order(body, Some(1)));
+    // The arm inherits its bone's 2 and draws after the body's 1; rig B keeps its place after A.
+    assert_eq!(order(&scene), [body, arm, b]);
+    // A draw order on another unit's root doesn't move it ahead of A.
+    scene.set_draw_order(b, Some(-5));
+    assert_eq!(order(&scene), [body, arm, b]);
+}
