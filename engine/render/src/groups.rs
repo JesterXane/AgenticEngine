@@ -91,14 +91,10 @@ impl LayerGroup {
     /// The scale the group's depth gives it under `view`: `D / (D + depth)` with a depth and a
     /// distance `D` above 0 and finite, else 1; none when the group is at or behind the camera,
     /// so it isn't drawn.
-    /// With an eye ([`crate::first_person`]) it is `f / (zoom · (depth - e))`, against the view's
-    /// zoom, and the view's distance is unused.
+    /// With an eye, see [`crate::first_person::depth_scale`].
     pub fn depth_scale(&self, view: View) -> Option<f64> {
         if let Some(eye) = view.eye {
-            return match self.depth {
-                Some(depth) => eye.zoom_at(depth).map(|zoom| zoom / view.zoom),
-                None => Some(1.0),
-            };
+            return crate::first_person::depth_scale(self, eye, view.zoom);
         }
         match (self.depth, perspective(view)) {
             (Some(depth), Some(distance)) => {
@@ -116,26 +112,15 @@ impl LayerGroup {
     /// What the group sees of the camera's `view`: its center times the parallax, its zoom
     /// times the depth's scale and the zoom factor (a group at or behind the camera, which isn't
     /// drawn, takes no depth scale), and the camera's rotation as it is (3b-C step 5).
-    ///
-    /// With an eye, the zoom is `f / (depth - e)` times the zoom factor (the view's zoom without a
-    /// depth), and the eye's pan folds into the center ([`crate::first_person::panned`]), so the
-    /// group's view is flat and has no eye.
+    /// With an eye, see [`crate::first_person::group_view`].
     pub fn view(&self, view: View) -> View {
+        if view.eye.is_some() {
+            return crate::first_person::group_view(self, view);
+        }
         let center = (
             view.center.0 * self.parallax.0,
             view.center.1 * self.parallax.1,
         );
-        if let Some(eye) = view.eye {
-            let zoom = self
-                .depth
-                .and_then(|depth| eye.zoom_at(depth))
-                .unwrap_or(view.zoom);
-            return crate::first_person::panned(View {
-                center,
-                zoom: zoom * self.zoom,
-                ..view
-            });
-        }
         let s = self.depth_scale(view).unwrap_or(1.0);
         View {
             center,
@@ -276,13 +261,20 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
             if g.depth_scale(frame.view).is_none() {
                 continue;
             }
-            item.depth = match (g.depth, item.z) {
-                (Some(d), Some(z)) => Some(d + z),
-                (Some(d), None) => Some(d),
-                (None, z) => z,
-            };
-            if g.billboard && !g.billboard(&mut item, views) {
-                continue;
+            // Under an eye a depth group is placed by `first_person` (M5 step 2).
+            if frame.view.eye.is_some() && g.depth.is_some() {
+                if !crate::first_person::place(g, &mut item, views) {
+                    continue;
+                }
+            } else {
+                item.depth = match (g.depth, item.z) {
+                    (Some(d), Some(z)) => Some(d + z),
+                    (Some(d), None) => Some(d),
+                    (None, z) => z,
+                };
+                if g.billboard && !g.billboard(&mut item, views) {
+                    continue;
+                }
             }
         }
         let item = &item;

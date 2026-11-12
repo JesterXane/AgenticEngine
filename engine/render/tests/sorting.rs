@@ -57,7 +57,11 @@ fn world(scene: &Scene, alpha: f64) -> Vec<u32> {
 
 /// One sort over `layers` along `axis`.
 fn sorting(layers: std::ops::RangeInclusive<i32>, axis: (f64, f64)) -> Vec<LayerSort> {
-    vec![LayerSort { layers, axis }]
+    vec![LayerSort {
+        layers,
+        axis,
+        view_depth: false,
+    }]
 }
 
 #[test]
@@ -369,21 +373,25 @@ fn bad_z_and_bad_sorting_are_refused() {
     let empty = LayerSort {
         layers: 3..=2,
         axis: DOWN_IS_NEAR,
+        view_depth: false,
     };
     assert!(validate(&[empty]).is_err());
     let bad_axis = LayerSort {
         layers: 0..=0,
         axis: (f64::NAN, 1.0),
+        view_depth: false,
     };
     assert!(validate(&[bad_axis]).is_err());
     let overlapping = [
         LayerSort {
             layers: 0..=4,
             axis: DOWN_IS_NEAR,
+            view_depth: false,
         },
         LayerSort {
             layers: 4..=6,
             axis: DOWN_IS_NEAR,
+            view_depth: false,
         },
     ];
     assert!(validate(&overlapping).is_err());
@@ -399,10 +407,12 @@ fn sorting_ranges_come_back_in_layer_order() {
         LayerSort {
             layers: 5..=6,
             axis: (0.0, 1.0),
+            view_depth: false,
         },
         LayerSort {
             layers: -2..=0,
             axis: DOWN_IS_NEAR,
+            view_depth: false,
         },
     ];
     let checked = validate(&ranges).unwrap();

@@ -23,6 +23,10 @@ use std::ops::RangeInclusive;
 pub struct LayerSort {
     pub layers: RangeInclusive<i32>,
     pub axis: (f64, f64),
+    /// Under a first-person eye, sort by each item's view depth instead (track G, M5-Q9 A;
+    /// [`crate::first_person::view_depth_key`]): Z (none is the group's plane) and x turned into
+    /// the view direction. Without an eye the layer sorts by `axis` as usual. Off by default.
+    pub view_depth: bool,
 }
 
 /// Checks `sorts` and returns them in layer order. Ranges must not be empty or overlap, and axes
@@ -51,6 +55,11 @@ pub fn validate(sorts: &[LayerSort]) -> Result<Vec<LayerSort>, String> {
         }
     }
     Ok(checked)
+}
+
+/// The sort setting `layer` falls under (checked by [`validate`]), if it sorts.
+pub fn sort_at(sorts: &[LayerSort], layer: i32) -> Option<&LayerSort> {
+    sorts.iter().find(|s| s.layers.contains(&layer))
 }
 
 /// The axis `layer` sorts along under `sorts` (checked by [`validate`]), if it sorts.

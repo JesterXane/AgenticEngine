@@ -372,3 +372,326 @@ fn the_eye_takes_over_from_a_distance() {
         far.view(eye).matrix(VIEWPORT)
     );
 }
+
+// Step 2: billboards under yaw, the view-depth sort and fog, the near band.
+
+use engine_core::math::{cos, sin};
+use engine_render::scene::DrawItem;
+use engine_render::sort::LayerSort;
+
+fn billboard(layers: std::ops::RangeInclusive<i32>, depth: f64) -> LayerGroup {
+    LayerGroup {
+        billboard: true,
+        ..deep(layers, depth)
+    }
+}
+
+fn looking(center: (f64, f64), eye: Eye) -> View {
+    View {
+        eye: Some(eye),
+        ..View::new(center, 1.0)
+    }
+}
+
+/// Where the exact pinhole puts a point at world `(x, y)` and absolute `depth`: its screen
+/// position and view depth (M5.2), for an eye at `center` (no roll).
+fn pinhole(center: (f64, f64), eye: Eye, (x, y): (f64, f64), depth: f64) -> ((f64, f64), f64) {
+    let (dx, dz) = (x - center.0, depth - eye.depth);
+    let (s, c) = (sin(eye.yaw), cos(eye.yaw));
+    let (across, ahead) = (dx * c - dz * s, dx * s + dz * c);
+    let screen = (
+        VIEWPORT.0 / 2.0 + eye.focal * across / ahead,
+        VIEWPORT.1 / 2.0 + eye.focal * (y - center.1) / ahead + eye.focal * tan(eye.pitch),
+    );
+    (screen, ahead)
+}
+
+/// The split parts' items with their maps to the screen (the group's view after the item's).
+fn drawn(scene: &Scene, groups: &[LayerGroup]) -> Vec<(DrawItem, Affine)> {
+    let frame = scene.frame(1.0, VIEWPORT);
+    let mut out = Vec::new();
+    for part in split(&frame, groups, VIEWPORT) {
+        let view = part.frame.world.view;
+        for item in part.frame.world.items {
+            let on_screen = view.then_local(item.transform);
+            out.push((item, on_screen));
+        }
+    }
+    out
+}
+
+#[test]
+fn billboards_are_placed_exactly_at_every_yaw() {
+    let center = (0.0, -10.0);
+    for yaw in [0.0, 0.25, -0.6, 1.0] {
+        for pitch in [0.0, 0.2] {
+            let eye = Eye {
+                yaw,
+                pitch,
+                ..Eye::new(-100.0, 500.0)
+            };
+            let mut scene = Scene::new();
+            let node = scene.add(Pass::World, None, 0, sprite(), Transform::at(30.0, 5.0));
+            scene.teleport_z(node, Some(50.0)).unwrap();
+            scene.teleport_view(looking(center, eye));
+            let groups = validate(&[billboard(0..=0, 20.0)]).unwrap();
+            let items = drawn(&scene, &groups);
+            assert_eq!(items.len(), 1, "yaw {yaw}");
+            let (item, on_screen) = &items[0];
+            let (screen, ahead) = pinhole(center, eye, (30.0, 5.0), 70.0);
+            let at = on_screen.apply((0.0, 0.0));
+            close(at.0, screen.0, &format!("x at yaw {yaw}, pitch {pitch}"));
+            close(at.1, screen.1, &format!("y at yaw {yaw}, pitch {pitch}"));
+            // Plane-aligned: an upright square at f / v, facing the view.
+            close(on_screen.m[0], eye.focal / ahead, "scale across");
+            close(on_screen.m[3], eye.focal / ahead, "scale down");
+            close(on_screen.m[1], 0.0, "no shear");
+            close(on_screen.m[2], 0.0, "no shear");
+            // Its depth, for depth fog, is the view depth.
+            close(item.depth.unwrap(), ahead, "view depth");
+        }
+    }
+}
+
+#[test]
+fn a_node_without_z_sits_on_its_billboard_group_s_plane() {
+    let center = (0.0, 0.0);
+    let eye = Eye {
+        yaw: 0.3,
+        ..Eye::new(-100.0, 500.0)
+    };
+    let mut scene = Scene::new();
+    scene.add(Pass::World, None, 0, sprite(), Transform::at(-40.0, 12.0));
+    scene.teleport_view(looking(center, eye));
+    let groups = validate(&[billboard(0..=0, 60.0)]).unwrap();
+    let items = drawn(&scene, &groups);
+    let (screen, _) = pinhole(center, eye, (-40.0, 12.0), 60.0);
+    let at = items[0].1.apply((0.0, 0.0));
+    close(at.0, screen.0, "x");
+    close(at.1, screen.1, "y");
+}
+
+#[test]
+fn m4_s_billboards_draw_the_same_under_the_eye_form() {
+    let (center, zoom, distance) = ((40.0, 20.0), 2.0, 300.0);
+    let mut scene = Scene::new();
+    let near = scene.add(Pass::World, None, 0, sprite(), Transform::at(10.0, 30.0));
+    let far = scene.add(Pass::World, None, 0, sprite(), Transform::at(90.0, -5.0));
+    scene.teleport_z(near, Some(-60.0)).unwrap();
+    scene.teleport_z(far, Some(200.0)).unwrap();
+    let groups = validate(&[billboard(0..=0, 100.0)]).unwrap();
+    scene.teleport_view(View {
+        distance: Some(distance),
+        ..View::new(center, zoom)
+    });
+    let m4 = drawn(&scene, &groups);
+    scene.teleport_view(View {
+        eye: Some(Eye::new(-distance, zoom * distance)),
+        ..View::new(center, zoom)
+    });
+    let eye = drawn(&scene, &groups);
+    assert_eq!(m4.len(), 2);
+    assert_eq!(eye.len(), 2);
+    for ((_, a), (_, b)) in m4.iter().zip(&eye) {
+        close_affine(*b, *a, "billboard on screen");
+    }
+}
+
+#[test]
+fn nodes_behind_the_eye_are_not_drawn_and_turning_brings_them_back() {
+    let center = (0.0, 0.0);
+    let mut scene = Scene::new();
+    // Beside the eye, a little behind it.
+    scene.add(Pass::World, None, 0, sprite(), Transform::at(100.0, 0.0));
+    let groups = validate(&[billboard(0..=0, -10.0)]).unwrap();
+    scene.teleport_view(looking(center, Eye::new(0.0, 500.0)));
+    assert!(drawn(&scene, &groups).is_empty(), "behind, looking ahead");
+    // Turned right a little less than a quarter turn, it is ahead.
+    scene.teleport_view(looking(
+        center,
+        Eye {
+            yaw: 1.4,
+            ..Eye::new(0.0, 500.0)
+        },
+    ));
+    assert_eq!(drawn(&scene, &groups).len(), 1, "ahead once turned");
+}
+
+#[test]
+fn a_billboard_group_whose_plane_is_behind_the_eye_still_draws_nodes_ahead() {
+    let center = (0.0, 0.0);
+    let eye = Eye::new(50.0, 500.0);
+    let mut scene = Scene::new();
+    let ahead = scene.add(Pass::World, None, 0, sprite(), Transform::at(5.0, 5.0));
+    scene.add(Pass::World, None, 0, sprite(), Transform::at(-5.0, 5.0));
+    scene.teleport_z(ahead, Some(100.0)).unwrap();
+    scene.teleport_view(looking(center, eye));
+    // The plane at 0 is behind the eye at 50; the node at 100 is 50 ahead.
+    let groups = validate(&[billboard(0..=0, 0.0)]).unwrap();
+    assert!(groups[0].depth_scale(looking(center, eye)).is_some());
+    let items = drawn(&scene, &groups);
+    assert_eq!(items.len(), 1);
+    let (screen, _) = pinhole(center, eye, (5.0, 5.0), 100.0);
+    let at = items[0].1.apply((0.0, 0.0));
+    close(at.0, screen.0, "x");
+    close(at.1, screen.1, "y");
+}
+
+#[test]
+fn a_view_depth_layer_sorts_by_depth_along_the_view_after_a_turn() {
+    let mut scene = Scene::new();
+    let left = scene.add(Pass::World, None, 0, sprite(), Transform::at(-50.0, 0.0));
+    let right = scene.add(Pass::World, None, 0, sprite(), Transform::at(50.0, 0.0));
+    scene.teleport_z(left, Some(20.0)).unwrap();
+    scene.teleport_z(right, Some(10.0)).unwrap();
+    scene
+        .set_sorting(vec![LayerSort {
+            layers: 0..=0,
+            axis: (0.0, -1.0),
+            view_depth: true,
+        }])
+        .unwrap();
+    let order = |scene: &Scene| -> Vec<_> {
+        scene
+            .frame(1.0, VIEWPORT)
+            .world
+            .items
+            .iter()
+            .map(|i| i.node)
+            .collect()
+    };
+    // Looking straight ahead, the left node is farther (Z 20 against 10) and draws first.
+    scene.teleport_view(looking((0.0, 0.0), Eye::new(-100.0, 500.0)));
+    assert_eq!(order(&scene), vec![left, right]);
+    // Turned 60° right, the right node is far along the view (about 98 against 17).
+    scene.teleport_view(looking(
+        (0.0, 0.0),
+        Eye {
+            yaw: PI / 3.0,
+            ..Eye::new(-100.0, 500.0)
+        },
+    ));
+    assert_eq!(order(&scene), vec![right, left]);
+    // Without an eye the layer sorts by Z, as before.
+    scene.teleport_view(View::new((0.0, 0.0), 1.0));
+    assert_eq!(order(&scene), vec![left, right]);
+}
+
+#[test]
+fn a_flat_group_s_items_get_their_depth_from_the_eye_for_fog() {
+    let mut scene = Scene::new();
+    let node = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    scene.add(Pass::World, None, 0, sprite(), Transform::at(9.0, 0.0));
+    scene.teleport_z(node, Some(5.0)).unwrap();
+    scene.teleport_view(looking((0.0, 0.0), Eye::new(-100.0, 500.0)));
+    let groups = validate(&[deep(0..=0, 40.0)]).unwrap();
+    let depths: Vec<f64> = drawn(&scene, &groups)
+        .iter()
+        .map(|(item, _)| item.depth.unwrap())
+        .collect();
+    assert_eq!(depths, vec![145.0, 140.0]);
+}
+
+fn tint_alpha(visual: &Visual) -> f32 {
+    match visual {
+        Visual::Sprite(s) => s.tint.a,
+        other => panic!("a sprite, not {other:?}"),
+    }
+}
+
+#[test]
+fn the_near_band_fades_billboards_then_drops_them() {
+    let eye = Eye {
+        near: (5.0, 15.0),
+        ..Eye::new(0.0, 500.0)
+    };
+    assert!(eye.check().is_ok());
+    let mut scene = Scene::new();
+    for z in [3.0, 5.0, 10.0, 15.0, 40.0] {
+        let node = scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+        scene.teleport_z(node, Some(z)).unwrap();
+    }
+    scene.teleport_view(looking((0.0, 0.0), eye));
+    let groups = validate(&[billboard(0..=0, 0.0)]).unwrap();
+    let alphas: Vec<f32> = drawn(&scene, &groups)
+        .iter()
+        .map(|(item, _)| tint_alpha(&item.visual))
+        .collect();
+    // 3 and 5 are dropped; 10 is halfway in; 15 and beyond are whole.
+    assert_eq!(alphas, vec![0.5, 1.0, 1.0]);
+}
+
+#[test]
+fn the_near_band_fades_a_flat_group_by_its_plane() {
+    let eye = Eye {
+        near: (10.0, 30.0),
+        ..Eye::new(0.0, 500.0)
+    };
+    let mut scene = Scene::new();
+    scene.add(Pass::World, None, 0, sprite(), Transform::IDENTITY);
+    scene.add(Pass::World, None, 1, sprite(), Transform::IDENTITY);
+    scene.add(Pass::World, None, 2, sprite(), Transform::IDENTITY);
+    scene.teleport_view(looking((0.0, 0.0), eye));
+    let groups = validate(&[deep(0..=0, 5.0), deep(1..=1, 20.0), deep(2..=2, 50.0)]).unwrap();
+    let seen: Vec<(i32, f32)> = drawn(&scene, &groups)
+        .iter()
+        .map(|(item, _)| (item.layer, tint_alpha(&item.visual)))
+        .collect();
+    assert_eq!(seen, vec![(1, 0.5), (2, 1.0)]);
+}
+
+#[test]
+fn a_bad_near_band_is_refused() {
+    for near in [
+        (-1.0, 2.0),
+        (3.0, 2.0),
+        (f64::NAN, 1.0),
+        (0.0, f64::INFINITY),
+    ] {
+        let eye = Eye {
+            near,
+            ..Eye::new(0.0, 500.0)
+        };
+        assert!(eye.check().is_err(), "{near:?}");
+    }
+}
+
+#[test]
+fn billboard_motion_comes_from_the_placed_affines_at_each_step() {
+    let mut scene = Scene::new();
+    let node = scene.add(Pass::World, None, 0, sprite(), Transform::at(20.0, 0.0));
+    scene.teleport_z(node, Some(80.0)).unwrap();
+    let groups = validate(&[billboard(0..=0, 0.0)]).unwrap();
+    let still = Eye::new(-100.0, 500.0);
+    scene.teleport_view(looking((0.0, 0.0), still));
+    scene.begin_step();
+    scene.set_view(looking((0.0, 0.0), still));
+    let frame = scene.frame(0.5, VIEWPORT);
+    let parts = split(&frame, &groups, VIEWPORT);
+    let world = &parts[0].frame.world;
+    let item = &world.items[0];
+    // A still node under a still eye: the same place at both steps.
+    close_affine(
+        world.views.1.then_local(item.current),
+        world.views.0.then_local(item.previous),
+        "still",
+    );
+    // Turning between the steps moves its place on screen by the turn (camera motion; step 8
+    // makes it optional).
+    scene.begin_step();
+    let turned = Eye { yaw: 0.1, ..still };
+    scene.set_view(looking((0.0, 0.0), turned));
+    let frame = scene.frame(0.5, VIEWPORT);
+    let parts = split(&frame, &groups, VIEWPORT);
+    let world = &parts[0].frame.world;
+    let item = &world.items[0];
+    let before = world.views.0.then_local(item.previous).apply((0.0, 0.0));
+    let after = world.views.1.then_local(item.current).apply((0.0, 0.0));
+    let expected = (
+        pinhole((0.0, 0.0), still, (20.0, 0.0), 80.0).0,
+        pinhole((0.0, 0.0), turned, (20.0, 0.0), 80.0).0,
+    );
+    close(before.0, expected.0.0, "before");
+    close(after.0, expected.1.0, "after");
+    assert!(after.0 < before.0, "turning right moves it left");
+}

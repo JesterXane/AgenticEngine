@@ -1227,6 +1227,7 @@ impl Scene {
         views: (Affine, Affine),
         alpha: f64,
         times: (f64, f64),
+        eye: Option<(crate::first_person::Eye, (f64, f64))>,
     ) -> PassFrame {
         let (fog, lighting, wind, gi_layers) = match pass {
             Pass::World => (
@@ -1399,8 +1400,15 @@ impl Scene {
                 .zip(points)
                 .zip(orders)
                 .map(|((item, (z, origin)), order)| {
-                    let key = sort::axis_at(&self.sorting, item.layer)
-                        .map_or(0.0, |axis| sort::key(axis, z, origin) + 0.0);
+                    // A view-depth layer under an eye keys by view depth (M5 step 2).
+                    let key = sort::sort_at(&self.sorting, item.layer).map_or(0.0, |s| {
+                        match (s.view_depth, eye) {
+                            (true, Some((eye, center))) => {
+                                crate::first_person::view_depth_key(&eye, center, z, origin) + 0.0
+                            }
+                            _ => sort::key(s.axis, z, origin) + 0.0,
+                        }
+                    });
                     (key, order, item)
                 })
                 .collect();
@@ -1472,6 +1480,7 @@ impl Scene {
                 ),
                 alpha,
                 (time, real_time),
+                view.eye.map(|eye| (eye, view.center)),
             ),
             screen: self.pass_frame(
                 Pass::Screen,
@@ -1479,6 +1488,7 @@ impl Scene {
                 (Affine::IDENTITY, Affine::IDENTITY),
                 alpha,
                 (time, real_time),
+                None,
             ),
             view,
             views: (self.view_previous, self.view_current),

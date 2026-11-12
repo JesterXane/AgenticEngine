@@ -88,6 +88,7 @@ fn room() -> Scene {
         .set_sorting(vec![LayerSort {
             layers: 0..=0,
             axis: (0.0, -1.0),
+            view_depth: false,
         }])
         .unwrap();
     scene
