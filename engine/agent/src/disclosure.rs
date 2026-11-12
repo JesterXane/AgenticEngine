@@ -72,10 +72,14 @@ fn itch_kind(kind: &str) -> &str {
     }
 }
 
-/// The draft, as Markdown. `made` is every recipe in the game's art folder; only those with
-/// kept masters ship, and only they are counted.
+/// The draft, as Markdown. `made` is every recipe in the game's art folder; only those that
+/// ship are counted: a model recipe with kept masters, and a code recipe whose log holds a render
+/// (it is drawn at load and has no master file).
 pub fn draft(game: &str, date: Date, made: &[Made]) -> String {
-    let ships: Vec<&Made> = made.iter().filter(|m| !m.masters.is_empty()).collect();
+    let ships: Vec<&Made> = made
+        .iter()
+        .filter(|m| !m.masters.is_empty() || (m.route == "code" && m.generated > 0))
+        .collect();
     let mut text = format!(
         "# AI disclosure for {game}: a draft\n\nDRAFT, written by `cargo xtask asset-disclosure` on {date} from the provenance logs. The owner edits and approves it; nothing here is published by the tool.\n"
     );
@@ -132,8 +136,8 @@ pub fn draft(game: &str, date: Date, made: &[Made]) -> String {
     }
     if !coded.is_empty() {
         text.push_str(&format!(
-            "- {} shipped file(s) from {} recipe(s) are drawn by the game's own code.\n",
-            files(&coded),
+            "- {} asset(s) are drawn at load by the game's own code, from {} recipe(s); no generative model made them.\n",
+            coded.len(),
             coded.len()
         ));
     }
@@ -185,6 +189,13 @@ pub fn draft(game: &str, date: Date, made: &[Made]) -> String {
 
     text.push_str("\n## The shipped files\n\n| Asset | Recipe | Kind | Made by |\n| --- | --- | --- | --- |\n");
     for one in &ships {
+        if one.route == "code" {
+            text.push_str(&format!(
+                "| (drawn at load) | {} | {} | {} |\n",
+                one.recipe, one.kind, one.route
+            ));
+            continue;
+        }
         for master in &one.masters {
             text.push_str(&format!(
                 "| {master} | {} | {} | {} |\n",

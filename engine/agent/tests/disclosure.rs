@@ -139,12 +139,20 @@ fn the_steam_starting_point_names_only_what_the_logs_show() {
 
 #[test]
 fn code_drawn_assets_are_counted_apart() {
+    // A code-drawn asset is drawn at load and has no master file (`DECISIONS.md`, 2026-11-11,
+    // "Track G, M15 code-drawn assets, and what comes next"): it ships when its log holds a
+    // render, which the game's test records.
     let mut glass = deer();
     glass.recipe = "glass".to_owned();
+    glass.kind = "code".to_owned();
     glass.route = "code".to_owned();
-    glass.masters = vec!["glass-1.png".to_owned()];
+    glass.masters = Vec::new();
+    glass.generated = 2;
     glass.weights.clear();
-    let text = draft("glassworks", date(), &[glass, kettle()]);
+    let mut unrecorded = glass.clone();
+    unrecorded.recipe = "lamp".to_owned();
+    unrecorded.generated = 0;
+    let text = draft("glassworks", date(), &[glass, unrecorded, kettle()]);
     assert!(
         text.contains(
             "- 1 shipped file(s) from 1 recipe(s) were made with generative AI models: 1 graphics."
@@ -152,11 +160,16 @@ fn code_drawn_assets_are_counted_apart() {
         "{text}"
     );
     assert!(
-        text.contains("- 1 shipped file(s) from 1 recipe(s) are drawn by the game's own code."),
+        text.contains("- 1 asset(s) are drawn at load by the game's own code, from 1 recipe(s); no generative model made them."),
         "{text}"
     );
     assert!(
-        text.contains("| glass-1.png | glass | graphics | code |"),
+        text.contains("| (drawn at load) | glass | code | code |"),
+        "{text}"
+    );
+    // A code recipe whose log holds no render isn't counted: the game's test hasn't run.
+    assert!(
+        !text.contains("| lamp |") && !text.contains("lamp"),
         "{text}"
     );
 }
