@@ -8,3 +8,10 @@ rustflags = ["-C", "target-feature=+simd128"]
 
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# Node exits with 0xC0000409 on Windows when it quits while V8's background threads are still
+# compiling WebAssembly (reproduced Nov 12, 2026 by camera_dolly's `a_dolly_is_the_same_every_time`:
+# 5 of 5 crashes after passing; 0 of 5 with --single-threaded or --no-liftoff). The runner passes
+# NODE_ARGS to Node (`DECISIONS.md`, "Node's exit crash"). Browser runs are unaffected.
+[env]
+NODE_ARGS = "--single-threaded"
