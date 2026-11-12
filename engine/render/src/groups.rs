@@ -161,6 +161,79 @@ impl LayerGroup {
     }
 }
 
+/// Group blur from depth (M4 step 7, 3b-D 2d; `DECISIONS.md`, track G "M4 depth"; design M4-Q12
+/// A), set on a scene ([`crate::scene::Scene::set_depth_blur`]). Each group with a depth blurs as
+/// a thin lens would, `aperture · |d − f| / d`, with `d` its distance from the camera (the view's
+/// distance plus its depth) and `f` the focus's, capped at `max`, added to its own blur. So the
+/// focus is sharp, a group far behind it nears `aperture`, and one in front of it can pass that.
+/// It needs a view with a distance (a flat view has no lens), and isn't used under an eye.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DepthBlur {
+    /// The depth in focus, in world units behind the playfield plane (0: the playfield).
+    pub focus: f64,
+    /// The blur, in viewport pixels, of something infinitely far behind the focus.
+    pub aperture: f64,
+    /// The most blur depth gives, in viewport pixels.
+    pub max: f64,
+}
+
+impl DepthBlur {
+    /// The focus finite; the aperture and the cap finite and at least 0.
+    pub fn check(&self) -> Result<(), String> {
+        if !self.focus.is_finite() {
+            return Err(format!(
+                "a depth blur's focus must be finite, not {}",
+                self.focus
+            ));
+        }
+        for (what, v) in [("aperture", self.aperture), ("max", self.max)] {
+            if !(v.is_finite() && v >= 0.0) {
+                return Err(format!(
+                    "a depth blur's {what} must be finite and at least 0, not {v}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The blur radius, in viewport pixels, of a group at `depth` under a camera `distance` in
+    /// front of the playfield: 0 without a distance, or with the group or the focus at or behind
+    /// the camera.
+    pub fn radius(&self, distance: Option<f64>, depth: f64) -> f64 {
+        let Some(distance) = distance else {
+            return 0.0;
+        };
+        let (d, f) = (distance + depth, distance + self.focus);
+        if !(d > 0.0 && f > 0.0) {
+            return 0.0;
+        }
+        (self.aperture * (d - f).abs() / d).min(self.max)
+    }
+
+    /// `from` toward `to` by `t`, field by field; one side off blends from or to an aperture of 0
+    /// with the other's focus and cap, so turning it on or off fades rather than snaps.
+    pub fn lerp(from: Option<DepthBlur>, to: Option<DepthBlur>, t: f64) -> Option<DepthBlur> {
+        let mix = |a: DepthBlur, b: DepthBlur| DepthBlur {
+            focus: a.focus + (b.focus - a.focus) * t,
+            aperture: a.aperture + (b.aperture - a.aperture) * t,
+            max: a.max + (b.max - a.max) * t,
+        };
+        let off = |x: DepthBlur| DepthBlur { aperture: 0.0, ..x };
+        if t >= 1.0 {
+            return to;
+        }
+        if t <= 0.0 {
+            return from;
+        }
+        match (from, to) {
+            (None, None) => None,
+            (Some(a), None) => Some(mix(a, off(a))),
+            (None, Some(b)) => Some(mix(off(b), b)),
+            (Some(a), Some(b)) => Some(mix(a, b)),
+        }
+    }
+}
+
 /// A view's distance where perspective can use it: above 0 and finite.
 fn perspective(view: View) -> Option<f64> {
     view.distance.filter(|d| *d > 0.0 && d.is_finite())
@@ -297,7 +370,14 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             None => view.matrix(viewport),
                         };
                         let views = (step(frame.views.0), step(frame.views.1));
-                        (g.clone(), view, view.matrix(viewport), views)
+                        let mut group = g.clone();
+                        // Blur from depth (M4 step 7), added to the group's own.
+                        if let (Some(blur), Some(depth), None) =
+                            (frame.depth_blur, g.depth, frame.view.eye)
+                        {
+                            group.blur += blur.radius(perspective(frame.view), depth);
+                        }
+                        (group, view, view.matrix(viewport), views)
                     }
                     None => (
                         LayerGroup::new(item.layer..=item.layer),
@@ -340,6 +420,7 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             finish: frame.finish,
                             motion_blur: frame.motion_blur,
                             screen_flash: frame.screen_flash,
+                            depth_blur: frame.depth_blur,
                         },
                     },
                 ));

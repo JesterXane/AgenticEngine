@@ -270,3 +270,60 @@ fn depth_fog_fogs_each_instance_by_its_depth() {
         assert_pixels("depth-fog", rasterizer, SIZE, &rgba, &DEPTH_FOG_GOLDENS);
     }
 }
+
+/// Recorded on Nov 12, 2026 (M4 step 7).
+const DEPTH_BLUR_GOLDENS: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xa02a7ae07a59b02c),
+    (Rasterizer::Lavapipe, 0x2a0aafaecfc359aa),
+];
+
+/// M4 step 7: group blur from depth. The camera 100 in front, focused on the playfield (aperture 8):
+/// a far group at depth 100 (s 0.5) blurs by 8 · 100 / 200 = 4 pixels, while the playfield stays
+/// sharp. The far square (32 units, so 16 pixels, at offset -48: 16 to 32) spills past its edges;
+/// the playfield square (16 pixels at offset +24: 64 to 80) keeps a hard edge.
+#[test]
+fn a_far_group_blurs_by_its_depth_while_the_focus_stays_sharp() {
+    use engine_render::groups::DepthBlur;
+    for rasterizer in engine_testkit::pixels::native_rasterizers() {
+        let gpu = gpu(rasterizer).unwrap();
+        let mut renderer = renderer(&gpu, vec![deep(-1, 100.0)]);
+        let mut scene = scene(100.0);
+        scene
+            .teleport_depth_blur(Some(DepthBlur {
+                focus: 0.0,
+                aperture: 8.0,
+                max: 8.0,
+            }))
+            .unwrap();
+        let world = Pass::World;
+        scene.add(
+            world,
+            None,
+            -1,
+            square(32.0, BLUE),
+            Transform::at(0.0, 32.0),
+        );
+        scene.add(world, None, 0, square(16.0, RED), Transform::at(72.0, 32.0));
+        let rgba = render(&gpu, &mut renderer, &scene);
+        let wanted = [
+            ((72, 32), RED, "the playfield square's middle"),
+            ((64, 32), RED, "its left edge, sharp"),
+            ((62, 32), BACKGROUND, "just left of it, untouched"),
+            ((24, 32), BLUE, "the far square's middle"),
+        ];
+        expect(&rgba, &wanted).unwrap_or_else(|e| panic!("{rasterizer:?}: {e}"));
+        // Blurred: two pixels past the far square's edge picks up blue, and its own edge pixel
+        // is a mix.
+        let outside = pixel(&rgba, 14, 32);
+        assert!(
+            !near(outside, BACKGROUND) && outside[2] > BACKGROUND[2],
+            "{rasterizer:?}: {outside:?}"
+        );
+        let edge = pixel(&rgba, 16, 32);
+        assert!(
+            !near(edge, BLUE) && !near(edge, BACKGROUND),
+            "{rasterizer:?}: {edge:?}"
+        );
+        assert_pixels("depth-blur", rasterizer, SIZE, &rgba, &DEPTH_BLUR_GOLDENS);
+    }
+}

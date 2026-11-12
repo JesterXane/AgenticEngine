@@ -539,6 +539,8 @@ pub struct Frame {
     pub finish: Finish,
     pub motion_blur: MotionBlur,
     pub screen_flash: ScreenFlash,
+    /// Group blur from depth ([`crate::groups::DepthBlur`]; M4 step 7), blended; none when off.
+    pub depth_blur: Option<crate::groups::DepthBlur>,
 }
 
 #[derive(Clone, Debug)]
@@ -625,6 +627,8 @@ pub struct Scene {
     bloom_current: Bloom,
     finish_previous: Finish,
     finish_current: Finish,
+    depth_blur_previous: Option<crate::groups::DepthBlur>,
+    depth_blur_current: Option<crate::groups::DepthBlur>,
     wind_previous: Wind,
     wind_current: Wind,
     motion_previous: MotionBlur,
@@ -657,6 +661,8 @@ impl Default for Scene {
             bloom_current: Bloom::OFF,
             finish_previous: Finish::DEFAULT,
             finish_current: Finish::DEFAULT,
+            depth_blur_previous: None,
+            depth_blur_current: None,
             wind_previous: Wind::DEFAULT,
             wind_current: Wind::DEFAULT,
             motion_previous: MotionBlur::OFF,
@@ -1022,6 +1028,7 @@ impl Scene {
         self.real_time_previous = self.real_time_current;
         self.bloom_previous = self.bloom_current;
         self.finish_previous = self.finish_current;
+        self.depth_blur_previous = self.depth_blur_current;
         self.wind_previous = self.wind_current;
         self.motion_previous = self.motion_current;
         self.screen_flash_previous = self.screen_flash_current;
@@ -1202,6 +1209,32 @@ impl Scene {
     pub fn teleport_finish(&mut self, finish: Finish) -> Result<(), String> {
         self.set_finish(finish)?;
         self.finish_previous = finish;
+        Ok(())
+    }
+
+    /// The group blur from depth ([`crate::groups::DepthBlur`]; M4 step 7), none unless set.
+    pub fn depth_blur(&self) -> Option<crate::groups::DepthBlur> {
+        self.depth_blur_current
+    }
+
+    /// Sets or clears group blur from depth (checked by [`crate::groups::DepthBlur::check`]),
+    /// blended from the previous step's; turning it on or off fades by its aperture. Bad settings
+    /// leave it unchanged.
+    pub fn set_depth_blur(&mut self, blur: Option<crate::groups::DepthBlur>) -> Result<(), String> {
+        if let Some(b) = blur {
+            b.check()?;
+        }
+        self.depth_blur_current = blur;
+        Ok(())
+    }
+
+    /// [`Self::set_depth_blur`] without blending.
+    pub fn teleport_depth_blur(
+        &mut self,
+        blur: Option<crate::groups::DepthBlur>,
+    ) -> Result<(), String> {
+        self.set_depth_blur(blur)?;
+        self.depth_blur_previous = blur;
         Ok(())
     }
 
@@ -1522,6 +1555,11 @@ impl Scene {
             screen_flash: ScreenFlash::lerp(
                 &self.screen_flash_previous,
                 &self.screen_flash_current,
+                alpha,
+            ),
+            depth_blur: crate::groups::DepthBlur::lerp(
+                self.depth_blur_previous,
+                self.depth_blur_current,
                 alpha,
             ),
         }
