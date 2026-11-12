@@ -2688,6 +2688,107 @@ fn a_smeared_sprite_stretches_along_its_motion() {
     }
 }
 
+/// Trait 16's golden (`docs/research/aaa-2d-features.md`, "Effects light the scene and are lit by
+/// it"; 3c's gate): none recorded yet; recorded once the owner has looked at the image.
+const EFFECTS_LIGHT_GOLDENS: [(Rasterizer, u64); 0] = [];
+
+#[test]
+fn an_emissive_burst_lights_the_wall_behind_it() {
+    // Trait 16: a one-shot glowing burst with fire lights over a lit grey wall in a dim room;
+    // the wall brightens around the burst, beyond its particles, and not far away.
+    use engine_render::light::LightRange;
+    use engine_render::particles::{Emitter, FireLights, Window};
+    use engine_render::scene::{MeshId, Pass, Scene, View, Visual};
+    use engine_render::shapes::{Paint, Part, Path, Shape};
+    use engine_render::transform::Transform;
+    let wall = MeshId(77);
+    let burst = Emitter {
+        velocity: (40.0, 0.0),
+        spread: std::f64::consts::PI,
+        size: (6.0, 3.0),
+        color: (
+            Color::linear(1.0, 0.7, 0.3, 1.0),
+            Color::linear(0.8, 0.2, 0.05, 1.0),
+        ),
+        glow: true,
+        lights: Some(FireLights {
+            count: 2,
+            strength: 0.2,
+            radius: 60.0,
+        }),
+        window: Some(Window {
+            start: 1.0,
+            duration: 0.01,
+        }),
+        ..Emitter::new(16, 3000.0, 0.6)
+    };
+    let size = (128, 96);
+    let viewport = (size.0 as f64, size.1 as f64);
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let target = Target::new(&gpu, size);
+        let mut renderer = common::renderer(&gpu, 1);
+        let panel = Shape {
+            parts: vec![Part::fill(
+                Path::rect(-64.0, -48.0, 128.0, 96.0),
+                Paint::Solid(Color::linear(0.5, 0.5, 0.5, 1.0)),
+            )],
+            pen: None,
+        };
+        renderer.add_shape(&gpu, wall, panel).unwrap();
+        let mut drawn = Vec::new();
+        for with_burst in [false, true] {
+            let mut scene = Scene::default();
+            common::untoned(&mut scene);
+            scene
+                .teleport_lighting(vec![LightRange::new(
+                    -10..=10,
+                    Color::linear(0.1, 0.1, 0.1, 1.0),
+                )])
+                .unwrap();
+            scene.teleport_view(View::new((0.0, 0.0), 1.0));
+            scene.teleport_time(1.1);
+            let mesh = Visual::Mesh {
+                mesh: wall,
+                tint: Color::WHITE,
+            };
+            scene.add(Pass::World, None, -1, mesh, Transform::IDENTITY);
+            if with_burst {
+                let at = Transform::at(0.0, 0.0);
+                scene.add(Pass::World, None, 0, Visual::Particles(burst), at);
+            }
+            renderer.render(
+                &gpu,
+                &scene.frame(1.0, viewport),
+                viewport,
+                &target,
+                Color::BLACK,
+            );
+            drawn.push(block_on(read_rgba(&gpu, &target)).unwrap());
+        }
+        let at = |rgba: &[u8], x: i32, y: i32| {
+            let i = 4 * ((y + 48) as usize * size.0 as usize + (x + 64) as usize);
+            rgba[i] as i32 + rgba[i + 1] as i32 + rgba[i + 2] as i32
+        };
+        // 0.1 s out at 40 a second the particles are about 4 units from the middle: the wall 20
+        // units out is lit by the fire lights only, and the corner is past their reach.
+        for (x, y) in [(20, 0), (-20, 0), (0, 20), (0, -20)] {
+            assert!(
+                at(&drawn[1], x, y) > at(&drawn[0], x, y) + 10,
+                "{r:?}: the wall at ({x}, {y}) brightens: {} against {}",
+                at(&drawn[1], x, y),
+                at(&drawn[0], x, y)
+            );
+        }
+        assert_eq!(
+            at(&drawn[1], -62, -46),
+            at(&drawn[0], -62, -46),
+            "{r:?}: the far corner is untouched"
+        );
+        assert_pixels("effects-light", r, size, &drawn[1], &EFFECTS_LIGHT_GOLDENS);
+    }
+}
+
 #[test]
 fn ribbons_draw_where_their_closed_form_puts_them() {
     // `DECISIONS.md`, "3c step 5, ribbons, trails and smears": a dot moving right at 20 a second
