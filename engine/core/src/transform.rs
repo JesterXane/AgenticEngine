@@ -100,3 +100,19 @@ impl Transform {
         }
     }
 }
+
+impl crate::state_hash::StateHash for Affine {
+    fn hash_state(&self, hasher: &mut crate::state_hash::StateHasher) {
+        self.m.hash_state(hasher);
+    }
+}
+
+impl crate::state_hash::StateHash for Transform {
+    fn hash_state(&self, hasher: &mut crate::state_hash::StateHasher) {
+        self.translation.0.hash_state(hasher);
+        self.translation.1.hash_state(hasher);
+        self.rotation.hash_state(hasher);
+        self.scale.0.hash_state(hasher);
+        self.scale.1.hash_state(hasher);
+    }
+}

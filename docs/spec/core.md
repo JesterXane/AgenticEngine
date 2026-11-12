@@ -224,3 +224,13 @@ Tests:
 ## Transforms (`transform`, 3c-A step 2a)
 
 `Transform` (translation, rotation, scale) and `Affine` (`then_local`, `apply`), moved here from `engine-render` so skeletons share them (`DECISIONS.md`, track G "M6 rest", Q16 A). Their rules are in `docs/spec/render.md`, "Transforms". Tests: `engine/core/tests/transform.rs` (composition, the short way round), written, not yet run.
+
+## Skeletons (`skeleton`, 3c-A step 2b)
+
+`DECISIONS.md`, track G "M6 rest" (the pose lives in the simulation; rigs are Rust values); design `docs/design/g-animation-particles.md`, M6.9.
+
+- **`Skeleton::new(bones)`** checks a list of `Bone { name, parent, setup, length }`: each parent before its child, names unique, setups finite, lengths at least 0. `bone(name)` finds one; `chain(i)` is a bone and its ancestors, nearest first.
+- **`Pose { local }`:** each bone's local transform in the skeleton's order (`setup_pose()`; `check_pose` wants one finite transform a bone); `StateHash` hashes them in order.
+- **`world(pose, root)`:** each bone's world transform, its parent's (the root's for a root bone) then its own local one (`Affine::then_local`), parents first, so it equals the scene's composition of the same nodes. `end(world, i)` is where a bone ends: its length along its x axis.
+- `Affine` and `Transform` gain `StateHash` (their numbers in order).
+- Tests (`engine/core/tests/skeleton.rs`, written, not yet run): the checks, composition against `then_local` chains, the pose hash, and a 600-step replay hashing the same twice.
