@@ -290,6 +290,50 @@ fn parts(figure: Figure, build: &Build) -> Vec<(Shape, [u8; 3])> {
     }
 }
 
+/// A figure's shadow: its shape, spread and softened, in black, the same size as its picture.
+/// The showcase draws it behind the figure so a pale figure reads on a pale picture
+/// (`DECISIONS.md`, "Living Minds showcase, figures that read on the pictures").
+pub fn shadow(figure: &Image) -> Image {
+    /// How far the shadow spreads past the figure, in texels.
+    const SPREAD: i64 = 7;
+    let (width, height) = figure.size();
+    let alpha = |x: i64, y: i64| -> u32 {
+        if x < 0 || y < 0 || x >= i64::from(width) || y >= i64::from(height) {
+            0
+        } else {
+            u32::from(figure.rgba()[((y as u32 * width + x as u32) * 4 + 3) as usize])
+        }
+    };
+    // Two passes of a box blur, across then down, are close to a soft round one.
+    let span = (2 * SPREAD + 1) as u32;
+    let mut across = vec![0_u32; (width * height) as usize];
+    for y in 0..i64::from(height) {
+        for x in 0..i64::from(width) {
+            let sum: u32 = (-SPREAD..=SPREAD).map(|dx| alpha(x + dx, y)).sum();
+            across[(y as u32 * width + x as u32) as usize] = sum / span;
+        }
+    }
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..i64::from(height) {
+        for x in 0..i64::from(width) {
+            let sum: u32 = (-SPREAD..=SPREAD)
+                .map(|dy| {
+                    let row = y + dy;
+                    if row < 0 || row >= i64::from(height) {
+                        0
+                    } else {
+                        across[(row as u32 * width + x as u32) as usize]
+                    }
+                })
+                .sum();
+            // Twice the blurred shape, so it is solid under the figure and fades past its edge.
+            let soft = (2 * sum / span).min(255);
+            rgba.extend_from_slice(&[0, 0, 0, soft as u8]);
+        }
+    }
+    Image::new((width, height), rgba).expect("a shadow has its figure's pixels")
+}
+
 /// Draws a figure with a recipe's seed: the same seed, the same picture.
 pub fn draw(figure: Figure, seed: u64) -> Image {
     let build = Build::of(seed);

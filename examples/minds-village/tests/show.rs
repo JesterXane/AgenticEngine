@@ -10,7 +10,8 @@ use engine_testkit::render::{RecordingBackend, describe};
 use minds_village::region_art::keeps;
 use minds_village::show::{
     Action, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER, REGIONS_LAYER, RING_LAYER,
-    ROADS_LAYER, SPEEDS, STRIPS_LAYER, Showcase, dot_color, figure_cell, region_texture,
+    ROADS_LAYER, SHADOWS_LAYER, SHADOWS_TEXTURE, SPEEDS, STRIPS_LAYER, Showcase, dot_color,
+    figure_cell, region_texture,
 };
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
@@ -555,4 +556,43 @@ fn a_region_shows_the_kept_picture_the_seed_picks() {
         9,
         "a strip behind every name"
     );
+}
+
+// --- the figures' shadows ---
+
+/// Each villager has a soft dark shadow behind its figure, at the figure's own place, so a pale
+/// figure reads on a pale picture. It goes where the figure goes.
+#[test]
+fn every_figure_has_a_shadow_at_its_own_place() {
+    let mut showcase = opened();
+    for round in 0..2 {
+        let lines = drawn(showcase.scene());
+        let place = |line: &String| {
+            line.split(" at (")
+                .nth(1)
+                .unwrap()
+                .split(')')
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let mut figures: Vec<String> = on_layer(&lines, DOTS_LAYER)
+            .into_iter()
+            .map(place)
+            .collect();
+        let shadows = on_layer(&lines, SHADOWS_LAYER);
+        assert_eq!(shadows.len(), 50);
+        let texture = format!("sprite texture {SHADOWS_TEXTURE} at ");
+        assert!(
+            shadows.iter().all(|line| line.contains(&texture)),
+            "{shadows:#?}"
+        );
+        let mut under: Vec<String> = shadows.into_iter().map(place).collect();
+        figures.sort();
+        under.sort();
+        assert_eq!(figures, under, "round {round}");
+        // And again once villagers have walked.
+        steps(&mut showcase, 600);
+        showcase.sync();
+    }
 }

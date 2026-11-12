@@ -4,7 +4,7 @@
 //! pipeline's record of them is `tests/figure_records.rs`.
 
 use engine_render::image::Image;
-use minds_village::figures::{FIGURE_SIZE, FOOT_LINE, draw};
+use minds_village::figures::{FIGURE_SIZE, FOOT_LINE, draw, shadow};
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -138,5 +138,50 @@ fn a_seed_draws_the_same_figure_every_time() {
             "{}",
             figure.name()
         );
+    }
+}
+
+/// A figure's shadow is its shape in black, spread a few texels past its edge and fading out:
+/// solid under the figure's middle, part-clear just outside it, and clear far from it.
+#[test]
+fn a_shadow_is_the_figures_shape_spread_and_softened() {
+    for figure in Figure::ALL {
+        let picture = draw(figure, SEED);
+        let shade = shadow(&picture);
+        assert_eq!(shade.size(), picture.size());
+        let (width, height) = picture.size();
+        let (mut under, mut beyond, mut soft) = (0, 0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                let at = ((y * width + x) * 4) as usize;
+                assert_eq!(shade.rgba()[at..at + 3], [0, 0, 0], "black");
+                let (figure_alpha, shadow_alpha) = (alpha(&picture, x, y), alpha(&shade, x, y));
+                if figure_alpha > 250 && shadow_alpha > 200 {
+                    under += 1;
+                }
+                if figure_alpha == 0 && shadow_alpha > 0 {
+                    beyond += 1;
+                    if shadow_alpha < 200 {
+                        soft += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            under > 300,
+            "{}: solid under the figure: {under}",
+            figure.name()
+        );
+        assert!(
+            beyond > 200,
+            "{}: it spreads past the figure: {beyond}",
+            figure.name()
+        );
+        assert!(
+            soft * 2 > beyond,
+            "{}: and fades there: {soft} of {beyond}",
+            figure.name()
+        );
+        assert_eq!(alpha(&shade, 0, 0), 0, "{}: clear far away", figure.name());
     }
 }

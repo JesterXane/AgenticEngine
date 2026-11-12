@@ -33,7 +33,7 @@ use engine_ui::{
     UiSettings, WidgetId,
 };
 
-use crate::figures::{FIGURE_SIZE, draw};
+use crate::figures::{FIGURE_SIZE, draw, shadow};
 use crate::plan::{FIGURE, MAP, NAME_STRIP, VIEWPORT, dot_position, link_segments, region_rect};
 use crate::region_art::{REGION_ART, pick};
 use crate::sim::{Figure, Village};
@@ -45,8 +45,10 @@ pub const HEAT_LAYER: i32 = 2;
 /// A dark strip behind each region's name, so it reads over a picture and over the heat.
 pub const STRIPS_LAYER: i32 = 3;
 pub const RING_LAYER: i32 = 4;
-pub const DOTS_LAYER: i32 = 5;
-const LABELS_LAYER: i32 = 6;
+/// A soft dark shadow behind each villager's figure, so a pale figure reads on a pale picture.
+pub const SHADOWS_LAYER: i32 = 5;
+pub const DOTS_LAYER: i32 = 6;
+const LABELS_LAYER: i32 = 7;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
 
@@ -64,6 +66,9 @@ const SHEET: TextureId = TextureId(3);
 /// The number of the texture that holds the four villager figures.
 pub const FIGURES_TEXTURE: u32 = 4;
 const FIGURES: TextureId = TextureId(FIGURES_TEXTURE);
+/// The number of the texture that holds the four figures' shadows, cell for cell.
+pub const SHADOWS_TEXTURE: u32 = 5;
+const SHADOWS: TextureId = TextureId(SHADOWS_TEXTURE);
 /// The number of the first region picture's texture; the rest follow in the table's order.
 const FIRST_REGION_TEXTURE: u32 = 100;
 const FONT: FontId = FontId(0);
@@ -313,13 +318,15 @@ pub fn figure_cell(figure: Figure) -> Source {
     }
 }
 
-/// The four figures side by side, each drawn in code with its recipe's seed.
-fn figures_image() -> Result<Image, String> {
+/// The four figures side by side, each drawn in code with its recipe's seed; or, for
+/// `shadows`, each figure's shadow in its place.
+fn figures_image(shadows: bool) -> Result<Image, String> {
     let (width, height) = FIGURE_SIZE;
     let across = width * Figure::ALL.len() as u32;
     let mut rgba = vec![0_u8; (across * height * 4) as usize];
     for (at, figure) in Figure::ALL.into_iter().enumerate() {
         let picture = draw(figure, figure_seed(figure));
+        let picture = if shadows { shadow(&picture) } else { picture };
         for y in 0..height {
             let from = (y * width * 4) as usize;
             let to = ((y * across + at as u32 * width) * 4) as usize;
@@ -328,6 +335,17 @@ fn figures_image() -> Result<Image, String> {
         }
     }
     Image::new((across, height), rgba)
+}
+
+/// A figure's shadow, at the figure's place and size.
+fn shadow_sprite(figure: Figure) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: SHADOWS,
+        source: figure_cell(figure),
+        size: FIGURE,
+        anchor: (0.5, 1.0),
+        tint: Color::linear(1.0, 1.0, 1.0, 0.95),
+    })
 }
 
 /// A villager's figure, standing with its feet at the node's place.
@@ -347,7 +365,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     atlas.add(SOLID, Image::new((4, 4), vec![255; 4 * 4 * 4])?);
     atlas.add(DOT, dot_image()?);
     atlas.add(SHEET, sheet_image()?);
-    atlas.add(FIGURES, figures_image()?);
+    atlas.add(FIGURES, figures_image(false)?);
+    atlas.add(SHADOWS, figures_image(true)?);
     // Every kept region picture, so any seed's pick is there.
     let mut texture = FIRST_REGION_TEXTURE;
     for (_, pictures) in REGION_ART {
@@ -393,6 +412,8 @@ pub struct Showcase {
     dots: Vec<NodeId>,
     /// The figure each of those nodes is drawn as.
     figures: Vec<Figure>,
+    /// Each villager's shadow, which goes where its figure goes.
+    shadows: Vec<NodeId>,
     ring: NodeId,
     /// The open villager's place in the village's list.
     open: Option<usize>,
@@ -540,6 +561,18 @@ impl Showcase {
             .iter()
             .map(|villager| villager.figure)
             .collect();
+        let shadows = figures
+            .iter()
+            .map(|&figure| {
+                scene.add(
+                    Pass::World,
+                    None,
+                    SHADOWS_LAYER,
+                    shadow_sprite(figure),
+                    Transform::IDENTITY,
+                )
+            })
+            .collect();
         let dots = figures
             .iter()
             .map(|&figure| {
@@ -632,6 +665,7 @@ impl Showcase {
             buttons,
             dots,
             figures,
+            shadows,
             ring,
             open: None,
             speed: 0,
@@ -772,7 +806,7 @@ impl Showcase {
                 .map(|(next, along)| (self.region_rects[usize::from(next.0)], along));
             let (x, y) = dot_position(here, toward, at);
             // The figure stands with its feet at the spot; the ring is round its middle.
-            let mut nodes = vec![(self.dots[at], y)];
+            let mut nodes = vec![(self.dots[at], y), (self.shadows[at], y)];
             if self.open == Some(at) {
                 nodes.push((self.ring, y - FIGURE.1 / 2.0));
             }
