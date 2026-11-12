@@ -194,10 +194,16 @@ fn the_loading_screen_after_a_failure_shows_retry() {
 // On-screen touch controls (track G, M2 step 3): the sample layout mid-play (the stick held and
 // pushed, Fire pressed) at 16:9, and at 19.5:9 with safe-area insets.
 
-/// GOLDEN: record on first run.
-const TOUCH_16_9: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
-/// GOLDEN: record on first run.
-const TOUCH_19_5_9: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+/// GOLDEN: recorded Nov 12, 2026, after the M2 demo review, with the padded test art.
+const TOUCH_16_9: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xa445686fc6d339ce),
+    (Rasterizer::Lavapipe, 0x5ff111de83ee89ae),
+];
+/// GOLDEN: recorded Nov 12, 2026, after the M2 demo review, with the padded test art.
+const TOUCH_19_5_9: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xff39fe1021a22be3),
+    (Rasterizer::Lavapipe, 0xa0ababa913230bfb),
+];
 
 fn check_touch(
     test: &str,
@@ -252,8 +258,11 @@ fn touch_controls_at_19_5_9_inside_the_safe_area() {
 // The controls' edit screen (track G, M2 step 6): the sample controls over a 640x360 view with
 // the edit panel open and Fire selected.
 
-/// GOLDEN: record on first run.
-const TOUCH_EDIT: [(Rasterizer, u64); 2] = [(Rasterizer::Warp, 0), (Rasterizer::Lavapipe, 0)];
+/// GOLDEN: recorded Nov 12, 2026, after the M2 demo review, with the padded test art.
+const TOUCH_EDIT: [(Rasterizer, u64); 2] = [
+    (Rasterizer::Warp, 0xdcbdc9dc2be09099),
+    (Rasterizer::Lavapipe, 0x35f06b92a6af45a2),
+];
 
 #[test]
 fn the_touch_edit_screen_with_a_control_selected() {

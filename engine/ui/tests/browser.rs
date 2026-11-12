@@ -74,11 +74,14 @@ async fn the_sample_menu_at_text_size_2() {
 // On-screen touch controls (track G, M2 step 3): the sample layout mid-play at 16:9, and at
 // 19.5:9 with safe-area insets, as in `tests/pixels.rs`.
 
-/// GOLDEN: record on first run (both).
-const TOUCH_16_9: [(Rasterizer, u64); 2] = [(Rasterizer::SwiftShader, 0), (Rasterizer::WebGpu, 0)];
-/// GOLDEN: record on first run (both).
+/// GOLDEN: SwiftShader recorded Nov 12, 2026, after the M2 demo review, with the padded test
+/// art; WebGPU: record on first run.
+const TOUCH_16_9: [(Rasterizer, u64); 2] =
+    [(Rasterizer::SwiftShader, 0xf58b1ce4038c6efa), (Rasterizer::WebGpu, 0)];
+/// GOLDEN: SwiftShader recorded Nov 12, 2026, after the M2 demo review, with the padded test
+/// art; WebGPU: record on first run.
 const TOUCH_19_5_9: [(Rasterizer, u64); 2] =
-    [(Rasterizer::SwiftShader, 0), (Rasterizer::WebGpu, 0)];
+    [(Rasterizer::SwiftShader, 0x7d9b7ed03cd04b9f), (Rasterizer::WebGpu, 0)];
 
 async fn check_touch(
     test: &str,
