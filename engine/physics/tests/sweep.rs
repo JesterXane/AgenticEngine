@@ -7,11 +7,18 @@
 //! written from the idea, not from the book): if the bounds of both boxes over a span of time
 //! don't overlap, nothing is hit in it; otherwise halve the span.
 //!
-//! Written before the code; not run yet.
+//! The second half of the file is the sphere (`sweep_sphere`, the owner's answer of 2026-11-12,
+//! "Track G, choices revisited in the M9, M3 and M13 demos", M9 item 6): the projectile is a
+//! sphere whose radius is the old cube's half size. Its reference is a different method from the
+//! code's: the distance from the centre to the box is a convex function of time, so its lowest
+//! point is found by ternary search and the entry by bisection before it.
+//!
+//! The box tests were written before their code and first run on 2026-11-12; the sphere tests
+//! were written before `sweep_sphere`.
 
 use engine_core::rng::Pcg32;
 use engine_core::vec::Vec3;
-use engine_physics::{Box3, sweep_box};
+use engine_physics::{Box3, sweep_box, sweep_sphere};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -337,6 +344,277 @@ fn the_seeded_cases_give_the_same_times_every_run() {
             .map(|_| {
                 let c = random_case(&mut rng);
                 sweep_box(c.from, c.to, c.half, &c.target, c.motion).map(f64::to_bits)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(), run());
+}
+
+// ---- The sphere ---------------------------------------------------------------------------
+
+/// The same move as a sphere of radius `r` and as a cube of half size `r`.
+fn both(from: Vec3, to: Vec3, r: f64, target: &Box3, motion: Vec3) -> (Option<f64>, Option<f64>) {
+    (
+        sweep_sphere(from, to, r, target, motion),
+        sweep_box(from, to, v(r, r, r), target, motion),
+    )
+}
+
+#[test]
+fn through_a_face_a_sphere_is_hit_when_the_cube_is() {
+    // Head on, the sphere's front point and the cube's front face reach the box together.
+    let (sphere, cube_hit) = both(v(-2.0, 2.0, 2.0), v(6.0, 2.0, 2.0), 1.0, &cube(), STILL);
+    assert_eq!(sphere, Some(0.125));
+    assert_eq!(cube_hit, Some(0.125));
+    // Slanting in through a face, away from its edges: the same time again.
+    let (sphere, cube_hit) = both(v(1.0, 7.0, 1.0), v(3.0, 3.0, 3.0), 1.0, &cube(), STILL);
+    assert_eq!(sphere, Some(0.5));
+    assert_eq!(cube_hit, Some(0.5));
+    // A whole radius clear, both only touch.
+    let (sphere, cube_hit) = both(v(-2.0, 5.0, 2.0), v(6.0, 5.0, 2.0), 1.0, &cube(), STILL);
+    assert_eq!(sphere, None);
+    assert_eq!(cube_hit, None);
+}
+
+#[test]
+fn past_a_corner_a_cube_is_hit_and_a_sphere_is_not() {
+    // The line x + y = -1.8 at z = 2 comes within 1.8 / sqrt(2) = 1.27 of the box's edge
+    // through (0, 0): beyond a radius of 1, but inside the cube's reach, which squares off the
+    // corner at (-1, -1).
+    let (from, to) = (v(-3.0, 1.2, 2.0), v(1.2, -3.0, 2.0));
+    let (sphere, cube_hit) = both(from, to, 1.0, &cube(), STILL);
+    assert_eq!(cube_hit, Some(2.0 / (1.2 + 3.0)));
+    assert_eq!(sphere, None);
+    // The same at the corner (0, 0, 0): a move along the long diagonal's direction, offset
+    // sideways by 0.9 * (1, -0.5, -0.5), passes within 0.9 * sqrt(1.5) = 1.10 of the corner.
+    // The cube's corner reaches out to (-1, -1, -1).
+    let off = v(1.0, -0.5, -0.5) * 0.9;
+    let (from, to) = (v(-4.0, -4.0, -4.0) + off, v(-0.4, -0.4, -0.4) + off);
+    let (sphere, cube_hit) = both(from, to, 1.0, &cube(), STILL);
+    assert!(cube_hit.is_some());
+    assert_eq!(sphere, None);
+}
+
+#[test]
+fn into_an_edge_or_a_corner_a_sphere_is_hit_later_than_the_cube() {
+    // Diagonally at the edge through (0, 0): the cube at x = -1, the sphere at
+    // x = -1 / sqrt(2), out of a move of 8 that starts at x = -2.
+    let (sphere, cube_hit) = both(v(-2.0, -2.0, 2.0), v(6.0, 6.0, 2.0), 1.0, &cube(), STILL);
+    assert_eq!(cube_hit, Some(0.125));
+    let expected = (2.0 - 1.0 / 2.0f64.sqrt()) / 8.0;
+    assert!((sphere.unwrap() - expected).abs() < 1.0e-15, "{sphere:?}");
+    // Along the long diagonal at the corner (0, 0, 0): the sphere at x = -1 / sqrt(3).
+    let (sphere, cube_hit) = both(v(-2.0, -2.0, -2.0), v(6.0, 6.0, 6.0), 1.0, &cube(), STILL);
+    assert_eq!(cube_hit, Some(0.125));
+    let expected = (2.0 - 1.0 / 3.0f64.sqrt()) / 8.0;
+    assert!((sphere.unwrap() - expected).abs() < 1.0e-15, "{sphere:?}");
+    // A little wider of the edge than a radius, and a little nearer.
+    let pass = |gap: f64| {
+        // The line x + y = -gap * sqrt(2) at z = 2 passes `gap` from the edge.
+        let c = -gap * 2.0f64.sqrt();
+        sweep_sphere(
+            v(-3.0, c + 3.0, 2.0),
+            v(3.0, c - 3.0, 2.0),
+            1.0,
+            &cube(),
+            STILL,
+        )
+    };
+    assert_eq!(pass(1.001), None);
+    assert!(pass(0.999).is_some());
+}
+
+#[test]
+fn a_sphere_of_no_radius_is_the_point_test() {
+    // The hand cases of the box tests above.
+    let cases = [
+        (v(-2.0, 2.0, 2.0), v(6.0, 2.0, 2.0)),
+        (v(-2.0, 4.0, 2.0), v(6.0, 4.0, 2.0)),
+        (v(0.0, 2.0, 2.0), v(2.0, 2.0, 2.0)),
+        (v(0.0, 2.0, 2.0), v(-2.0, 2.0, 2.0)),
+        (v(-3.0, 3.0, 2.0), v(3.0, -3.0, 2.0)),
+        (v(-2.0, -2.0, -2.0), v(6.0, 6.0, 6.0)),
+        (v(1.0, 2.0, 3.0), v(1.0, 2.0, 3.0)),
+    ];
+    for (from, to) in cases {
+        let point = sweep_box(from, to, POINT, &cube(), STILL);
+        assert_eq!(
+            sweep_sphere(from, to, 0.0, &cube(), STILL),
+            point,
+            "{from:?} to {to:?}"
+        );
+    }
+    // Bit for bit on the seeded cases, moving targets included.
+    let mut rng = Pcg32::new(1621, 12);
+    for i in 0..5_000 {
+        let c = random_case(&mut rng);
+        let point = sweep_box(c.from, c.to, POINT, &c.target, c.motion).map(f64::to_bits);
+        let sphere = sweep_sphere(c.from, c.to, 0.0, &c.target, c.motion).map(f64::to_bits);
+        assert_eq!(sphere, point, "case {i}");
+    }
+}
+
+#[test]
+fn a_sphere_hits_a_flat_target_and_a_point_does_not() {
+    let flat = Box3::new(v(0.0, 0.0, 2.0), v(4.0, 4.0, 2.0));
+    let (from, to) = (v(2.0, 2.0, 0.0), v(2.0, 2.0, 4.0));
+    assert_eq!(sweep_sphere(from, to, 0.0, &flat, STILL), None);
+    assert_eq!(sweep_sphere(from, to, 0.5, &flat, STILL), Some(0.375));
+    // Past the flat target's rim, half a unit out: a radius of 0.5 only touches it.
+    let (from, to) = (v(-0.5, 2.0, 0.0), v(-0.5, 2.0, 4.0));
+    assert_eq!(sweep_sphere(from, to, 0.5, &flat, STILL), None);
+    assert!(sweep_sphere(from, to, 0.6, &flat, STILL).is_some());
+}
+
+#[test]
+fn a_fast_sphere_cannot_tunnel_through_a_thin_box() {
+    // A wall a tenth of a unit thick, and a sphere of radius 0.05 crossing 200 units in one
+    // move: neither end is near the wall, yet it is hit as the sphere's front reaches it.
+    let wall = Box3::new(v(0.0, 0.0, 0.0), v(0.1, 4.0, 4.0));
+    let hit = sweep_sphere(v(-100.0, 2.0, 2.0), v(100.0, 2.0, 2.0), 0.05, &wall, STILL);
+    assert_eq!(hit, Some((-0.05 + 100.0) / 200.0));
+    // A fast thin target over a still sphere.
+    let thin = Box3::new(v(2.0, 0.0, 0.0), v(3.0, 4.0, 4.0));
+    let at = v(0.0, 2.0, 2.0);
+    let hit = sweep_sphere(at, at, 0.5, &thin, v(-6.0, 0.0, 0.0));
+    assert_eq!(hit, Some(1.5 / 6.0));
+}
+
+#[test]
+fn a_sphere_starting_inside_or_overlapping_hits_at_once() {
+    let inside = v(1.0, 2.0, 3.0);
+    assert_eq!(
+        sweep_sphere(inside, v(9.0, 9.0, 9.0), 0.5, &cube(), STILL),
+        Some(0.0)
+    );
+    // Overlapping an edge from outside, standing still.
+    let near = v(-0.5, -0.5, 2.0);
+    assert_eq!(sweep_sphere(near, near, 1.0, &cube(), STILL), Some(0.0));
+    // Just out of reach of that edge (0.707 away), standing still.
+    assert_eq!(sweep_sphere(near, near, 0.7, &cube(), STILL), None);
+    // Overlapping and moving away still counts from the start, and the zero is +0.0.
+    let hit = sweep_sphere(near, v(-5.0, -5.0, 2.0), 1.0, &cube(), STILL);
+    assert!(hit == Some(0.0) && hit.unwrap().is_sign_positive());
+    // A sphere ending exactly at the box's reach only touches.
+    assert_eq!(
+        sweep_sphere(v(-3.0, 2.0, 2.0), v(-1.0, 2.0, 2.0), 1.0, &cube(), STILL),
+        None
+    );
+}
+
+/// The distance from `p` to the box `min..max` (zero inside).
+fn distance(p: Vec3, min: Vec3, max: Vec3) -> f64 {
+    let gap = |x: f64, lo: f64, hi: f64| x - x.max(lo).min(hi);
+    let (dx, dy, dz) = (
+        gap(p.x, min.x, max.x),
+        gap(p.y, min.y, max.y),
+        gap(p.z, min.z, max.z),
+    );
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+/// The reference for a sphere: `Ok(None)` for a miss, `Ok(Some(t))` for a hit, and `Err` for a
+/// case too close to grazing for the reference to call.
+fn sphere_reference(c: &Case, r: f64) -> Result<Option<f64>, ()> {
+    // In the target's frame the target is still and the centre moves straight.
+    let d = c.to - c.from - c.motion;
+    let f = |t: f64| distance(c.from + d * t, c.target.min, c.target.max) - r;
+    // The distance is convex in time: ternary search finds its lowest point.
+    let (mut a, mut b) = (0.0f64, 1.0f64);
+    for _ in 0..200 {
+        let (m1, m2) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+        if f(m1) <= f(m2) {
+            b = m2;
+        } else {
+            a = m1;
+        }
+    }
+    let low = 0.5 * (a + b);
+    let lowest = f(low).min(f(0.0)).min(f(1.0));
+    if lowest.abs() < 1.0e-6 || f(0.0).abs() < 1.0e-9 {
+        return Err(());
+    }
+    if lowest > 0.0 {
+        return Ok(None);
+    }
+    if f(0.0) < 0.0 {
+        return Ok(Some(0.0));
+    }
+    let deepest = [low, 1.0].into_iter().find(|&t| f(t) < 0.0).ok_or(())?;
+    // Convex, positive at 0 and negative at `deepest`: one crossing between.
+    let (mut lo, mut hi) = (0.0f64, deepest);
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if f(mid) < 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Ok(Some(hi))
+}
+
+#[test]
+fn sweep_sphere_equals_the_distance_reference_on_seeded_cases() {
+    let mut rng = Pcg32::new(1621, 11);
+    let (mut hits, mut misses, mut close) = (0, 0, 0);
+    for i in 0..10_000 {
+        let case = random_case(&mut rng);
+        let r = rng.range_f64(0.01, 3.0);
+        let got = sweep_sphere(case.from, case.to, r, &case.target, case.motion);
+        let Ok(expected) = sphere_reference(&case, r) else {
+            close += 1;
+            continue;
+        };
+        match (got, expected) {
+            (Some(t), Some(reference)) => {
+                hits += 1;
+                assert!((0.0..1.0).contains(&t), "case {i}: time {t}");
+                assert!(
+                    (t - reference).abs() <= 1.0e-7,
+                    "case {i}: {t} against the reference's {reference}"
+                );
+            }
+            (None, None) => misses += 1,
+            _ => panic!("case {i}: {got:?} against the reference's {expected:?}"),
+        }
+    }
+    assert!(hits >= 500 && misses >= 500, "{hits} hits, {misses} misses");
+    assert!(close < 100, "{close} cases too close to call");
+}
+
+#[test]
+fn a_sphere_is_never_hit_where_or_before_its_cube_is_not() {
+    // The sphere lies inside the cube of the same half size.
+    let mut rng = Pcg32::new(1621, 13);
+    let mut differ = 0;
+    for i in 0..10_000 {
+        let c = random_case(&mut rng);
+        let r = rng.range_f64(0.0, 3.0);
+        let (sphere, cube_hit) = both(c.from, c.to, r, &c.target, c.motion);
+        if let Some(t) = sphere {
+            let cube_t = cube_hit.unwrap_or_else(|| panic!("case {i}: sphere {t}, cube missed"));
+            assert!(cube_t <= t, "case {i}: sphere {t} before cube {cube_t}");
+        }
+        if sphere != cube_hit {
+            differ += 1;
+        }
+    }
+    assert!(
+        differ >= 100,
+        "only {differ} cases tell a sphere from a cube"
+    );
+}
+
+#[test]
+fn the_sphere_gives_the_same_times_every_run() {
+    let run = || {
+        let mut rng = Pcg32::new(7, 8);
+        (0..2_000)
+            .map(|_| {
+                let c = random_case(&mut rng);
+                let r = rng.range_f64(0.0, 3.0);
+                sweep_sphere(c.from, c.to, r, &c.target, c.motion).map(f64::to_bits)
             })
             .collect::<Vec<_>>()
     };

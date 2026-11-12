@@ -98,6 +98,23 @@ Tests, `tests/sweep.rs` (run 2026-11-12, natively and on WebAssembly in Node: 13
 - equal to interval halving, to 1e-9, on 10,000 seeded cases, with at least 500 hits and 500 misses;
 - the same times every run.
 
+**`sweep_sphere(from, to, radius, &target, target_motion) -> Option<f64>`** (added 2026-11-12 for the owner's answer that the projectile becomes a sphere: `DECISIONS.md`, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos", M9 item 6): `sweep_box` for a mover that is a sphere, with the same arguments and rules (touching doesn't count, a start inside gives `+0.0`, sharing volume first exactly as the move ends is left to the next move).
+- **Method (exact):** the centre is tested against the Minkowski sum of the box and the sphere: the box with its faces pushed out by `radius` and its edges and corners rounded. That shape is the union of 23 open convex pieces: the box pushed out along one axis (3), a cylinder round each edge, as long as the edge (12), and a ball round each corner (8). Each piece meets the move's line in one open span of time (slabs for the boxes, the roots of a quadratic for the cylinders and balls), and the answer is the earliest start among the spans that overlap the move. A cube of half size `radius` that misses is tested first, since the rounded shape lies inside it.
+- **Radius zero is the point test bit for bit:** it calls `sweep_box` with no size.
+- A sphere is never hit where the same-size cube misses, nor sooner. Through a face they are hit at the same time; at an edge or a corner the sphere is hit later, or not at all.
+- **Determinism:** only `+ - * /`, `sqrt`, `min`, `max` and `copysign`, all exact or correctly rounded on every target. The quadratic's roots are taken as `q / a` and `c / q` with `q = -(b + sign(b) sqrt(b² - ac))`, so the smaller root doesn't cancel.
+
+Mine, not asked:
+- The 23-piece union (the brief allowed it, or a slab test on the grown box plus edge and corner tests), and the cube test first as a quick reject.
+- A line that only touches a cylinder or ball (no room between the quadratic's roots) is a miss, as touching is everywhere.
+
+Tests, also in `tests/sweep.rs` (written before `sweep_sphere`, when the file failed to compile without it; run 2026-11-12, natively and on WebAssembly in Node: all 23 tests of the file passed):
+- through a face the sphere and the cube are hit at the same time; past a box's edge and past its corner the cube is hit and the sphere is not; into an edge and a corner the sphere is hit at `(2 - 1/√2) / 8` and `(2 - 1/√3) / 8` where the cube is hit at `1/8`; a line just inside and just outside a radius from an edge;
+- radius zero equals `sweep_box`'s point on the hand cases, and bit for bit on 5,000 seeded cases;
+- a flat target is hit by a sphere and not by a point; a fast sphere doesn't tunnel through a thin wall, nor a fast thin target past a still sphere; starts inside and overlapping;
+- equal, to 1e-7, to a reference by another method on 10,000 seeded cases (the distance to the box is convex in time: ternary search for its lowest point, then bisection for the entry), with at least 500 hits and 500 misses; the cases too close to grazing for the reference are skipped, and must be fewer than 100;
+- never hit where or before its cube is not, on 10,000 seeded cases, at least 100 of which tell the two apart; the same times every run.
+
 ### Step 3: height spans and `Solids::cast` (X-Q1 B)
 
 - **`HeightSpan { z0, z1 }`**: the heights a solid fills, `[z0, z1)` in whole units; `new` panics when `z1 < z0`, and equal ends make an empty span that nothing meets.
