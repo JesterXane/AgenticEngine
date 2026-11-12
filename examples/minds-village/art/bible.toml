@@ -2,7 +2,8 @@
 # DECISIONS.md, 2026-11-12, "Living Minds showcase, its art and its pace": the owner chose a copy
 # of the game's bible, kept beside the showcase, so the showcase village looks like the game).
 # Copied on 2026-11-12 from harvest-1621's art/bible.toml at its commit 0110df4; everything below
-# this header is that file from its fifth line on, unchanged. It can drift from the game's. Its
+# this header is that file from its fifth line on, unchanged but for one addition, the class
+# `figure`, which is marked where it stands. It can drift from the game's. Its
 # exemplars are not copied: the asset commands read them from the game's folder with
 # --exemplars ("Living Minds showcase art, the follow-ups").
 format = 1
@@ -172,6 +173,11 @@ style = "hand_painted"
 style = "hand_painted"
 
 [classes.backdrop]
+style = "hand_painted"
+
+# Not in the game's bible: the showcase's code-drawn villager figures need a class of their own
+# (AgenticEngine DECISIONS.md, 2026-11-12, "Living Minds showcase art, the follow-ups").
+[classes.figure]
 style = "hand_painted"
 
 # CLAUDE.md rule 8, as text rules. They are proposed, so a match reports and stops nothing until

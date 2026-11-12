@@ -4953,6 +4953,7 @@ dependencies = [
 name = "minds-village"
 version = "0.1.0"
 dependencies = [
+ "engine-agent",
  "engine-core",
  "engine-ecs",
  "engine-host",

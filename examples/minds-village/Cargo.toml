@@ -39,6 +39,8 @@ engine-ui = { path = "../../engine/ui" }
 [dev-dependencies]
 # The recording render backend and `describe`.
 engine-testkit = { path = "../../engine/testkit" }
+# Recipes, dates and logs, for the record of the code-drawn figures.
+engine-agent = { path = "../../engine/agent" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
