@@ -280,11 +280,14 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
 
 ### The hunt replay (step 14)
 
-`tests/hunt_replay.rs`: 30 turkeys and 6 geese in flocks and 12 deer behind a lead doe, on a 2000 by 1500 field, with a hunter on a scripted loop. Every animal sees (staggered), hears, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, and steers through the budget. 1,200 steps, hashed every 60. The animals are components in an ECS world, as in the other replays; the keys the engine sees are entity indices.
+`tests/hunt_replay.rs`: 30 turkeys and 6 geese in flocks and 12 deer behind a lead doe, on a 2000 by 1500 field with eight trees, a hedge and a rail fence, under the wind helper's wind, with a hunter on a scripted loop who fires a musket, a fowling piece and a bow. 1,200 steps, hashed every 60. The animals and the shots are components in an ECS world, as in the other replays; the keys the engine sees are entity indices.
 
+- **Every animal** sees the hunter (staggered, past the scenery by three rays), smells him downwind (staggered), hears footsteps, shots and alarm calls, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, steers through the budget, and is moved by M8 as an actor that solids stop.
+- **The shots are M9 projectiles** (rewritten Nov 11 after M9 was merged): a ball, twelve pellets from a `Spread` and an arrow with drag that passes through one animal. They fly in the same wind, are stopped by the ground and the trees, and hit the animals' hurt cards. A hit animal is wounded and its meter filled.
+- **Layers** show what the height spans and masks are for: the hedge stops sight only, the rail fence feet only, the trees everything, and the ground slab shots only.
 - **Its golden is not recorded yet** (21 zeros, to be recorded on the first run).
-- It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises.
-- **Narrower than the design's step 14:** the hunter's three shots are noises only, since projectiles are M9; there is no scenery and no occlusion; there is no scent or wind. The replay should gain each when it exists, which will change its golden.
+- It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises; that the hunter is smelt at least once and hidden by scenery at least once; that all 14 projectiles are launched, end, and that every wound is in the hit log; and that no animal leaves the field, enters a solid or outruns its kind.
+- **Still not in it:** M5's camera (hurt cards face a direction the test makes up) and M6's poses (no frame overrides).
 
 ### What M13 has not built, and why
 
