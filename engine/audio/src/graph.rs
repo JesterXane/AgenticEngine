@@ -1082,7 +1082,9 @@ impl Graph {
 
     fn play(&mut self, id: VoiceId, source: Source, bus: BusId, gain: Gain, pan: f32) {
         let bad_source = match source {
-            Source::Pcm { buffer } => self.pcm.channels(buffer).is_none(),
+            Source::Pcm { buffer } | Source::PcmLoop { buffer } => {
+                self.pcm.channels(buffer).is_none()
+            }
             Source::Patch { patch, .. } => patch.0 as usize >= self.patches.len(),
             Source::Sine { .. } | Source::Noise { .. } => false,
         };
@@ -1118,7 +1120,9 @@ impl Graph {
             self.pcm.end_voice(buffer);
         }
         let stereo = match source {
-            Source::Pcm { buffer } => self.pcm.start_voice(buffer) == Some(2),
+            Source::Pcm { buffer } | Source::PcmLoop { buffer } => {
+                self.pcm.start_voice(buffer) == Some(2)
+            }
             Source::Patch { patch, seed } => {
                 self.patch_states[slot].start(&self.patches[patch.0 as usize], seed);
                 false

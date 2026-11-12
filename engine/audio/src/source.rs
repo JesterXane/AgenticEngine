@@ -9,6 +9,20 @@
 //! between its samples is interpolated with the uniform Catmull-Rom cubic through the two
 //! samples on each side (samples past either end count as 0); on a whole sample it is read
 //! exactly (my details).
+//!
+//! **Loops** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the
+//! shipped format": "a recorded sound can be started as a loop"). [`Source::PcmLoop`] plays a
+//! whole buffer round and round until the voice is stopped. The details are mine:
+//! - **The seam:** the frame after the last is the first. Nothing is crossfaded or smoothed,
+//!   so the loop has exactly the step the samples have from their last frame to their first:
+//!   none for material cut to loop, a click for material that wasn't.
+//! - **A rate other than 1:** the read position moves by the rate each frame and, on passing
+//!   the end, has whole buffer lengths taken off it, so it keeps the part of a frame it had
+//!   and the loop's length stays exactly the buffer's over the rate. Between samples the
+//!   cubic reads its neighbours round the seam (the last frame's right-hand neighbours are
+//!   the first frames), so the seam is interpolated like any other place in the buffer and
+//!   adds no step of its own.
+//! - A buffer with no frames ends at once.
 
 use crate::patch::PatchId;
 use crate::pcm::PcmStore;
@@ -35,6 +49,9 @@ pub enum Source {
     Noise { seed: u64 },
     /// A mono or stereo buffer, played once from its start.
     Pcm { buffer: PcmId },
+    /// A mono or stereo buffer played as a loop, until stopped: after its last frame comes
+    /// its first, with nothing added or smoothed (module docs).
+    PcmLoop { buffer: PcmId },
     /// A synth patch from the config (`crate::patch`), mono. `seed` seeds its noise layers, so
     /// the same seed gives the same samples.
     Patch { patch: PatchId, seed: u64 },
@@ -52,6 +69,7 @@ pub(crate) enum Oscillator {
     Pcm {
         buffer: u32,
         at: f64,
+        looped: bool,
     },
     /// The graph keeps a patch voice's state beside its slot and renders it itself.
     Patch {
@@ -74,6 +92,12 @@ impl Oscillator {
             Source::Pcm { buffer } => Oscillator::Pcm {
                 buffer: buffer.0,
                 at: 0.0,
+                looped: false,
+            },
+            Source::PcmLoop { buffer } => Oscillator::Pcm {
+                buffer: buffer.0,
+                at: 0.0,
+                looped: true,
             },
             Source::Patch { patch, .. } => Oscillator::Patch { patch: patch.0 },
         }
@@ -101,13 +125,20 @@ impl Oscillator {
                 let sample = rng.next_f32() * 2.0 - 1.0;
                 Some([sample, sample])
             }
-            Oscillator::Pcm { buffer, at } => {
+            Oscillator::Pcm { buffer, at, looped } => {
                 let buffer = pcm.view(*buffer)?;
-                if *at >= buffer.frames() as f64 {
-                    return None;
+                let frames = buffer.frames();
+                let length = frames as f64;
+                if *at >= length {
+                    if !*looped || frames == 0 {
+                        return None;
+                    }
+                    // Back round, keeping the part of a frame the position is at: whole
+                    // buffer lengths come off, so the loop never drifts.
+                    *at -= length * libm::floor(*at / length);
                 }
-                let i = *at as usize;
-                let frame = buffer.frame(i, *at - i as f64);
+                let i = (*at as usize).min(frames - 1);
+                let frame = buffer.frame(i, *at - i as f64, *looped);
                 *at += rate;
                 Some(frame)
             }

@@ -377,24 +377,30 @@ impl PcmView<'_> {
         }
     }
 
-    /// One channel's sample at a frame; 0 outside the buffer.
-    fn at(&self, frame: i64, channel: usize) -> f64 {
-        if frame < 0 || frame as usize >= self.frames() {
+    /// One channel's sample at a frame. Outside the buffer it is 0, or for a loop the frame
+    /// that many round the seam.
+    fn at(&self, frame: i64, channel: usize, looped: bool) -> f64 {
+        let frames = self.frames() as i64;
+        let frame = if looped && frames > 0 {
+            frame.rem_euclid(frames)
+        } else if frame < 0 || frame >= frames {
             return 0.0;
-        }
+        } else {
+            frame
+        };
         self.sample(frame as usize * self.channels + channel)
             .unwrap_or(0.0) as f64
     }
 
-    /// One channel at frame `i` plus `t` in (0, 1): the Catmull-Rom cubic through the samples
+    /// One channel at frame `i` plus `t` in (0, 1]: the Catmull-Rom cubic through the samples
     /// at `i - 1`, `i`, `i + 1` and `i + 2`.
-    fn cubic(&self, i: usize, t: f64, channel: usize) -> f32 {
+    fn cubic(&self, i: usize, t: f64, channel: usize, looped: bool) -> f32 {
         let i = i as i64;
         let (p0, p1, p2, p3) = (
-            self.at(i - 1, channel),
-            self.at(i, channel),
-            self.at(i + 1, channel),
-            self.at(i + 2, channel),
+            self.at(i - 1, channel, looped),
+            self.at(i, channel, looped),
+            self.at(i + 1, channel, looped),
+            self.at(i + 2, channel, looped),
         );
         let a = 2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3;
         let b = 3.0 * (p1 - p2) + p3 - p0;
@@ -403,7 +409,9 @@ impl PcmView<'_> {
 
     /// The left and right samples at frame `i` (which must be inside the buffer) plus `t` in
     /// [0, 1): exact on a whole frame, the cubic between. A mono buffer gives its sample twice.
-    pub(crate) fn frame(&self, i: usize, t: f64) -> [f32; 2] {
+    /// `looped`: the cubic's neighbours past either end are the frames round the seam, not
+    /// silence.
+    pub(crate) fn frame(&self, i: usize, t: f64, looped: bool) -> [f32; 2] {
         let last = self.channels - 1;
         if t == 0.0 {
             let base = i * self.channels;
@@ -412,7 +420,7 @@ impl PcmView<'_> {
                 self.sample(base + last).unwrap_or(0.0),
             ]
         } else {
-            [self.cubic(i, t, 0), self.cubic(i, t, last)]
+            [self.cubic(i, t, 0, looped), self.cubic(i, t, last, looped)]
         }
     }
 }

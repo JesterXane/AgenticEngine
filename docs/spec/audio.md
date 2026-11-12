@@ -67,7 +67,7 @@ Mine, not asked:
 - A stereo voice's gain scales both sides. A trailing odd sample of a stereo buffer is dropped.
 - `Play` did not gain a rate field: a separate command leaves every existing `Play` as it is.
 
-Not built: looping a PCM voice (no step of the plan lists it; the music player loops, and synth patches hold). See the report's questions.
+Looping a PCM voice was not in the plan's steps; it was decided and built afterwards ("Looping recorded sounds", below).
 
 Tests (written first, not run): `engine/audio/tests/stereo_rate.rs`; `VoiceRate` added to the round trip in `commands.rs`; a second test in `no_alloc.rs`.
 
@@ -252,3 +252,23 @@ Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpa
 ## Tests for parts C, E and B's slice (none run yet)
 
 `engine/audio/tests/`: `stereo_rate.rs`, `pcm_arena.rs`, `synth.rs`, `resample.rs`, `music_stream.rs`, `music_player.rs`, `spatial.rs`, `spatializer.rs` (new), and additions to `commands.rs` and `no_alloc.rs`. Goldens recorded on first run: `PCM_ARENA_GOLDEN`, `WHOOSH_GOLDEN`, `CRACK_GOLDEN`, `SAW_LOOP_GOLDEN`. Part A's goldens are unchanged by design (a voice at rate 1 with no low-pass renders part A's samples), but they too have never been recorded.
+
+## Looping recorded sounds
+
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): a recorded sound can be started as a loop. **Status:** built Nov 11 after the nine steps above; its tests are written and not run.
+
+- `Source::PcmLoop { buffer }` plays a whole buffer round and round, mono or stereo, from the arena or added before the start, until the game stops the voice. `Source::Pcm` still plays once. Everything else about the voice is the same: gain, pan, playback rate, the low-pass, the voice cap and stealing, and a `Spatializer` can place it (so an emitter out of range keeps looping silently, M3E-Q8 (a)).
+- Stopping is `Command::Stop` (a ramp out, as for any voice). Freeing its arena buffer ramps it out first, as for any voice.
+
+Mine, not asked:
+
+- **What happens at the seam.** The frame after the last is the first. Nothing is crossfaded, smoothed or trimmed. So the loop has exactly the step the samples themselves have from their last frame to their first: none for material cut to loop, a click for material that wasn't. The engine adds no step of its own.
+- **With a rate other than 1.** The read position moves by the rate each frame; on passing the end it has whole buffer lengths taken off it, so it keeps the part of a frame it was at. The loop is therefore exactly the buffer's length over the rate long, and never drifts or snaps back to the first frame. Between samples the buffer is read with the same cubic as a one-shot, but the cubic's neighbours wrap round the seam (the last frame's right-hand neighbours are the first frames, the first frame's left-hand neighbour is the last). A one-shot reads silence past its ends; a loop reads the loop. So the seam is interpolated like any other place in the buffer.
+- A rate change ramps as for any voice, and the loop keeps its place.
+- A rate larger than the whole buffer wraps as many times as it must each frame. A buffer with one frame is a steady level. A buffer with no frames ends at once.
+- It is a second `Source` variant, not a field on `Source::Pcm` or a new command: every existing `Play` stays as it is, and a loop is a loop from its first frame.
+- A loop can't be turned into a one-shot (or back) while it plays.
+
+Not built, and a question for the owner: **loop points inside a buffer** (an intro that plays once, then a loop of the middle) and **a crossfade at the seam** (to loop material that wasn't cut to loop). The plain whole-buffer loop needs neither if the asset is cut to loop; whether assets will be is the open point.
+
+Tests (written first, not run): `engine/audio/tests/pcm_loop.rs`; a looped `Play` added to the round trip in `commands.rs`; an eighth test in `no_alloc.rs`.

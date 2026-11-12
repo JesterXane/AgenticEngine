@@ -156,6 +156,7 @@ fn describe_command(command: &Command) -> String {
                 Source::Sine { hz } => format!("sine {hz:.2} Hz"),
                 Source::Noise { seed } => format!("noise seed {seed}"),
                 Source::Pcm { buffer } => format!("pcm {}", buffer.0),
+                Source::PcmLoop { buffer } => format!("pcm {} looped", buffer.0),
                 Source::Patch { patch, seed } => format!("patch {} seed {seed}", patch.0),
             };
             format!(

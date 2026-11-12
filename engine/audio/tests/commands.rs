@@ -29,6 +29,15 @@ fn every_command() -> Vec<Command> {
             pan: -1.0,
         },
         Command::Play {
+            voice: VoiceId(11),
+            source: Source::PcmLoop {
+                buffer: PcmId(u32::MAX),
+            },
+            bus: BusId(2),
+            gain: Gain::linear(0.5),
+            pan: 0.75,
+        },
+        Command::Play {
             voice: VoiceId(0),
             source: Source::Pcm { buffer: PcmId(3) },
             bus: BusId(u16::MAX),

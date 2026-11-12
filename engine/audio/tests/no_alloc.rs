@@ -491,3 +491,36 @@ fn spatializer_updates_and_voice_low_passes_never_allocate() {
     assert_eq!(graph.stats().invalid, 0);
     assert_eq!(sender.dropped(), 0);
 }
+
+/// Looping buffer voices, mono and stereo, at rates that cross the seam between samples,
+/// stay allocation-free.
+#[test]
+fn looping_pcm_voices_never_allocate() {
+    let config = AudioConfig::new(vec![BusDesc::root("master")]);
+    let mut graph = Graph::new(&config, 48_000).unwrap();
+    let master = graph.layout().root();
+    let mono = graph.add_pcm(vec![0.25; 301]);
+    let stereo = graph.add_pcm_stereo(vec![0.25; 2 * 97]);
+    let (producer, mut consumer) = command_queue(256);
+    let mut sender = Sender::new(producer);
+    let mut out = vec![0.0f32; 2 * 441];
+
+    let allocations = counted(|| {
+        for (i, buffer) in [mono, stereo, mono, stereo].into_iter().enumerate() {
+            let source = Source::PcmLoop { buffer };
+            let voice = sender.play(source, master, Gain::linear(0.2), Some(0));
+            let rate = 0.31 + i as f32 * 0.77;
+            sender.send(Command::VoiceRate { voice, rate }, Some(0));
+            sender.send(Command::VoiceRate { voice, rate: 211.3 }, Some(3000));
+            sender.send(Command::Stop { voice }, Some(6000 + i as u64 * 100));
+        }
+        for _ in 0..20 {
+            graph.drain(&mut consumer);
+            graph.render(&mut out);
+        }
+    });
+    assert_eq!(allocations, 0, "looping voices allocated");
+    assert_eq!(graph.voices(), 0, "all stopped");
+    assert_eq!(graph.stats().invalid, 0);
+    assert_eq!(sender.dropped(), 0);
+}
