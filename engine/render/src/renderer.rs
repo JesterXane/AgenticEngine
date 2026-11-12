@@ -3525,6 +3525,12 @@ fn across_of(along: vec2<f32>) -> vec2<f32> {
     if slot >= i.ids.y {
         return out;
     }
+    // The particle cap (`crate::particles::kept`): past it, each emitter keeps the same share of
+    // its slots, by each slot's own hash. Node trails are kept whole.
+    let keep = 1.0 - globals.pad.x;
+    if e.ribbon != 3u && keep < 1.0 && particle_random(e.seed, slot, 0u, 99u) >= keep {
+        return out;
+    }
     if e.ribbon == 3u {
         // A node trail (`crate::batch::trail_instance`): its points, stored in its row with their
         // f and u, joined as a particle trail's are, in its pass's space.
@@ -6551,6 +6557,10 @@ pub struct Renderer {
     sims: crate::simulation::SimGpu,
     /// The [`crate::simulation::SimGpu::version`] the particle rows' bind group was made with.
     particle_rows_sims: u64,
+    /// A game's own particle cap ([`Renderer::set_particle_cap`]); none for its tier's.
+    particle_cap: Option<u32>,
+    /// This frame's share of particles every emitter keeps under the cap.
+    particle_keep: f32,
     particle_slots: Vec<u32>,
     particle_pages: HashMap<u32, wgpu::BindGroup>,
     glint_instances: Option<wgpu::Buffer>,
@@ -7115,6 +7125,8 @@ impl Renderer {
             particle_rows: None,
             sims: crate::simulation::SimGpu::new(gpu),
             particle_rows_sims: 0,
+            particle_cap: None,
+            particle_keep: 1.0,
             particle_slots: Vec::new(),
             glint_instances: None,
             particle_pages: HashMap::new(),
@@ -9106,6 +9118,38 @@ impl Renderer {
         self.gi.as_ref()
     }
 
+    /// Caps the particle slots a frame draws (`DECISIONS.md`, "M7's per-tier particle cap"):
+    /// past it, every emitter keeps the same share of its particles. None uses the device tier's
+    /// provisional cap ([`crate::particles::tier_cap`]); a game may set a lower one.
+    pub fn set_particle_cap(&mut self, cap: Option<u32>) {
+        self.particle_cap = cap;
+    }
+
+    /// The share of its particles every emitter keeps this frame: the frame's particle slots
+    /// (simulated pools' counts where simulated) against the cap.
+    fn particle_keep(&self, gpu: &Gpu, frame: &Frame) -> f32 {
+        let cap = self
+            .particle_cap
+            .unwrap_or_else(|| crate::particles::tier_cap(gpu.capabilities().tier));
+        let total: u64 = [&frame.world, &frame.screen]
+            .iter()
+            .flat_map(|p| p.items.iter())
+            .map(|item| match item.visual {
+                Visual::Particles(e) => match item.sim {
+                    Some(sim) => sim.count as u64,
+                    None => {
+                        let chain: Vec<_> = std::iter::once(e)
+                            .chain(item.ancestors.iter().copied())
+                            .collect();
+                        crate::particles::plan(&chain).map_or(0, |l| l[0].slots as u64)
+                    }
+                },
+                _ => 0,
+            })
+            .sum();
+        crate::particles::keep_share(total, cap)
+    }
+
     /// Turns 2D global illumination on with `gi` (checked by [`crate::gi::Gi::check`]), or
     /// off. A bad setting is refused and changes nothing.
     pub fn set_gi(&mut self, gi: Option<crate::gi::Gi>) -> Result<(), String> {
@@ -9691,6 +9735,8 @@ impl Renderer {
             .collect();
         let simulated = self.sims.step(gpu, frame, &fields);
         let frame = simulated.as_ref().unwrap_or(frame);
+        // The particle cap's share for this frame, for the particle shader's globals.
+        self.particle_keep = self.particle_keep(gpu, frame);
         let now = |clock: &Option<Box<dyn Clock>>| clock.as_ref().map(|c| c.now_ns());
         let start = now(&self.clock);
         // Without HDR, groups or lighting the frame draws straight into the target, as before
@@ -10178,9 +10224,12 @@ impl Renderer {
         // Every world pass turns by the camera's rotation alike, so they share its up on screen
         // (3b-C step 5); the screen pass has no fog, and GI's passes are level in their domains.
         let world_up = crate::batch::up_on_screen(&frame.view.matrix(viewport));
+        // The particle cap (`DECISIONS.md`, "M7's per-tier particle cap"): the share dropped,
+        // so 0, as every other pass writes it, keeps all.
+        let thin = 1.0 - self.particle_keep;
         let slot_up = |(w, h): (f64, f64), light: f32, (ux, uy): (f64, f64)| -> Vec<u8> {
             [
-                w as f32, h as f32, rows, light, ux as f32, uy as f32, 0.0, 0.0,
+                w as f32, h as f32, rows, light, ux as f32, uy as f32, thin, 0.0,
             ]
             .iter()
             .flat_map(|v| v.to_le_bytes())
@@ -12895,7 +12944,7 @@ impl Renderer {
             1.0,
             world_up.0 as f32,
             world_up.1 as f32,
-            0.0,
+            1.0 - self.particle_keep,
             0.0,
         ]
         .iter()

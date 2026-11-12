@@ -421,6 +421,71 @@ fn run() -> Result<(), String> {
             shake.offset, shake.roll
         );
     }
+    // The particle cap (`DECISIONS.md`, "M7's per-tier particle cap"): each emitter drawn alone
+    // under a cap of half its slots keeps half its particles, those `kept` keeps; it must draw
+    // every kept one and nothing near a dropped one that no kept one covers.
+    {
+        use engine_render::particles::{keep_share, kept};
+        let time = 3.75;
+        let (scene, nodes, _) = scene(time);
+        let frame = scene.frame(1.0, VIEW);
+        let (mut drawn, mut checked, mut leaked) = (0, 0, 0);
+        for ((chain, levels), (node, origin)) in
+            chains.iter().zip(&levels).zip(nodes.iter().zip(ORIGINS))
+        {
+            if chain[0].ribbon.is_some() {
+                continue;
+            }
+            let mut alone = frame.clone();
+            alone.world.items.retain(|i| i.node == *node);
+            // Alone, the frame holds only this emitter: its own cap at half its slots.
+            let cap = levels[0].slots / 2;
+            let keep = keep_share(levels[0].slots as u64, cap);
+            renderer.set_particle_cap(Some(cap));
+            renderer.render(&gpu, &alone, VIEW, &target, Color::BLACK);
+            let own = block_on(read_rgba(&gpu, &target))?;
+            let place = |p: (f64, f64)| ((origin.0 + p.0) * SCALE, (origin.1 + p.1) * SCALE);
+            let (mut keeps, mut drops) = (Vec::new(), Vec::new());
+            for slot in 0..levels[0].slots {
+                if let Some(p) = particle_in(chain, levels, slot, time) {
+                    let speed = (p.velocity.0 * p.velocity.0 + p.velocity.1 * p.velocity.1).sqrt();
+                    let reach = p
+                        .splat
+                        .map_or(p.size + speed * chain[0].streak, |s| s.extent(p.size).0);
+                    let at = (place(p.position), reach * SCALE / 2.0);
+                    if kept(chain[0].seed, slot, keep) {
+                        keeps.push(at);
+                    } else {
+                        drops.push(at);
+                    }
+                }
+            }
+            let inside =
+                |(x, y): (f64, f64)| x >= 0.0 && y >= 0.0 && x < size.0 as f64 && y < size.1 as f64;
+            for &((x, y), r) in &keeps {
+                if inside((x, y)) && r >= 1.0 {
+                    checked += 1;
+                    drawn += usize::from(lit(&own, x as usize, y as usize));
+                }
+            }
+            let near = |list: &Vec<((f64, f64), f64)>, (px, py): (f64, f64)| {
+                list.iter().any(|&((x, y), r)| {
+                    let (dx, dy) = (px - x, py - y);
+                    dx * dx + dy * dy <= (r + 1.5) * (r + 1.5)
+                })
+            };
+            for &((x, y), _) in &drops {
+                if inside((x, y)) && !near(&keeps, (x, y)) && lit(&own, x as usize, y as usize) {
+                    leaked += 1;
+                }
+            }
+        }
+        renderer.set_particle_cap(None);
+        println!(
+            "particle cap at half each emitter's slots: {drawn} of {checked} kept particles \
+             drawn, {leaked} dropped ones drawn"
+        );
+    }
     Ok(())
 }
 

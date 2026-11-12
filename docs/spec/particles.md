@@ -323,6 +323,24 @@ to 0.61 ms, 1,000 3.16 to 3.97 ms (17 to 22% of the budget): no cliff. Run with
 capabilities file without the SwiftShader flags, then `cargo test -p juice --target
 wasm32-unknown-unknown --release --test web_bench -- --nocapture`.
 
+## The per-tier particle cap (M7, after 3c)
+
+`DECISIONS.md`, "M7's per-tier particle cap".
+
+- **Caps:** `tier_cap(tier)`: native 200,000 particle slots a frame, WebGPU 100,000, WebGL2 50,000,
+  provisional from trait 17 until a phone and a weaker GPU are measured.
+  `Renderer::set_particle_cap(Some(n))` sets a game's own (lower) cap; none uses the tier's.
+- **Thinning:** each frame the renderer totals its particle items' slots (a burst's level's, a
+  simulated pool's count) and works out `keep_share(total, cap)`: 1 at or under the cap, else
+  cap / total. Every emitter then keeps that share of its slots: slot `s` draws when `kept(seed,
+  s, keep)`, its hash (`random(seed, s, 0, 99)`) under the share, so a lower share only drops
+  slots. The share reaches the particle shader as 1 − keep in the globals' first spare float (0,
+  as every other pass writes it, keeps all). Node trails are kept whole. Fire lights still come
+  from every particle (my detail).
+- **Checked on the RTX 5070 Ti** (`juice-shots`): each gate-scene emitter drawn alone under a cap
+  of half its slots draws all 57 kept particles and none of the dropped ones; scenes under the cap
+  draw as before (the glassworks renders byte-identical).
+
 ## Drawing (step 2)
 
 - **`Visual::Particles(Emitter)`**, a node's visual: its particles in its space. Batching gives one

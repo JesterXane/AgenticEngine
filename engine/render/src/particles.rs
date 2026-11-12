@@ -1203,3 +1203,31 @@ pub fn seeded(e: &Emitter, slot: u32, generation: u32) -> ((f64, f64), (f64, f64
     let (born, v0) = launch(e, &l);
     (born, v0, life)
 }
+
+/// The particle slots a frame may draw on `tier` before every emitter is thinned
+/// (`DECISIONS.md`, "M7's per-tier particle cap"): provisional, from trait 17's measurements on
+/// one GPU, until a phone and a weaker GPU are measured.
+pub fn tier_cap(tier: crate::gpu::Tier) -> u32 {
+    match tier {
+        crate::gpu::Tier::Native => 200_000,
+        crate::gpu::Tier::WebGpu => 100_000,
+        crate::gpu::Tier::WebGl2 => 50_000,
+    }
+}
+
+/// The share of its particles every emitter keeps when a frame's emitters have `total` slots
+/// against a cap of `cap`: all of them at or under it, else cap / total.
+pub fn keep_share(total: u64, cap: u32) -> f32 {
+    if total <= cap as u64 {
+        1.0
+    } else {
+        (cap as f64 / total as f64) as f32
+    }
+}
+
+/// Whether slot `slot` of an emitter seeded `seed` draws when emitters keep the share `keep`:
+/// always at 1, else when its own hash falls under the share, so a lower share only drops slots
+/// (the shader's test too).
+pub fn kept(seed: u32, slot: u32, keep: f32) -> bool {
+    keep >= 1.0 || (random(seed, slot, 0, 99) as f32) < keep
+}

@@ -990,3 +990,39 @@ fn bursts_under_a_windowed_emitter_happen_once() {
         assert_eq!(particle_in(&chain, &levels, j, 13.2), None);
     }
 }
+
+// The per-tier cap (`DECISIONS.md`, "M7's per-tier particle cap").
+
+use engine_render::gpu::Tier;
+use engine_render::particles::{keep_share, kept, tier_cap};
+
+#[test]
+fn each_tier_has_its_provisional_cap() {
+    assert_eq!(tier_cap(Tier::Native), 200_000);
+    assert_eq!(tier_cap(Tier::WebGpu), 100_000);
+    assert_eq!(tier_cap(Tier::WebGl2), 50_000);
+}
+
+#[test]
+fn past_the_cap_every_emitter_keeps_the_same_share() {
+    assert_eq!(keep_share(1000, 200_000), 1.0, "under the cap: all");
+    assert_eq!(keep_share(200_000, 200_000), 1.0);
+    assert!((keep_share(400_000, 200_000) - 0.5).abs() < 1e-6);
+    assert_eq!(keep_share(0, 0), 1.0, "nothing to draw");
+}
+
+#[test]
+fn a_kept_slot_stays_kept_as_the_share_falls() {
+    // About the share is kept, and a lower share only drops slots.
+    let seed = 7;
+    let at = |keep: f32| {
+        (0..10_000)
+            .filter(|&s| kept(seed, s, keep))
+            .collect::<Vec<u32>>()
+    };
+    let (half, quarter) = (at(0.5), at(0.25));
+    assert!((4_700..5_300).contains(&half.len()), "{}", half.len());
+    assert!((2_200..2_800).contains(&quarter.len()), "{}", quarter.len());
+    assert!(quarter.iter().all(|s| half.contains(s)));
+    assert_eq!(at(1.0).len(), 10_000);
+}
