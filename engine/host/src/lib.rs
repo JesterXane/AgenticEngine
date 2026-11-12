@@ -14,6 +14,7 @@ pub mod gpu_choice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hdr_output;
 pub mod loader;
+pub mod mouse_look;
 pub mod pack;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack_files;

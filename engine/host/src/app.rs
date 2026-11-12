@@ -4,6 +4,7 @@
 use crate::clock::HostClock;
 use crate::display::{Display, Presented};
 use crate::game::Game;
+use crate::mouse_look::{Grab, MouseLook};
 use crate::runner::Runner;
 use crate::translate::{Translator, pad_event};
 #[cfg(target_arch = "wasm32")]
@@ -14,7 +15,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
@@ -60,6 +61,8 @@ struct App<G: Game> {
     #[cfg(not(target_arch = "wasm32"))]
     backends: wgpu::Backends,
     translator: Translator,
+    /// Mouse look's pointer lock (track G, M5).
+    mouse_look: MouseLook,
     gamepads: Option<Gilrs>,
     has_focus: bool,
     occluded: bool,
@@ -89,6 +92,7 @@ impl<G: Game> App<G> {
             #[cfg(not(target_arch = "wasm32"))]
             backends: crate::hdr_output::native_backends(cfg!(windows))[0],
             translator: Translator::new(),
+            mouse_look: MouseLook::new(),
             gamepads,
             has_focus: true,
             occluded: false,
@@ -147,8 +151,9 @@ impl<G: Game> App<G> {
     fn surface_size(&mut self, size: (u32, u32)) -> (u32, u32) {
         let clamped = clamped_surface(size);
         if size.0 > 0 {
-            self.translator
-                .set_surface_scale(clamped.0 as f64 / size.0 as f64);
+            let scale = clamped.0 as f64 / size.0 as f64;
+            self.translator.set_surface_scale(scale);
+            self.mouse_look.set_surface_scale(scale);
         }
         clamped
     }
@@ -284,9 +289,23 @@ impl<G: Game> App<G> {
         }
     }
 
+    /// Each frame, mouse look's lock follows the game's wish, the window's focus and, on the
+    /// web, whether the page still has it (Escape ends it there without telling winit).
+    fn update_mouse_look(&mut self) {
+        let (Some(runner), Some(window)) = (&self.runner, &self.window) else {
+            return;
+        };
+        let wanted = runner.game().mouse_look();
+        let focused = self.has_focus && !self.occluded;
+        if let Some(change) = self.mouse_look.frame(wanted, focused, page_has_lock()) {
+            grab(window.as_ref(), change);
+        }
+    }
+
     /// One frame, then [`Game::after_present`] (saves the game marked), whether or not there
     /// was a display to present to.
     fn frame(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.update_mouse_look();
         self.update_safe_area();
         self.draw_frame(event_loop);
         if let Some(runner) = &mut self.runner {
@@ -472,10 +491,33 @@ impl<G: Game> ApplicationHandler for App<G> {
                         self.translator
                             .window_event(&event, runner.viewport(), line_px)
                     {
+                        // A click asks for mouse look's lock; the press still goes to the game.
+                        let wanted = runner.game().mouse_look();
+                        if self.mouse_look.pressed(&input, wanted) == Some(Grab::Lock)
+                            && let Some(window) = &self.window
+                        {
+                            self.mouse_look
+                                .lock_result(grab(window.as_ref(), Grab::Lock));
+                        }
                         runner.handle(input);
                     }
                 }
             }
+        }
+    }
+
+    /// Raw pointer motion becomes mouse look's `MouseMotion` while the lock holds (track G, M5).
+    fn device_event(
+        &mut self,
+        _event_loop: &dyn ActiveEventLoop,
+        _device_id: Option<DeviceId>,
+        event: DeviceEvent,
+    ) {
+        if let DeviceEvent::PointerMotion { delta } = event
+            && let Some(runner) = &mut self.runner
+            && let Some(input) = self.mouse_look.motion(delta, runner.viewport())
+        {
+            runner.handle(input);
         }
     }
 
@@ -500,6 +542,43 @@ impl<G: Game> ApplicationHandler for App<G> {
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
     }
+}
+
+/// Does what mouse look asks of the window: locks the pointer (natively, confined where it can't
+/// be locked, and hidden; on the web the page's lock hides it) or lets it go and shows it. True
+/// when the window took the request.
+fn grab(window: &dyn Window, change: Grab) -> bool {
+    use winit::window::CursorGrabMode;
+    match change {
+        Grab::Lock => {
+            let ok = window
+                .set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
+                .is_ok();
+            if ok && !cfg!(target_arch = "wasm32") {
+                window.set_cursor_visible(false);
+            }
+            ok
+        }
+        Grab::Release => {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            window.set_cursor_visible(true);
+            true
+        }
+    }
+}
+
+/// Whether the page has the pointer lock (`document.pointerLockElement`), on the web.
+#[cfg(target_arch = "wasm32")]
+fn page_has_lock() -> Option<bool> {
+    let document = web_sys::window()?.document()?;
+    Some(document.pointer_lock_element().is_some())
+}
+
+/// Natively there is no page: the window's answer to the request stands.
+#[cfg(not(target_arch = "wasm32"))]
+fn page_has_lock() -> Option<bool> {
+    None
 }
 
 /// Reports a host error: on stderr natively, in the console on the web.

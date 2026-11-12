@@ -229,4 +229,12 @@ pub trait Game: 'static {
     fn wants_quit(&self) -> bool {
         false
     }
+
+    /// Whether the game wants mouse look (track G, M5; [`crate::mouse_look`]): the host locks
+    /// the pointer on a mouse click and sends raw motion as `InputEvent::MouseMotion` while the
+    /// lock holds. Read every frame; false (the default) lets the pointer go, so a game turns it
+    /// off under its menus.
+    fn mouse_look(&self) -> bool {
+        false
+    }
 }
