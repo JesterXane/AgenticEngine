@@ -139,3 +139,19 @@ impl Producer {
         true
     }
 }
+
+impl Consumer {
+    /// Takes every record waiting in the queue onto the end of `out` as bytes, and returns
+    /// how many records that was. This is the game's side of a graph in another memory (the
+    /// web worklet): the bytes are posted as one message, and
+    /// [`Graph::receive`](crate::Graph::receive) takes them there. A write command and its
+    /// records of samples are queued together, so a batch never ends between them.
+    pub fn take_batch(&mut self, out: &mut Vec<u8>) -> usize {
+        let mut records = 0;
+        while let Some(record) = self.pop() {
+            out.extend_from_slice(&record);
+            records += 1;
+        }
+        records
+    }
+}

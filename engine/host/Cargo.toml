@@ -18,6 +18,9 @@ winit = "=0.31.0-beta.4"
 gilrs = { version = "=0.11.2", default-features = false, features = ["xinput"] }
 # The mixer graph the audio outputs play (track G, M3 part A).
 engine-audio = { path = "../audio" }
+# The engine's own FLAC and WAV readers, for the sound loader (`audio_load`; DECISIONS.md,
+# 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format").
+engine-audio-decode = { path = "../audio-decode" }
 
 # The native audio output, with default features only: no audioworklet or pipewire
 # (DECISIONS.md, 2026-11-09, "Track G, M3 audio part A").

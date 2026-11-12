@@ -3,7 +3,9 @@
 //! Native only, on a fake device; the web output waits for prototype 10.
 #![cfg(not(target_arch = "wasm32"))]
 
-use engine_audio::{AudioConfig, AudioState, BusDesc, BusId, Gain, PcmId, Sender, Source};
+use engine_audio::{
+    AudioConfig, AudioState, BusDesc, BusId, Gain, PcmId, Report, Sender, Source, VoiceId,
+};
 use engine_host::audio_native::{
     Backend, DeviceInfo, ErrorFn, OutputError, RenderFn, StreamControl,
 };
@@ -91,6 +93,9 @@ struct Listener {
     info: Option<AudioInfo>,
     started: u32,
     states: Vec<AudioState>,
+    /// How many reports came, and the last one.
+    reports: u32,
+    report: Report,
 }
 
 impl Game for Listener {
@@ -135,6 +140,11 @@ impl Game for Listener {
 
     fn audio_state_changed(&mut self, state: AudioState) {
         self.states.push(state);
+    }
+
+    fn audio_report(&mut self, report: &Report) {
+        self.reports += 1;
+        self.report = report.clone();
     }
 }
 
@@ -269,4 +279,174 @@ fn audio_starts_once() {
     runner.start_audio_with(fake.clone());
     assert_eq!(fake.0.borrow().opened, 1);
     assert_eq!(runner.game().started, 1);
+}
+
+// ---- The report back (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as
+// built, and the shipped format": a small per-frame report through the host) ----
+
+#[test]
+fn the_game_gets_a_report_each_frame() {
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake.clone());
+    runner.frame();
+    assert_eq!(runner.game().reports, 1);
+    assert_eq!(runner.game().report.frame, 0, "nothing rendered yet");
+
+    // One voice that plays, and one whose buffer doesn't exist.
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    let playing = sender.play(
+        Source::Pcm { buffer: PcmId(0) },
+        BusId(0),
+        Gain::UNITY,
+        None,
+    );
+    let refused = sender.play(
+        Source::Pcm { buffer: PcmId(9) },
+        BusId(0),
+        Gain::UNITY,
+        None,
+    );
+    assert_eq!((playing, refused), (VoiceId(1), VoiceId(2)));
+    fake.pull(256);
+    runner.frame();
+    let game = runner.game();
+    assert_eq!(game.reports, 2);
+    assert_eq!(game.report.frame, 256);
+    assert_eq!(game.report.stats.invalid, 1);
+    assert_eq!(
+        game.report.ended,
+        [refused],
+        "the refused voice is reported as ended"
+    );
+    assert!(game.report.music_taken.is_empty(), "no music players");
+
+    // The next frame's report holds only what ended since.
+    fake.pull(256);
+    runner.frame();
+    assert!(runner.game().report.ended.is_empty());
+    assert_eq!(runner.game().report.frame, 512);
+
+    // The playing voice is stopped: its end arrives once its ramp has played.
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    sender.send(engine_audio::Command::Stop { voice: playing }, None);
+    fake.pull(512);
+    runner.frame();
+    assert_eq!(runner.game().report.ended, [playing]);
+}
+
+#[test]
+fn a_failed_output_sends_no_reports() {
+    let fake = Fake::new();
+    fake.0.borrow_mut().no_device = true;
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake);
+    runner.frame();
+    runner.frame();
+    assert_eq!(runner.game().reports, 0);
+}
+
+// ---- The hookup for loading and music (`DECISIONS.md`, 2026-11-11, same row: "a larger
+// command queue in the host, sized at the hookup") ----
+
+#[test]
+fn the_queue_takes_a_large_load_in_one_frame() {
+    use engine_host::audio_native::QUEUE_CAPACITY;
+    // 16,384 records: a megabyte, and room for over half a million samples at once.
+    assert_eq!(QUEUE_CAPACITY, 16_384);
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.pcm_arena_bytes = 2 * 300_000;
+    let fake = Fake::new();
+    let mut runner = runner(Listener {
+        setup: Some(config),
+        ..Listener::default()
+    });
+    runner.start_audio_with(fake.clone());
+    let samples = vec![8192i16; 300_000];
+    // Buffer 0 is the game's start-up buffer; the load takes the next id.
+    let buffer = PcmId(1);
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    assert!(sender.pcm_reserve(buffer, 300_000, 1));
+    assert_eq!(
+        sender.pcm_write(buffer, 0, &samples),
+        300_000,
+        "all in one call"
+    );
+    assert!(sender.pcm_ready(buffer));
+    sender.play(Source::Pcm { buffer }, BusId(0), Gain::UNITY, None);
+    let out = fake.pull(256);
+    assert_eq!(out[0], 0.25);
+    assert_eq!(sender_dropped(&mut runner), 0);
+    runner.frame();
+    let report = &runner.game().report;
+    assert_eq!((report.stats.invalid, report.stats.pcm_refused), (0, 0));
+}
+
+fn sender_dropped(runner: &mut Runner<Listener, FakeClock>) -> u64 {
+    runner.game_mut().sender.as_mut().unwrap().dropped()
+}
+
+/// Music that is a steady level on both sides, for ever.
+struct Level;
+
+impl engine_audio::MusicSource for Level {
+    fn read(&mut self, out: &mut [i16]) -> usize {
+        out.fill(8192);
+        out.len() / 2
+    }
+
+    fn seek(&mut self, _frame: u64) {}
+}
+
+#[test]
+fn a_game_feeds_music_from_the_reports_frames_taken() {
+    use engine_audio::{
+        Command, MusicAction, MusicDesc, MusicFeeder, MusicId, MusicTrack, MusicWhen,
+    };
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.music = vec![MusicDesc::new("score", "master").ring_seconds(0.25)];
+    let player = MusicId(0);
+    // The fake device runs at 44.1 kHz: the game sizes its feeder from the rate it was told.
+    let ring = config.layout().unwrap().music_ring_frames(player, 44_100);
+    assert_eq!(ring, 11_025);
+    let fake = Fake::new();
+    let mut runner = runner(Listener {
+        setup: Some(config),
+        ..Listener::default()
+    });
+    runner.start_audio_with(fake.clone());
+    assert_eq!(runner.game().info.unwrap().sample_rate, Some(44_100));
+
+    let mut feeder = MusicFeeder::new(player, 1, ring);
+    let mut source = Level;
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    assert!(feeder.start(sender, MusicTrack::unlooped()));
+    feeder.pump(&mut source, sender, 0, 8192);
+    sender.send(
+        Command::Music {
+            when: MusicWhen::Now,
+            action: MusicAction::Play { player },
+        },
+        None,
+    );
+    let mut last = Vec::new();
+    for _ in 0..60 {
+        // One 60 Hz frame of audio, then the game's frame: the report, then more music.
+        last = fake.pull(735);
+        runner.frame();
+        let taken = runner.game().report.taken(player);
+        let sender = runner.game_mut().sender.as_mut().unwrap();
+        feeder.pump(&mut source, sender, taken, 4096);
+    }
+    let report = &runner.game().report;
+    assert_eq!(report.stats.music_underruns, 0, "the ring never ran dry");
+    assert_eq!(report.stats.music_dropped, 0, "and never overflowed");
+    assert_eq!(report.stats.invalid, 0);
+    assert!(
+        report.taken(player) > 40_000,
+        "{} frames played",
+        report.taken(player)
+    );
+    assert!(last.iter().all(|&s| s == 0.25), "the music is playing");
+    assert_eq!(sender_dropped(&mut runner), 0);
 }

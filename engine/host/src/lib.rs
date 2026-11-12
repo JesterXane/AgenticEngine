@@ -3,6 +3,7 @@
 
 mod app;
 pub mod audio;
+pub mod audio_load;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod audio_native;
 mod clock;

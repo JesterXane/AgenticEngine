@@ -251,8 +251,8 @@ Tests (written first, not run): `engine/audio/tests/spatializer.rs`; `VoiceLowpa
 ## Step 10 and what waits on other crates
 
 - **Step 10, the demo document** (`examples/audio-test` gaining a hunt scene and a music panel), is not built here: it comes from the coordinating session.
-- **`engine-host`** still starts the graph with part A's `AudioSetup`. The config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. Not there yet: handing the game a `MusicMeter` (`Graph::music_meter`), sizing the command queue for PCM and music chunks (it holds 1024 records), and a loader that slices decode, resample and write across frames.
-- **`engine-audio-worklet`** is still a stub waiting for prototype 10. The web path needs an entry point that takes a posted batch of records (commands with their sample records), and a message back with each player's frames taken.
+- **`engine-host`** starts the graph with part A's `AudioSetup`: the config's new fields (`pcm_arena_bytes`, `pcm_buffers`, `patches`, `music`) reach the graph through it unchanged, and the `Sender` it hands the game carries every new command. The report back, the larger queue and the loader came later: "The report back from the audio thread", "The host hookup" and "The loader", below.
+- **`engine-audio-worklet`** is still empty, waiting for prototype 10 and for a way to give the worklet the game's config. The two messages it needs (a posted batch of records in, the report back) are built in `engine-audio`: "The worklet side", below.
 - **The decoder** (step 4) is decided: effects as FLAC through the engine's own reader in `engine-audio-decode`; music's format is Open ("Step 4", above).
 
 ## Tests for parts C, E and B's slice (none run yet)
@@ -278,3 +278,83 @@ Mine, not asked:
 Not built, and a question for the owner: **loop points inside a buffer** (an intro that plays once, then a loop of the middle) and **a crossfade at the seam** (to loop material that wasn't cut to loop). The plain whole-buffer loop needs neither if the asset is cut to loop; whether assets will be is the open point.
 
 Tests (written first, not run): `engine/audio/tests/pcm_loop.rs`; a looped `Play` added to the round trip in `commands.rs`; an eighth test in `no_alloc.rs`.
+
+## The report back from the audio thread
+
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): the host and the browser's worklet gain a small per-frame report (counters and ended voices), built with the host hookup. **Status:** built Nov 11 for the native host; tests written and not run. The worklet's side is "The worklet side", below.
+
+- **`Report`** (`engine/audio/src/report.rs`): `frame` (frames rendered), `stats` (the graph's `Stats`), `music_taken` (each music player's frames taken: what a `MusicFeeder` needs; `Report::taken(player)`), `ended` (the voices that stopped playing since the last report, each once, in order) and `ended_lost`.
+- **The channel:** `report_channel(music_players)` gives a `ReportWriter` for the audio thread and a `ReportReader` for the game thread. `Graph::report(&mut writer)` writes after a render; `ReportReader::read(&mut report)` reads once a frame.
+- **Through the host, natively:** the output's callback writes the report after every render, the runner reads it each frame after the draw, and the game gets it in `Game::audio_report(&Report)` (`NativeOutput::read_report` for a game that drives the output itself). A failed output sends none.
+- **`Spatializer::forget_ended(&report.ended)`** drops the voices a report says have ended, so the game no longer calls `forget` for voices that end by themselves.
+
+Mine, not asked:
+
+- **What counts as ended:** a voice whose slot was freed (it played out, its stop or steal ramp finished, it was cut for room, its arena buffer was freed) and a voice that never started because its `Play` was refused (an unknown bus, a buffer that isn't ready, an unknown patch, no slot). So anything waiting on a voice id is always let go.
+- **The channel is atomics only:** neither end blocks, locks or allocates. Counters are read one by one, so one may be a block newer than another. `MusicMeter` stays as a second way to read frames taken.
+- **Ended voices** go through a ring of 1024 ids (`ENDED_RING`). While nothing reads, the graph keeps up to 256 more (`ENDED_STAGED`) and counts the rest in `ended_lost`; a game that sees `ended_lost` move should not trust its own list of live voices (and `Spatializer::forget` is still there).
+- A report is as old as the last audio callback, so `music_taken` can be a few milliseconds behind: a feeder then thinks the ring slightly fuller than it is, which is the safe side.
+- The report also has a byte form (`Report::write_bytes`, `read_bytes`, little-endian) for the worklet's message.
+- `Graph::take_ended` gives the same list to a caller that holds the graph (the recording sink).
+
+Tests (written first, not run): `engine/audio/tests/report.rs`; a ninth test in `engine/audio/tests/no_alloc.rs`; two tests added to `engine/host/tests/audio_hookup.rs`.
+
+## The host hookup
+
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): a larger command queue in the host, sized at the hookup; the report back is built with it. **Status:** built Nov 11, natively; tests written and not run.
+
+- **What a game needs to feed music is in its hands:** the rate in `AudioInfo` (to size a `MusicFeeder` from its own config: `Layout::music_ring_frames`), the `Sender`, and each frame's `Report::taken(player)` in `Game::audio_report`.
+- **The command queue holds 16,384 records** (`engine_host::audio_native::QUEUE_CAPACITY`; it was 1024).
+
+Mine, not asked:
+
+- **The queue's size, by arithmetic, not measured.** A record is 64 bytes, so the queue is a mebibyte, made once. Samples travel 32 to a record with one command in every 32 records, so one game frame can push about 508,000 samples: over five seconds of 48 kHz stereo. At 60 frames a second that would fill a 32 MB arena in about half a second, and it prefills a two-second ring of four stereo stems in two frames. The audio callback copies at most that mebibyte in one drain; how long that takes on the minimum phone is not measured. The loader's own budget, not the queue, is what bounds a frame's work.
+- The size is a constant in the host, not a game setting.
+- The game is given the report, not a `MusicMeter`: the report also works where the graph is in another memory (the web), and it is one thing to learn.
+
+Tests (written first, not run): two more tests in `engine/host/tests/audio_hookup.rs` (a 300,000-sample load in one call; music fed for a second from the report with no underrun).
+
+## The loader
+
+**Decided** (`DECISIONS.md`, 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format"): effects ship as their FLAC masters, read by the engine's own reader in `engine-audio-decode`; (Nov 9, M3C-Q5 (a) and Q8 (a)) they reach the arena in bounded chunks after our own resampler. **Status:** built Nov 11; tests written and not run.
+
+- **`engine_host::audio_load::SoundLoader`:** `load(buffer, bytes)` queues a FLAC or WAV file's bytes for an arena buffer id; `pump(&mut sender, budget)` once a frame does that frame's share and returns the loads that ended (`LoadDone::Loaded { buffer, frames, channels }` or `LoadDone::Failed { buffer, why }`); `pending()` counts what is left.
+- A file is read with `engine-audio-decode`, converted to the graph's rate with `Resampler` (step 5), turned to i16 and sent with `Sender::pcm_reserve`, `pcm_write` and `pcm_ready` (step 2). Mono and stereo.
+
+Mine, not asked:
+
+- **Where it lives: `engine-host`** (my proposal). `engine-audio` reads no files and gains no dependency; `engine-audio-decode` knows nothing of the graph. The host already depends on `engine-audio`, and now on `engine-audio-decode`. It is plain game-thread code and builds for the web too.
+- **The slices.** Loads run one at a time, in the order asked. A call to `pump` either reads one file (whole, and nothing else that call) or converts and sends up to `budget` frames of files already read, 4096 at a step, as far as the queue has room; what the queue can't take waits for the next call.
+- **Reading a file is one slice however long the file is.** `engine-audio-decode` reads a whole file in one call, so the budget can't shorten it: a long file stalls the frame it is read in. This is the one place the loader does not keep its promise; see the question in the report (a reader that hands out a block at a time, or reading on another thread natively).
+- **The format is told from the bytes:** a file that starts `fLaC` is FLAC; anything else is read as WAV.
+- **Failures come before anything is sent:** bytes that don't read, no frames, or more than two channels. The arena is untouched.
+- **`Loaded` means sent, not arrived.** If the arena had no room the graph counts it in `Report::stats.pcm_refused` (and the later writes in `invalid`); the loader isn't told which buffer. A game should size its arena so that doesn't happen, and can watch the counters.
+- The loader never frees or replaces a buffer: the game sends `PcmFree` itself.
+- The file is held decoded as f64 samples (as `engine-audio-decode` gives it) while it loads.
+
+Tests (written first, not run): `engine/host/tests/audio_load.rs`. It reads `engine/audio-decode/tests/fixtures/audio/tones.flac` (the ComfyUI-written file that crate's own tests use) and WAV files it makes itself.
+
+## The worklet side
+
+**Decided** (`DECISIONS.md`, 2026-11-09, "Track G, M3 audio part A": the web output is a second small wasm module in an AudioWorklet with no shared memory, proved first by prototype 10; 2026-11-11, "Track G, M3 audio parts C and E as built, and the shipped format": the worklet gains the report). **Status:** the two messages are built and tested headless in `engine-audio` (Nov 11; tests written, not run). **The worklet module itself is not built:** `engine-audio-worklet` is still empty, and says why.
+
+Built (pure code in `engine-audio`, the same on every target):
+
+- **Commands in, as one message.** On the game's side `Consumer::take_batch(&mut bytes)` empties the command queue into bytes: every record, with the sample records that follow PCM and music writes. In the worklet `Graph::receive(&bytes)` takes them. It is the same code path as `Graph::drain` on the same records, so a posted batch plays the same samples as the native queue.
+- **The report back, as one message.** In the worklet `Graph::fill_report(&mut report)` then `Report::write_bytes(&mut buffer)`; on the game's side `Report::read_bytes(&bytes)`.
+
+Mine, not asked:
+
+- A batch is whatever the queue held: there is no size limit of its own, so it is bounded by the queue (a mebibyte in the native host). A write command and its sample records are queued together, so a batch never ends between them.
+- A damaged batch never panics: bytes past the last whole record, a record that doesn't decode, and a write whose sample records were cut off are each counted in `Stats::invalid`.
+- The report's byte form is little-endian: frame, six counters and `ended_lost` as u64; the counts of music players and ended voices as u32; then each player's frames taken (u64) and each ended voice (u32). 72 bytes plus the lists.
+- `fill_report` and `receive` don't allocate (given a report whose lists have grown), so both can run on the audio rendering thread.
+
+Not built, and what each waits for:
+
+1. **The worklet module's exports** (`engine-audio-worklet`): init, render a block, take a batch, give the report. They need a graph, and a graph needs the game's `AudioConfig` inside the worklet's memory. **The config has no byte form,** and nothing decided says how it gets there: a question for the owner (in the report).
+2. **Prototype 10's result:** whether the module-in-a-worklet path works on the iPhone, or the decided fallback (cpal's main-thread output) is taken. Not run yet.
+3. **The xtask build step, `worklet.js` and the web glue in `engine-host`** (creating the context, the unlock on a gesture, posting batches each frame, reading report messages into `Game::audio_report`): approved with part A, waiting for the prototype.
+4. **How large a posted batch may be on the iPhone** before the rendering thread glitches while copying it: the design's own risk, to be measured with the prototype. The native queue's size was not chosen with it in mind.
+
+Tests (written first, not run): `engine/audio/tests/worklet_batch.rs`; a tenth test in `engine/audio/tests/no_alloc.rs`.
