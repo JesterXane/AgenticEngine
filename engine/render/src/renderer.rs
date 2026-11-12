@@ -9671,7 +9671,25 @@ impl Renderer {
         }
         // Compute particles step once a frame, before anything draws them (`DECISIONS.md`, "3c
         // step 8, compute particles on native"); the frame drawn is marked where they are.
-        let simulated = self.sims.step(gpu, frame);
+        // Each GI group's distance field from last frame, for simulations to collide with.
+        let fields: Vec<crate::simulation::FieldSource> = self
+            .gi_inputs
+            .iter()
+            .flatten()
+            .filter_map(|g| {
+                let layers = self.groups.get(g.group)?.layers.clone();
+                Some(crate::simulation::FieldSource {
+                    layers,
+                    place: crate::simulation::FieldPlace {
+                        origin: g.domain.origin,
+                        texel: g.domain.texel,
+                        size: g.domain.size,
+                    },
+                    view: g.distance.view.clone(),
+                })
+            })
+            .collect();
+        let simulated = self.sims.step(gpu, frame, &fields);
         let frame = simulated.as_ref().unwrap_or(frame);
         let now = |clock: &Option<Box<dyn Clock>>| clock.as_ref().map(|c| c.now_ns());
         let start = now(&self.clock);

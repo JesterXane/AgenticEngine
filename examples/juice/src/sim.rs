@@ -12,7 +12,11 @@
 
 use engine_render::color::Color;
 use engine_render::finish::Finish;
+use engine_render::gi::{
+    GI_DISC_BUDGET, GI_ELEVATION, GI_HEIGHT_SCALE, GI_RIM, Gi, GiDomain, GiPreset, GiSky,
+};
 use engine_render::gpu::{Gpu, Target, read_rgba};
+use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
 use engine_render::particles::Emitter;
 use engine_render::renderer::Renderer;
@@ -133,6 +137,60 @@ fn swarm() -> Emitter {
     }
 }
 
+/// The slab rain falls on: a mesh, its size, and its place (tilted).
+const SLAB: engine_render::scene::MeshId = engine_render::scene::MeshId(1);
+const SLAB_SIZE: (f64, f64) = (260.0, 24.0);
+
+fn slab() -> engine_render::shapes::Shape {
+    use engine_render::shapes::{Paint, Part, Path, Shape};
+    Shape {
+        parts: vec![Part::fill(
+            Path::rect(
+                (-SLAB_SIZE.0 / 2.0) as f32,
+                (-SLAB_SIZE.1 / 2.0) as f32,
+                SLAB_SIZE.0 as f32,
+                SLAB_SIZE.1 as f32,
+            ),
+            Paint::Solid(Color::WHITE),
+        )],
+        pen: None,
+    }
+}
+
+fn slab_at() -> Transform {
+    Transform {
+        rotation: 0.3,
+        ..Transform::at(240.0, 170.0)
+    }
+}
+
+/// Rain: 300 a second falling from a line, in world space, bouncing off the scene with
+/// `collide` (else falling through).
+fn rain(collide: bool) -> Emitter {
+    Emitter {
+        spawn: engine_render::particles::Spawn::Line { length: 220.0 },
+        velocity: (0.0, 40.0),
+        speed_spread: 0.3,
+        gravity: (0.0, 220.0),
+        size: (3.0, 3.0),
+        color: (
+            Color::linear(0.7, 0.85, 1.0, 1.0),
+            Color::linear(0.7, 0.85, 1.0, 1.0),
+        ),
+        glow: true,
+        simulate: Some(Simulation {
+            world_space: true,
+            collide: collide.then_some(engine_render::simulation::SceneCollide {
+                radius: 2.0,
+                restitution: 0.3,
+                friction: 0.2,
+            }),
+            ..Simulation::new(3000)
+        }),
+        ..Emitter::new(0x5eed_000a, 300.0, 3.0)
+    }
+}
+
 fn untoned(scene: &mut Scene) {
     scene
         .teleport_finish(Finish {
@@ -232,6 +290,88 @@ fn run() -> Result<(), String> {
             "{path}: {} live on the CPU, {drawn} of {} drawn, {stray} stray pixels",
             centres.len(),
             checked.len()
+        );
+    }
+
+    // Collision with the scene (step 8c): rain onto a tilted slab GI knows as an occluder, with
+    // collision and without, counting the rain's lit pixels inside and under the slab on the last
+    // frame (the rain drawn on its own, after the frame that stepped it).
+    for collide in [false, true] {
+        let mut renderer = Renderer::with_samples(&gpu, 4)?;
+        renderer.add_shape(&gpu, SLAB, slab())?;
+        renderer.set_groups(vec![LayerGroup::new(-50..=50)])?;
+        renderer.set_gi(Some(Gi {
+            preset: GiPreset::Auto,
+            domains: vec![GiDomain::group(0..=0)],
+            bounce: 1.0,
+            rim: GI_RIM,
+            disc_budget: GI_DISC_BUDGET,
+            elevation: GI_ELEVATION,
+            height_scale: GI_HEIGHT_SCALE,
+            sky: GiSky::Ambient,
+        }))?;
+        let mut scene = Scene::new();
+        untoned(&mut scene);
+        let mesh = Visual::Mesh {
+            mesh: SLAB,
+            tint: Color::linear(0.05, 0.05, 0.05, 1.0),
+        };
+        scene.add(Pass::World, None, 0, mesh, slab_at());
+        let e = rain(collide);
+        let node = scene.add(
+            Pass::World,
+            None,
+            0,
+            Visual::Particles(e),
+            Transform::at(240.0, 20.0),
+        );
+        let last = 240;
+        for k in 0..=last {
+            scene.begin_step();
+            scene.set_time(k as f64 / 60.0);
+            let frame = scene.frame(1.0, VIEW);
+            renderer.render(&gpu, &frame, VIEW, &target, Color::BLACK);
+        }
+        let mut alone = scene.frame(1.0, VIEW);
+        alone.world.items.retain(|i| i.node == node);
+        renderer.render(&gpu, &alone, VIEW, &target, Color::BLACK);
+        let rgba = block_on(read_rgba(&gpu, &target))?;
+        // Each pixel's place in the slab's own space: inside is |x| < half its length and |y| < half
+        // its thickness, under is past its far face.
+        let at = slab_at();
+        let (c, s) = (
+            engine_core::math::cos(at.rotation),
+            engine_core::math::sin(at.rotation),
+        );
+        let local = |(x, y): (f64, f64)| {
+            let (dx, dy) = (x - at.translation.0, y - at.translation.1);
+            (c * dx + s * dy, -s * dx + c * dy)
+        };
+        let (mut inside, mut under) = (0, 0);
+        for y in 0..h {
+            for x in 0..w {
+                if !lit(&rgba, x, y) {
+                    continue;
+                }
+                let world = ((x as f64 + 0.5) / SCALE, (y as f64 + 0.5) / SCALE);
+                let (sx, sy) = local(world);
+                if sx.abs() < SLAB_SIZE.0 / 2.0 - 2.0 {
+                    if sy.abs() < SLAB_SIZE.1 / 2.0 - 2.0 {
+                        inside += 1;
+                    } else if sy > SLAB_SIZE.1 / 2.0 + 2.0 {
+                        under += 1;
+                    }
+                }
+            }
+        }
+        let path = format!(
+            "{folder}/rain-{}.png",
+            if collide { "collide" } else { "free" }
+        );
+        std::fs::write(&path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())?;
+        println!(
+            "{path}: collision {}, {inside} lit pixels inside the slab, {under} under it",
+            if collide { "on" } else { "off" }
         );
     }
 

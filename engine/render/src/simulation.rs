@@ -99,6 +99,10 @@ impl Simulation {
                         .into(),
                 );
             }
+            // The scene's field is in the pass's space: so must its particles be.
+            if !self.world_space {
+                return Err("a simulation collides with the scene only in world space".into());
+            }
         }
         let (strength, scale) = self.turbulence;
         if !(self.wind.is_finite() && strength.is_finite() && scale.is_finite() && scale > 0.0) {
@@ -451,6 +455,7 @@ pub fn gpu_params(
     node: Affine,
     wind: (f64, f64),
     base_row: u32,
+    field: Option<&FieldPlace>,
 ) -> [u8; PARAMS_BYTES] {
     let (kind, sx, sy) = match e.spawn {
         crate::particles::Spawn::Point => (0.0, 0.0, 0.0),
@@ -491,7 +496,7 @@ pub fn gpu_params(
         collide.map_or(0.0, |c| c.radius),
         collide.map_or(0.0, |c| c.restitution),
         collide.map_or(0.0, |c| c.friction),
-        f64::from(u8::from(collide.is_some())),
+        f64::from(u8::from(collide.is_some() && field.is_some())),
         0.0,
     ];
     let mut kinds = 0u32;
@@ -512,6 +517,10 @@ pub fn gpu_params(
         kinds |= k << (2 * i);
         floats.extend([place.0, place.1, strength, radius]);
     }
+    // The field's place: its top-left corner in the pass, texels a world unit and its texel.
+    floats.extend(field.map_or([0.0; 4], |f| {
+        [f.origin.0, f.origin.1, 1.0 / f.texel, f.texel]
+    }));
     let words = [
         e.seed,
         sim.count.clamp(1, MAX_SIMULATED),
@@ -521,6 +530,10 @@ pub fn gpu_params(
         base_row,
         u32::from(step.clear),
         kinds,
+        field.map_or(0, |f| f.size.0),
+        field.map_or(0, |f| f.size.1),
+        0,
+        0,
     ];
     let mut out = [0u8; PARAMS_BYTES];
     let bytes = floats
@@ -536,7 +549,7 @@ pub fn gpu_params(
 /// The compute shader: one invocation a pool slot, following [`Simulator::step`] (turbulence and
 /// its hash as `noise` and `noise_hash`; the launch as the closed form's). The state buffer holds
 /// two vec4s a particle at its row: place and velocity, then age, life and its generation's
-/// bits; life 0 is empty. Collision with GI's field comes in step 8c.
+/// bits; life 0 is empty. Collision reads GI's distance field for the emitter's group.
 pub const SIM_SHADER: &str = r#"
 struct SimParams {
     a: vec4<f32>,       // dt, newest age, rate, life
@@ -548,12 +561,17 @@ struct SimParams {
     turb: vec4<f32>,    // turbulence strength and scale, noise clock, collide radius
     coll: vec4<f32>,    // restitution, friction, collide on
     fields: array<vec4<f32>, 4>, // place, strength, radius
+    field: vec4<f32>,   // the distance field's corner, texels a world unit, its texel
     ints: vec4<u32>,    // seed, count, newest slot, births
     ints2: vec4<u32>,   // newest generation, base row, clear, field kinds
+    field_size: vec4<u32>, // the distance field's size in texels
 };
 
 @group(0) @binding(0) var<uniform> p: SimParams;
 @group(0) @binding(1) var<storage, read_write> state: array<vec4<f32>>;
+// GI's signed distance field for the emitter's layer group, in GI texels (last frame's; a 1×1
+// stand-in where there's none).
+@group(0) @binding(2) var field_tex: texture_2d<f32>;
 
 const STATE_WIDTH: u32 = 4096u;
 
@@ -637,15 +655,57 @@ fn acceleration(pos: vec2<f32>) -> vec2<f32> {
     return acc;
 }
 
-// `crate::simulation` `advance` (collision comes in step 8c): place and velocity, then age.
+// The signed distance to the scene's shapes at `pos` in world units, bilinear between GI texel
+// centres; a large distance off the field.
+fn scene_distance(pos: vec2<f32>) -> f32 {
+    let t = (pos - p.field.xy) * p.field.z - vec2(0.5);
+    let size = vec2<i32>(p.field_size.xy);
+    let base = vec2<i32>(floor(t));
+    if any(base < vec2(0)) || any(base + vec2(1) >= size) {
+        return 1e9;
+    }
+    let f = t - floor(t);
+    let d00 = textureLoad(field_tex, base, 0).x;
+    let d10 = textureLoad(field_tex, base + vec2(1, 0), 0).x;
+    let d01 = textureLoad(field_tex, base + vec2(0, 1), 0).x;
+    let d11 = textureLoad(field_tex, base + vec2(1, 1), 0).x;
+    let d = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+    return d * p.field.w;
+}
+
+// `crate::simulation` `advance`: velocity by drag and acceleration, place by velocity, then a
+// collision: within its radius of a shape it is pushed out along the field's slope (central
+// differences a world unit apart), its speed into the shape reversed × restitution and along it
+// × (1 − friction).
 fn advance(q: vec4<f32>, dt: f32) -> vec4<f32> {
     var decay = 1.0;
     if p.b.w > 0.0 {
         decay = exp(-p.b.w * dt);
     }
     let acc = acceleration(q.xy);
-    let v = q.zw * decay + acc * dt;
-    return vec4(q.xy + v * dt, v);
+    var v = q.zw * decay + acc * dt;
+    var pos = q.xy + v * dt;
+    if p.coll.z > 0.5 {
+        let radius = p.turb.w;
+        let d = scene_distance(pos);
+        if d < radius {
+            let g = vec2(
+                scene_distance(pos + vec2(1.0, 0.0)) - scene_distance(pos - vec2(1.0, 0.0)),
+                scene_distance(pos + vec2(0.0, 1.0)) - scene_distance(pos - vec2(0.0, 1.0)),
+            );
+            let len = length(g);
+            if len > 1e-6 && len < 1e8 {
+                let n = g / len;
+                pos = pos + n * (radius - d);
+                let vn = dot(v, n);
+                if vn < 0.0 {
+                    let slide = v - vn * n;
+                    v = slide * (1.0 - p.coll.y) - p.coll.x * vn * n;
+                }
+            }
+        }
+    }
+    return vec4(pos, v);
 }
 
 @compute @workgroup_size(64)
@@ -742,6 +802,8 @@ pub struct SimGpu {
     rows: u32,
     buffer: Option<wgpu::Buffer>,
     params: Option<(wgpu::Buffer, usize)>,
+    /// A 1×1 stand-in for the distance field where an emitter has none.
+    no_field: Option<wgpu::TextureView>,
     pipeline: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
     slots: Vec<Slot>,
     frame: u64,
@@ -779,6 +841,7 @@ impl SimGpu {
             rows: 0,
             buffer: None,
             params: None,
+            no_field: None,
             pipeline: None,
             slots: Vec::new(),
             frame: 0,
@@ -795,6 +858,7 @@ impl SimGpu {
         &mut self,
         gpu: &crate::gpu::Gpu,
         frame: &crate::scene::Frame,
+        fields: &[FieldSource],
     ) -> Option<crate::scene::Frame> {
         use crate::scene::Visual;
         let simulated = |e: &Emitter| {
@@ -816,7 +880,7 @@ impl SimGpu {
         let mut frame = frame.clone();
         let wind = (frame.world.wind.strength, frame.world.wind.lean);
         // Each job: its slot index and its step's parameters.
-        let mut jobs: Vec<(usize, [u8; PARAMS_BYTES])> = Vec::new();
+        let mut jobs: Vec<(usize, [u8; PARAMS_BYTES], Option<usize>)> = Vec::new();
         for pass in [&mut frame.world, &mut frame.screen] {
             for item in pass.items.iter_mut() {
                 let Visual::Particles(e) = item.visual else {
@@ -849,9 +913,12 @@ impl SimGpu {
                 let slot = &mut self.slots[index];
                 slot.seen = self.frame;
                 if let Some(step) = gpu_step(&e, &sim, slot.last, item.time) {
-                    let params = gpu_params(&e, &sim, &step, item.transform, wind, slot.row);
+                    // Its layer group's distance field, if GI has one (last frame's).
+                    let field = fields.iter().position(|f| f.layers.contains(&item.layer));
+                    let place = field.map(|f| &fields[f].place);
+                    let params = gpu_params(&e, &sim, &step, item.transform, wind, slot.row, place);
                     slot.last = Some(item.time);
-                    jobs.push((index, params));
+                    jobs.push((index, params, field));
                 }
                 item.sim = Some(SimDraw {
                     row: slot.row,
@@ -870,7 +937,7 @@ impl SimGpu {
         let frame_now = self.frame;
         self.slots.retain(|s| s.seen == frame_now);
         self.grow(gpu);
-        self.dispatch(gpu, &jobs);
+        self.dispatch(gpu, &jobs, fields);
         Some(frame)
     }
 
@@ -919,7 +986,12 @@ impl SimGpu {
     }
 
     /// Runs the jobs' steps, then copies every kept slot's rows into the texture.
-    fn dispatch(&mut self, gpu: &crate::gpu::Gpu, jobs: &[(usize, [u8; PARAMS_BYTES])]) {
+    fn dispatch(
+        &mut self,
+        gpu: &crate::gpu::Gpu,
+        jobs: &[(usize, [u8; PARAMS_BYTES], Option<usize>)],
+        fields: &[FieldSource],
+    ) {
         let Some(buffer) = &self.buffer else {
             return;
         };
@@ -940,35 +1012,65 @@ impl SimGpu {
             }
             let (params, _) = self.params.as_ref().unwrap();
             let mut bytes = vec![0u8; jobs.len() * stride];
-            for (k, (_, p)) in jobs.iter().enumerate() {
+            for (k, (_, p, _)) in jobs.iter().enumerate() {
                 bytes[k * stride..k * stride + PARAMS_BYTES].copy_from_slice(p);
             }
             gpu.queue.write_buffer(params, 0, &bytes);
-            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("simulation step"),
-                layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: params,
-                            offset: 0,
-                            size: std::num::NonZeroU64::new(PARAMS_BYTES as u64),
-                        }),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: buffer.as_entire_binding(),
-                    },
-                ],
-            });
+            // One bind group a distance field the jobs use, and one with the stand-in.
+            let stand_in = self
+                .no_field
+                .get_or_insert_with(|| {
+                    let t = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("no distance field"),
+                        size: wgpu::Extent3d {
+                            width: 1,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::R16Float,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    });
+                    t.create_view(&wgpu::TextureViewDescriptor::default())
+                })
+                .clone();
+            let bind = |view: &wgpu::TextureView| {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("simulation step"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: params,
+                                offset: 0,
+                                size: std::num::NonZeroU64::new(PARAMS_BYTES as u64),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                    ],
+                })
+            };
+            let binds: Vec<wgpu::BindGroup> = fields.iter().map(|f| bind(&f.view)).collect();
+            let unfielded = bind(&stand_in);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("simulate particles"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(pipeline);
-            for (k, (index, _)) in jobs.iter().enumerate() {
-                pass.set_bind_group(0, &bind, &[(k * stride) as u32]);
+            for (k, (index, _, field)) in jobs.iter().enumerate() {
+                let group = field.map_or(&unfielded, |f| &binds[f]);
+                pass.set_bind_group(0, group, &[(k * stride) as u32]);
                 pass.dispatch_workgroups(self.slots[*index].count.div_ceil(64), 1, 1);
             }
         }
@@ -1029,6 +1131,16 @@ fn pipeline(gpu: &crate::gpu::Gpu) -> (wgpu::ComputePipeline, wgpu::BindGroupLay
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
         ],
     });
     let module = gpu
@@ -1055,4 +1167,21 @@ fn pipeline(gpu: &crate::gpu::Gpu) -> (wgpu::ComputePipeline, wgpu::BindGroupLay
             cache: None,
         });
     (pipeline, layout)
+}
+
+/// Where a GI domain's distance field lies (`crate::gi::internal::Domain`): its top-left corner
+/// in its pass, its texel's side in world units, and its size in texels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldPlace {
+    pub origin: (f64, f64),
+    pub texel: f64,
+    pub size: (u32, u32),
+}
+
+/// A GI distance field a simulation may collide with: the layers of its group, where it lies,
+/// and its texture (signed distance in GI texels, `R16Float`).
+pub struct FieldSource {
+    pub layers: std::ops::RangeInclusive<i32>,
+    pub place: FieldPlace,
+    pub view: wgpu::TextureView,
 }

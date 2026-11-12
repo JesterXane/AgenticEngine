@@ -284,15 +284,25 @@ only from 3 children, whole repeats a rope link, and a ribbon emitter drawing no
   stand-in where nothing is simulated, so WebGL2 binds one too): the renderer marks its own copy
   of the frame (`DrawItem::sim`: first row, pool, world space), and the vertex shader draws a
   marked emitter's pool from the texture (dots: size and colour by age over life; ribbons are
-  closed form's), through its pass's view when in world space. Collision with GI's field comes
-  in step 8c.
+  closed form's), through its pass's view when in world space.
+- **Collision with the scene** (step 8c): a simulation with `collide` (which needs
+  `world_space`: the field is in the pass's space) on a layer of a GI group meets that group's
+  signed distance field, last frame's (the step runs before this frame's GI: one frame behind,
+  my detail). The renderer hands each GI group's layers, domain and field to the step
+  (`FieldSource`); the shader samples it bilinearly between texel centres, in world units, and
+  applies the CPU reference's rule (push out along the slope by central differences a world
+  unit apart, reflect the speed into it, slide). Off the field, or with no GI there, nothing
+  collides.
 - **Checked on the RTX 5070 Ti** (`juice-sim`): a world-space fountain of 400 a second (pool
   2,000) from a swaying node, with gravity, drag and a vortex, stepped at 60 frames a second
   beside the CPU reference: at 1.5 s 600 of 600 drawn where the CPU puts them and 0 stray
   pixels; at 2.5 s 941 of 941 and 0; at 3.5 s 937 of 937 and 12 stray pixels (f32 against f64
   through the vortex over seconds; visual only, as decided). A swarm of 100,000 (an attractor and
   turbulence) renders in 0.45 ms a frame (median CPU wall clock, render and wait). The
-  glassworks renders are byte-identical to step 7's.
+  glassworks renders are byte-identical to step 7's. Collision: rain (300 a second, world
+  space) on a tilted slab GI knows as an occluder, drawn on its own after 4 s: with collision 0
+  of its lit pixels inside the slab and 0 under it (it lands, slides down and pours off the
+  end); without, 637 and 2,296.
 - **My details:** the integrator, the wind's push, the fields' falloff, the noise, the
   collision's push and slope, the pool's turnover, and the jump rule.
 
