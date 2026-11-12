@@ -2833,6 +2833,7 @@ version = "0.1.0"
 dependencies = [
  "engine-core",
  "engine-ecs",
+ "engine-physics",
  "wasm-bindgen-test",
 ]
 
