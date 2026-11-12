@@ -8,6 +8,7 @@
 use engine_core::json::Json;
 
 use crate::data::{DataError, Report, read_number};
+use crate::temperament::{Rate, Temperament};
 
 pub use crate::choice::{
     Action, Candidate, Choice, Doer, MAX_CANDIDATES, chances, choose, idle, intent_chances, nearby,
@@ -56,6 +57,29 @@ pub struct DecisionSettings {
 }
 
 impl DecisionSettings {
+    /// These settings as one NPC has them: each of the six a personality trait may multiply,
+    /// times its temperament's multiplier. The same settings for an NPC with no temperament. The
+    /// two lengths of time are left alone, and a temperature stays above 0.
+    #[must_use]
+    pub fn tempered(&self, temperament: Option<&Temperament>) -> DecisionSettings {
+        let Some(own) = temperament else {
+            return *self;
+        };
+        /// The least a temperature may come to: a trait may make choices all but certain.
+        const COLDEST: f32 = 1.0e-4;
+        let impulsiveness = own.get(Rate::Impulsiveness);
+        DecisionSettings {
+            need: self.need * own.get(Rate::Urgency),
+            idle_score: self.idle_score * own.get(Rate::Idleness),
+            intent_temperature: (self.intent_temperature * impulsiveness).max(COLDEST),
+            target_temperature: (self.target_temperature * impulsiveness).max(COLDEST),
+            place: self.place * own.get(Rate::PlacePull),
+            travel: self.travel * own.get(Rate::TravelReluctance),
+            fear_detour: self.fear_detour * own.get(Rate::RoadCaution),
+            ..*self
+        }
+    }
+
     /// Reads the `decisions` document, or returns every problem in it.
     pub fn parse(text: &str) -> Result<DecisionSettings, Vec<DataError>> {
         const KEYS: [&str; 9] = [

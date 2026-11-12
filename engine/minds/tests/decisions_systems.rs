@@ -18,6 +18,7 @@ use engine_minds::places::{PlaceFeelings, Whereabouts};
 use engine_minds::relationships::Relationships;
 use engine_minds::senses::{Census, Kind, Percepts, SENSES_SET, perceive, take_census};
 use engine_minds::start::StartState;
+use engine_minds::temperament::{Rate, Temper, Temperament, TraitId, set_temperament};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -642,4 +643,157 @@ fn a_schedule_without_the_parts_resources_says_which_are_missing() {
     ] {
         assert!(problems.contains(resource), "{resource}: {problems}");
     }
+}
+
+// --- what a temperament does to choices (Nov 12) ---
+//
+// `DECISIONS.md`, "Living Minds, what a personality trait may multiply: all twenty-six", items
+// 19 to 24. Each multiplies the decisions document's own value for the NPC that is choosing.
+
+fn temperament(multipliers: &[(Rate, f32)]) -> Temperament {
+    let mut temper = Temper::NEUTRAL;
+    for &(rate, value) in multipliers {
+        temper = temper.with(rate, value);
+    }
+    Temperament::new(TraitId(0), temper)
+}
+
+/// The settings an NPC chooses by are the document's, each multiplied by its trait's multiplier
+/// for it. The two lengths of time are nobody's temperament.
+#[test]
+fn an_npcs_settings_are_the_documents_times_its_traits_multipliers() {
+    let document = DecisionSettings {
+        need: 1.0,
+        idle_score: 0.2,
+        idle_seconds: 60.0,
+        intent_temperature: 0.1,
+        target_temperature: 0.2,
+        place: 1.0,
+        travel: 0.1,
+        fear_detour: 3.0,
+        seconds_per_cost: 100.0,
+    };
+    assert_eq!(document.tempered(None), document);
+    let own = document.tempered(Some(&temperament(&[
+        (Rate::Urgency, 2.0),
+        (Rate::Idleness, 0.5),
+        (Rate::Impulsiveness, 3.0),
+        (Rate::PlacePull, 0.5),
+        (Rate::TravelReluctance, 2.0),
+        (Rate::RoadCaution, 0.0),
+    ])));
+    assert!(close(own.need, 2.0));
+    assert!(close(own.idle_score, 0.1));
+    assert!(close(own.intent_temperature, 0.3));
+    assert!(close(own.target_temperature, 0.6));
+    assert!(close(own.place, 0.5));
+    assert!(close(own.travel, 0.2));
+    assert_eq!(own.fear_detour, 0.0);
+    assert_eq!(own.idle_seconds, 60.0);
+    assert_eq!(own.seconds_per_cost, 100.0);
+
+    // A temperature has to stay above nothing, however steady the trait.
+    let steady = document.tempered(Some(&temperament(&[(Rate::Impulsiveness, 0.0)])));
+    assert!(steady.intent_temperature > 0.0 && steady.target_temperature > 0.0);
+    assert!(steady.intent_temperature < 0.001);
+}
+
+/// Item 24. An NPC with no caution on the road walks through the lane it fears, where another
+/// goes round by the field.
+#[test]
+fn road_caution_scales_how_much_fear_bends_a_route() {
+    let (mut world, mut schedule) = world_with(Loop::Whole, 1);
+    let (careful, reckless) = (npc(&mut world, HOME), npc(&mut world, HOME));
+    bakery(&mut world);
+    for walker in [careful, reckless] {
+        let known = world.get_mut::<KnownEntities>(walker).unwrap();
+        known.learn(EntityNumber(u32::from(MARKET.0)));
+        known.learn(BAKERY);
+        let at = geography().at(0.0);
+        world
+            .get_mut::<PlaceFeelings>(walker)
+            .unwrap()
+            .set(LANE, -1.0, at);
+    }
+    assert!(set_temperament(
+        &mut world,
+        reckless,
+        temperament(&[(Rate::RoadCaution, 0.0)])
+    ));
+    set_time(&mut world, 10.0);
+    schedule.run(&mut world);
+    assert!(
+        matches!(
+            doing(&world, careful),
+            Doing::Going {
+                to: MARKET,
+                next: FIELD,
+                ..
+            }
+        ),
+        "{:?}",
+        doing(&world, careful)
+    );
+    assert!(
+        matches!(
+            doing(&world, reckless),
+            Doing::Going {
+                to: MARKET,
+                next: LANE,
+                ..
+            }
+        ),
+        "{:?}",
+        doing(&world, reckless)
+    );
+}
+
+/// Item 20. Where doing nothing scores a little, a very idle NPC does nothing and a plain one
+/// eats.
+#[test]
+fn idleness_scales_how_attractive_doing_nothing_is() {
+    let (mut world, mut schedule) = world_with(Loop::Bare, 1);
+    world.resource_mut::<DecisionSettings>().unwrap().idle_score = 0.05;
+    let (plain, idle) = (npc(&mut world, MARKET), npc(&mut world, MARKET));
+    let stall = bakery(&mut world);
+    sees(&mut world, plain, stall);
+    sees(&mut world, idle, stall);
+    assert!(set_temperament(
+        &mut world,
+        idle,
+        temperament(&[(Rate::Idleness, 1_000.0)])
+    ));
+    set_time(&mut world, 10.0);
+    schedule.run(&mut world);
+    assert!(matches!(doing(&world, plain), Doing::Acting { .. }));
+    assert!(
+        matches!(doing(&world, idle), Doing::Idle { .. }),
+        "{:?}",
+        doing(&world, idle)
+    );
+}
+
+/// Item 19. An NPC that unmet drives hardly push does nothing where a plain one eats, at the
+/// same small score for idling.
+#[test]
+fn urgency_scales_how_hard_unmet_drives_push() {
+    let (mut world, mut schedule) = world_with(Loop::Bare, 1);
+    world.resource_mut::<DecisionSettings>().unwrap().idle_score = 0.05;
+    let (plain, unhurried) = (npc(&mut world, MARKET), npc(&mut world, MARKET));
+    let stall = bakery(&mut world);
+    sees(&mut world, plain, stall);
+    sees(&mut world, unhurried, stall);
+    assert!(set_temperament(
+        &mut world,
+        unhurried,
+        temperament(&[(Rate::Urgency, 0.0)])
+    ));
+    set_time(&mut world, 10.0);
+    schedule.run(&mut world);
+    assert!(matches!(doing(&world, plain), Doing::Acting { .. }));
+    assert!(
+        matches!(doing(&world, unhurried), Doing::Idle { .. }),
+        "{:?}",
+        doing(&world, unhurried)
+    );
 }

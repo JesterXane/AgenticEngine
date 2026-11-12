@@ -124,7 +124,12 @@ type Decider<'a> = (
         &'a Percepts,
         Option<&'a mut ChoiceTrace>,
     ),
-    (Option<&'a Drives>, Option<&'a Moods>, Option<&'a Traits>),
+    (
+        Option<&'a Drives>,
+        Option<&'a Moods>,
+        Option<&'a Traits>,
+        Option<&'a Temperament>,
+    ),
     (
         Option<&'a Relationships>,
         Option<&'a PlaceFeelings>,
@@ -173,8 +178,10 @@ pub fn decide(
             if intent.doing != Doing::Undecided {
                 return;
             }
-            let (drives, moods, traits) = feelings;
+            let (drives, moods, traits, temperament) = feelings;
             let (relationships, places, known) = others;
+            // The document's settings as this NPC's trait has them.
+            let settings = settings.tempered(temperament);
             let doer = Doer {
                 drives,
                 moods,
