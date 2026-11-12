@@ -1,0 +1,1874 @@
+format = 1
+asset = "region-green"
+recipe_hash = "ed1886052ddbd1f0"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "harvest-1621"
+format = 1
+hash = "274489fc43151de4"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "362283fd75f27550189661ad9a70efb14c8db956901232ea57d978c037a0dee2"
+seed = "3377734647802641657"
+gpu_seconds = 14.481
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "442cd0b6a6a69be09f33e1a9e56d2289359062f5877a870a5292df1194c22b36"
+seed = "3400517651826723275"
+gpu_seconds = 11.888
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "d7d180fee3247446fbc699b1d7a90b6590710264b7cedd19c3d7c381edc56719"
+seed = "17030167442087814043"
+gpu_seconds = 11.912
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "a7f80b3036035baf29f14de8419fd6d5c374424083b0aef9e94e7f363bffba7e"
+seed = "17595630098013101894"
+gpu_seconds = 11.902
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "34381b915530a390331e9b27b1c49d952feebc856c5d8350a529cd7ec8d574fc"
+seed = "17147512218493789013"
+gpu_seconds = 11.912
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "9d51f192cdc7711c960a86ff92998253d424ea51c96ab7b34ef043967ea249c2"
+seed = "14797537597405697024"
+gpu_seconds = 11.919
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 6
+file = "v006.png"
+sha256 = "003f12cd19455f614fd38833ebeb2ac69a9b2d7b71eae6ba9e52f9776d004ace"
+seed = "13225195656382813285"
+gpu_seconds = 11.938
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 7
+file = "v007.png"
+sha256 = "667e16cdb70a80b8d9fad5e0697020de32a155af40fd1c81d2e4a852725c80af"
+seed = "6609791508364981763"
+gpu_seconds = 11.86
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 8
+file = "v008.png"
+sha256 = "067daeb6169ad29322ee157eebeec470a3a687b49d16b90601f821072dffc3a5"
+seed = "9071191680852410349"
+gpu_seconds = 11.841
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 9
+file = "v009.png"
+sha256 = "07a3683bdb7e3ae87d34089d97ff3e87590d665a63e1edcd64892515fc7a01a6"
+seed = "14667380162989460733"
+gpu_seconds = 11.836
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 10
+file = "v010.png"
+sha256 = "37cca7e1a38883f6a29b12b8046ce4eb7e0fe129e71e1774633fda06b098ae2d"
+seed = "14546897272919973246"
+gpu_seconds = 11.845
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 11
+file = "v011.png"
+sha256 = "e22b1f7b78f59695c3b03924f4be255139531983a8b9796d6bfb397f0408c9eb"
+seed = "4919098926490464309"
+gpu_seconds = 11.826
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-12"
+variant = 12
+file = "v012.png"
+sha256 = "e4d7a19765e9ab1885cbf807f5edac830bfd912f7936578f93389e73fac1a8f7"
+seed = "16737929474792861291"
+gpu_seconds = 11.817
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "a storybook watercolour landscape with ink outlines and paper texture, of a village green of rough grass ringed by a few thatched cottages, with a well, soft overcast light, wide view, no animals, no people"
+negative = "photograph, 3d render, lettering, watermark, frame"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "362283fd75f27550189661ad9a70efb14c8db956901232ea57d978c037a0dee2"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.20015717025605206
+lightness_high = 0.9940481562027598
+chroma_high = 0.13132294841060077
+pure_black = 0.0
+pure_white = 1.0656932043650793e-5
+share_within = 0.6211470346602183
+findings = ["fail palette.share_within: 0.621 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.200 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.131", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "362283fd75f27550189661ad9a70efb14c8db956901232ea57d978c037a0dee2"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "442cd0b6a6a69be09f33e1a9e56d2289359062f5877a870a5292df1194c22b36"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.22312986967455048
+lightness_high = 0.9907909102446755
+chroma_high = 0.16844101045105664
+pure_black = 0.0
+pure_white = 9.68812003968254e-7
+share_within = 0.48905145554315477
+findings = ["fail palette.share_within: 0.489 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.223 to 0.991", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.168", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "442cd0b6a6a69be09f33e1a9e56d2289359062f5877a870a5292df1194c22b36"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "d7d180fee3247446fbc699b1d7a90b6590710264b7cedd19c3d7c381edc56719"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.21702950528987014
+lightness_high = 0.9940481562027598
+chroma_high = 0.1549485034589575
+pure_black = 0.0
+pure_white = 2.5189112103174602e-5
+share_within = 0.5007595486111112
+findings = ["fail palette.share_within: 0.501 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.217 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.155", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "d7d180fee3247446fbc699b1d7a90b6590710264b7cedd19c3d7c381edc56719"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "a7f80b3036035baf29f14de8419fd6d5c374424083b0aef9e94e7f363bffba7e"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.14408505024634388
+lightness_high = 0.9943272519317832
+chroma_high = 0.15029997891973357
+pure_black = 0.00018698071676587303
+pure_white = 1.743861607142857e-5
+share_within = 0.5681549556671627
+findings = ["fail palette.share_within: 0.568 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.144 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.150", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.02%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "a7f80b3036035baf29f14de8419fd6d5c374424083b0aef9e94e7f363bffba7e"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "34381b915530a390331e9b27b1c49d952feebc856c5d8350a529cd7ec8d574fc"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.22387034539598805
+lightness_high = 0.9851926560269392
+chroma_high = 0.1526274504019982
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6677304222470238
+findings = ["fail palette.share_within: 0.668 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.224 to 0.985", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.153", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "34381b915530a390331e9b27b1c49d952feebc856c5d8350a529cd7ec8d574fc"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "9d51f192cdc7711c960a86ff92998253d424ea51c96ab7b34ef043967ea249c2"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.21115220225126102
+lightness_high = 0.9924607981899539
+chroma_high = 0.14115486551931436
+pure_black = 0.0
+pure_white = 1.0656932043650793e-5
+share_within = 0.6058330233134921
+findings = ["fail palette.share_within: 0.606 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.211 to 0.992", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.141", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "9d51f192cdc7711c960a86ff92998253d424ea51c96ab7b34ef043967ea249c2"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 6
+file = "v006.png"
+sha256 = "003f12cd19455f614fd38833ebeb2ac69a9b2d7b71eae6ba9e52f9776d004ace"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.20067277254308843
+lightness_high = 0.9940481562027598
+chroma_high = 0.1496871051301444
+pure_black = 9.68812003968254e-7
+pure_white = 0.00012110150049603175
+share_within = 0.5731898716517857
+findings = ["fail palette.share_within: 0.573 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.201 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.150", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.01%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 6
+file = "v006.png"
+sha256 = "003f12cd19455f614fd38833ebeb2ac69a9b2d7b71eae6ba9e52f9776d004ace"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 7
+file = "v007.png"
+sha256 = "667e16cdb70a80b8d9fad5e0697020de32a155af40fd1c81d2e4a852725c80af"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.19804423068861363
+lightness_high = 0.9919136634304551
+chroma_high = 0.15770300265509418
+pure_black = 0.0
+pure_white = 4.553416418650794e-5
+share_within = 0.5802147274925595
+findings = ["fail palette.share_within: 0.580 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.198 to 0.992", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.158", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 7
+file = "v007.png"
+sha256 = "667e16cdb70a80b8d9fad5e0697020de32a155af40fd1c81d2e4a852725c80af"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 8
+file = "v008.png"
+sha256 = "067daeb6169ad29322ee157eebeec470a3a687b49d16b90601f821072dffc3a5"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.21442027745485603
+lightness_high = 0.9950863318927975
+chroma_high = 0.13533275004781448
+pure_black = 1.6469804067460317e-5
+pure_white = 2.9064360119047617e-6
+share_within = 0.6128695048983135
+findings = ["fail palette.share_within: 0.613 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.214 to 0.995", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.135", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 8
+file = "v008.png"
+sha256 = "067daeb6169ad29322ee157eebeec470a3a687b49d16b90601f821072dffc3a5"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 9
+file = "v009.png"
+sha256 = "07a3683bdb7e3ae87d34089d97ff3e87590d665a63e1edcd64892515fc7a01a6"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.17489740562132933
+lightness_high = 0.9927363412713174
+chroma_high = 0.12161776465448394
+pure_black = 6.781684027777777e-6
+pure_white = 0.00010075644841269841
+share_within = 0.6883089580233135
+findings = ["fail palette.share_within: 0.688 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.175 to 0.993", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.122", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.01%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 9
+file = "v009.png"
+sha256 = "07a3683bdb7e3ae87d34089d97ff3e87590d665a63e1edcd64892515fc7a01a6"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 10
+file = "v010.png"
+sha256 = "37cca7e1a38883f6a29b12b8046ce4eb7e0fe129e71e1774633fda06b098ae2d"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.2135717411792403
+lightness_high = 0.9940481562027598
+chroma_high = 0.1577541013729788
+pure_black = 0.0
+pure_white = 1.3563368055555555e-5
+share_within = 0.6288016183035714
+findings = ["fail palette.share_within: 0.629 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.214 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.158", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 10
+file = "v010.png"
+sha256 = "37cca7e1a38883f6a29b12b8046ce4eb7e0fe129e71e1774633fda06b098ae2d"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 11
+file = "v011.png"
+sha256 = "e22b1f7b78f59695c3b03924f4be255139531983a8b9796d6bfb397f0408c9eb"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.23091549272803458
+lightness_high = 0.9910688966343141
+chroma_high = 0.13629103418804578
+pure_black = 0.0
+pure_white = 2.9064360119047617e-6
+share_within = 0.6534753224206349
+findings = ["fail palette.share_within: 0.653 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.231 to 0.991", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.136", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 11
+file = "v011.png"
+sha256 = "e22b1f7b78f59695c3b03924f4be255139531983a8b9796d6bfb397f0408c9eb"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 12
+file = "v012.png"
+sha256 = "e4d7a19765e9ab1885cbf807f5edac830bfd912f7936578f93389e73fac1a8f7"
+critic = "pixel"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.23261132778238142
+lightness_high = 0.9869825875033311
+chroma_high = 0.13660215770848752
+pure_black = 0.0
+pure_white = 5.8128720238095235e-6
+share_within = 0.6792583162822421
+findings = ["fail palette.share_within: 0.679 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.233 to 0.987", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.137", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 12
+file = "v012.png"
+sha256 = "e4d7a19765e9ab1885cbf807f5edac830bfd912f7936578f93389e73fac1a8f7"
+critic = "duplicate"
+version = 1
+bible_hash = "274489fc43151de4"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "362283fd75f27550189661ad9a70efb14c8db956901232ea57d978c037a0dee2"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.20015717025605206
+lightness_high = 0.9940481562027598
+chroma_high = 0.13132294841060077
+pure_black = 0.0
+pure_white = 1.0656932043650793e-5
+share_within = 0.6211470346602183
+findings = ["fail palette.share_within: 0.621 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.200 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.131", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "362283fd75f27550189661ad9a70efb14c8db956901232ea57d978c037a0dee2"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "442cd0b6a6a69be09f33e1a9e56d2289359062f5877a870a5292df1194c22b36"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.22312986967455048
+lightness_high = 0.9907909102446755
+chroma_high = 0.16844101045105664
+pure_black = 0.0
+pure_white = 9.68812003968254e-7
+share_within = 0.48905145554315477
+findings = ["fail palette.share_within: 0.489 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.223 to 0.991", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.168", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "442cd0b6a6a69be09f33e1a9e56d2289359062f5877a870a5292df1194c22b36"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "d7d180fee3247446fbc699b1d7a90b6590710264b7cedd19c3d7c381edc56719"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.21702950528987014
+lightness_high = 0.9940481562027598
+chroma_high = 0.1549485034589575
+pure_black = 0.0
+pure_white = 2.5189112103174602e-5
+share_within = 0.5007595486111112
+findings = ["fail palette.share_within: 0.501 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.217 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.155", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "d7d180fee3247446fbc699b1d7a90b6590710264b7cedd19c3d7c381edc56719"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "a7f80b3036035baf29f14de8419fd6d5c374424083b0aef9e94e7f363bffba7e"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.14408505024634388
+lightness_high = 0.9943272519317832
+chroma_high = 0.15029997891973357
+pure_black = 0.00018698071676587303
+pure_white = 1.743861607142857e-5
+share_within = 0.5681549556671627
+findings = ["fail palette.share_within: 0.568 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.144 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.150", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.02%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "a7f80b3036035baf29f14de8419fd6d5c374424083b0aef9e94e7f363bffba7e"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "34381b915530a390331e9b27b1c49d952feebc856c5d8350a529cd7ec8d574fc"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.22387034539598805
+lightness_high = 0.9851926560269392
+chroma_high = 0.1526274504019982
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6677304222470238
+findings = ["fail palette.share_within: 0.668 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.224 to 0.985", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.153", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "34381b915530a390331e9b27b1c49d952feebc856c5d8350a529cd7ec8d574fc"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "9d51f192cdc7711c960a86ff92998253d424ea51c96ab7b34ef043967ea249c2"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.21115220225126102
+lightness_high = 0.9924607981899539
+chroma_high = 0.14115486551931436
+pure_black = 0.0
+pure_white = 1.0656932043650793e-5
+share_within = 0.6058330233134921
+findings = ["fail palette.share_within: 0.606 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.211 to 0.992", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.141", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "9d51f192cdc7711c960a86ff92998253d424ea51c96ab7b34ef043967ea249c2"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 6
+file = "v006.png"
+sha256 = "003f12cd19455f614fd38833ebeb2ac69a9b2d7b71eae6ba9e52f9776d004ace"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.20067277254308843
+lightness_high = 0.9940481562027598
+chroma_high = 0.1496871051301444
+pure_black = 9.68812003968254e-7
+pure_white = 0.00012110150049603175
+share_within = 0.5731898716517857
+findings = ["fail palette.share_within: 0.573 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.201 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.150", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.01%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 6
+file = "v006.png"
+sha256 = "003f12cd19455f614fd38833ebeb2ac69a9b2d7b71eae6ba9e52f9776d004ace"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 7
+file = "v007.png"
+sha256 = "667e16cdb70a80b8d9fad5e0697020de32a155af40fd1c81d2e4a852725c80af"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.19804423068861363
+lightness_high = 0.9919136634304551
+chroma_high = 0.15770300265509418
+pure_black = 0.0
+pure_white = 4.553416418650794e-5
+share_within = 0.5802147274925595
+findings = ["fail palette.share_within: 0.580 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.198 to 0.992", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.158", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 7
+file = "v007.png"
+sha256 = "667e16cdb70a80b8d9fad5e0697020de32a155af40fd1c81d2e4a852725c80af"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 8
+file = "v008.png"
+sha256 = "067daeb6169ad29322ee157eebeec470a3a687b49d16b90601f821072dffc3a5"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.21442027745485603
+lightness_high = 0.9950863318927975
+chroma_high = 0.13533275004781448
+pure_black = 1.6469804067460317e-5
+pure_white = 2.9064360119047617e-6
+share_within = 0.6128695048983135
+findings = ["fail palette.share_within: 0.613 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.214 to 0.995", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.135", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 8
+file = "v008.png"
+sha256 = "067daeb6169ad29322ee157eebeec470a3a687b49d16b90601f821072dffc3a5"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 9
+file = "v009.png"
+sha256 = "07a3683bdb7e3ae87d34089d97ff3e87590d665a63e1edcd64892515fc7a01a6"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.17489740562132933
+lightness_high = 0.9927363412713174
+chroma_high = 0.12161776465448394
+pure_black = 6.781684027777777e-6
+pure_white = 0.00010075644841269841
+share_within = 0.6883089580233135
+findings = ["fail palette.share_within: 0.688 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.175 to 0.993", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.122", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.01%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 9
+file = "v009.png"
+sha256 = "07a3683bdb7e3ae87d34089d97ff3e87590d665a63e1edcd64892515fc7a01a6"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 10
+file = "v010.png"
+sha256 = "37cca7e1a38883f6a29b12b8046ce4eb7e0fe129e71e1774633fda06b098ae2d"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.2135717411792403
+lightness_high = 0.9940481562027598
+chroma_high = 0.1577541013729788
+pure_black = 0.0
+pure_white = 1.3563368055555555e-5
+share_within = 0.6288016183035714
+findings = ["fail palette.share_within: 0.629 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.214 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.158", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 10
+file = "v010.png"
+sha256 = "37cca7e1a38883f6a29b12b8046ce4eb7e0fe129e71e1774633fda06b098ae2d"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 11
+file = "v011.png"
+sha256 = "e22b1f7b78f59695c3b03924f4be255139531983a8b9796d6bfb397f0408c9eb"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.23091549272803458
+lightness_high = 0.9910688966343141
+chroma_high = 0.13629103418804578
+pure_black = 0.0
+pure_white = 2.9064360119047617e-6
+share_within = 0.6534753224206349
+findings = ["fail palette.share_within: 0.653 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.231 to 0.991", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.136", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 11
+file = "v011.png"
+sha256 = "e22b1f7b78f59695c3b03924f4be255139531983a8b9796d6bfb397f0408c9eb"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 12
+file = "v012.png"
+sha256 = "e4d7a19765e9ab1885cbf807f5edac830bfd912f7936578f93389e73fac1a8f7"
+critic = "pixel"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.23261132778238142
+lightness_high = 0.9869825875033311
+chroma_high = 0.13660215770848752
+pure_black = 0.0
+pure_white = 5.8128720238095235e-6
+share_within = 0.6792583162822421
+findings = ["fail palette.share_within: 0.679 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.233 to 0.987", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.137", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 12
+file = "v012.png"
+sha256 = "e4d7a19765e9ab1885cbf807f5edac830bfd912f7936578f93389e73fac1a8f7"
+critic = "duplicate"
+version = 1
+bible_hash = "b4696224d01a2f01"
+outcome = "pass"
+masters_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 0
+tile = 0
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 1
+tile = 1
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 2
+tile = 2
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 3
+tile = 3
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 4
+tile = 4
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 5
+tile = 5
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 6
+tile = 6
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 7
+tile = 7
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 8
+tile = 8
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 9
+tile = 9
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 10
+tile = 10
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 11
+tile = 11
+sheet = "region-green"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 12
+tile = 12
+sheet = "region-green"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "362283fd75f27550189661ad9a70efb14c8db956901232ea57d978c037a0dee2"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.20015717025605206
+lightness_high = 0.9940481562027598
+chroma_high = 0.13132294841060077
+pure_black = 0.0
+pure_white = 1.0656932043650793e-5
+share_within = 0.8459957062251984
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.200 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.131", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 0
+file = "v000.png"
+sha256 = "362283fd75f27550189661ad9a70efb14c8db956901232ea57d978c037a0dee2"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.32906204939463995
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "442cd0b6a6a69be09f33e1a9e56d2289359062f5877a870a5292df1194c22b36"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.22312986967455048
+lightness_high = 0.9907909102446755
+chroma_high = 0.16844101045105664
+pure_black = 0.0
+pure_white = 9.68812003968254e-7
+share_within = 0.7777225554935516
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.223 to 0.991", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.168", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 1
+file = "v001.png"
+sha256 = "442cd0b6a6a69be09f33e1a9e56d2289359062f5877a870a5292df1194c22b36"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.2527807216838563
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "d7d180fee3247446fbc699b1d7a90b6590710264b7cedd19c3d7c381edc56719"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.21702950528987014
+lightness_high = 0.9940481562027598
+chroma_high = 0.1549485034589575
+pure_black = 0.0
+pure_white = 2.5189112103174602e-5
+share_within = 0.7855602446056548
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.217 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.155", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 2
+file = "v002.png"
+sha256 = "d7d180fee3247446fbc699b1d7a90b6590710264b7cedd19c3d7c381edc56719"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.2540701105281323
+masters_hash = "102a06bf63a6f848"
+nearest = "region-farm-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "a7f80b3036035baf29f14de8419fd6d5c374424083b0aef9e94e7f363bffba7e"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.14408505024634388
+lightness_high = 0.9943272519317832
+chroma_high = 0.15029997891973357
+pure_black = 0.00018698071676587303
+pure_white = 1.743861607142857e-5
+share_within = 0.8435262044270834
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.144 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.150", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.02%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 3
+file = "v003.png"
+sha256 = "a7f80b3036035baf29f14de8419fd6d5c374424083b0aef9e94e7f363bffba7e"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.2705610205552934
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "34381b915530a390331e9b27b1c49d952feebc856c5d8350a529cd7ec8d574fc"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.22387034539598805
+lightness_high = 0.9851926560269392
+chroma_high = 0.1526274504019982
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.8515857514880952
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.224 to 0.985", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.153", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 4
+file = "v004.png"
+sha256 = "34381b915530a390331e9b27b1c49d952feebc856c5d8350a529cd7ec8d574fc"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.25997453634502554
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "9d51f192cdc7711c960a86ff92998253d424ea51c96ab7b34ef043967ea249c2"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.21115220225126102
+lightness_high = 0.9924607981899539
+chroma_high = 0.14115486551931436
+pure_black = 0.0
+pure_white = 1.0656932043650793e-5
+share_within = 0.8518424866691469
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.211 to 0.992", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.141", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 5
+file = "v005.png"
+sha256 = "9d51f192cdc7711c960a86ff92998253d424ea51c96ab7b34ef043967ea249c2"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.24352694447448917
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 6
+file = "v006.png"
+sha256 = "003f12cd19455f614fd38833ebeb2ac69a9b2d7b71eae6ba9e52f9776d004ace"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.20067277254308843
+lightness_high = 0.9940481562027598
+chroma_high = 0.1496871051301444
+pure_black = 9.68812003968254e-7
+pure_white = 0.00012110150049603175
+share_within = 0.8251158699156746
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.201 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.150", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.01%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 6
+file = "v006.png"
+sha256 = "003f12cd19455f614fd38833ebeb2ac69a9b2d7b71eae6ba9e52f9776d004ace"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.28000020850112695
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 7
+file = "v007.png"
+sha256 = "667e16cdb70a80b8d9fad5e0697020de32a155af40fd1c81d2e4a852725c80af"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.19804423068861363
+lightness_high = 0.9919136634304551
+chroma_high = 0.15770300265509418
+pure_black = 0.0
+pure_white = 4.553416418650794e-5
+share_within = 0.8183758448040674
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.198 to 0.992", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.158", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 7
+file = "v007.png"
+sha256 = "667e16cdb70a80b8d9fad5e0697020de32a155af40fd1c81d2e4a852725c80af"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.2701833970486798
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 8
+file = "v008.png"
+sha256 = "067daeb6169ad29322ee157eebeec470a3a687b49d16b90601f821072dffc3a5"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.21442027745485603
+lightness_high = 0.9950863318927975
+chroma_high = 0.13533275004781448
+pure_black = 1.6469804067460317e-5
+pure_white = 2.9064360119047617e-6
+share_within = 0.8671448722718254
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.214 to 0.995", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.135", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 8
+file = "v008.png"
+sha256 = "067daeb6169ad29322ee157eebeec470a3a687b49d16b90601f821072dffc3a5"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.27883906718824847
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 9
+file = "v009.png"
+sha256 = "07a3683bdb7e3ae87d34089d97ff3e87590d665a63e1edcd64892515fc7a01a6"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.17489740562132933
+lightness_high = 0.9927363412713174
+chroma_high = 0.12161776465448394
+pure_black = 6.781684027777777e-6
+pure_white = 0.00010075644841269841
+share_within = 0.8846910264756944
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.175 to 0.993", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.122", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.01%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 9
+file = "v009.png"
+sha256 = "07a3683bdb7e3ae87d34089d97ff3e87590d665a63e1edcd64892515fc7a01a6"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.3907856206540618
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 10
+file = "v010.png"
+sha256 = "37cca7e1a38883f6a29b12b8046ce4eb7e0fe129e71e1774633fda06b098ae2d"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.2135717411792403
+lightness_high = 0.9940481562027598
+chroma_high = 0.1577541013729788
+pure_black = 0.0
+pure_white = 1.3563368055555555e-5
+share_within = 0.8485049293154762
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.214 to 0.994", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.158", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 10
+file = "v010.png"
+sha256 = "37cca7e1a38883f6a29b12b8046ce4eb7e0fe129e71e1774633fda06b098ae2d"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.31008119737513556
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 11
+file = "v011.png"
+sha256 = "e22b1f7b78f59695c3b03924f4be255139531983a8b9796d6bfb397f0408c9eb"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.23091549272803458
+lightness_high = 0.9910688966343141
+chroma_high = 0.13629103418804578
+pure_black = 0.0
+pure_white = 2.9064360119047617e-6
+share_within = 0.8726835704985119
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.231 to 0.991", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.136", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 11
+file = "v011.png"
+sha256 = "e22b1f7b78f59695c3b03924f4be255139531983a8b9796d6bfb397f0408c9eb"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.27850466323001083
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 12
+file = "v012.png"
+sha256 = "e4d7a19765e9ab1885cbf807f5edac830bfd912f7936578f93389e73fac1a8f7"
+critic = "pixel"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "report"
+weight = 263208960.0
+lightness_low = 0.23261132778238142
+lightness_high = 0.9869825875033311
+chroma_high = 0.13660215770848752
+pure_black = 0.0
+pure_white = 5.8128720238095235e-6
+share_within = 0.8898044162326388
+findings = ["report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.233 to 0.987", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.137", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-12"
+variant = 12
+file = "v012.png"
+sha256 = "e4d7a19765e9ab1885cbf807f5edac830bfd912f7936578f93389e73fac1a8f7"
+critic = "duplicate"
+version = 1
+bible_hash = "91dffedf9c101be5"
+outcome = "pass"
+ssim = 0.3183393812621683
+masters_hash = "102a06bf63a6f848"
+nearest = "region-ford-3.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 0
+tile = 0
+sheet = "region-green-again"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 0
+sheet = "region-green-again"
+master = "region-green-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 1
+tile = 1
+sheet = "region-green-again"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 1
+sheet = "region-green-again"
+master = "region-green-2.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 2
+tile = 2
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 2
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 3
+tile = 3
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 3
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 4
+tile = 4
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 4
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 5
+tile = 5
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 5
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 6
+tile = 6
+sheet = "region-green-again"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 6
+sheet = "region-green-again"
+master = "region-green-3.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 7
+tile = 7
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 7
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 8
+tile = 8
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 8
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 9
+tile = 9
+sheet = "region-green-again"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-12"
+variant = 9
+sheet = "region-green-again"
+master = "region-green-4.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 10
+tile = 10
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 10
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 11
+tile = 11
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 11
+sheet = "region-green-again"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-12"
+variant = 12
+tile = 12
+sheet = "region-green-again"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-12"
+variant = 12
+sheet = "region-green-again"

@@ -19,6 +19,15 @@ pub(crate) const TABLE: &[(&str, &[&[u8]])] = &[
         ],
     ),
     (
+        "green",
+        &[
+            include_bytes!("../assets/regions/region-green-1.png") as &[u8],
+            include_bytes!("../assets/regions/region-green-2.png") as &[u8],
+            include_bytes!("../assets/regions/region-green-3.png") as &[u8],
+            include_bytes!("../assets/regions/region-green-4.png") as &[u8],
+        ],
+    ),
+    (
         "chapel",
         &[
             include_bytes!("../assets/regions/region-chapel-1.png") as &[u8],
@@ -59,6 +68,15 @@ pub(crate) const TABLE: &[(&str, &[&[u8]])] = &[
             include_bytes!("../assets/regions/region-smithy-1.png") as &[u8],
             include_bytes!("../assets/regions/region-smithy-2.png") as &[u8],
             include_bytes!("../assets/regions/region-smithy-3.png") as &[u8],
+        ],
+    ),
+    (
+        "orchard",
+        &[
+            include_bytes!("../assets/regions/region-orchard-1.png") as &[u8],
+            include_bytes!("../assets/regions/region-orchard-2.png") as &[u8],
+            include_bytes!("../assets/regions/region-orchard-3.png") as &[u8],
+            include_bytes!("../assets/regions/region-orchard-4.png") as &[u8],
         ],
     ),
 ];
