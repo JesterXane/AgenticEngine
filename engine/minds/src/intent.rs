@@ -20,7 +20,7 @@ use engine_ecs::schedule::Res;
 use engine_ecs::signal::Asleep;
 
 use crate::affordances::{AffordanceId, Affordances};
-use crate::choice::{Choice, Doer, choose, idle, nearby};
+use crate::choice::{Choice, Doer, chances, choose, idle, nearby};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
@@ -31,6 +31,7 @@ use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Relationships;
 use crate::routes::{Surroundings, Traveller, journeys};
 use crate::senses::{Census, Percepts};
+use crate::trace::ChoiceTrace;
 
 /// What an NPC is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,6 +120,7 @@ type Decider<'a> = (
         &'a mut NpcStream,
         &'a Whereabouts,
         &'a Percepts,
+        Option<&'a mut ChoiceTrace>,
     ),
     (Option<&'a Drives>, Option<&'a Moods>, Option<&'a Traits>),
     (
@@ -165,7 +167,7 @@ pub fn decide(
     };
 
     npcs.for_each(
-        |((intent, stream, whereabouts, percepts), feelings, others)| {
+        |((intent, stream, whereabouts, percepts, trace), feelings, others)| {
             if intent.doing != Doing::Undecided {
                 return;
             }
@@ -200,6 +202,11 @@ pub fn decide(
                 &settings,
                 &mut entropy.rng(stream),
             );
+            // After the draw, and with no draw of its own, so a trace never changes a choice.
+            if let Some(trace) = trace {
+                let chances = chances(&candidates, &affordances, &settings);
+                trace.record(now, choice, &candidates, &chances);
+            }
             intent.start(match choice {
                 Choice::Idle => Doing::Idle {
                     until: now + settings.idle_seconds,

@@ -24,6 +24,7 @@ pub mod events;
 pub mod feelings;
 pub mod geography;
 pub mod gossip;
+pub mod inspect;
 mod intent;
 pub mod known;
 mod part;
@@ -33,5 +34,6 @@ pub mod routes;
 pub mod senses;
 pub mod start;
 pub mod tiers;
+pub mod trace;
 
 pub use part::Part;

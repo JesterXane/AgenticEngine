@@ -10,8 +10,8 @@ use engine_core::json::Json;
 use crate::data::{DataError, Report, read_number};
 
 pub use crate::choice::{
-    Action, Candidate, Choice, Doer, MAX_CANDIDATES, choose, idle, intent_chances, nearby, score,
-    target_chances,
+    Action, Candidate, Choice, Doer, MAX_CANDIDATES, chances, choose, idle, intent_chances, nearby,
+    score, target_chances,
 };
 pub use crate::intent::{Doing, Intent, Outcome, act, decide, finish_on_time};
 

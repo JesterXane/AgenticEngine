@@ -223,6 +223,30 @@ pub fn target_chances(
     of_action.into_iter().zip(chances).collect()
 }
 
+/// Each candidate's chance of being drawn by [`choose`], in the order given: its intent's chance
+/// times its own among that intent's targets. They add up to 1. This is what the choice trace
+/// records for the mind inspector.
+pub fn chances(
+    candidates: &[Candidate],
+    affordances: &Affordances,
+    settings: &DecisionSettings,
+) -> Vec<f32> {
+    let mut found = vec![0.0; candidates.len()];
+    for (action, intent_chance) in intent_chances(candidates, affordances, settings) {
+        // The targets of an action are its candidates, in the order given.
+        let targets = target_chances(candidates, &action, affordances, settings);
+        let places = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| action_of(&candidate.choice, affordances) == action)
+            .map(|(place, _)| place);
+        for (place, (_, target_chance)) in places.zip(targets) {
+            found[place] = intent_chance * target_chance;
+        }
+    }
+    found
+}
+
 /// The place in `chances` a draw `u` from 0 to 1 lands on.
 fn land(chances: impl Iterator<Item = f32>, u: f32) -> usize {
     let mut left = u;

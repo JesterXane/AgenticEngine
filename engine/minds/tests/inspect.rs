@@ -1,0 +1,596 @@
+//! Living Minds Phase 0 step 15: the mind inspector's headless half. `inspect` opens an NPC's
+//! mind as plain data, as text lines and as JSON, and `survey_place_feelings` works out the
+//! village's mean feeling about each region.
+
+use engine_core::json;
+use engine_ecs::entity::Entity;
+use engine_ecs::schedule::{IntoSystem, Schedule};
+use engine_ecs::world::World;
+use engine_minds::Part;
+use engine_minds::affordances::{AffordanceId, Affordances};
+use engine_minds::data::{FeelingsSchema, KindId, WorldSchema};
+use engine_minds::decisions::{Candidate, Choice, DecisionSettings, Intent, chances, decide};
+use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy};
+use engine_minds::episodes::{Episode, EpisodeSettings, Episodes};
+use engine_minds::events::{EventKindId, EventKinds};
+use engine_minds::feelings::{Drives, GameTime, Moods, SettledAt, Traits};
+use engine_minds::geography::{Geography, RegionId};
+use engine_minds::inspect::{INSPECTOR_SET, VillageFeelings, inspect, survey_place_feelings};
+use engine_minds::known::{EntityNumbers, KnownEntities, WorldNumber};
+use engine_minds::places::{PlaceFeelings, Whereabouts};
+use engine_minds::relationships::{Regard, Relationships};
+use engine_minds::senses::{Census, Kind, Percepts, SENSES_SET, perceive, take_census};
+use engine_minds::start::StartState;
+use engine_minds::tiers::MindTier;
+use engine_minds::trace::ChoiceTrace;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const MARKET: RegionId = RegionId(0);
+const MILL: RegionId = RegionId(1);
+const FORD: RegionId = RegionId(2);
+const STALL: KindId = KindId(1);
+const EAT: AffordanceId = AffordanceId(0);
+const WOLF_ATTACK: EventKindId = EventKindId(0);
+
+fn geography() -> Geography {
+    Geography::parse(
+        r#"{
+            "regions": [ { "name": "market" }, { "name": "mill" }, { "name": "ford" } ],
+            "links": [ { "between": ["market", "mill"], "cost": 1 },
+                       { "between": ["mill", "ford"], "cost": 1 } ],
+            "place_feelings": { "rate_per_second": 0 }
+        }"#,
+    )
+    .unwrap()
+}
+
+fn world_schema() -> WorldSchema {
+    WorldSchema::parse(
+        r#"{ "kinds": [ { "name": "villager", "max": 4 }, { "name": "stall", "max": 2 },
+                        { "name": "beast", "max": 2 } ] }"#,
+    )
+    .unwrap()
+}
+
+/// The drive `fed` halves in a thousand game seconds; the mood and the trait don't fade.
+fn feelings() -> FeelingsSchema {
+    FeelingsSchema::parse(
+        r#"{
+            "drives": [ { "name": "fed", "half_life_seconds": 1000 } ],
+            "moods": [ { "name": "afraid", "rate_per_second": 0 } ],
+            "traits": ["bold"]
+        }"#,
+    )
+    .unwrap()
+}
+
+fn numbers() -> EntityNumbers {
+    let (geography, world) = (geography(), world_schema());
+    let start = StartState::parse(
+        r#"{ "entities": { "villager": ["ada", "bo"], "stall": ["bakery"], "beast": ["wolf"] },
+             "homes": { "bakery": "market" } }"#,
+        &world,
+        &geography,
+    )
+    .unwrap();
+    EntityNumbers::new(&geography, &world, &start)
+}
+
+fn affordances() -> Affordances {
+    Affordances::parse(
+        r#"{ "affordances": [
+            { "action": "eat", "offered_by": "stall", "seconds": 300, "drives": { "fed": 0.6 } }
+        ] }"#,
+        &world_schema(),
+        &feelings(),
+    )
+    .unwrap()
+}
+
+fn kinds() -> EventKinds {
+    EventKinds::parse(
+        r#"{ "events": [
+            { "name": "wolf_attack", "place_feeling": -0.8, "salience": 0.9 }
+        ] }"#,
+        &feelings(),
+    )
+    .unwrap()
+}
+
+/// Episodes that don't fade, so a test can say what one's intensity is.
+fn episodes() -> EpisodeSettings {
+    EpisodeSettings {
+        rate_per_second: 0.0,
+        consolidation: 0.5,
+    }
+}
+
+/// Temperatures so low the best choice is certain.
+fn settings() -> DecisionSettings {
+    DecisionSettings {
+        need: 1.0,
+        idle_score: 0.0,
+        idle_seconds: 60.0,
+        intent_temperature: 0.01,
+        target_temperature: 0.01,
+        place: 1.0,
+        travel: 0.1,
+        fear_detour: 3.0,
+        seconds_per_cost: 100.0,
+    }
+}
+
+/// A world with every document the inspector names things from.
+fn world() -> World {
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(geography());
+    world.insert_resource(numbers());
+    world.insert_resource(feelings());
+    world.insert_resource(affordances());
+    world.insert_resource(kinds());
+    world.insert_resource(episodes());
+    world.insert_resource(settings());
+    world.insert_resource(Census::default());
+    world.insert_resource(Entropy::new(FixedEntropy::new(3), EntropySettings::default()).unwrap());
+    world
+}
+
+fn set_time(world: &mut World, seconds: f64) {
+    world.resource_mut::<GameTime>().unwrap().seconds = seconds;
+}
+
+fn named(name: &str) -> WorldNumber {
+    WorldNumber(numbers().named(name).unwrap())
+}
+
+/// Ada, a villager in the market with nothing but a place and a name.
+fn ada(world: &mut World) -> Entity {
+    world.spawn((Whereabouts(MARKET), named("ada")))
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 0.01
+}
+
+// --- who and where ---
+
+#[test]
+fn a_missing_entity_has_no_view() {
+    let mut world = world();
+    let gone = ada(&mut world);
+    world.despawn(gone);
+    assert!(inspect(&world, gone).is_none());
+}
+
+#[test]
+fn the_view_says_who_the_npc_is_and_where() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.entity, ada);
+    assert_eq!(view.name, "ada");
+    assert_eq!(view.region.as_deref(), Some("market"));
+    assert_eq!(view.tier, None, "the tier system hasn't run");
+    assert!(!view.asleep);
+}
+
+/// An entity the game's data doesn't name goes by its handle.
+#[test]
+fn an_unnamed_entity_goes_by_its_handle() {
+    let mut world = world();
+    let stranger = world.spawn(Whereabouts(MILL));
+    let view = inspect(&world, stranger).unwrap();
+    assert_eq!(view.name, format!("entity {stranger}"));
+    assert_eq!(view.region.as_deref(), Some("mill"));
+}
+
+/// A part an NPC doesn't have is simply absent from its view.
+#[test]
+fn a_view_has_only_the_parts_the_npc_has() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let view = inspect(&world, ada).unwrap();
+    assert!(view.drives.is_empty() && view.moods.is_empty() && view.traits.is_empty());
+    assert!(view.places.is_empty() && view.relationships.is_empty());
+    assert!(view.episodes.is_empty() && view.choices.is_empty() && view.perceives.is_empty());
+    assert_eq!(view.doing, None);
+    assert_eq!(view.known, None);
+}
+
+// --- feelings ---
+
+/// The view is as of now: a drive last settled a half-life ago shows at half, and the component
+/// itself is left as it was.
+#[test]
+fn feelings_are_shown_as_of_now() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let mut drives = Drives::default();
+    drives.set(0, 0.8);
+    let mut moods = Moods::default();
+    moods.set(0, 0.3);
+    let mut traits = Traits::default();
+    traits.set(0, 0.7);
+    world.insert(ada, drives);
+    world.insert(ada, moods);
+    world.insert(ada, traits);
+    world.insert(ada, SettledAt(0.0));
+    set_time(&mut world, 1_000.0);
+
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.now, 1_000.0);
+    assert_eq!(view.drives.len(), 1);
+    assert_eq!(view.drives[0].0, "fed");
+    assert!(close(view.drives[0].1, 0.4), "{}", view.drives[0].1);
+    assert_eq!(view.moods, [("afraid".to_owned(), 0.3)]);
+    assert_eq!(view.traits, [("bold".to_owned(), 0.7)]);
+    assert_eq!(world.get::<Drives>(ada).unwrap().get(0), 0.8, "only read");
+    assert_eq!(world.get::<SettledAt>(ada).unwrap().0, 0.0);
+}
+
+// --- places ---
+
+#[test]
+fn the_view_lists_the_regions_the_npc_knows_with_its_feelings() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let numbers = numbers();
+    let mut known = KnownEntities::new(&numbers);
+    known.learn(numbers.of_region(MARKET).unwrap());
+    known.learn(numbers.of_region(MILL).unwrap());
+    known.learn(numbers.named("bakery").unwrap());
+    let mut places = PlaceFeelings::default();
+    places.set(MILL, -0.6, geography().at(0.0));
+    world.insert(ada, known);
+    world.insert(ada, places);
+
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(
+        view.places.len(),
+        2,
+        "not the ford, which it has never heard of"
+    );
+    assert_eq!(view.places[0].region, MARKET);
+    assert_eq!(view.places[0].name, "market");
+    assert_eq!(view.places[0].feeling, 0.0);
+    assert_eq!(view.places[1].region, MILL);
+    assert!(close(view.places[1].feeling, -0.6));
+    // Two regions and the bakery, of three regions and eight named or nameable entities.
+    assert_eq!(view.known, Some((3, numbers.count() as usize)));
+}
+
+/// With no record of what it knows, a view lists the regions it has a feeling about.
+#[test]
+fn without_known_entities_the_view_lists_the_regions_it_feels_about() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let mut places = PlaceFeelings::default();
+    places.set(FORD, 0.5, geography().at(0.0));
+    world.insert(ada, places);
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.places.len(), 1);
+    assert_eq!(view.places[0].name, "ford");
+    assert!(close(view.places[0].feeling, 0.5));
+}
+
+// --- relationships and episodes ---
+
+#[test]
+fn the_view_lists_relationships_by_name() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let bo = world.spawn((Whereabouts(MARKET), named("bo")));
+    let stranger = world.spawn(Whereabouts(MARKET));
+    let mut relationships = Relationships::default();
+    relationships.set(
+        bo,
+        Regard {
+            trust: 0.6,
+            affection: 0.4,
+            fear: 0.0,
+        },
+    );
+    relationships.set(
+        stranger,
+        Regard {
+            trust: 0.1,
+            affection: 0.0,
+            fear: 0.7,
+        },
+    );
+    world.insert(ada, relationships);
+
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.relationships.len(), 2);
+    assert_eq!(view.relationships[0].who, "bo");
+    assert!(close(view.relationships[0].regard.trust, 0.6));
+    assert_eq!(view.relationships[1].who, format!("entity {stranger}"));
+    assert!(close(view.relationships[1].regard.fear, 0.7));
+}
+
+#[test]
+fn the_view_lists_episodes_in_words() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let mut held = Episodes::default();
+    held.admit(
+        Episode {
+            what: Some(WOLF_ATTACK),
+            place: MILL,
+            who: Some(numbers().named("wolf").unwrap()),
+            felt: -0.8,
+            intensity: 0.9,
+            when: 0.0,
+        },
+        0.0,
+        0.0,
+    );
+    held.admit(
+        Episode {
+            what: None,
+            place: MARKET,
+            who: None,
+            felt: 0.2,
+            intensity: 0.3,
+            when: 0.0,
+        },
+        0.0,
+        0.0,
+    );
+    world.insert(ada, held);
+
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.episodes.len(), 2);
+    let wolf = &view.episodes[0];
+    assert_eq!(wolf.what, "wolf_attack");
+    assert_eq!(wolf.place, "mill");
+    assert_eq!(wolf.who.as_deref(), Some("wolf"));
+    assert!(close(wolf.felt, -0.8) && close(wolf.intensity, 0.9));
+    let other = &view.episodes[1];
+    assert_eq!(other.what, "a one-off");
+    assert_eq!(other.who, None);
+}
+
+// --- what it is doing, and its choices ---
+
+/// Ada with everything `decide` reads, hungry, beside the bakery.
+fn deciding_world() -> (World, Schedule, Entity, Entity) {
+    let mut world = world();
+    let bakery = world.spawn((Whereabouts(MARKET), Kind(STALL), named("bakery")));
+    let mut drives = Drives::default();
+    drives.set(0, 0.2);
+    let stream = world.resource_mut::<Entropy>().unwrap().new_stream();
+    let ada = world.spawn((
+        Whereabouts(MARKET),
+        named("ada"),
+        Intent::default(),
+        stream,
+        Percepts::default(),
+        drives,
+        SettledAt(0.0),
+        KnownEntities::new(&numbers()),
+        ChoiceTrace::default(),
+        MindTier::default(),
+    ));
+    let mut schedule = Schedule::new();
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(perceive.in_set(SENSES_SET).after("take_census"));
+    schedule.add(decide.in_set(Part::Decisions.set_name()).after("perceive"));
+    schedule.build(&mut world).unwrap();
+    (world, schedule, ada, bakery)
+}
+
+#[test]
+fn the_view_says_what_the_npc_is_doing_and_perceives() {
+    let (mut world, mut schedule, ada, _bakery) = deciding_world();
+    assert_eq!(
+        inspect(&world, ada).unwrap().doing.as_deref(),
+        Some("undecided")
+    );
+    set_time(&mut world, 2.0);
+    schedule.run(&mut world);
+
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.doing.as_deref(), Some("eat with bakery, since 2.0 s"));
+    assert_eq!(view.perceives, ["bakery"]);
+}
+
+#[test]
+fn the_view_lists_the_last_choices_with_their_chances() {
+    let (mut world, mut schedule, ada, _bakery) = deciding_world();
+    set_time(&mut world, 2.0);
+    schedule.run(&mut world);
+
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.choices.len(), 1);
+    let choice = &view.choices[0];
+    assert_eq!(choice.when, 2.0);
+    assert_eq!(choice.chose, "eat with bakery");
+    assert!(choice.chance > 0.99, "{}", choice.chance);
+    assert_eq!(choice.candidates, 2);
+    assert_eq!(choice.likeliest.len(), 2);
+    assert_eq!(choice.likeliest[0].0, "eat with bakery");
+    assert_eq!(choice.likeliest[1].0, "idle");
+}
+
+/// A journey and a target that is gone are still put in words.
+#[test]
+fn every_kind_of_choice_is_put_in_words() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let gone = world.spawn((Whereabouts(MARKET), Kind(STALL)));
+    world.despawn(gone);
+    let candidates = [
+        Candidate {
+            choice: Choice::Go {
+                to: FORD,
+                next: MILL,
+            },
+            score: 0.5,
+        },
+        Candidate {
+            choice: Choice::Do {
+                affordance: EAT,
+                target: gone,
+            },
+            score: 0.1,
+        },
+    ];
+    let found = chances(&candidates, &affordances(), &settings());
+    let mut trace = ChoiceTrace::default();
+    trace.record(1.0, candidates[0].choice, &candidates, &found);
+    world.insert(ada, trace);
+
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.choices[0].chose, "go to ford by mill");
+    assert_eq!(
+        view.choices[0].likeliest[1].0,
+        format!("eat with entity {gone}")
+    );
+}
+
+// --- as text and as JSON ---
+
+#[test]
+fn a_view_reads_as_lines_of_text() {
+    let (mut world, mut schedule, ada, _bakery) = deciding_world();
+    set_time(&mut world, 2.0);
+    schedule.run(&mut world);
+    let lines = inspect(&world, ada).unwrap().lines();
+    let text = lines.join("\n");
+    assert_eq!(lines[0], "ada, in market, no tier, awake");
+    assert!(
+        text.contains("doing: eat with bakery, since 2.0 s"),
+        "{text}"
+    );
+    assert!(text.contains("drives: fed 0.20"), "{text}");
+    assert!(text.contains("perceives: bakery"), "{text}");
+    // Perceiving is how it came to know of the market it stands in and the bakery it sees.
+    assert!(text.contains("knows: 2 of 11 (18%)"), "{text}");
+    assert!(
+        text.contains("2.0 s: eat with bakery 100% (of 2: eat with bakery 100%, idle 0%)"),
+        "{text}"
+    );
+    assert!(
+        lines.iter().all(|line| line.is_ascii()),
+        "a baked font draws these"
+    );
+}
+
+#[test]
+fn a_view_reads_as_json() {
+    let (mut world, mut schedule, ada, _bakery) = deciding_world();
+    set_time(&mut world, 2.0);
+    schedule.run(&mut world);
+    let text = inspect(&world, ada).unwrap().to_json();
+    let parsed = json::parse(&text).unwrap_or_else(|error| panic!("{error:?} in {text}"));
+    assert_eq!(
+        parsed.get("name").and_then(|name| name.as_str()),
+        Some("ada")
+    );
+    assert_eq!(
+        parsed.get("region").and_then(|region| region.as_str()),
+        Some("market")
+    );
+    assert_eq!(
+        parsed.get("asleep").and_then(|asleep| asleep.as_bool()),
+        Some(false)
+    );
+    assert_eq!(
+        parsed.get("doing").and_then(|doing| doing.as_str()),
+        Some("eat with bakery, since 2.0 s")
+    );
+    let drives = parsed
+        .get("drives")
+        .and_then(|drives| drives.as_object())
+        .unwrap();
+    assert_eq!(drives[0].0, "fed");
+    let choices = parsed
+        .get("choices")
+        .and_then(|choices| choices.as_array())
+        .unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(
+        choices[0].get("chose").and_then(|chose| chose.as_str()),
+        Some("eat with bakery")
+    );
+    for key in [
+        "tier",
+        "moods",
+        "traits",
+        "places",
+        "relationships",
+        "episodes",
+        "perceives",
+    ] {
+        assert!(parsed.get(key).is_some(), "no {key} in {text}");
+    }
+}
+
+// --- the village's mean ---
+
+fn feeling_npc(world: &mut World, region: RegionId, feeling: f32) -> Entity {
+    let mut places = PlaceFeelings::default();
+    places.set(region, feeling, geography().at(0.0));
+    world.spawn((Whereabouts(MARKET), places))
+}
+
+fn surveying(world: &mut World) -> Schedule {
+    world.insert_resource(VillageFeelings::default());
+    let mut schedule = Schedule::new();
+    schedule.add(survey_place_feelings.in_set(INSPECTOR_SET));
+    schedule.build(world).unwrap();
+    schedule
+}
+
+/// Each region's mean is over the NPCs that have a feeling about it, sleepers included. A region
+/// nobody has a feeling about has none.
+#[test]
+fn the_survey_gives_each_regions_mean_feeling() {
+    let mut world = world();
+    feeling_npc(&mut world, MILL, -0.8);
+    feeling_npc(&mut world, MILL, -0.4);
+    let sleeper = feeling_npc(&mut world, MILL, -0.6);
+    feeling_npc(&mut world, MARKET, 0.5);
+    world.spawn(Whereabouts(MARKET));
+    world.sleep(sleeper);
+    let mut schedule = surveying(&mut world);
+    schedule.run(&mut world);
+
+    let village = world.resource::<VillageFeelings>().unwrap();
+    assert!(
+        close(village.mean(MILL).unwrap(), -0.6),
+        "{:?}",
+        village.mean(MILL)
+    );
+    assert_eq!(village.feeling(MILL), 3, "the sleeper counts");
+    assert!(close(village.mean(MARKET).unwrap(), 0.5));
+    assert_eq!(village.mean(FORD), None);
+    assert_eq!(village.feeling(FORD), 0);
+}
+
+/// The survey is as of now: feelings that fade are read faded.
+#[test]
+fn the_survey_reads_feelings_as_of_now() {
+    let mut world = world();
+    let fading = Geography::parse(
+        r#"{ "regions": [ { "name": "market" }, { "name": "mill" }, { "name": "ford" } ],
+             "links": [], "place_feelings": { "half_life_seconds": 100 } }"#,
+    )
+    .unwrap();
+    let mut places = PlaceFeelings::default();
+    places.set(MILL, -0.8, fading.at(0.0));
+    world.spawn((Whereabouts(MARKET), places));
+    world.insert_resource(fading);
+    let mut schedule = surveying(&mut world);
+    set_time(&mut world, 100.0);
+    schedule.run(&mut world);
+    let village = world.resource::<VillageFeelings>().unwrap();
+    assert!(
+        close(village.mean(MILL).unwrap(), -0.4),
+        "{:?}",
+        village.mean(MILL)
+    );
+}
