@@ -715,3 +715,114 @@ fn a_generated_sound_records_what_made_it_and_what_it_is() {
     assert_eq!(read.text("color"), None);
     assert!(read.texts("weights").is_some_and(|w| !w.is_empty()));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Code-drawn assets (`DECISIONS.md`, 2026-11-10, Q36, and 2026-11-11, "Track G, M15 code-drawn
+// assets, and what comes next")
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_code_drawn_render_records_its_function_seed_and_source() {
+    use engine_agent::provenance::GeneratedCode;
+    let lamp = Recipe::parse(LAMP).unwrap();
+    let code = lamp.code().unwrap();
+    let event = GeneratedCode {
+        date: date("2026-11-11"),
+        variant: 3,
+        file: "v003.png",
+        sha256: SHA_A,
+        seed: 18446744073709551615,
+        function: &code.function,
+        params: &code.params_text(),
+        commit: "0123456789abcdef0123456789abcdef01234567",
+        uncommitted: true,
+        width: 256,
+        height: 128,
+        bits: 8,
+        color: "rgba",
+    }
+    .event();
+    assert!(
+        event.starts_with("[[event]]\nkind = \"generated\"\nactor = \"tool\"\ndate = \"2026-11-11\"\nvariant = 3\nfile = \"v003.png\"\n"),
+        "{event}"
+    );
+    let log = Log::parse(&append(&header(&lamp, &bible()), &event)).unwrap();
+    assert_eq!(log.route, "code");
+    let read = &log.events[0];
+    assert_eq!((read.kind.as_str(), read.actor), ("generated", Actor::Tool));
+    assert_eq!(read.text("sha256"), Some(SHA_A));
+    // Written as text, as a model's seed is.
+    assert_eq!(read.text("seed"), Some("18446744073709551615"));
+    assert_eq!(read.text("function"), Some("test_art::lamp"));
+    assert_eq!(
+        read.text("params"),
+        Some("{ arms = 3, glow = 0.5, label = \"east\", lit = true, rings = [1, 2] }")
+    );
+    assert_eq!(
+        read.text("commit"),
+        Some("0123456789abcdef0123456789abcdef01234567")
+    );
+    // The source had changes that no commit holds: the record says so, and packaging for a
+    // store refuses it.
+    assert_eq!(read.flag("uncommitted"), Some(true));
+    assert_eq!(
+        (
+            read.integer("width"),
+            read.integer("height"),
+            read.text("color")
+        ),
+        (Some(256), Some(128), Some("rgba"))
+    );
+    // It has none of a model's fields.
+    assert_eq!(read.text("prompt"), None);
+    assert_eq!(read.text("runner"), None);
+    assert!(read.texts("weights").is_none());
+}
+
+#[test]
+fn a_keep_of_a_code_drawn_variant_records_the_chosen_seed() {
+    use engine_agent::provenance::{OwnerKind, OwnerMark};
+    let kept = OwnerMark {
+        date: date("2026-11-11"),
+        kind: OwnerKind::Selected,
+        variant: 2,
+        sheet: "lamps",
+        master: None,
+        seed: Some(18446744073709551615),
+        note: None,
+        over: None,
+        subjects: &[],
+    }
+    .event();
+    assert!(
+        kept.contains("\nseed = \"18446744073709551615\"\n"),
+        "{kept}"
+    );
+    assert!(
+        !kept.contains("master ="),
+        "nothing is copied to the masters"
+    );
+    let lamp = Recipe::parse(LAMP).unwrap();
+    let log = Log::parse(&append(&header(&lamp, &bible()), &kept)).unwrap();
+    assert_eq!(log.events[0].text("seed"), Some("18446744073709551615"));
+    assert_eq!(log.chosen_seed(), Some(18446744073709551615));
+    // The latest keep with a seed is the choice; a keep without one (a model's) is not.
+    let later = OwnerMark {
+        date: date("2026-11-12"),
+        kind: OwnerKind::Selected,
+        variant: 5,
+        sheet: "lamps",
+        master: None,
+        seed: Some(7),
+        note: None,
+        over: None,
+        subjects: &[],
+    }
+    .event();
+    let both = Log::parse(&append(&append(&header(&lamp, &bible()), &kept), &later)).unwrap();
+    assert_eq!(both.chosen_seed(), Some(7));
+    assert_eq!(
+        Log::parse(&header(&lamp, &bible())).unwrap().chosen_seed(),
+        None
+    );
+}

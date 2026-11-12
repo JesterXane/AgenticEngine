@@ -394,6 +394,18 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
     - **Tests:** `tests/sheets.rs` (one more, 27 pass), `tests/wav.rs` (one more, 6 pass) and `xtask/src/sheet.rs` (four more, 33 pass: the waveform picture, a sheet's sound tiles before and after measuring, the server serving the picture and the sound and keeping a FLAC as a master, and master numbers), written before the code and seen failing to build. The picture-only `variant_number` is gone, since nothing lists pictures alone any more.
 - **Tests:** `tests/wav.rs` (5) and `tests/loudness.rs` (10), written before the code and seen failing to build.
 
+## Code-drawn assets (wave 2, started Nov 11)
+
+Decided in `DECISIONS.md`: 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q35 and Q36 (a code-drawn asset stays rendered at load; its provenance records the recipe, seed and source commit; critics run on the test renderer's picture; the disclosure kind is Code; it needs its log to ship and not a pick), and 2026-11-11, "Track G, M15 code-drawn assets, and what comes next" (the picture reaches the critics in the game's own tests through an engine helper; renders of several seeds go on the contact sheet, where a keep is a score-only choice of seed that the recipe must then carry; a record made from uncommitted source says so, and packaging for a store refuses it).
+
+- **Built so far, in this crate:**
+    - **`Recipe::code()`** gives a code recipe's call, and **`Code::params_text()`** its parameters in one written form with the keys in order: text quoted, a float always with its fraction, a list in brackets, a table in braces, `{}` for none. So two records of the same call read the same.
+    - **`provenance::GeneratedCode`** writes a `generated` event for one render: variant, file, SHA-256, `seed` (as text, like a model's), `function`, `params`, `commit`, `uncommitted` (true or false), and the picture's width, height, bits and colour type. It has none of a model's fields (runner, template, prompts, weights). `Event::flag` reads a yes or no.
+    - **`OwnerMark::seed`**: a keep of a code-drawn variant writes `seed = "<seed>"` and no `master`; a reject or a note never writes a seed. **`Log::chosen_seed()`** is the seed of the latest keep that names one.
+- **Mine, not asked:** the written form of the parameters; the event's key names; that the latest keep with a seed is the choice.
+- **Not built yet:** the helper a game's test calls (it renders nothing itself: it takes the picture, runs the critics that need only the picture, and writes the file and the log); `asset-critic`, the contact sheet and `asset-check` for code recipes; the check that the recipe carries the chosen seed; packaging's refusal of a record made from uncommitted source; code-drawn assets in the disclosure draft.
+- **Tests:** `tests/provenance.rs` (two more, 23 pass) and `tests/recipes.rs` (one more, 36 pass), written before the code and seen failing to build; `tests/sheets.rs` (27) and xtask's sheet tests (33) still pass with the mark's new field. Run Nov 11 in track G's clean worktree; clippy has no warnings.
+
 ## Models on the dev box (Nov 10)
 
 **Decided** (Nov 10, `DECISIONS.md`, "Track G, M15 the model test's setup, picks and pushing"): FLUX.2 klein 4B and Stable Diffusion 3.5 for the model test, fetched by the session where no account is needed, with templates written from ComfyUI's bundled examples and proven by a run.

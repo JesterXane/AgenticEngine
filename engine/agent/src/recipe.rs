@@ -129,6 +129,43 @@ pub struct Code {
     pub params: Vec<(String, Param)>,
 }
 
+impl Param {
+    /// The value written out: text quoted, a float always with its fraction, a list in
+    /// brackets, a table in braces with its keys in order.
+    fn text(&self) -> String {
+        match self {
+            Param::Str(text) => doc::quote(text),
+            Param::Int(n) => n.to_string(),
+            Param::Float(n) => format!("{n:?}"),
+            Param::Bool(flag) => flag.to_string(),
+            Param::List(items) => {
+                let items: Vec<String> = items.iter().map(Param::text).collect();
+                format!("[{}]", items.join(", "))
+            }
+            Param::Table(entries) => table_text(entries),
+        }
+    }
+}
+
+fn table_text(entries: &[(String, Param)]) -> String {
+    if entries.is_empty() {
+        return "{}".to_string();
+    }
+    let entries: Vec<String> = entries
+        .iter()
+        .map(|(key, value)| format!("{key} = {}", value.text()))
+        .collect();
+    format!("{{ {} }}", entries.join(", "))
+}
+
+impl Code {
+    /// The parameters in one written form, keys in order: what a code-drawn render's record
+    /// holds beside the function's name.
+    pub fn params_text(&self) -> String {
+        table_text(&self.params)
+    }
+}
+
 /// How the asset is made.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
@@ -502,6 +539,14 @@ impl Recipe {
         match &self.route {
             Route::Model(model) => Some(model),
             Route::Code(_) => None,
+        }
+    }
+
+    /// The code call, for a recipe drawn in code.
+    pub fn code(&self) -> Option<&Code> {
+        match &self.route {
+            Route::Code(code) => Some(code),
+            Route::Model(_) => None,
         }
     }
 

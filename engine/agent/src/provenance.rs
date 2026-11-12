@@ -364,6 +364,14 @@ impl Event {
         }
     }
 
+    /// A yes or no of the event, if it has that key as one.
+    pub fn flag(&self, key: &str) -> Option<bool> {
+        match self.fields.get(key)?.item {
+            Item::Bool(flag) => Some(flag),
+            _ => None,
+        }
+    }
+
     /// A measure of the event, if it has that key as a number with a fraction part written
     /// (`0.25`, `1.0`, `1e-7`), which is how a critic's measures are written.
     pub fn number(&self, key: &str) -> Option<f64> {
@@ -386,6 +394,61 @@ impl Event {
                 .collect(),
             _ => None,
         }
+    }
+}
+
+/// A `generated` event for a code-drawn asset: one render of it by the game's own drawing code
+/// (`DECISIONS.md`, 2026-11-10, "Track G wave 2, M15 the asset pipeline", Q36: provenance
+/// records the recipe, seed and source commit; and 2026-11-11, "Track G, M15 code-drawn assets,
+/// and what comes next"). The asset is still drawn at load: the file this names is the picture
+/// the critics measured and the contact sheet shows, not something a game ships.
+#[derive(Clone, Copy, Debug)]
+pub struct GeneratedCode<'a> {
+    pub date: Date,
+    /// The variant's number.
+    pub variant: u32,
+    /// The render's file name in the variants folder.
+    pub file: &'a str,
+    pub sha256: &'a str,
+    /// The seed the function was called with. Written as text, as a model's seed is.
+    pub seed: u64,
+    /// The recipe's function, as the recipe names it.
+    pub function: &'a str,
+    /// The function's parameters ([`crate::recipe::Code::params_text`]).
+    pub params: &'a str,
+    /// The commit of the game's source the render was drawn from.
+    pub commit: &'a str,
+    /// Whether the source had changes no commit holds when it was drawn. Such a record is
+    /// kept, and packaging for a store refuses an asset whose latest record has it.
+    pub uncommitted: bool,
+    pub width: u32,
+    pub height: u32,
+    /// Bits a channel.
+    pub bits: u8,
+    /// The PNG's colour type, such as `rgba`.
+    pub color: &'a str,
+}
+
+impl GeneratedCode<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        format!(
+            "[[event]]\nkind = \"generated\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\nfile = {}\nsha256 = {}\nseed = \"{}\"\nfunction = {}\nparams = {}\ncommit = {}\nuncommitted = {}\nwidth = {}\nheight = {}\nbits = {}\ncolor = {}\n",
+            Actor::Tool.name(),
+            self.date,
+            self.variant,
+            doc::quote(self.file),
+            doc::quote(self.sha256),
+            self.seed,
+            doc::quote(self.function),
+            doc::quote(self.params),
+            doc::quote(self.commit),
+            self.uncommitted,
+            self.width,
+            self.height,
+            self.bits,
+            doc::quote(self.color)
+        )
     }
 }
 
@@ -477,6 +540,16 @@ pub struct Log {
 }
 
 impl Log {
+    /// The seed the owner chose for a code-drawn asset: the seed of the latest keep that names
+    /// one. None if no keep does.
+    pub fn chosen_seed(&self) -> Option<u64> {
+        self.events
+            .iter()
+            .rev()
+            .filter(|event| event.kind == "selected")
+            .find_map(|event| event.text("seed")?.parse().ok())
+    }
+
     /// Reads a log. Errors name their line: a wrong format, an unknown key at the top, an event
     /// of an unknown kind, or an event written by an actor its kind doesn't belong to.
     pub fn parse(source: &str) -> Result<Log, Error> {
@@ -832,6 +905,10 @@ pub struct OwnerMark<'a> {
     pub sheet: &'a str,
     /// The master the keep was copied to; none for a score-only sheet, where nothing is copied.
     pub master: Option<&'a str>,
+    /// For a keep of a code-drawn variant, the seed it was drawn with: the owner's choice of
+    /// seed, which the recipe must then carry (`DECISIONS.md`, 2026-11-11, "Track G, M15
+    /// code-drawn assets, and what comes next"). Nothing is copied to the masters for it.
+    pub seed: Option<u64>,
     /// What the owner wrote on the tile.
     pub note: Option<&'a str>,
     /// What the critics made of the variant. Where they failed it and the owner kept it, the
@@ -859,6 +936,9 @@ impl OwnerMark<'_> {
         );
         if let Some(master) = self.master {
             out.push_str(&format!("master = {}\n", doc::quote(master)));
+        }
+        if let Some(seed) = self.seed.filter(|_| self.kind == OwnerKind::Selected) {
+            out.push_str(&format!("seed = \"{seed}\"\n"));
         }
         if let Some(note) = self.note {
             out.push_str(&format!("note = {}\n", doc::quote(note)));

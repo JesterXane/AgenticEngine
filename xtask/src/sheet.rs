@@ -661,6 +661,7 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                 variant: tile.variant,
                 sheet: id,
                 master: master.as_deref(),
+                seed: None,
                 note: (!marked.note.is_empty()).then_some(marked.note.as_str()),
                 // A keep of a tile the critics failed is a rescue, and the event says so.
                 over: ready.critics.get(place).and_then(Option::as_ref),
@@ -2805,8 +2806,10 @@ mod tests {
     const SOUND_WORKFLOW: &[u8] =
         include_bytes!("../../engine/agent/tests/fixtures/recipes/templates/sound.api.json");
     /// Half a second of two channels at 22.05 kHz, as the dev box's ComfyUI saved it.
-    const TONES_FLAC: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.flac");
-    const TONES_WAV: &[u8] = include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.wav");
+    const TONES_FLAC: &[u8] =
+        include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.flac");
+    const TONES_WAV: &[u8] =
+        include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.wav");
     const BELLS: &str = "format = 1\nid = \"bells\"\ntitle = \"Bells\"\nrecipes = [\"test-chime\", \"test-bottle\"]\n";
 
     /// A `generated` event as a run writes it for a sound saved as variant `v`.

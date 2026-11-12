@@ -1057,3 +1057,28 @@ fn a_sound_has_a_length_and_a_picture_has_a_size() {
         "{said}"
     );
 }
+
+#[test]
+fn a_code_recipes_params_have_one_written_form() {
+    // What a code-drawn render's record holds, so two records of the same call read the same.
+    let lamp = recipe(LAMP);
+    let code = lamp.code().unwrap();
+    assert_eq!(code.function, "test_art::lamp");
+    assert_eq!(
+        code.params_text(),
+        "{ arms = 3, glow = 0.5, label = \"east\", lit = true, rings = [1, 2] }"
+    );
+    let none = recipe(&swap(LAMP, "params =", ""));
+    assert_eq!(none.code().unwrap().params_text(), "{}");
+    let nested = recipe(&swap(
+        LAMP,
+        "params =",
+        "params = { shade = { tilt = 2, warm = 1.0 }, a = [] }",
+    ));
+    assert_eq!(
+        nested.code().unwrap().params_text(),
+        "{ a = [], shade = { tilt = 2, warm = 1.0 } }"
+    );
+    // A model recipe has no code call.
+    assert!(recipe(BOTTLE).code().is_none());
+}
