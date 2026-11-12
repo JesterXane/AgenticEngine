@@ -878,6 +878,18 @@ Tests: `tests/village.rs` (10), `tests/plan.rs` (6), `tests/show.rs` (12) and `t
 - **The stills table above predates the people document.** The elders' and children's paces changed the run (ten villagers now see the attack, not five). It is measured again when the stills are next rendered.
 - Tests: 4 more in `tests/village.rs`, 2 more in `tests/show.rs`; two older counts in `tests/show.rs` changed for the seventh button.
 
+**The showcase's art** (Nov 12; `DECISIONS.md`, "Living Minds showcase, its art and its pace", "Living Minds showcase art, the follow-ups" and "the region pictures' briefs and running the asset tools"). Not in the showcase's picture yet: the regions are still grey rectangles and the villagers dots.
+- **The art folder** is `examples/minds-village/art/`, laid out as the asset tools ask (`docs/spec/agent.md`, "The asset commands").
+    - `bible.toml` is a copy of harvest-1621's at its commit `0110df4`, unchanged below a header that says so. Its exemplars are not copied: the commands are given the game's `art/exemplars` with `--exemplars`.
+    - `pipeline.toml`, the SD 3.5 Large template and the weights list are copies of the game's.
+    - Nine model recipes, `region-mill` to `region-wood`, with the briefs the owner approved as listed, at 1344 by 768, and one contact sheet a region.
+    - Generated variants are git-ignored; kept masters will be committed as plain binary files, as the owner chose.
+- **Generated Nov 12** on the dev box's RTX 5070 Ti, by nine foreground runs of `cargo xtask asset-run` (ComfyUI 0.44.0, started and stopped by each run, 153 to 160 GPU seconds each): 116 variants, 12 of the mill and 13 of each other region.
+- **The critics failed 31 of the 116,** all on the bible's approved palette rule (`palette.share_within`, 0.70): every one of the green's 13 and the orchard's 13, two of the chapel's, and one each of the mill's, the ford's and the wood's. The copied palette is fourteen browns and creams measured from the game's keeps of a deer, a turkey, a kettle, a trencher and a wood, with no greens; the green's variants have 49 to 62% of their pixels within reach of it. The owner can still keep a failed tile on the sheet, which is recorded as overruling the critics. Told to the owner.
+- **Some variants ignore "no animals":** the mill's first has a cow. I looked at that one picture only; the owner's keeps settle the rest.
+- **Waiting on the owner:** scoring the nine sheets. The sheet server has to be started by the owner (`cargo xtask asset-sheet examples/minds-village/art`): it runs until stopped, and I may not run a background shell.
+- **Not built yet:** the four code-drawn villager figures; packing the kept masters into an atlas; drawing either in the showcase.
+
 ## Gossip, the Nov 12 rule: alarm outruns calm, and witnesses hold on (`gossip`, `episodes`)
 
 **Decided** Nov 12 (`DECISIONS.md`, "Living Minds gossip, alarm outruns calm and witnesses hold on"). This changes step 8's rule, which blended a listener's feeling toward a speaker's at one weight, both ways. The showcase showed what that does: ten terrified witnesses became fifty mildly uneasy villagers, and the witnesses calmed as fast as the rest took fright. The owner asked what realistic psychology would use, and approved the rule below as worded.
