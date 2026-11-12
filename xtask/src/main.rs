@@ -17,7 +17,9 @@ mod look_art;
 mod pack;
 mod pixel_art;
 mod safari;
-mod sha256;
+// SHA-256 lives in engine-core (DECISIONS.md, 2026-11-12, "Track G, M15 where the code-drawn asset
+// helper lives"), so the tools and the asset helper share one copy.
+pub(crate) use engine_core::sha256;
 mod sheet;
 mod test_runner;
 mod tools;
