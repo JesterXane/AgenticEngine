@@ -17,6 +17,7 @@ pub mod gi;
 pub mod glint;
 pub mod glyphs;
 pub mod gpu;
+pub mod ground;
 pub mod groups;
 pub mod halo;
 pub mod hdr;

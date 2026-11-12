@@ -6251,6 +6251,7 @@ impl Resources<'_> {
                 Source::Halo => "halos",
                 Source::Particles(_) => "particles",
                 Source::Glints => "glints",
+                Source::Ground(_) => "ground",
             };
             let query = timer.begin(label, pass, parent);
             match draw.source {
@@ -6423,6 +6424,8 @@ impl Resources<'_> {
                     pass.set_vertex_buffer(0, slice);
                     pass.draw(0..4, 0..count);
                 }
+                // The projective ground (track G, M5 step 6): its pipeline comes in the next change.
+                Source::Ground(_) => {}
             }
             timer.end_in_pass(pass, query);
         }

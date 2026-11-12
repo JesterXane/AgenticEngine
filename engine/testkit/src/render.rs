@@ -42,6 +42,25 @@ fn distortion_kind(d: &engine_render::distortion::Distortion) -> &'static str {
 fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
     for item in &pass.items {
         let (x, y) = pass.view.apply(item.transform.apply((0.0, 0.0)));
+        // A projective ground (track G, M5 step 6) has no place on screen of its own: its floor
+        // rectangle, plane and tile instead. A ground node draws only its ground.
+        if let Some(draw) = &item.ground {
+            let g = draw.ground;
+            lines.push(format!(
+                "{name} layer {}: ground texture {} over x {:.2} to {:.2}, depth {:.2} to {:.2} at y {:.2}, tiles {:.2} by {:.2}{}",
+                item.layer,
+                g.texture.0,
+                g.x.0,
+                g.x.1,
+                g.depth.0,
+                g.depth.1,
+                g.y,
+                g.tile.0,
+                g.tile.1,
+                tint(g.tint)
+            ));
+            continue;
+        }
         let (kind, color) = match &item.visual {
             Visual::Group => continue,
             Visual::Sprite(s) => (format!("sprite texture {}", s.texture.0), s.tint),
