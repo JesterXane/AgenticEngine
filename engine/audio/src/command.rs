@@ -206,6 +206,7 @@ const SINE: u8 = 1;
 const NOISE: u8 = 2;
 const PCM: u8 = 3;
 const PATCH: u8 = 4;
+const PCM_LOOP: u8 = 5;
 
 const BEZIER: u8 = 255;
 
@@ -308,6 +309,10 @@ pub fn encode(command: &Command, at: Option<u64>) -> [u8; COMMAND_BYTES] {
                 }
                 Source::Pcm { buffer } => {
                     w.u8(16, PCM);
+                    w.u32(32, buffer.0);
+                }
+                Source::PcmLoop { buffer } => {
+                    w.u8(16, PCM_LOOP);
                     w.u32(32, buffer.0);
                 }
                 Source::Patch { patch, seed } => {
@@ -512,6 +517,9 @@ pub fn decode(bytes: &[u8; COMMAND_BYTES]) -> Result<(Command, Option<u64>), Dec
                 SINE => Source::Sine { hz: r.f32(32) },
                 NOISE => Source::Noise { seed: r.u64(32) },
                 PCM => Source::Pcm {
+                    buffer: PcmId(r.u32(32)),
+                },
+                PCM_LOOP => Source::PcmLoop {
                     buffer: PcmId(r.u32(32)),
                 },
                 PATCH => Source::Patch {
