@@ -156,7 +156,7 @@ pub fn swipe() -> Trail {
 }
 
 /// Where the smoke rises from (`DECISIONS.md`, "3c step 5, ribbons, trails and smears").
-pub const SMOKE: (f64, f64) = (330.0, 250.0);
+pub const SMOKE: (f64, f64) = (290.0, 252.0);
 
 /// Comet tails: the shells' own particles (same seed and settings), each drawing its path over
 /// the last 0.3 s as a trail that thins and fades.
@@ -182,7 +182,7 @@ pub fn smoke() -> Emitter {
     let grey = Color::linear(0.35, 0.35, 0.4, 1.0);
     Emitter {
         velocity: (0.0, -45.0),
-        spread: 0.06,
+        spread: 0.02,
         gravity: (8.0, 0.0),
         size: (2.0, 2.0),
         color: (grey, Color::linear(0.05, 0.05, 0.06, 0.0)),
@@ -436,7 +436,7 @@ pub const GROUND: MeshId = MeshId(2);
 pub fn ground() -> Shape {
     Shape {
         parts: vec![Part::fill(
-            Path::rect(-50.0, 0.0, 600.0, 60.0),
+            Path::rect(-50.0, 0.0, 600.0, 120.0),
             Paint::Solid(Color::linear(0.08, 0.06, 0.05, 1.0)),
         )],
         pen: None,

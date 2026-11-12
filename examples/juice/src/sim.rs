@@ -114,8 +114,12 @@ fn swarm() -> Emitter {
             size: (300.0, 170.0),
         },
         size: (1.5, 1.0),
+        // Born moving every way, so the birth box's edges blur at once.
+        velocity: (50.0, 0.0),
+        spread: std::f64::consts::PI,
+        speed_spread: 1.0,
         color: (
-            Color::linear(1.0, 0.5, 0.2, 1.0),
+            Color::linear(0.6, 0.3, 0.12, 1.0),
             Color::linear(0.3, 0.1, 0.5, 1.0),
         ),
         glow: true,
@@ -388,7 +392,7 @@ fn run() -> Result<(), String> {
             for y in 0..h {
                 for x in 0..w {
                     let (dx, dy) = (x as f64 + 0.5 - 16.0, y as f64 + 0.5 - 16.0);
-                    // A ball, or a streak: a smaller ball at the front with a tail that narrows
+                    // A ball, or a streak: the same ball with a tail behind it that narrows
                     // and fades to nothing well inside the art's back edge.
                     let disc = |cx: f64, r: f64| {
                         let d = ((dx - cx) * (dx - cx) + dy * dy).sqrt();
@@ -396,15 +400,16 @@ fn run() -> Result<(), String> {
                     };
                     let a = if streak {
                         // Behind the ball's centre only: 0 at the tail's end, 1 at the centre.
-                        let t = if dx <= 8.0 {
-                            ((dx + 15.0) / 23.0).clamp(0.0, 1.0)
+                        let t = if dx <= 0.0 {
+                            ((dx + 16.0) / 16.0).clamp(0.0, 1.0)
                         } else {
                             0.0
                         };
-                        let tail = (1.0 - (dy.abs() - 6.0 * t).max(0.0) / 2.0).clamp(0.0, 1.0) * t;
-                        disc(8.0, 6.0).max(tail)
+                        let tail = (1.0 - (dy.abs() - 7.0 * t).max(0.0) / 2.0).clamp(0.0, 1.0)
+                            * (3.0 * t).min(1.0);
+                        disc(0.0, 7.0).max(tail)
                     } else {
-                        disc(0.0, 12.0)
+                        disc(0.0, 7.0)
                     };
                     let v = (255.0 * a) as u8;
                     rgba.extend([v, (v as f64 * 0.8) as u8, (v as f64 * 0.4) as u8, v]);

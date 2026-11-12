@@ -153,13 +153,13 @@ pub fn explosion(scene: &mut Scene, place: Place, now: f64, s: &Explosion) -> Sp
         spawn: Spawn::Box {
             size: (size * 0.3, size * 0.3),
         },
-        size: (size * 0.6, size * 0.1),
+        size: (size * 0.45, size * 0.1),
         color: (s.hot, s.cool),
         glow: true,
         gi: 1.0,
         lights,
         window: once(now, 0.02),
-        ..Emitter::new(s.seed, 400.0, 0.25)
+        ..Emitter::new(s.seed, 150.0, 0.25)
     };
     let sparks = Emitter {
         velocity: (size * 4.0, 0.0),
