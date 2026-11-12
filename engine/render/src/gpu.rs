@@ -470,16 +470,32 @@ pub async fn read_buffer(gpu: &Gpu, source: &wgpu::Buffer) -> Result<Vec<u8>, St
 /// compressed format) times its layers and samples, at its format's block size. Drivers may
 /// pad or keep more (not counted).
 pub fn texture_bytes(texture: &wgpu::Texture) -> u64 {
-    let format = texture.format();
+    let size = texture.size();
+    let layers = texture.depth_or_array_layers() * texture.sample_count();
+    format_bytes(
+        texture.format(),
+        (size.width, size.height),
+        texture.mip_level_count(),
+        layers,
+    )
+}
+
+/// The bytes [`texture_bytes`] counts for a texture of `format`, `size`, `levels` mip levels
+/// (the full size counted as one) and `layers` (layers times samples), without making it: the
+/// pack tool's byte report (3c-A step 7) uses it.
+pub fn format_bytes(
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+    levels: u32,
+    layers: u32,
+) -> u64 {
     let block = format.block_copy_size(None).unwrap_or(0) as u64;
     let (bw, bh) = format.block_dimensions();
-    let size = texture.size();
-    let layers = texture.depth_or_array_layers() as u64 * texture.sample_count() as u64;
-    (0..texture.mip_level_count())
+    (0..levels)
         .map(|level| {
-            let w = (size.width >> level).max(1);
-            let h = (size.height >> level).max(1);
-            w.div_ceil(bw) as u64 * h.div_ceil(bh) as u64 * block * layers
+            let w = (size.0 >> level).max(1);
+            let h = (size.1 >> level).max(1);
+            w.div_ceil(bw) as u64 * h.div_ceil(bh) as u64 * block * layers as u64
         })
         .sum()
 }

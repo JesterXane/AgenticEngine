@@ -177,3 +177,34 @@ fn the_renderer_counts_what_it_makes_by_kind() {
         assert!(lines.contains(kind), "{lines}");
     }
 }
+
+#[test]
+fn format_bytes_is_texture_bytes_without_the_texture() {
+    // 3c-A step 7: the pack tool's byte report counts with it.
+    use engine_render::gpu::format_bytes;
+    use wgpu::TextureFormat as F;
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    for (format, size, mips, layers) in [
+        (F::Rgba8UnormSrgb, (256, 128), 9, 1),
+        (F::Rgba8Unorm, (16, 16), 1, 4),
+        (F::Rgba16Float, (64, 32), 3, 1),
+    ] {
+        let made = texture(&gpu, format, (size.0, size.1, layers), mips, 1);
+        assert_eq!(
+            format_bytes(format, size, mips, layers),
+            texture_bytes(&made),
+            "{format:?}"
+        );
+    }
+    // 4×4 blocks of 16 bytes, rounded up: 20×8 is 5×2 blocks, 10×4 is 3×1, 5×2 is 2×1.
+    let astc = F::Astc {
+        block: wgpu::AstcBlock::B4x4,
+        channel: wgpu::AstcChannel::UnormSrgb,
+    };
+    for format in [F::Bc7RgbaUnormSrgb, astc, F::Etc2Rgba8UnormSrgb] {
+        assert_eq!(
+            format_bytes(format, (20, 8), 3, 1),
+            (10 + 3 + 2) * 16
+        );
+    }
+}

@@ -1863,6 +1863,39 @@ fn atlases_keep_each_textures_edges_for_the_lint_until_unloaded() {
     assert_eq!(packed.edges(TextureId(42)), None, "unloaded");
 }
 
+/// 3c-A step 7: the pack tool's byte report (`AtlasLayout::gpu_bytes`) is what the renderer holds
+/// once the packed fixture is loaded, in every format the device takes.
+#[test]
+fn a_packed_atlas_takes_the_gpu_bytes_its_report_gives() {
+    use engine_render::packed::PageFormat;
+    for r in native() {
+        let gpu = gpu(r).unwrap();
+        let layout = common::packed_layout();
+        for format in [
+            PageFormat::Png,
+            PageFormat::Bc7,
+            PageFormat::Astc,
+            PageFormat::Etc2,
+        ] {
+            if format
+                .feature()
+                .is_some_and(|f| !gpu.device.features().contains(f))
+            {
+                continue;
+            }
+            let mut renderer = common::renderer(&gpu, 1);
+            let before = renderer.gpu_memory().atlases;
+            renderer
+                .load_packed_atlas_as(&gpu, &layout, format, &common::packed_file)
+                .unwrap();
+            assert_eq!(
+                renderer.gpu_memory().atlases - before,
+                layout.gpu_bytes(format),
+                "{r:?} {format:?}"
+            );
+        }
+    }
+}
 #[test]
 fn a_packed_atlas_with_a_missing_or_wrong_file_fails_clearly() {
     use engine_render::packed::PageFormat;

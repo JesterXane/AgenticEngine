@@ -1032,7 +1032,21 @@ fn main() -> ExitCode {
             match pack::run(std::path::Path::new(&manifest), std::path::Path::new(&out)) {
                 Ok(files) => {
                     eprintln!("Packed {manifest} into {out}: {}.", files.join(", "));
-                    ExitCode::SUCCESS
+                    // The byte report (3c-A step 7).
+                    let name = std::path::Path::new(&manifest)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default();
+                    match pack::report(std::path::Path::new(&out), name) {
+                        Ok(report) => {
+                            eprint!("{}", report.to_text());
+                            ExitCode::SUCCESS
+                        }
+                        Err(error) => {
+                            eprintln!("FAILED: the byte report: {error}");
+                            ExitCode::FAILURE
+                        }
+                    }
                 }
                 Err(error) => {
                     eprintln!("FAILED: {error}");

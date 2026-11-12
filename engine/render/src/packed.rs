@@ -84,6 +84,21 @@ impl PageFormat {
             PageFormat::Png => false,
         }
     }
+
+    /// The texture format a colour page of this format is uploaded in (map pages take the
+    /// linear twin, at the same bytes): PNG pages go up as RGBA8.
+    pub fn texture_format(self) -> wgpu::TextureFormat {
+        use wgpu::TextureFormat as F;
+        match self {
+            PageFormat::Astc => F::Astc {
+                block: wgpu::AstcBlock::B4x4,
+                channel: wgpu::AstcChannel::UnormSrgb,
+            },
+            PageFormat::Bc7 => F::Bc7RgbaUnormSrgb,
+            PageFormat::Etc2 => F::Etc2Rgba8UnormSrgb,
+            PageFormat::Png => crate::gpu::TARGET_FORMAT,
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -101,6 +116,21 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 impl AtlasLayout {
+    /// The GPU bytes page `page` takes loaded in `format`: its colour page and, if lit, its two
+    /// map pages, each with its mip levels (3c-A step 7; what `Renderer::gpu_memory` counts).
+    pub fn page_bytes(&self, page: usize, format: PageFormat) -> u64 {
+        let p = &self.pages[page];
+        let one = crate::gpu::format_bytes(format.texture_format(), p.size, self.mip_levels + 1, 1);
+        if p.maps { 3 * one } else { one }
+    }
+
+    /// [`Self::page_bytes`] summed over every page.
+    pub fn gpu_bytes(&self, format: PageFormat) -> u64 {
+        (0..self.pages.len())
+            .map(|i| self.page_bytes(i, format))
+            .sum()
+    }
+
     /// A page file's name: `<name>-<page>[-a|-b].<png|bc7.ktx2|astc.ktx2|etc2.ktx2>`.
     pub fn file(&self, page: usize, which: PageFile, format: PageFormat) -> String {
         let kind = match which {

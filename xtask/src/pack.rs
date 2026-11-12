@@ -384,6 +384,103 @@ pub fn run(manifest: &Path, out: &Path) -> Result<Vec<String>, String> {
     Ok(written)
 }
 
+/// A packed atlas's bytes (3c-A step 7; `DECISIONS.md`, track G "M6 rest": the byte report first
+/// reports, then checks a character-art share the owner sets; design M6-Q24 A). A report only:
+/// no pass or fail yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ByteReport {
+    pub name: String,
+    pub images: usize,
+    pub pages: usize,
+    pub mip_levels: u32,
+    /// The images' own texels, and the colour pages' (cells with their borders, padding, and
+    /// growth to whole 4×4 blocks).
+    pub image_texels: u64,
+    pub page_texels: u64,
+    /// Per format the atlas was written in: the GPU bytes once loaded (every page's colour and
+    /// map textures with their mips, as `Renderer::gpu_memory` counts them) and the download
+    /// bytes (the files' sizes).
+    pub formats: Vec<(PageFormat, u64, u64)>,
+}
+
+impl ByteReport {
+    pub fn to_text(&self) -> String {
+        let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+        let mut text = format!(
+            "{}: {} images on {} pages, {} mip levels. A report, not a check (M6-Q24 A).\n",
+            self.name, self.images, self.pages, self.mip_levels
+        );
+        let extra = if self.image_texels > 0 {
+            (self.page_texels as f64 / self.image_texels as f64 - 1.0) * 100.0
+        } else {
+            0.0
+        };
+        text += &format!(
+            "image texels {}, page texels {}: cell borders, padding and block rounding add {extra:.1}%\n",
+            self.image_texels, self.page_texels
+        );
+        for (format, gpu, download) in &self.formats {
+            let what = format!("{format:?}").to_lowercase();
+            text += &format!(
+                "{what:<5} GPU {gpu} bytes ({:.2} MiB), download {download} bytes ({:.2} MiB)\n",
+                mb(*gpu),
+                mb(*download)
+            );
+        }
+        text
+    }
+}
+
+/// The byte report for the atlas `name` packed into `out` (its layout and page files).
+pub fn report(out: &Path, name: &str) -> Result<ByteReport, String> {
+    let path = out.join(format!("{name}.layout"));
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let layout = AtlasLayout::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let formats: &[PageFormat] = if layout.raw {
+        &[PageFormat::Png]
+    } else {
+        &[
+            PageFormat::Astc,
+            PageFormat::Bc7,
+            PageFormat::Etc2,
+            PageFormat::Png,
+        ]
+    };
+    let mut rows = Vec::new();
+    for &format in formats {
+        let mut download = 0;
+        for (i, page) in layout.pages.iter().enumerate() {
+            let mut kinds = vec![PageFile::Color];
+            if page.maps {
+                kinds.extend([PageFile::MapA, PageFile::MapB]);
+            }
+            for which in kinds {
+                let file = out.join(layout.file(i, which, format));
+                download += std::fs::metadata(&file)
+                    .map_err(|e| format!("{}: {e}", file.display()))?
+                    .len();
+            }
+        }
+        rows.push((format, layout.gpu_bytes(format), download));
+    }
+    Ok(ByteReport {
+        name: layout.name.clone(),
+        images: layout.places.len(),
+        pages: layout.pages.len(),
+        mip_levels: layout.mip_levels,
+        image_texels: layout
+            .places
+            .iter()
+            .map(|p| p.size.0 as u64 * p.size.1 as u64)
+            .sum(),
+        page_texels: layout
+            .pages
+            .iter()
+            .map(|p| p.size.0 as u64 * p.size.1 as u64)
+            .sum(),
+        formats: rows,
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -590,6 +687,84 @@ mod tests {
         let out = scratch("raw");
         let written = run(&fixture().join("raw.atlas"), &out).unwrap();
         assert_eq!(written, ["raw.layout", "raw-0.png"]);
+        let _ = std::fs::remove_dir_all(out);
+    }
+
+    /// 3c-A step 7: every format's GPU bytes are the textures' (16 bytes a 4×4 block for the
+    /// compressed formats, 4 a texel for PNG pages, mips and map pages counted) and its download
+    /// bytes the files' sizes.
+    #[test]
+    fn the_byte_report_counts_gpu_and_download_bytes_per_format() {
+        let out = scratch("report");
+        run(&fixture().join("fixture.atlas"), &out).unwrap();
+        let r = report(&out, "fixture").unwrap();
+        let layout =
+            AtlasLayout::parse(&std::fs::read_to_string(out.join("fixture.layout")).unwrap())
+                .unwrap();
+        assert_eq!(
+            (r.images, r.pages, r.mip_levels),
+            (3, layout.pages.len(), 2)
+        );
+        assert!(r.page_texels > r.image_texels, "borders are counted");
+        let formats: Vec<PageFormat> = r.formats.iter().map(|f| f.0).collect();
+        assert_eq!(
+            formats,
+            [
+                PageFormat::Astc,
+                PageFormat::Bc7,
+                PageFormat::Etc2,
+                PageFormat::Png
+            ]
+        );
+        // By hand: each level's blocks (or texels) at its size, three levels, three textures a
+        // lit page.
+        let by_hand = |bytes_per: u64, block: u32| -> u64 {
+            layout
+                .pages
+                .iter()
+                .map(|p| {
+                    let one: u64 = (0..3)
+                        .map(|l| {
+                            let (w, h) = ((p.size.0 >> l).max(1), (p.size.1 >> l).max(1));
+                            w.div_ceil(block) as u64 * h.div_ceil(block) as u64 * bytes_per
+                        })
+                        .sum();
+                    if p.maps { 3 * one } else { one }
+                })
+                .sum()
+        };
+        for (format, gpu, download) in &r.formats {
+            let wanted = if *format == PageFormat::Png {
+                by_hand(4, 1)
+            } else {
+                by_hand(16, 4)
+            };
+            assert_eq!(*gpu, wanted, "{format:?}");
+            let mut files = 0;
+            for (i, page) in layout.pages.iter().enumerate() {
+                let mut kinds = vec![PageFile::Color];
+                if page.maps {
+                    kinds.extend([PageFile::MapA, PageFile::MapB]);
+                }
+                for which in kinds {
+                    files += std::fs::metadata(out.join(layout.file(i, which, *format)))
+                        .unwrap()
+                        .len();
+                }
+            }
+            assert_eq!(*download, files, "{format:?}");
+        }
+        assert!(r.to_text().contains("A report, not a check"));
+        let _ = std::fs::remove_dir_all(out);
+    }
+
+    #[test]
+    fn a_raw_atlas_reports_png_bytes_only() {
+        let out = scratch("raw-report");
+        run(&fixture().join("raw.atlas"), &out).unwrap();
+        let r = report(&out, "raw").unwrap();
+        assert_eq!(r.formats.len(), 1);
+        assert_eq!(r.formats[0].0, PageFormat::Png);
         let _ = std::fs::remove_dir_all(out);
     }
 }
