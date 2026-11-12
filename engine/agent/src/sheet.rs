@@ -730,6 +730,7 @@ const PAGE: &str = r####"<!doctype html>
   .heard { margin: 0; padding: 6px 8px 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .heard b { color: var(--fg); font-weight: 600; }
   .match { display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--muted); }
+  .match[hidden] { display: none; }
   .row { display: flex; gap: 6px; align-items: center; padding: 8px; }
   .num { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 2.2em; }
   .row button { flex: 1; padding: 6px 4px; }

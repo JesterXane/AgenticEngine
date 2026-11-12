@@ -1124,6 +1124,11 @@ fn a_page_is_told_which_tiles_are_sounds_with_their_length_and_loudness() {
     assert!(text.contains("\"sound/\" + i"));
     assert!(text.contains("id=\"match\""));
     assert!(text.contains("Match loudness"));
+    // The switch starts hidden and is shown only when a tile is a sound. Its own style gives
+    // it a display, which would show it on every sheet unless hidden is said to win (seen on a
+    // real sheet of pictures, 2026-11-11).
+    assert!(text.contains("id=\"matchbox\" hidden"));
+    assert!(text.contains(".match[hidden] { display: none; }"));
     // A blind sheet's page is told too: it must play them, and the switch needs the figures.
     let blind = make(&sheet());
     assert!(blind.contains("const sounds = [null,{\"seconds\":1.5,\"loudness\":-18.25},"));
