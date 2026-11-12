@@ -510,3 +510,118 @@ fn pointer_positions_follow_a_clamped_surface() {
         })
     );
 }
+
+// A touch lost mid-press (track G, M2 step 7; design `docs/design/g-controls-fpview.md`,
+// M2-Q10): a finger that leaves without lifting must let go of the on-screen control it held,
+// or a stick would stay pushed. winit reports it as `PointerLeft`.
+
+use engine_platform::input::touch::{
+    Area, ButtonSpec, Claim, Place, TouchConfig, TouchControls, TouchLayout,
+};
+use engine_platform::input::{ActionMap, Button, ButtonState};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Held {
+    /// The on-screen button.
+    Fire,
+    /// A finger the controls leave to the world.
+    Poke,
+}
+
+#[test]
+fn a_touch_that_leaves_mid_press_lets_go_of_what_it_held() {
+    const FIRE: u32 = 1;
+    let mut t = Translator::new();
+    // Fire is 100 points square in the middle of the 960x540 view: (430..530, 220..320).
+    let mut controls = TouchControls::new(TouchConfig::new(1.0 / 60.0));
+    let view = Area::new(0.0, 0.0, 960.0, 540.0);
+    controls.set_view(view, view);
+    controls.add_layout(
+        "play",
+        TouchLayout::new().button(ButtonSpec::new(
+            FIRE,
+            Place::new((0.5, 0.5), (0.0, 0.0)),
+            (100.0, 100.0),
+        )),
+    );
+    controls.set_layout("play");
+    let mut map = ActionMap::new();
+    map.bind_button(Held::Fire, Button::Virtual(FIRE));
+    map.bind_button(Held::Poke, Button::Touch);
+
+    // Device (640, 400) is logical (480, 270), on Fire; device (100, 100) is off it.
+    let enter = |raw, x, y| WindowEvent::PointerEntered {
+        device_id: None,
+        position: at(x, y),
+        primary: true,
+        kind: WinitPointerKind::Touch(finger(raw)),
+    };
+    let press = |raw, x, y| WindowEvent::PointerButton {
+        device_id: None,
+        state: ElementState::Pressed,
+        position: at(x, y),
+        primary: true,
+        button: ButtonSource::Touch {
+            finger_id: finger(raw),
+            force: None,
+        },
+        is_macos_activation_click: false,
+    };
+    let leave = |raw| WindowEvent::PointerLeft {
+        device_id: None,
+        position: None,
+        primary: true,
+        kind: WinitPointerKind::Touch(finger(raw)),
+    };
+    // What the host does with each window event: translate it, then pass it through the
+    // game's controls into the map. Gives the engine's id for the finger.
+    let mut host = |controls: &mut TouchControls, map: &mut ActionMap<Held>, event| {
+        let event = translate(&mut t, event).expect("an input event");
+        controls.feed(event, map);
+        match event {
+            InputEvent::PointerMoved { id, .. }
+            | InputEvent::PointerDown { id, .. }
+            | InputEvent::PointerGone { id } => id,
+            other => panic!("{other:?}"),
+        }
+    };
+
+    let on_fire = host(&mut controls, &mut map, enter(7, 640.0, 400.0));
+    host(&mut controls, &mut map, press(7, 640.0, 400.0));
+    let in_world = host(&mut controls, &mut map, enter(8, 100.0, 100.0));
+    host(&mut controls, &mut map, press(8, 100.0, 100.0));
+    let frame = map.take_step();
+    controls.step();
+    assert_eq!(controls.claim(on_fire), Some(Claim::Button(FIRE)));
+    assert_eq!(controls.claim(in_world), Some(Claim::World));
+    assert!(frame.held(Held::Fire) && frame.held(Held::Poke));
+    assert!(
+        frame.pointer(on_fire).is_none(),
+        "a claimed finger is no pointer"
+    );
+    assert!(frame.pointer(in_world).is_some());
+
+    // Both touches are cancelled: no release, they just leave.
+    assert_eq!(host(&mut controls, &mut map, leave(7)), on_fire);
+    assert_eq!(host(&mut controls, &mut map, leave(8)), in_world);
+    let frame = map.take_step();
+    controls.step();
+    let released = ButtonState {
+        held: false,
+        presses: 0,
+        releases: 1,
+    };
+    assert_eq!(frame.button(Held::Fire), released);
+    assert_eq!(frame.button(Held::Poke), released);
+    assert!(frame.pointers().is_empty(), "nothing is left behind");
+    assert_eq!(controls.claim(on_fire), None);
+    assert_eq!(controls.claim(in_world), None);
+
+    // The system reuses the finger's id for the next touch, which presses Fire afresh.
+    let again = host(&mut controls, &mut map, enter(7, 640.0, 400.0));
+    assert_ne!(again, on_fire);
+    host(&mut controls, &mut map, press(7, 640.0, 400.0));
+    let frame = map.take_step();
+    assert_eq!(frame.presses(Held::Fire), 1);
+    assert!(frame.held(Held::Fire));
+}

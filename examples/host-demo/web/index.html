@@ -7,6 +7,9 @@
   <style>
     /* The host's canvas fills the page; it draws nothing yet. The log is in the console. */
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    /* The browser's own pan and zoom gestures stay off the game's canvas, so on-screen controls
+       get every touch (track G, M2). The host appends the canvas. */
+    canvas { touch-action: none; }
   </style>
 </head>
 <body>

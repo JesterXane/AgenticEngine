@@ -72,6 +72,10 @@ Tests: `tests/translate.rs`.
 ## Web
 
 - The canvas is appended to the page and styled to fill its parent. winit reports its size in device pixels.
+- **Browser gestures** (track G, M2; **Decided** Nov 9, `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13": the page uses `touch-action: none`): each example page's stylesheet has `canvas { touch-action: none; }`, so the browser's own panning and zooming stay off the game's canvas and on-screen controls get every touch. `tests/pages.rs` checks every page for the rule. Written first; not run.
+    - **Mine, not asked:** the rule is on `canvas` in the page (the host appends the canvas, so the page can't name it), not set by the host on the canvas element, and not on the page's other elements (the itch.io start page's menu keeps normal touch).
+    - **Not built:** the design's headless-Chrome check of the canvas's computed `touch-action` (it needs the example pages served to the browser test, which the host's browser tests don't do), an edge guard against Safari's back swipe (design M2-Q10 B: only if the iPhone check shows it), and the iPhone and S24 checklist.
+- **A touch lost mid-press** (design M2-Q10): a finger that leaves without lifting comes from winit as `PointerLeft` and becomes `PointerGone`, which releases whatever it held, an on-screen control included (`tests/translate.rs`, `a_touch_that_leaves_mid_press_lets_go_of_what_it_held`; written first, not run). **Not confirmed:** that winit-web turns a browser `pointercancel` into `PointerLeft`. The design found no `pointercancel` listener in winit-web 0.31.0-beta.4, and only a real device shows whether the `pointerout` that may follow one arrives. Losing focus releases everything either way.
 - Each redraw requests the next animation frame.
 - The clock is `performance.now()`, since `Instant` is a stub on `wasm32-unknown-unknown`.
 - `HostWallClock` (track G, M14) is the platform `WallClock`: `Date.now()` on the web, `SystemTime` natively; a clock before 1970 reads 0 (`tests/wall_clock.rs`).
