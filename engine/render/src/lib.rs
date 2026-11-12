@@ -10,6 +10,7 @@ pub mod color;
 pub mod coverage;
 pub mod distortion;
 pub mod finish;
+pub mod first_person;
 pub mod flipbook;
 pub mod fog;
 pub mod gi;

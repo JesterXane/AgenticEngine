@@ -253,6 +253,9 @@ pub struct View {
     /// turns the camera clockwise, so the world turns counterclockwise on screen. The world pass
     /// and every layer group turn by it; the screen pass stays upright. 0 is level.
     pub rotation: f64,
+    /// The first-person eye (track G, M5; [`crate::first_person`]): `center` is then the eye's x
+    /// and height. It takes over from `distance`. None, the default, draws as before.
+    pub eye: Option<crate::first_person::Eye>,
 }
 
 impl View {
@@ -263,6 +266,7 @@ impl View {
             zoom,
             distance: None,
             rotation: 0.0,
+            eye: None,
         }
     }
 
@@ -290,8 +294,12 @@ impl View {
     }
 
     /// The map from world units to logical viewport pixels: the world turned by −`rotation`
-    /// about `center` and scaled by `zoom`, `center` at the viewport's middle.
+    /// about `center` and scaled by `zoom`, `center` at the viewport's middle. With an eye, its
+    /// turn and look pan the world first ([`crate::first_person::panned`]).
     pub fn matrix(&self, viewport: (f64, f64)) -> Affine {
+        if self.eye.is_some() {
+            return crate::first_person::panned(*self).matrix(viewport);
+        }
         let z = self.zoom;
         let (s, c) = if self.rotation == 0.0 {
             (0.0, 1.0)
@@ -317,6 +325,9 @@ impl View {
     /// The axis-aligned world rectangle the view shows of a `viewport`: (left, top, right,
     /// bottom). Turned, it is the box around the turned viewport, so it covers every corner.
     pub fn world_bounds(&self, viewport: (f64, f64)) -> (f64, f64, f64, f64) {
+        if self.eye.is_some() {
+            return crate::first_person::panned(*self).world_bounds(viewport);
+        }
         let (s, c) = (
             engine_core::math::sin(self.rotation).abs(),
             engine_core::math::cos(self.rotation).abs(),
@@ -1443,6 +1454,11 @@ impl Scene {
                 &self.view_current.rotation,
                 alpha,
             ),
+            // The eye blends like the distance (yaw the short way round, M5 step 1).
+            eye: match (self.view_previous.eye, self.view_current.eye) {
+                (Some(a), Some(b)) => Some(crate::first_person::Eye::lerp(&a, &b, alpha)),
+                (_, current) => current,
+            },
         };
         let time = f64::lerp(&self.time_previous, &self.time_current, alpha);
         let real_time = f64::lerp(&self.real_time_previous, &self.real_time_current, alpha);
