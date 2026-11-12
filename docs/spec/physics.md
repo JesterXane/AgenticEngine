@@ -39,7 +39,7 @@ Tests:
 - `tests/solids.rs`: equals brute force on 10,000 seeded cases; no change with cell size; the sort order; the outside.
 - `tests/moves.rs`: equals the unit-by-unit reference on 2,000 seeded cases × 10 moves; never ends inside a solid; the 0.25 remainder; flush stops; masks; tile and outside hits; sliding.
 - `tests/actor_grid.rs`: equals brute force; sorted; no despawned handle.
-- `tests/replay.rs`: a kitchen, one chef and 40 wanderers, 600 steps. Its golden is not recorded yet.
+- `tests/replay.rs`: a kitchen, one chef and 40 wanderers, 600 steps. Its golden was recorded at the ECS Phase 6 gate; on 2026-11-12, after M9 step 3 changed the file, it still held (natively and on WebAssembly in Node, 2 passed).
 
 ## M9: projectiles and hit tests
 
@@ -47,7 +47,7 @@ Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", its "Shared and M9" part. **Decided** (Nov 10, "Track G resumes after the ECS merge"): M9's per-entity state stays plain types here, and becomes ECS components through wrapper components in a glue crate that is not built yet; this crate stays free of the ECS.
 
-Built Nov 11, test-first, one design step per commit. **None of M9's tests has been run** (`DECISIONS.md`, "Track G working rules" and "Running tests and commands"); every golden below is still `0` in its test.
+Built Nov 11, test-first, one design step per commit. **M9's tests were first run on 2026-11-12** at the owner's word (`DECISIONS.md`, 2026-11-12, "Track G, integration and the modules' first test runs"), natively and on WebAssembly in Node: all passed; the only failures were the placeholder goldens, which were then recorded. M8's `moves.rs` (10), `replay.rs` (2) and `solids.rs` (7), which M9 touched, passed too.
 
 **Axes and units:** x and y are M8's plane, z is height above it (X-Q1's "height span `[z0, z1)`"). Lengths are M8's units as f64, which holds every i32 exactly; times are seconds.
 
@@ -71,14 +71,14 @@ Mine, not asked:
 - Gravity is whatever `accel` the game passes; the type has no "down".
 - A panic on a negative or non-finite `mu`.
 
-Tests, `tests/trajectory.rs` (not run):
+Tests, `tests/trajectory.rs` (run 2026-11-12, natively and on WebAssembly in Node: 17 passed once its golden was recorded):
 - the drag-free arc and `mu = 0` equal the parabola bit for bit;
 - the highest point, its time and the range equal the textbook formulas to 1e-12 on four launches;
 - a time gives the same position however it is reached;
 - linear drag equals the Stokes formulas to 1e-10, and a wind is the still-air arc carried along;
 - the series reference from `mu t` = 1e-12 to 2, to 1e-13; vanishing drag approaches the parabola down to `mu` = 1e-300;
 - terminal velocity; velocity is the slope of position and obeys the drag law; restarts;
-- the `StateHash` bytes; a golden of 100 seeded launches (**not recorded**).
+- the `StateHash` bytes; a golden of 100 seeded launches (recorded 2026-11-12: `0x3c946725f9d13ab2`, the same on Wasm).
 
 ### Step 2: `sweep_box`, a straight move against a box (M9-Q5 B, M9-Q6 B)
 
@@ -93,7 +93,7 @@ Mine, not asked:
 - A hit exactly at the end of the move is left to the next move (it falls out of "touching doesn't count").
 - `half` is per axis (a `Vec3`); the projectile itself uses one number for all three (step 6).
 
-Tests, `tests/sweep.rs` (not run):
+Tests, `tests/sweep.rs` (run 2026-11-12, natively and on WebAssembly in Node: 13 passed):
 - hand cases with exact answers: faces, misses, a bigger mover, parallel rays, starts on a face, ends on a face, an edge, starts inside, standing still, no thickness, moving targets, a fast target that jumps over a still point;
 - equal to interval halving, to 1e-9, on 10,000 seeded cases, with at least 500 hits and 500 misses;
 - the same times every run.
@@ -117,7 +117,7 @@ Mine, not asked:
 - The walk is my own conservative one, not Amanatides and Woo's stepping (which the design named as the technique; neither the design nor I opened that paper). Rounding can add a cell to it but cannot lose one; the tests check it against every solid tested one by one.
 - `debug_assert` that a cast is finite.
 
-Tests, `tests/cast.rs` (not run):
+Tests, `tests/cast.rs` (run 2026-11-12, natively and on WebAssembly in Node: 14 passed):
 - hand cases with exact answers: no height span, over and under a span, both ends of `[z0, z1)`, an empty span, masks, starts inside and on a face, tiles, the outside, ties, a mover with size;
 - equal to brute force **bit for bit** on 10,000 seeded cases (four cell sizes, moves on whole units, level moves, moves of no length, movers with size), with at least 500 hits and 500 misses;
 - no change across five cell sizes on 500 worlds × 20 moves;
@@ -149,7 +149,7 @@ Mine, not asked:
 - A card of no thickness is hit only by a projectile with size (it follows from "touching doesn't count").
 - Panics: a zone box with `min` above `max`, an override for a zone the shape lacks, a zero or non-finite `forward`.
 
-Tests, `tests/hurt.rs` (not run):
+Tests, `tests/hurt.rs` (run 2026-11-12, natively and on WebAssembly in Node: 19 passed):
 - zone names and boxes, frame overrides, the two panics;
 - `card_right` for four cameras; the world box;
 - exact hand cases on a deer card: each zone, misses over the back and under the belly, edges, overlapping zones by priority and by order, a zone entered sooner from the side, a lowered head on its frame, a pellet with size, a card with no thickness, a camera turned a quarter, a card edge on;
@@ -175,7 +175,7 @@ Mine, not asked:
 - Not built: rotating a table by a hashed angle per shot (mentioned in the design's option C, not in the accepted recommendation), and any rule for when the centre pellet applies (Team Fortress 2's has one; here the game turns the flag on or off).
 - Panics: a negative or non-finite radius, an exponent not above zero, a pellet index past the count.
 
-Tests, `tests/spread.rs` (not run):
+Tests, `tests/spread.rs` (run 2026-11-12, natively and on WebAssembly in Node: 11 passed):
 - a table's offsets exactly, for any shot and seed; the centre pellet on a table and on a disc;
 - the same pellets for the same shot and seed, others for another shot or seed;
 - over 100,000 pellets: a quarter inside half the radius for the even disc, halves and quarters by side, 19% in the outer ring, and the shares for exponents 1 and 2, each to within 0.01;
@@ -208,9 +208,9 @@ Mine, not asked:
 - The footprint helpers, with a chord reaching 1.5 times its half size (a cube turned to any card reaches at most √2 times), and coordinates kept within a billion units.
 - **No lifetime or range:** a projectile that meets nothing flies on until the game removes it.
 
-Tests (not run):
+Tests (run 2026-11-12, natively and on WebAssembly in Node: `projectile.rs` 14 passed, `projectile_replay.rs` 3 passed once its golden was recorded):
 - `tests/projectile.rs`: the launch state; a free flight equals its arc bit for bit and chords chain exactly; the same place for three step sizes; a wall stop with exact time; a wall exactly at a step's end is hit once, at the start of the next; a target stop; piercing a thick target without hitting it again; two targets and a wall in one step; steady wind keeps one arc and a change starts a new one; no wind effect without drag; a lobbed ball lands on a shot-only floor that a walker crosses; the `StateHash` fields; footprints overlap whenever a chord hits a card, on 20,000 seeded cases; footprints on hand cases.
-- `tests/projectile_replay.rs`: a musket, a fowling piece and a bow fired in turn at 12 deer and 20 turkeys among trees, boulders and a fence, under a swinging camera and a changing wind, 600 steps, hashed every 60, with animals and shots as entities of an ECS world. Each step every shot is stepped both through an `ActorGrid` of footprints and against every target, and the two must agree. **Its golden is not recorded.**
+- `tests/projectile_replay.rs`: a musket, a fowling piece and a bow fired in turn at 12 deer and 20 turkeys among trees, boulders and a fence, under a swinging camera and a changing wind, 600 steps, hashed every 60, with animals and shots as entities of an ECS world. Each step every shot is stepped both through an `ActorGrid` of footprints and against every target, and the two must agree. Its eleven checkpoint hashes were recorded on 2026-11-12 and match on Wasm.
 
 ### Not built in M9
 
@@ -242,7 +242,7 @@ Tests (not run):
 - A `swing` of 0 changes the wind at once. A `drift` or `drift_period` of 0 is no drift. Holds and swing all 0 give a new wind every step.
 - Ranges given backwards (`min` above `max`) are a `debug_assert`.
 
-Tests, `tests/wind.rs` (not run): the same wind for the same step and seed, in any order of asking, out to the end of the step counter; the vector is the speed along the angle; a hold is exactly constant without drift and stays within the settings; hold lengths within their range and varied, swings exactly their length; a swing turns one way without jumping, in both directions over a run; the vector never jumps; the drift stays within its limit, moves slowly and leaves speeds and timing alone; directions and speeds vary between holds; a constant wind; still air; a swing of no steps; settings that leave no time.
+Tests, `tests/wind.rs` (run 2026-11-12, natively and on WebAssembly in Node: 14 passed): the same wind for the same step and seed, in any order of asking, out to the end of the step counter; the vector is the speed along the angle; a hold is exactly constant without drift and stays within the settings; hold lengths within their range and varied, swings exactly their length; a swing turns one way without jumping, in both directions over a run; the vector never jumps; the drift stays within its limit, moves slowly and leaves speeds and timing alone; directions and speeds vary between holds; a constant wind; still air; a swing of no steps; settings that leave no time.
 
 ## M10: aim assist, cover and shot bending
 
@@ -253,7 +253,7 @@ Track G, M10. **Decided** (Nov 12): `DECISIONS.md`, 2026-11-12, "Track G, M10 ai
 - **`mark_hidden(&solids, eye, &mut candidates, mask)`** casts a point from the eye to each visible candidate's aim point (`Solids::cast`) and marks it hidden when a solid on a layer in `mask` blocks it. The game passes the shot's solid mask, so assist never pulls toward an animal the shot can't reach. A candidate already hidden stays hidden.
 - Mine, not asked: the cast is a point, not a box of the projectile's size, and it goes to the aim point only (a target whose aim point is hidden but whose edge shows counts as hidden).
 
-Tests (not run): `tests/aim_cover.rs` (a tree hides a deer behind it and not one beside it; a low fence under the line doesn't hide, a tall one does; only solids on the mask hide; already hidden stays hidden and nothing else changes).
+Tests (run 2026-11-12, natively and on WebAssembly in Node: 4 passed): `tests/aim_cover.rs` (a tree hides a deer behind it and not one beside it; a low fence under the line doesn't hide, a tall one does; only solids on the mask hide; already hidden stays hidden and nothing else changes).
 
 ### Step 5: shot bending, straight (`aim_bend`, Q2)
 
@@ -264,7 +264,7 @@ Tests (not run): `tests/aim_cover.rs` (a tree hides a deer behind it and not one
 
 Mine, not asked (step 5): the cone measured between the solved launch and the player's launch; the speed kept (a bow's or a gun's launch speed is the game's); a target at the muzzle is never bent toward.
 
-Tests (not run): `tests/aim_bend.rs` (step 5: a still target; inside the cone it turns onto the target at the same speed with its flight time; outside the cone, a cone of 0, a negative or NaN cone, unchanged bit for bit; a target behind or at the muzzle, and a shot of no speed; never more than the cone, 2,000 seeded cases; pellets spread round the bent aim; a bent bolt hits a deer through `Projectile::step` that the unbent one misses).
+Tests (run 2026-11-12, natively and on WebAssembly in Node: the file's 15 passed): `tests/aim_bend.rs` (step 5: a still target; inside the cone it turns onto the target at the same speed with its flight time; outside the cone, a cone of 0, a negative or NaN cone, unchanged bit for bit; a target behind or at the muzzle, and a shot of no speed; never more than the cone, 2,000 seeded cases; pellets spread round the bent aim; a bent bolt hits a deer through `Projectile::step` that the unbent one misses).
 
 ### Step 6: shot bending on arcs (Q5, the owner's answer, not the recommendation)
 
@@ -274,12 +274,12 @@ Tests (not run): `tests/aim_bend.rs` (step 5: a still target; inside the cone it
 
 Mine, not asked (step 6): the counts 64 and 60 and the reach of 4 times the straight time (a shot that would need longer counts as out of reach; a low arc hidden between two samples near the edge of reach is missed); the flight's upper end of the last halving taken as the answer.
 
-Tests (not run): `tests/aim_bend.rs` (step 6: a dropping arrow meets a still target, aiming above it, at its speed; drag and a steady wind allowed for, and in still air the same launch misses; a running target led; always the low arc, checked against the drag-free closed form, and an aim near the high arc unchanged; out of reach unchanged, without and with drag; the same every time; a card's velocity; a bent arrow hits a running deer in the wind through `Projectile::step` where the straight aim misses). Step 5's tests stand: with no pull the solve is the straight aim.
+Tests (run 2026-11-12, with step 5's): `tests/aim_bend.rs` (step 6: a dropping arrow meets a still target, aiming above it, at its speed; drag and a steady wind allowed for, and in still air the same launch misses; a running target led; always the low arc, checked against the drag-free closed form, and an aim near the high arc unchanged; out of reach unchanged, without and with drag; the same every time; a card's velocity; a bent arrow hits a running deer in the wind through `Projectile::step` where the straight aim misses). Step 5's tests stand: with no pull the solve is the straight aim.
 
 ### Step 8: the replay (Q9)
 
-- `tests/aim_assist_replay.rs` (not run): a scripted pad hunt of 600 steps at 60 Hz. Three deer cross a field among four trees in a shifting, drifting wind (`WindSettings`); the player sweeps the right stick, sometimes still, sometimes moving; an arrow (drag 0.25) is loosed along the aim every 75 steps. Each step the deer are candidates, `mark_hidden` casts for cover, `choose_target` picks, `assist_look` turns the eye, and each arrow is bent with `bend_cone` and `bend_shot` and flown with `Projectile::step` against the deer's cards. The eye, the assist state and every arrow are hashed every 60 steps, and every hit as it happens.
-- **`HUNT_GOLDEN` is `0`, to record on its first run** (natively; the WebAssembly build must match until they first diverge, `DECISIONS.md`, Nov 4). The same twice; different from the hunt without assist; and with every strength 0, or every tuning off, the hunt matches a hunt with no assist code at all (`Look::apply` on the stick, shots as aimed), bit for bit.
+- `tests/aim_assist_replay.rs` (run 2026-11-12, natively and on WebAssembly in Node: 4 passed once its golden was recorded): a scripted pad hunt of 600 steps at 60 Hz. Three deer cross a field among four trees in a shifting, drifting wind (`WindSettings`); the player sweeps the right stick, sometimes still, sometimes moving; an arrow (drag 0.25) is loosed along the aim every 75 steps. Each step the deer are candidates, `mark_hidden` casts for cover, `choose_target` picks, `assist_look` turns the eye, and each arrow is bent with `bend_cone` and `bend_shot` and flown with `Projectile::step` against the deer's cards. The eye, the assist state and every arrow are hashed every 60 steps, and every hit as it happens.
+- **`HUNT_GOLDEN` is `0x5a2881ac1af594ee`**, recorded natively on 2026-11-12; the WebAssembly build matches (they share it until they first diverge, `DECISIONS.md`, Nov 4). The same twice; different from the hunt without assist; and with every strength 0, or every tuning off, the hunt matches a hunt with no assist code at all (`Look::apply` on the stick, shots as aimed), bit for bit.
 - The settings in the test (`gentle()`) are my starting numbers for the test, not tuned values; tuning is the owner's, in the demo.
 
 ### Step 9: the tuning scene (`examples/aim-tuning`, Q9)
@@ -288,13 +288,12 @@ Tests (not run): `tests/aim_bend.rs` (step 6: a dropping arrow meets a still tar
 - **The overlay:** the chosen deer lighter and the reticle red while a target is chosen (Q10 B); the window's outer edge (fainter as its weight falls) and inner edge; hidden deer marked; the bend cone round the reticle; magnetism's turn as dots; bent arrows yellow; the preset, mouse and lock-on as squares. Shots, bends and hits are logged every ten seconds.
 - Its numbers (the presets' strengths, each class's tuning, the window, the bend cone, the ramp-in and the lock rate) are my starting points to tune, not decided. The mouse, when turned on, gets touch's tuning (decided, answer 1).
 - The scene is drawn as flat shapes in the screen pass through `View::project`, not with the first-person billboards and ground: it is for judging feel. Its art, GI and the rule-9 demo document are not built.
-- Tests (not run): `examples/aim-tuning/tests/hunt.rs` (starts Gentle with the mouse and lock-on off; presets; a still player's view never moves; with assist off the look is `Look::apply` on the summed input bit for bit; an arrow flies and is removed; a scripted two-minute pad hunt is the same twice).
+- Tests (run 2026-11-12, natively and on WebAssembly in Node: 6 passed): `examples/aim-tuning/tests/hunt.rs` (starts Gentle with the mouse and lock-on off; presets; a still player's view never moves; with assist off the look is `Look::apply` on the summed input bit for bit; an arrow flies and is removed; a scripted two-minute pad hunt is the same twice).
 
 ### Not built in M10
 
 - **The owner's tuning run** on a pad and a phone, and the numbers it keeps.
 - **The demo document** (rule 9), natively and on the web, through `docs/demo-checklist.md` and an independent review: the coordinating session's.
-- **Recording the goldens:** `HUNT_GOLDEN` is `0`.
 
 ## Open
 

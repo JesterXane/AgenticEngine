@@ -70,7 +70,7 @@ Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; 
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), and how they work was answered on Nov 11 ("Track G, M13 wind and scent, and M13 as built"), which also accepted the "Mine, not asked" choices of steps 7 to 14 as built, to be revisited in the demo. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
 
-The steps are the design document's (7 to 14). Each is written test-first. **None of M13's tests has been run.**
+The steps are the design document's (7 to 14). Each is written test-first. M13's tests first ran on 2026-11-12 at the owner's word (`DECISIONS.md`, 2026-11-12, "Track G, integration and the modules' first test runs"), natively and on WebAssembly in Node: `sight.rs` 16, `occlusion.rs` 18, `hearing.rs` 10, `scent.rs` 11, `awareness.rs` 15, `steer.rs` 25, `flock.rs` 17, `alarm.rs` 8, `avoid.rs` 9 and `hunt_replay.rs` 7, all passed; the only failure was the hunt replay's placeholder golden, then recorded. The wind helper's `wind.rs` is in engine-physics (14 passed).
 
 ### Sight (step 7, M13-Q2 and Q12)
 
@@ -115,7 +115,7 @@ Built on Nov 11 after M9 was merged, on its `Vec3`, height spans and the solids'
 - Two solids that meet only at a corner are closed too, since a thin ray along one's edge overlaps it.
 - `see_among` keeps the game's own `visible` and multiplies it, so a game can still dim a target for a reason of its own.
 
-Tests: `tests/occlusion.rs` (not run): the fence of known height at four heights, crouching, layers, no height span, a bird in the air, a thicket, tile walls, `see_among`; and for the thickness: an eye and a target both on the seam between two walls, with a bare line as the control, a seam between two tiles, two walls meeting at a corner, a real gap, and heights judged as before.
+Tests: `tests/occlusion.rs` (run 2026-11-12, 18 passed): the fence of known height at four heights, crouching, layers, no height span, a bird in the air, a thicket, tile walls, `see_among`; and for the thickness: an eye and a target both on the seam between two walls, with a bare line as the control, a seam between two tiles, two walls meeting at a corner, a real gap, and heights judged as before.
 
 ### Hearing (step 8, M13-Q5 A)
 
@@ -161,7 +161,7 @@ Tests: `tests/hearing.rs`.
 - A `narrow_speed` of 0 narrows the cone fully in any wind at all.
 - Scent is a rate over time, like sight, and may be staggered with `Stagger` in the same way.
 
-Tests: `tests/scent.rs` (not run): the still-air circle; downwind and upwind; reach against wind speed; width against wind speed; the fade; the factor; the source's position and the memory it leaves; settings at their ends; and a long run under the wind helper.
+Tests: `tests/scent.rs` (run 2026-11-12, 11 passed): the still-air circle; downwind and upwind; reach against wind speed; width against wind speed; the fade; the factor; the source's position and the memory it leaves; settings at their ends; and a long run under the wind helper.
 
 ### Awareness and memory (step 9, M13-Q4 C)
 
@@ -288,7 +288,7 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
 - **Every animal** sees the hunter (staggered, past the scenery by three rays), smells him downwind (staggered), hears footsteps, shots and alarm calls, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, steers through the budget, and is moved by M8 as an actor that solids stop.
 - **The shots are M9 projectiles** (rewritten Nov 11 after M9 was merged): a ball, twelve pellets from a `Spread` and an arrow with drag that passes through one animal. They fly in the same wind, are stopped by the ground and the trees, and hit the animals' hurt cards. A hit animal is wounded and its meter filled.
 - **Layers** show what the height spans and masks are for: the hedge stops sight only, the rail fence feet only, the trees everything, and the ground slab shots only.
-- **Its golden is not recorded yet** (21 zeros, to be recorded on the first run).
+- **Its golden** (21 checkpoint hashes) was recorded natively on its first run, 2026-11-12, and matches on Wasm.
 - It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises; that the hunter is smelt at least once and hidden by scenery at least once; that all 14 projectiles are launched, end, and that every wound is in the hit log; and that no animal leaves the field, enters a solid or outruns its kind.
 - **Still not in it:** M5's camera (hurt cards face a direction the test makes up) and M6's poses (no frame overrides).
 
