@@ -93,9 +93,26 @@ The steps are the design document's (7 to 14). Each is written test-first. **Non
 - `visible` is clamped to 1 from above. A factor or fraction that is 0, negative or NaN gives no sighting, and a sighting's rate is always above 0.
 - `Stagger`'s `every` of 0 means every step, as 1 does.
 
-**Not built: the three occlusion rays** (M13-Q3 C). They need `Solids::cast` and the optional height span on solids, which are M9's step 3 in `engine-physics`, and `Vec3`, M9's step 0 in `engine-core`. Neither is in this branch, and neither crate is M13's to change. Until they arrive the game passes `visible` itself. The test owed with them: three-ray fractions behind a fence of known height.
-
 Tests: `tests/sight.rs`.
+
+### Occlusion rays (step 7, second half, M13-Q3 C)
+
+Built on Nov 11 after M9 was merged, on its `Vec3`, height spans and `Solids::cast`.
+
+- **`visible_fraction(&solids, mask, eye, target, &Stature { base, height })`** casts three rays from the eye (a `Vec3`: the plane position and the eye's height) to the target's feet, middle and head, straight above `target` on the plane. A ray arrives when no solid on a layer in `mask` meets it. The answer is the share that arrive: 0, a third, two thirds or 1.
+    - A solid blocks only at the heights of its height span, so a low fence hides legs, and a solid with no span hides everything behind it.
+    - `Stature::base` is the height of the target's feet, 0 on the ground and more for a bird in the air (M13-Q13 A: the game or M6 drives that height).
+- **`SightSettings::see_among(&eye, eye_height, &target, &stature, &solids, mask)`** is `see` with scenery: it checks the zones first, so no ray is cast at a target the eye couldn't see in the open, then multiplies the target's `visible` by the fraction. Three rays per check is M13-Q12 A's cap on rays.
+
+**Mine, not asked:**
+- The three points are at the feet, half way up and the top of the head, in one vertical line above the target's plane position. The target's width plays no part.
+- `Stature` (a base and a height) is how the game says where those points are.
+- A target standing inside a sight-blocking solid is hidden, and an eye inside one sees nothing; both fall out of the cast, whose rays hit a solid they start or end in.
+- `see_among` keeps the game's own `visible` and multiplies it, so a game can still dim a target for a reason of its own.
+
+**A limit that comes from the cast, not from here:** in M9's cast "touching doesn't count", so a ray that runs exactly along the face shared by two solids (the seam between two wall tiles, say) touches both and meets neither. An eye and a target that both sit exactly on such a seam line see each other through the wall. Whether the cast should close seams is M9's question; it is reported, not changed.
+
+Tests: `tests/occlusion.rs` (not run): the fence of known height at four heights, crouching, layers, no height span, a bird in the air, a thicket, tile walls, and `see_among`.
 
 ### Hearing (step 8, M13-Q5 A)
 
@@ -248,7 +265,6 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
 
 ### What M13 has not built, and why
 
-- **Occlusion rays** (step 7's second half, M13-Q3 C): waits for `Solids::cast`, height spans and `Vec3` from M9.
 - **Scent and wind** (step 8's second half, M13-Q1): waits for the owner's answer on how wind is modelled and shown.
 - **The demo** (step 15): debug views of cones and alarms need real renders, so it waits until tests may run, and it is the coordinating session's.
 - **The glue crate:** wrapper components and ready-made systems for the ECS are **Open** ("Track G resumes after the ECS merge"). Until then a game calls these functions from its own systems, as the replay does.
