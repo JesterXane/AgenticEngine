@@ -1,0 +1,410 @@
+//! M13 step 12: alarm through a flock or herd, and double buffering. An animal that becomes
+//! alarmed calls, which its neighbours hear, and neighbours that see an alarmed animal grow
+//! alarmed by its distance and apparent size ([P18] in the design document). Every animal reads
+//! what the others showed and sounded on the step before, so an alarm moves one hop a step and
+//! the order the animals are updated in doesn't matter.
+
+use core::f64::consts::PI;
+
+use engine_behavior::sense::{
+    AlarmSettings, Alert, Awareness, AwarenessSettings, Eye, HearingSettings, Noise, NoiseQueue,
+    SightSettings, SightZone, Snapshot,
+};
+use engine_core::state_hash::{StateHash, StateHasher, state_hash};
+use engine_core::vec::Vec2;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const DT: f64 = 0.25;
+/// A bird's width, for its apparent size.
+const SIZE: f64 = 5.0;
+
+fn v(x: f64, y: f64) -> Vec2 {
+    Vec2::new(x, y)
+}
+
+fn all_round(range: f64) -> SightSettings {
+    SightSettings {
+        zones: vec![SightZone {
+            range,
+            half_angle: PI,
+            rate: 1.0,
+        }],
+    }
+}
+
+fn eye() -> Eye {
+    Eye {
+        pos: Vec2::ZERO,
+        facing: v(1.0, 0.0),
+    }
+}
+
+const ALARM: AlarmSettings = AlarmSettings {
+    call_loudness: 144.0,
+    contagion: 8.0,
+};
+
+#[test]
+fn an_animal_calls_when_it_becomes_alarmed_and_only_then() {
+    let pos = v(3.0, 4.0);
+    assert_eq!(
+        ALARM.call(Alert::Calm, Alert::Alarmed, pos, 7u32),
+        Some(Noise {
+            pos,
+            loudness: 144.0,
+            source: 7
+        })
+    );
+    assert!(ALARM.call(Alert::Wary, Alert::Alarmed, pos, 7u32).is_some());
+    // Staying alarmed, calming down, or merely growing wary makes no call.
+    for (before, after) in [
+        (Alert::Alarmed, Alert::Alarmed),
+        (Alert::Alarmed, Alert::Wary),
+        (Alert::Alarmed, Alert::Calm),
+        (Alert::Calm, Alert::Wary),
+        (Alert::Calm, Alert::Calm),
+        (Alert::Wary, Alert::Wary),
+    ] {
+        assert_eq!(ALARM.call(before, after, pos, 7u32), None);
+    }
+    // A kind with no call is silent.
+    let silent = AlarmSettings {
+        call_loudness: 0.0,
+        ..ALARM
+    };
+    assert_eq!(silent.call(Alert::Calm, Alert::Alarmed, pos, 7u32), None);
+}
+
+#[test]
+fn seeing_an_alarmed_animal_counts_by_its_distance_and_apparent_size() {
+    let sight = all_round(100.0);
+    let rate =
+        |mate: Vec2, size: f64, visible: f64| ALARM.catch(&sight, &eye(), mate, size, visible);
+    // Apparent size is the width over the distance: 5 wide at 10 is a half, so half the rate.
+    assert_eq!(rate(v(10.0, 0.0), 5.0, 1.0), 4.0);
+    // Twice as far, half as much; twice as big, twice as much.
+    assert_eq!(rate(v(20.0, 0.0), 5.0, 1.0), 2.0);
+    assert_eq!(rate(v(20.0, 0.0), 10.0, 1.0), 4.0);
+    // Filling the view is the most there is.
+    assert_eq!(rate(v(4.0, 0.0), 5.0, 1.0), 8.0);
+    assert_eq!(rate(Vec2::ZERO, 5.0, 1.0), 8.0);
+    // Half hidden, half as much; hidden, nothing.
+    assert_eq!(rate(v(10.0, 0.0), 5.0, 0.5), 2.0);
+    assert_eq!(rate(v(10.0, 0.0), 5.0, 0.0), 0.0);
+    // Out of sight is out of mind: beyond every zone, or behind a cone.
+    assert_eq!(rate(v(101.0, 0.0), 5.0, 1.0), 0.0);
+    let cone = SightSettings {
+        zones: vec![SightZone {
+            range: 100.0,
+            half_angle: PI / 4.0,
+            rate: 0.001,
+        }],
+    };
+    assert_eq!(ALARM.catch(&cone, &eye(), v(-10.0, 0.0), 5.0, 1.0), 0.0);
+    // The zone's own rate is for threats; it doesn't scale the contagion.
+    assert_eq!(ALARM.catch(&cone, &eye(), v(10.0, 0.0), 5.0, 1.0), 4.0);
+    // A size that makes no sense catches nothing.
+    assert_eq!(rate(v(10.0, 0.0), -5.0, 1.0), 0.0);
+    assert_eq!(rate(v(10.0, 0.0), f64::NAN, 1.0), 0.0);
+}
+
+fn noise(x: f64, source: u32) -> Noise<u32> {
+    Noise {
+        pos: v(x, 0.0),
+        loudness: 1.0,
+        source,
+    }
+}
+
+#[test]
+fn a_noise_is_heard_the_step_after_it_is_made() {
+    let mut queue: NoiseQueue<u32> = NoiseQueue::new();
+    queue.send(noise(1.0, 5));
+    // Not yet: this step's listeners hear what was made on the step before.
+    assert!(queue.is_empty());
+    assert_eq!(queue.iter().count(), 0);
+    assert_eq!(queue.pending(), 1);
+    queue.flip();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.iter().copied().collect::<Vec<_>>(), [noise(1.0, 5)]);
+    assert_eq!(queue.pending(), 0);
+    // And only on that step.
+    queue.flip();
+    assert!(queue.is_empty());
+}
+
+#[test]
+fn the_queue_orders_noises_by_source_whatever_order_they_were_sent_in() {
+    let sent = [noise(1.0, 5), noise(2.0, 2), noise(3.0, 9), noise(4.0, 2)];
+    let mut expected: Option<Vec<Noise<u32>>> = None;
+    // Each source's own noises are always sent in the same order; the sources' turns vary.
+    for order in [[0, 1, 2, 3], [2, 1, 3, 0], [1, 3, 2, 0], [1, 0, 3, 2]] {
+        let mut queue = NoiseQueue::new();
+        for i in order {
+            queue.send(sent[i]);
+        }
+        queue.flip();
+        let heard: Vec<Noise<u32>> = queue.iter().copied().collect();
+        assert_eq!(
+            heard,
+            [noise(2.0, 2), noise(4.0, 2), noise(1.0, 5), noise(3.0, 9)]
+        );
+        match &expected {
+            None => expected = Some(heard),
+            Some(first) => assert_eq!(&heard, first),
+        }
+    }
+}
+
+#[test]
+fn a_snapshot_shows_the_step_before_in_key_order() {
+    let mut shown: Snapshot<u32, &str> = Snapshot::new();
+    shown.record(7, "seven");
+    shown.record(3, "three");
+    // Nothing shows until the step ends.
+    assert_eq!(shown.get(7), None);
+    assert!(shown.is_empty());
+    shown.flip();
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown.get(7), Some(&"seven"));
+    assert_eq!(shown.get(3), Some(&"three"));
+    assert_eq!(shown.get(5), None);
+    let listed: Vec<(u32, &str)> = shown.iter().map(|(k, t)| (k, *t)).collect();
+    assert_eq!(listed, [(3, "three"), (7, "seven")]);
+    // While the next step records, the last one still shows.
+    shown.record(3, "three again");
+    assert_eq!(shown.get(3), Some(&"three"));
+    shown.flip();
+    assert_eq!(shown.get(3), Some(&"three again"));
+    // Whoever didn't record is gone.
+    assert_eq!(shown.get(7), None);
+}
+
+// A line of birds, 10 apart, each within reach of the birds beside it only.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shown {
+    pos: Vec2,
+    alarmed: bool,
+}
+
+impl StateHash for Shown {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.pos.hash_state(hasher);
+        self.alarmed.hash_state(hasher);
+    }
+}
+
+struct Kind {
+    awareness: AwarenessSettings,
+    ears: HearingSettings,
+    sight: SightSettings,
+    alarm: AlarmSettings,
+}
+
+struct Marsh {
+    birds: Vec<(Vec2, Awareness<u32>)>,
+    noises: NoiseQueue<u32>,
+    shown: Snapshot<u32, Shown>,
+    step: u32,
+}
+
+impl StateHash for Marsh {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        (self.birds.len() as u64).hash_state(hasher);
+        for (pos, meter) in &self.birds {
+            pos.hash_state(hasher);
+            meter.hash_state(hasher);
+        }
+        self.noises.hash_state(hasher);
+        self.shown.hash_state(hasher);
+        self.step.hash_state(hasher);
+    }
+}
+
+fn marsh(count: usize) -> Marsh {
+    Marsh {
+        birds: (0..count)
+            .map(|i| (v(10.0 * i as f64, 0.0), Awareness::new()))
+            .collect(),
+        noises: NoiseQueue::new(),
+        shown: Snapshot::new(),
+        step: 0,
+    }
+}
+
+/// One step, updating the birds in `order`. On step 0 something scares bird 0.
+fn step(m: &mut Marsh, kind: &Kind, order: &[usize]) {
+    for &i in order {
+        let (pos, meter) = &mut m.birds[i];
+        let me = i as u32;
+        let before = meter.alert(&kind.awareness);
+        if m.step == 0 && i == 0 {
+            meter.sense(1.0, m.step);
+        }
+        // Last step's calls.
+        for heard in kind.ears.hear(*pos, Some(me), m.noises.iter()) {
+            meter.hear(&heard, m.step, &kind.awareness);
+        }
+        // Last step's alarmed birds, as far as this one sees them.
+        let eye = Eye {
+            pos: *pos,
+            facing: v(1.0, 0.0),
+        };
+        for (key, mate) in m.shown.iter() {
+            if key != me && mate.alarmed {
+                let rate = kind.alarm.catch(&kind.sight, &eye, mate.pos, SIZE, 1.0);
+                meter.sense(rate * DT, m.step);
+            }
+        }
+        meter.settle(DT, m.step, &kind.awareness);
+        let after = meter.alert(&kind.awareness);
+        if let Some(call) = kind.alarm.call(before, after, *pos, me) {
+            m.noises.send(call);
+        }
+        m.shown.record(
+            me,
+            Shown {
+                pos: *pos,
+                alarmed: after == Alert::Alarmed,
+            },
+        );
+    }
+    m.noises.flip();
+    m.shown.flip();
+    m.step += 1;
+}
+
+fn alarmed(m: &Marsh, kind: &Kind) -> Vec<bool> {
+    m.birds
+        .iter()
+        .map(|(_, meter)| meter.alert(&kind.awareness) == Alert::Alarmed)
+        .collect()
+}
+
+fn steady() -> AwarenessSettings {
+    AwarenessSettings {
+        wary: 0.25,
+        alarmed: 0.75,
+        decay: 0.0,
+        hold_steps: 0,
+        memory_slots: 2,
+        forget_steps: 100,
+    }
+}
+
+/// Birds that alarm at once on hearing a call from the bird beside them (12 units of range, so
+/// not from two birds away), and don't look at each other.
+fn callers() -> Kind {
+    Kind {
+        awareness: steady(),
+        ears: HearingSettings {
+            threshold: 1.0,
+            gain: 1.0,
+            max_noises: 4,
+        },
+        sight: all_round(12.0),
+        alarm: AlarmSettings {
+            call_loudness: 144.0,
+            contagion: 0.0,
+        },
+    }
+}
+
+/// Silent birds that alarm at once on seeing an alarmed bird beside them (sight reaches 12
+/// units), and hear nothing.
+fn watchers() -> Kind {
+    Kind {
+        awareness: steady(),
+        ears: HearingSettings {
+            threshold: 0.0,
+            gain: 0.0,
+            max_noises: 0,
+        },
+        sight: all_round(12.0),
+        alarm: AlarmSettings {
+            call_loudness: 0.0,
+            contagion: 8.0,
+        },
+    }
+}
+
+fn one_hop_a_step(kind: &Kind) {
+    let orders: [Vec<usize>; 3] = [
+        (0..8).collect(),
+        (0..8).rev().collect(),
+        vec![3, 7, 0, 5, 1, 6, 2, 4],
+    ];
+    for order in &orders {
+        let mut m = marsh(8);
+        for steps in 1..=10usize {
+            step(&mut m, kind, order);
+            let reached = steps.min(8);
+            let want: Vec<bool> = (0..8).map(|i| i < reached).collect();
+            assert_eq!(
+                alarmed(&m, kind),
+                want,
+                "after {steps} steps in order {order:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_alarm_call_moves_one_hop_a_step() {
+    one_hop_a_step(&callers());
+}
+
+#[test]
+fn an_alarm_seen_moves_one_hop_a_step() {
+    one_hop_a_step(&watchers());
+}
+
+#[test]
+fn any_update_order_gives_the_same_states() {
+    // Both channels, neither enough to alarm a bird in one step (a call from the bird beside
+    // it adds 0.45, the sight of it a quarter of a point a second), with decay: the mix of
+    // calls, sight and fading has to come out the same however the birds are visited.
+    let kind = Kind {
+        awareness: AwarenessSettings {
+            decay: 0.5,
+            hold_steps: 2,
+            ..steady()
+        },
+        ears: HearingSettings {
+            threshold: 1.0,
+            gain: 0.3,
+            max_noises: 4,
+        },
+        sight: all_round(25.0),
+        alarm: AlarmSettings {
+            call_loudness: 150.0,
+            contagion: 2.0,
+        },
+    };
+    let orders: [Vec<usize>; 4] = [
+        (0..12).collect(),
+        (0..12).rev().collect(),
+        vec![5, 11, 0, 7, 2, 9, 4, 1, 10, 3, 8, 6],
+        vec![6, 8, 3, 10, 1, 4, 9, 2, 7, 0, 11, 5],
+    ];
+    let run = |order: &[usize]| {
+        let mut m = marsh(12);
+        let mut hashes = Vec::new();
+        for _ in 0..40 {
+            step(&mut m, &kind, order);
+            hashes.push(state_hash(&m));
+        }
+        (hashes, alarmed(&m, &kind))
+    };
+    let first = run(&orders[0]);
+    for order in &orders[1..] {
+        assert_eq!(run(order), first, "order {order:?}");
+    }
+    // And the alarm did travel: the scare at one end reached past the birds beside it.
+    let count = first.1.iter().filter(|&&a| a).count();
+    assert!(count >= 3, "{count} alarmed: {:?}", first.1);
+    // The hashes change while it travels.
+    assert_ne!(first.0[0], first.0[5]);
+}

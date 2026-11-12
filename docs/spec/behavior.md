@@ -1,6 +1,6 @@
 # Behavior (`engine/behavior`, crate `engine-behavior`)
 
-Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, and M12 pathfinding in its `path` module. M13, perception and flocking, is wave 2 and not built. Design questions and sources: `docs/design/g-collision-behavior-paths.md` (M11-Q1 to Q10, M12-Q1 to Q10).
+Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, M12 pathfinding in its `path` module, and M13 perception and flocking, which is being built (its section below says how far). Design questions and sources: `docs/design/g-collision-behavior-paths.md` (M11-Q1 to Q10, M12-Q1 to Q10) and `docs/design/g-projectiles-perception.md` (M13-Q1 to Q14, sources [P1] to [P24]).
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding". The modules are written test-first. Their tests haven't run yet: track G tests wait until 3b-GI is code complete.
 
@@ -66,8 +66,196 @@ Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, 
 
 Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; two queues agree; a path golden is not recorded yet), `smooth.rs`, `stamps.rs`, `follow.rs`, and `path_replay.rs` (31 walkers and a door shut at step 300, 900 steps; its golden is not recorded yet).
 
+## Perception and flocking (`sense`, M13)
+
+**Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), with how wind is modelled and shown left to be asked. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
+
+The steps are the design document's (7 to 14). Each is written test-first. **None of M13's tests has been run.**
+
+### Sight (step 7, M13-Q2 and Q12)
+
+- **`SightSettings { zones }`** is an animal kind's sight: a list of `SightZone { range, half_angle, rate }`. The decided shape is a short all-round circle, a main cone and a long narrow cone, which is three zones.
+    - `range` is in world units, and a target exactly at the range is inside.
+    - `half_angle` is in radians from the facing direction. `PI` or more is all round.
+    - `rate` is awareness gained per second from a fully visible target whose factors are 1.
+- **`see(&Eye { pos, facing }, &Target { pos, movement, posture, visible })`** returns `Option<Sighting { rate, distance, direction, zone }>`.
+    - The rate is the zone's rate × `movement` × `posture` × `visible`. The game supplies the two factors per target; `visible` is the fraction of the target that scenery leaves showing.
+    - `Target::plain(pos)` has all three at 1.
+    - `reach()` is the longest range, so a game can skip targets beyond it.
+- **`Stagger { every, seed }`** spreads a sense's checks over the steps: `due(entity, step)` is true when `step mod every` equals `hash1(entity, seed) mod every`. `elapsed(dt)` is the time one check stands for (`every × dt`), which a rate is applied over. `every` is a setting per sense.
+
+**Mine, not asked** (implementation choices inside the decision):
+- Zones are a list, not three named fields, so a kind with one cone or with four zones needs no other type.
+- Where zones overlap, the highest rate counts, and equal rates name the earlier zone.
+- A cone is tested by comparing the cosine of the angle (a dot product) with `engine_core::math::cos(half_angle)`, so no inverse trig is used.
+- The facing may be any length. With a zero facing only all-round zones see.
+- A target on the eye is inside every zone that reaches it, at distance 0 with a zero direction.
+- `visible` is clamped to 1 from above. A factor or fraction that is 0, negative or NaN gives no sighting, and a sighting's rate is always above 0.
+- `Stagger`'s `every` of 0 means every step, as 1 does.
+
+**Not built: the three occlusion rays** (M13-Q3 C). They need `Solids::cast` and the optional height span on solids, which are M9's step 3 in `engine-physics`, and `Vec3`, M9's step 0 in `engine-core`. Neither is in this branch, and neither crate is M13's to change. Until they arrive the game passes `visible` itself. The test owed with them: three-ray fractions behind a fence of known height.
+
+Tests: `tests/sight.rs`.
+
+### Hearing (step 8, M13-Q5 A)
+
+- **`Noise<K> { pos, loudness, source }`** is a sound animals can hear. The game sends noises on an `Events<Noise<K>>` queue. They are simulation events, apart from audio, which leaves the simulation through the outbox.
+    - `loudness` is the intensity one world unit from the source, in the game's own scale.
+    - `intensity_at(point)` is the loudness over the squared straight-line distance: 1/r², which is 6.02 dB less for each doubling ([P21]).
+    - `Noise` has `StateHash` (place, loudness, source), so a queue of them can be hashed.
+- **`HearingSettings { threshold, gain, max_noises }`** is an animal kind's hearing.
+    - `hear_one(at, &noise)` returns `Option<Heard { source, pos, level, distance, direction, stimulus }>`: heard when the intensity at the listener is at or above `threshold`. `level` is the intensity over the threshold, so it is 1 or more.
+    - `hear(at, me, noises)` returns every noise heard, loudest first, cut to `max_noises` (M13-Q12 A's cap), leaving out the listener's own.
+    - `range(loudness)` is how far away a noise of that loudness is heard.
+- **`decibels(ratio)`** is `10 · log10(ratio)`, for tuning and tests. Hearing itself uses no logarithm.
+
+**Mine, not asked:**
+- A noise names its source (`K`, any copyable key), so an animal can leave out its own noise and remember who made one. The design wrote `Noise { pos, loudness }`.
+- Within one world unit of the source the intensity is the loudness itself, so it never grows without bound.
+- The awareness a heard noise adds (`stimulus`) is `gain × level`: in proportion to the intensity heard. `gain` is what a noise exactly at the threshold adds.
+- Equal levels keep the order the noises were sent in.
+- A threshold that isn't above 0 hears nothing, and a noise whose loudness isn't above 0 is never heard.
+
+**Not built: scent** (M13-Q1, in since Nov 10). It needs the wind, and how wind is modelled and shown is the owner's to answer when M13 is built. **Not built: muffling by walls** (M13-Q5 B, a flag for later) and path distance (C).
+
+Tests: `tests/hearing.rs`.
+
+### Awareness and memory (step 9, M13-Q4 C)
+
+- **`Awareness<K>`** is one animal's meter and memory, kept in the game's entity. `K` names a source: any copyable, ordered key.
+    - `level()` is the meter, 0 to 1.
+    - `alert(&settings)` is `Alert::Calm`, `Wary` or `Alarmed` by the settings' thresholds. A level equal to a threshold has reached it.
+    - `sense(stimulus, step)` adds to the meter, which is full at 1.
+    - `see(source, pos, &sighting, elapsed, step, &settings)` adds the sighting's rate × `elapsed` seconds and remembers the place. `hear(&heard, step, &settings)` adds the noise's stimulus at once and remembers where it was made.
+    - `settle(dt, step, &settings)` ends a step: the level decays, and old memories are dropped.
+    - `memory(source)`, `memories()` (sorted by source), `latest()` and `freshness(step, &settings)`.
+    - It has `StateHash`: the level, the step of the last stimulus, and the memories.
+- **`AwarenessSettings { wary, alarmed, decay, hold_steps, memory_slots, forget_steps }`.** `decay` is awareness lost per second, and 0 never decays, as Blacklist's guards don't ([P5]).
+- **`Memory { source, pos, step }`** is the last known position and the step, with `age(step)`.
+- **In M11's trees:** the game's `Context` answers conditions from `alert` and inputs from `level` and `freshness`, both already 0 to 1. There is no blackboard.
+
+**Mine, not asked:**
+- **The decay is a straight line** (`decay` per second, down to 0), and it starts only after `hold_steps` steps with no stimulus. The hold keeps a staggered sense from decaying between its checks. The design said only "rising by stimulus strength and decaying".
+- **No hysteresis on the thresholds:** `alert` is read straight from the level. A tree's running bonus or memory can keep a reaction from flickering.
+- **Memory slots:** when all are taken, the newest memories are kept, and among memories of the same step the smaller source wins. So the order a step's reports arrive in doesn't change which sources are kept.
+- A source has one memory. A report older than what is held doesn't replace it; one of the same step does.
+- `freshness` is 1 on the step of the latest memory and falls in a straight line to 0 at `forget_steps`.
+- A stimulus that isn't above 0 does nothing and doesn't restart the hold.
+
+Tests: `tests/awareness.rs`.
+
+### Vehicle, steering and the priority budget (`steer`, step 10, M13-Q7 C and Q9 A)
+
+Source: Craig Reynolds, "Steering Behaviors For Autonomous Characters", GDC 1999, https://www.red3d.com/cwr/steer/gdc99/ ([P2]). The page was opened again on Nov 11 while building; the quoted lines below are from it.
+
+- **`Vehicle { velocity, heading, max_force, max_speed }`** is [P2]'s simple vehicle model, kept in the game's entity. It holds no position: `steer(steering, dt)` returns the new velocity, and the game moves the animal by it through M8's `move_x` and `move_y`.
+    - [P2]'s step is `steering_force = truncate(steering_direction, max_force)`, `acceleration = steering_force / mass`, `velocity = truncate(velocity + acceleration, max_speed)`.
+    - `side()` is the heading turned a quarter turn from x toward y. `budget(dt)` is an empty `Budget` of `max_force × dt`. It has `StateHash`.
+- **Steering behaviours** each return a steering vector, [P2]'s `steering = desired_velocity - velocity`:
+    - `seek(pos, &vehicle, target)` and `flee(pos, &vehicle, threat)`;
+    - `pursue(pos, &vehicle, quarry, quarry_velocity, c)` and `evade(..)`, which seek or flee the predicted position `predict(from, pos, velocity, c)`, after [P2]'s estimator `T = D·c`;
+    - `arrive(pos, &vehicle, target, slowing_distance)`, with [P2]'s `ramped_speed = max_speed * (distance / slowing_distance)`, clipped to `max_speed`;
+    - `wander(&mut Wander, &vehicle, &WanderSettings { distance, radius, jitter }, dice)`: a point kept on a circle ahead of the vehicle and displaced a little each step;
+    - `avoid_obstacles(pos, &vehicle, radius, seconds, &[Obstacle { center, radius }])`: a corridor ahead as wide as the vehicle and `speed × seconds` long, steering sideways away from the obstacle met first;
+    - `match_velocity(&vehicle, desired)`, for the path follower's `Steer::Move(velocity)`.
+- **`Budget`** combines them by priority (M13-Q7 C, which the design marked as its own judgment and not from a source): `add(steering)` takes what it asks for from the budget until none is left, so a lower behaviour never cancels a higher one. The decided order of the `add` calls is avoid, separate, flee, flock, follow the path. `total()` goes to `Vehicle::steer`.
+- **`truncate(v, max)`** shortens a vector that is longer than `max`.
+
+**Mine, not asked:**
+- **Units:** [P2] counts in frames. Here a steering vector is a change of velocity, `max_force` is the most the velocity may change per second, and the mass is 1, so one step may change the velocity by at most `max_force × dt`. The same steering gives the same motion at any step size.
+- **The vehicle keeps a `heading`,** the unit direction it last moved in, held while it is stopped. The design listed velocity, `max_force` and `max_speed`. Sight needs a facing when an animal stands still.
+- **Flee on top of the threat** runs along the heading.
+- **Wander's randomness** is `hash3(entity, step, axis, seed)` from M11's `Dice`, with a salt so it never repeats a tree's draws. Its circle is in world axes, and it uses no trigonometry.
+- **Obstacles are circles the game passes in,** as [P2]'s are spheres. M8's solid boxes are not turned into obstacles: M12's paths and M8's moves handle scenery. An obstacle exactly on the heading is passed on the `side()` side. The sideways steering asks for top speed, which the budget cuts to what the vehicle can do.
+- **`Budget::add`** keeps a steering's direction when it can only give part of its length.
+
+**Not built:** [P2]'s other behaviours (offset pursuit, path and wall following, containment, flow fields and the rest). The design named eleven; separation, cohesion and alignment are step 11's and unaligned collision avoidance is step 13's.
+
+Tests: `tests/steer.rs`.
+
+### Neighbours, flocks and herds (`steer`, step 11, M13-Q6 D and Q14 A)
+
+Sources, each opened again on Nov 11 while building: Craig Reynolds, "Boids", https://www.red3d.com/cwr/boids/ ([P1]); his steering paper ([P2], above); Ballerini et al., "Interaction ruling animal collective behavior depends on topological rather than metric distance", PNAS 2008, https://pmc.ncbi.nlm.nih.gov/articles/PMC2234121 ([P19]).
+
+- **`engine-behavior` now depends on `engine-physics`** (M13-Q14 A), for the actor grid.
+- **`nearest(&grid, mask, me, pos, radius, k, lookup)`** returns the `k` nearest actors within `radius`, as `Neighbor { key, boid, distance }`, nearest first, with equal distances in key order, without `me`. These are topological neighbours: [P19] found each starling "interacts on average with a fixed number of neighbors (six to seven)", and that this keeps a flock together under attack.
+    - The `ActorGrid<K>` narrows the search. The distance is measured to the position `lookup(key)` gives, which is a `Boid { pos, velocity, heading }`.
+    - `STARLING_NEIGHBORS` is 7, the decided default for flocks.
+    - Insertion order and cell size don't change the result. The tests compare it with brute force.
+- **`flock(pos, &vehicle, &neighbors, &FlockSettings)`** returns `Flocking { separation, alignment, cohesion }`, each already weighted, for the budget: `separation` first, then `together()` (alignment plus cohesion) as the "flock" entry.
+    - Separation ([P2]): for each neighbour, the offset from it to the member, normalised and weighted by 1/distance, summed. [P2] says of the weighting: "1/r is just a setting that has worked well, not a fundamental value."
+    - Alignment ([P1]: "steer towards the average heading of local flockmates"): the neighbours' average velocity minus the member's own.
+    - Cohesion ([P1]: "steer to move toward the average position of local flockmates"): the offset from the member to the neighbours' average position.
+    - `FlockSettings { radius, neighbors, personal_space, separation, alignment, cohesion }`, with `nearest(..)` as a shortcut using its radius and count.
+- **`follow_leader(pos, &vehicle, &leader, &LeaderSettings { behind, slowing_distance, clear_ahead, clear_half_width })`** is [P2]'s leader following for herds: arrive at a point behind the leader, and step sideways out of a strip ahead of it. The game says which animal leads, and adds separation from `flock`.
+
+**Mine, not asked:**
+- **`personal_space`:** separation counts only neighbours nearer than this. Without it, separation would never be zero, and under the priority budget it would always take budget from alignment and cohesion.
+- **Cohesion is the plain offset times a weight,** not a seek at full speed, so it eases off as the member nears the centre.
+- **No view angle on the neighbourhood.** [P1]'s has a distance and an angle; the decision was "the k nearest within the radius".
+- **The search box** is the circle's bounding box plus one unit on every side, so a box holding a position exactly on the circle's edge is found. A distance equal to the radius is within it.
+- **`Boid` carries a heading** as well as a velocity, so a leader that has stopped still has a "behind".
+- **The leader's strip:** a follower in it steers sideways at top speed toward the side it is on, and to the leader's `side()` when exactly on its line. A leader with no heading is followed to where it stands.
+- A neighbour on the very same spot adds no separation, having no direction to push in.
+
+**Not built: birds' height** (M13-Q13 A). Flocking is on the floor plane and a bird's height is a curve the game or M6 drives, so there is nothing for this crate to hold.
+
+Tests: `tests/flock.rs`.
+
+### Alarm and double buffering (`sense`, step 12, M13-Q10 D and Q11 A)
+
+Source for the visual half, opened again on Nov 11: Rosenthal et al., "Revealing the hidden networks of interaction in mobile animal groups allows prediction of complex behavioral contagion", PNAS 2015, https://pmc.ncbi.nlm.nih.gov/articles/PMC4403201 ([P18]). In fish schools a startle spreads by sight ("fish being unlikely to respond if the initiator is occluded from view, regardless of their proximity"), best predicted by "the logarithm of the metric distance to visible neighbors" and the initiator's rank by "the angular area subtended on the retina".
+
+- **`AlarmSettings { call_loudness, contagion }`** is an animal kind's alarm.
+    - `call(before, after, pos, source)` returns the alarm call, a `Noise`, only on the step an animal's state becomes alarmed. The game sends it on the noise queue, so it is heard like any other noise.
+    - `catch(&sight, &eye, mate, size, visible)` returns the awareness per second gained from seeing an alarmed animal: `contagion` × its apparent size (`size / distance`, at most 1) × `visible`, and 0 unless the eye sees the place by its sight zones.
+- **Double buffering** (M13-Q11 A): every animal reads what the others showed and sounded on the step before, and the game flips both buffers once at the end of a step. So an alarm moves one hop a step, and the order the animals are updated in can't change the result.
+    - **`NoiseQueue<K>`:** `send(noise)` makes a noise, `iter()` gives the noises made on the step before, and `flip()` ends the step. It has `StateHash`.
+    - **`Snapshot<K, T>`:** `record(key, value)` writes what an animal shows, `get(key)` and `iter()` read what was shown at the end of the step before, and `flip()` ends the step. `T` is the game's: a `Boid` for `nearest`'s lookup, an alarmed flag, a size. It has `StateHash` when `K` and `T` do.
+
+**Mine, not asked:**
+- **The call is made once,** on the step the state becomes alarmed, not for as long as the animal stays alarmed. An animal that calms down and is alarmed again calls again. A kind with `call_loudness` not above 0 is silent.
+- **The contagion formula** is my own, on the two things [P18] found to matter (distance and apparent size, through sight). It is not the paper's fitted model, which used the logarithm of distance and a rank.
+- **A sight zone's own rate does not scale contagion.** The zones only decide whether the alarmed animal is seen.
+- **Seeing an alarmed animal adds to the meter but leaves no memory,** since the alarmed animal is not the threat. Hearing its call does leave one, as any noise does.
+- **`NoiseQueue::flip` orders the noises by source** (a stable sort), and `Snapshot::flip` by key, so update order leaves no trace. A key should record once a step (checked in debug builds).
+- **The two buffers are engine types.** The design said "double-buffered" without saying who holds the buffers. In an ECS game they would be resources.
+
+Tests: `tests/alarm.rs`.
+
+### Local avoidance (`steer`, step 13, M13-Q8 A)
+
+- **`avoid_collisions(pos, &vehicle, &others, clearance, seconds)`** is [P2]'s unaligned collision avoidance. From the two velocities as they are now, it works out when each neighbour makes its nearest approach. A neighbour is a threat when that time is ahead, within `seconds`, and the two would then be closer than `clearance`. The soonest threat is steered away from at top speed. Zero when nothing threatens.
+    - [P2]: the character "determines (based on current velocities) when and where the two will make their nearest approach", then "will steer laterally to turn away from the potential collision" and "also accelerate forward or decelerate backwards".
+- **With the path follower:** the budget takes `avoid_collisions` first, then `flock(..).separation`, then `match_velocity(&vehicle, velocity)` for the follower's `Steer::Move(velocity)`. The follower reads only the walker's position, so it still returns `Repath` when a walker stops making progress.
+- **ORCA is not built** (M13-Q8 C: later, if renders show walkers jostling; a port would need the owner's approval).
+
+**Mine, not asked:**
+- **One direction for both of [P2]'s moves:** the steering points from where the neighbour would be to where the vehicle would be at the nearest approach. Its sideways part turns away; its forward or backward part speeds up to pass in front or slows to pass behind.
+- **A dead-on meeting** (a nearest approach under a billionth of the clearance) is dodged to the vehicle's own `side()`, so two walkers meeting head on go opposite ways.
+- `clearance` is one number for all neighbours (the two radii plus any margin), since a `Neighbor` carries no size. A nearest approach exactly at the clearance is not a threat.
+- Equal times go to the earlier neighbour in the list, which `nearest` sorts by distance, then key.
+
+Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a doorway in a `NavGrid`, with a control run without avoidance; its shut-door test moves an M8 `Actor` against solid tiles until the follower asks for a new path.
+
+### The hunt replay (step 14)
+
+`tests/hunt_replay.rs`: 30 turkeys and 6 geese in flocks and 12 deer behind a lead doe, on a 2000 by 1500 field, with a hunter on a scripted loop. Every animal sees (staggered), hears, keeps its meter and memory, catches alarm from its neighbours, picks graze, watch or flee with an M11 tree, and steers through the budget. 1,200 steps, hashed every 60. The animals are components in an ECS world, as in the other replays; the keys the engine sees are entity indices.
+
+- **Its golden is not recorded yet** (21 zeros, to be recorded on the first run).
+- It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises.
+- **Narrower than the design's step 14:** the hunter's three shots are noises only, since projectiles are M9; there is no scenery and no occlusion; there is no scent or wind. The replay should gain each when it exists, which will change its golden.
+
+### What M13 has not built, and why
+
+- **Occlusion rays** (step 7's second half, M13-Q3 C): waits for `Solids::cast`, height spans and `Vec3` from M9.
+- **Scent and wind** (step 8's second half, M13-Q1): waits for the owner's answer on how wind is modelled and shown.
+- **The demo** (step 15): debug views of cones and alarms need real renders, so it waits until tests may run, and it is the coordinating session's.
+- **The glue crate:** wrapper components and ready-made systems for the ECS are **Open** ("Track G resumes after the ECS merge"). Until then a game calls these functions from its own systems, as the replay does.
+- **Living Minds:** `docs/spec/minds.md` holds 12 of a percept's 32 values for M13's distance, direction, awareness and loudness, and says sight and hearing "come once, from track G's perception module". What M13 offers for them: `Sighting { distance, direction, rate }`, `Heard { distance, direction, level }` and `Awareness::level()`. Which values go in which of the 12 places, and whether `engine-minds` may depend on `engine-behavior`, are not decided, and nothing under `engine/minds*` was changed.
+
 ## Open
 
 - **Flow fields:** decided for later (Dijkstra maps, "away" fields). Not built.
-- **Local avoidance** for moving obstacles is decided alongside repaths. It belongs with M13's steering (wave 2), so only the repath half is built.
+- **Local avoidance** for moving obstacles is built in M13's steering (step 13, above), alongside the follower's repath.
 - **Demos** (M11 step 8, M12 step 8): debug views, native and web. They need real renders, so they wait until tests may run.
