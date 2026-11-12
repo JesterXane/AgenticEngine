@@ -792,15 +792,18 @@ fn checked(patch: Patch, frames: usize) -> RecordingSink {
     sink
 }
 
-/// GOLDEN: record on first run. Meat Grinder's jump whoosh as a patch: a gliding triangle and
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// Meat Grinder's jump whoosh as a patch: a gliding triangle and
 /// band-passed noise under one envelope.
-const WHOOSH_GOLDEN: u64 = 0;
-/// GOLDEN: record on first run. Meat Grinder's bone crack as a patch: high-passed noise
+const WHOOSH_GOLDEN: u64 = 0x2a748096f3a5d304;
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// Meat Grinder's bone crack as a patch: high-passed noise
 /// under a 2 ms attack.
-const CRACK_GOLDEN: u64 = 0;
-/// GOLDEN: record on first run. Meat Grinder's saw whine as a held patch: two PolyBLEP saws
+const CRACK_GOLDEN: u64 = 0xa75bb0fe1a62458c;
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// Meat Grinder's saw whine as a held patch: two PolyBLEP saws
 /// through a bandpass, and high-passed noise.
-const SAW_LOOP_GOLDEN: u64 = 0;
+const SAW_LOOP_GOLDEN: u64 = 0x2d44b8811004e898;
 
 #[test]
 fn whoosh_golden() {

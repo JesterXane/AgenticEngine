@@ -176,8 +176,9 @@ fn a_bus_keyed_by_itself_compresses_its_own_signal_only() {
     assert!(sink.left().iter().all(|&s| s == 1.01));
 }
 
-/// GOLDEN: record on first run. Noise ducked by a sine key through a soft knee, with makeup.
-const COMPRESSOR_GOLDEN: u64 = 0;
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// Noise ducked by a sine key through a soft knee, with makeup.
+const COMPRESSOR_GOLDEN: u64 = 0xfec54081fd3776ee;
 
 #[test]
 fn compressor_golden() {

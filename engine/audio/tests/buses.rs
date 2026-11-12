@@ -260,9 +260,10 @@ fn bad_bus_ids_are_counted_and_ignored() {
     assert_eq!(sink.graph().stats().invalid, 1);
 }
 
-/// GOLDEN: record on first run. A three-level tree with a send, gain and mute changes: any
+/// GOLDEN: recorded natively on 2026-11-12; WebAssembly (in Node) gives the same hash.
+/// A three-level tree with a send, gain and mute changes: any
 /// change to bus mixing or ramps changes it.
-const BUSES_GOLDEN: u64 = 0;
+const BUSES_GOLDEN: u64 = 0x01da79249c1d1a9c;
 
 #[test]
 fn buses_golden() {
