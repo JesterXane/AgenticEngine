@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AgenticEngine aim assist tuning</title>
+  <style>
+    /* The host's canvas fills the page. The log is in the console. */
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    /* The browser's own pan and zoom gestures stay off the game's canvas, so on-screen controls
+       get every touch (track G, M2). The host appends the canvas. */
+    canvas { touch-action: none; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    import init from './aim_tuning.js';
+    init();
+  </script>
+</body>
+</html>

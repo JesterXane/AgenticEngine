@@ -282,6 +282,20 @@ Tests (not run): `tests/aim_bend.rs` (step 6: a dropping arrow meets a still tar
 - **`HUNT_GOLDEN` is `0`, to record on its first run** (natively; the WebAssembly build must match until they first diverge, `DECISIONS.md`, Nov 4). The same twice; different from the hunt without assist; and with every strength 0, or every tuning off, the hunt matches a hunt with no assist code at all (`Look::apply` on the stick, shots as aimed), bit for bit.
 - The settings in the test (`gentle()`) are my starting numbers for the test, not tuned values; tuning is the owner's, in the demo.
 
+### Step 9: the tuning scene (`examples/aim-tuning`, Q9)
+
+- **Built, not run** (the owner plays it; its builder ran nothing). `cargo run -p aim-tuning --release` natively; the web build is the crate as a `cdylib` with `web/index.html`, made like the other web demos (no `xtask` step was added for it). Four deer cross a field among nine trees in a shifting wind; look with the mouse (pointer lock), a pad's right stick, a touch drag on the right of the screen, or the arrow keys (class `None`); walk with WASD, the left stick or a floating touch stick; loose arrows with the left button, Space, the right trigger or a touch button. Keys 1, 2, 3 (or Select) pick Off, Gentle, Strong; M turns mouse assist on and off; L (or West) lock-on; O (or North) the overlay.
+- **The overlay:** the chosen deer lighter and the reticle red while a target is chosen (Q10 B); the window's outer edge (fainter as its weight falls) and inner edge; hidden deer marked; the bend cone round the reticle; magnetism's turn as dots; bent arrows yellow; the preset, mouse and lock-on as squares. Shots, bends and hits are logged every ten seconds.
+- Its numbers (the presets' strengths, each class's tuning, the window, the bend cone, the ramp-in and the lock rate) are my starting points to tune, not decided. The mouse, when turned on, gets touch's kinds (no slowdown) until the owner says which it gets.
+- The scene is drawn as flat shapes in the screen pass through `View::project`, not with the first-person billboards and ground: it is for judging feel. Its art, GI and the rule-9 demo document are not built.
+- Tests (not run): `examples/aim-tuning/tests/hunt.rs` (starts Gentle with the mouse and lock-on off; presets; a still player's view never moves; with assist off the look is `Look::apply` on the summed input bit for bit; an arrow flies and is removed; a scripted two-minute pad hunt is the same twice).
+
+### Not built in M10
+
+- **The owner's tuning run** on a pad and a phone, and the numbers it keeps.
+- **The demo document** (rule 9), natively and on the web, through `docs/demo-checklist.md` and an independent review: the coordinating session's.
+- **Recording the goldens:** `HUNT_GOLDEN` is `0`.
+
 ## Open
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
