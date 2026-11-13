@@ -11,11 +11,11 @@
 //! - `check <manifest> <folder>`: check every book against the manifest, fetching nothing.
 //! - `tokenizer <manifest> <folder> <out>`: learn the tokenizer from the books.
 //! - `tokens <manifest> <folder> <tokenizer> <out>`: write the corpus as tokens.
-//! - `train <tokens> <checkpoint folder> [--device cpu|gpu] [--minutes <n>] [--steps <n>]
+//! - `train <tokens> <checkpoint folder> [--device cpu|gpu|cuda] [--minutes <n>] [--steps <n>]
 //!   [--texts <n>] [--seed <n>]`: train the 20M baseline, starting from the folder's checkpoint
 //!   if it has one. It needs `--minutes`, `--steps` or both. Each log line is printed and added to
 //!   `log.txt` in the folder.
-//! - `write <checkpoint folder> <tokenizer> [--device cpu|gpu] [--prompt <text>] [--lines <n>]
+//! - `write <checkpoint folder> <tokenizer> [--device cpu|gpu|cuda] [--prompt <text>] [--lines <n>]
 //!   [--tokens <n>] [--temperature <t>] [--seed <n>]`: write lines from a checkpoint.
 
 use std::io::Write as _;
@@ -36,7 +36,10 @@ use engine_minds_nn::{Device, cpu, device_name};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Which {
     Cpu,
+    /// Burn's wgpu backend.
     Gpu,
+    /// Burn's CUDA backend.
+    Cuda,
 }
 
 /// What the command line asked for.
@@ -82,7 +85,7 @@ enum Command {
     },
 }
 
-const USAGE: &str = "usage: dialogue-spike fetch <manifest> <folder> | check <manifest> <folder> | tokenizer <manifest> <folder> <out> | tokens <manifest> <folder> <tokenizer> <out> | train <tokens> <checkpoint folder> [--device cpu|gpu] [--minutes <n>] [--steps <n>] [--texts <n>] [--seed <n>] | write <checkpoint folder> <tokenizer> [--device cpu|gpu] [--prompt <text>] [--lines <n>] [--tokens <n>] [--temperature <t>] [--seed <n>]";
+const USAGE: &str = "usage: dialogue-spike fetch <manifest> <folder> | check <manifest> <folder> | tokenizer <manifest> <folder> <out> | tokens <manifest> <folder> <tokenizer> <out> | train <tokens> <checkpoint folder> [--device cpu|gpu|cuda] [--minutes <n>] [--steps <n>] [--texts <n>] [--seed <n>] | write <checkpoint folder> <tokenizer> [--device cpu|gpu|cuda] [--prompt <text>] [--lines <n>] [--tokens <n>] [--temperature <t>] [--seed <n>]";
 
 /// The `--flag value` pairs of a command line.
 type Flags<'a> = Vec<(&'a str, &'a str)>;
@@ -120,7 +123,8 @@ fn which(flags: &[(&str, &str)]) -> Result<Which, String> {
     match flag(flags, "device", "cpu".to_owned())?.as_str() {
         "cpu" => Ok(Which::Cpu),
         "gpu" => Ok(Which::Gpu),
-        other => Err(format!("--device is cpu or gpu, not {other:?}")),
+        "cuda" => Ok(Which::Cuda),
+        other => Err(format!("--device is cpu, gpu or cuda, not {other:?}")),
     }
 }
 
@@ -218,6 +222,16 @@ fn device(which: Which) -> Result<Device, String> {
             #[cfg(not(feature = "gpu"))]
             {
                 Err("this build has no GPU backend; build with --features train,gpu".to_owned())
+            }
+        }
+        Which::Cuda => {
+            #[cfg(feature = "cuda")]
+            {
+                Ok(engine_minds_nn::cuda())
+            }
+            #[cfg(not(feature = "cuda"))]
+            {
+                Err("this build has no CUDA backend; build with --features train,cuda".to_owned())
             }
         }
     }
@@ -474,6 +488,30 @@ mod tests {
         );
     }
 
+    /// The spike trains through CUDA (`DECISIONS.md`, "Living Minds dialogue spike, step 16").
+    #[test]
+    fn a_run_can_ask_for_cuda() {
+        let parsed = parse(&args(&[
+            "train",
+            "corpus.tokens",
+            "run",
+            "--steps",
+            "5",
+            "--device",
+            "cuda",
+        ]));
+        assert!(
+            matches!(
+                parsed,
+                Ok(Command::Train {
+                    device: Which::Cuda,
+                    ..
+                })
+            ),
+            "{parsed:?}"
+        );
+    }
+
     #[test]
     fn write_has_its_defaults() {
         assert_eq!(
@@ -506,7 +544,7 @@ mod tests {
         let device = parse(&args(&[
             "train", "t", "run", "--steps", "5", "--device", "tpu",
         ]));
-        assert!(device.unwrap_err().contains("cpu or gpu"));
+        assert!(device.unwrap_err().contains("cpu, gpu or cuda"));
         assert!(
             parse(&args(&["train", "t", "run", "--steps"]))
                 .unwrap_err()

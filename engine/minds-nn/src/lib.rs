@@ -35,13 +35,22 @@ pub fn gpu() -> Device {
     Device::wgpu(burn::tensor::DeviceKind::DefaultDevice)
 }
 
+/// The first NVIDIA GPU, through Burn's CUDA backend. Only with the `cuda` feature, and it needs
+/// CUDA 12.x's `bin` on the `PATH` (burn-cuda 0.22.1's README). The dialogue spike trains on it
+/// (`DECISIONS.md`, "Living Minds dialogue spike, step 16").
+#[cfg(feature = "cuda")]
+pub fn cuda() -> Device {
+    Device::cuda(0)
+}
+
 /// A device's name for a report: the adapter's, as Burn gives it, or the CPU backend's.
 pub fn device_name(device: &Device) -> String {
     if matches!(device.as_dispatch(), burn::backend::DispatchDevice::Flex(_)) {
         return "CPU (Flex)".to_owned();
     }
-    // Burn reports who a device is only for its GPU backends, which need the `gpu` feature.
-    #[cfg(feature = "gpu")]
+    // Burn reports who a device is only for its GPU backends, which need the `gpu` or the `cuda`
+    // feature.
+    #[cfg(any(feature = "gpu", feature = "cuda"))]
     if let Some(identity) = device.identity() {
         return identity.name;
     }

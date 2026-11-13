@@ -23,9 +23,12 @@ burn = { version = "=0.22.1", default-features = false, features = ["std", "flex
 # behind a feature").
 gpu = ["burn/wgpu"]
 # Training (`DECISIONS.md`, "Living Minds dialogue spike, step 16"): Burn's autodiff and
-# optimisers. Off by default, so a game never compiles them. The training backend, Burn's `cuda`,
-# is added when the owner has installed CUDA 12.x, which its build needs.
+# optimisers. Off by default, so a game never compiles them.
 train = ["burn/optim"]
+# Burn's CUDA backend, which the dialogue spike trains through (the same decision, Nov 11; on
+# since Nov 13). Off by default. Its build runs `nvcc --version` to learn the toolkit's version,
+# and a program loads NVRTC when it starts, so CUDA 12.x's `bin` must be on the `PATH` for both.
+cuda = ["burn/cuda"]
 
 # Burn's `rand` uses getrandom 0.4.3, which refuses to build for wasm32-unknown-unknown until some
 # crate turns on `wasm_js` (getrandom's README, "WebAssembly support"). The engine's web builds
@@ -44,6 +47,10 @@ wasm-bindgen-test = "=0.3.80"
 [[test]]
 name = "gpu_node"
 required-features = ["gpu"]
+
+[[test]]
+name = "cuda"
+required-features = ["cuda", "train"]
 
 [[test]]
 name = "train"
