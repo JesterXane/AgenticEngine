@@ -9,8 +9,8 @@ use engine_minds_nn::corpus::Manifest;
 use engine_minds_nn::cpu;
 use engine_minds_nn::dialogue::DialogueShape;
 use engine_minds_nn::spike::{
-    Draws, RunPlan, build_tokenizer, encode_corpus, fetch_plan, read_tokens, record, run, settle,
-    verify, write_tokens,
+    Draws, RunPlan, build_tokenizer, encode_corpus, fetch_plan, held_back_loss, read_tokens,
+    record, run, settle, split, step_windows, verify, write_tokens,
 };
 use engine_minds_nn::tokenizer::{END, Token, VOCABULARY};
 use engine_minds_nn::train::{TrainSettings, Trainer};
@@ -277,11 +277,124 @@ fn plan(steps: u64) -> RunPlan {
         most_seconds: None,
         checkpoint_every: 4,
         log_every: 2,
+        held_back: 0.0,
     }
 }
 
 fn corpus() -> Vec<Token> {
     (0..600).map(|at| [97, 98, 99][at % 3]).collect()
+}
+
+// --- held-back text ---
+
+/// The end of the corpus can be kept out of training, so a report can give the loss on text
+/// the model never saw (the owner's choice, Nov 13: 2% for the spike).
+#[test]
+fn the_end_of_the_corpus_is_held_back() {
+    let corpus: Vec<Token> = (0..1_000).collect();
+    let (kept, held) = split(&corpus, 0.02);
+    assert_eq!(kept, &corpus[..980]);
+    assert_eq!(held, &corpus[980..]);
+    let (all, none) = split(&corpus, 0.0);
+    assert_eq!((all.len(), none.len()), (1_000, 0));
+}
+
+/// No step's windows reach into the held-back part, whatever the step.
+#[test]
+fn a_step_never_trains_on_held_back_text() {
+    // Each token is its own place in the corpus, so a window says where it was cut.
+    let corpus: Vec<Token> = (0..1_000).collect();
+    let holding = RunPlan {
+        held_back: 0.1,
+        ..plan(1)
+    };
+    let mut furthest = 0;
+    for step in 0..300 {
+        let windows = step_windows(&corpus, &holding, step);
+        assert_eq!(windows.len(), 4 * 13);
+        furthest = furthest.max(*windows.iter().max().unwrap());
+    }
+    assert!(furthest < 900, "a window reached token {furthest}");
+    assert!(
+        furthest > 850,
+        "and the kept part is used to its end: {furthest}"
+    );
+    // With nothing held back, the same steps reach the corpus's end.
+    let reached = (0..300)
+        .flat_map(|step| step_windows(&corpus, &plan(1), step))
+        .max()
+        .unwrap();
+    assert!(reached >= 950, "{reached}");
+}
+
+/// A run measures the held-back text at each checkpoint and at its end, and says so in its log.
+#[test]
+fn a_run_measures_the_held_back_text_at_each_checkpoint() {
+    let folder = scratch("held-back");
+    let mut trainer = trainer();
+    let corpus = corpus();
+    let holding = RunPlan {
+        held_back: 0.1,
+        ..plan(24)
+    };
+    let before = held_back_loss(&trainer, &corpus, &holding).unwrap();
+    assert!((before - 9.04).abs() < 0.5, "an untrained guess: {before}");
+    let mut log = Vec::new();
+    let done = run(&mut trainer, &corpus, &holding, &folder, &mut |line| {
+        log.push(line.to_owned())
+    })
+    .unwrap();
+    let measured: Vec<&String> = log
+        .iter()
+        .filter(|line| line.contains("held-back loss "))
+        .collect();
+    assert_eq!(measured.len(), 6, "{log:#?}");
+    assert!(measured[0].starts_with("step 4 "), "{}", measured[0]);
+    assert!(measured[5].starts_with("step 24 "), "{}", measured[5]);
+    let after = done.held_back_loss.unwrap();
+    assert_eq!(Some(after), held_back_loss(&trainer, &corpus, &holding));
+    // The held-back text is the same three letters, so what was learned carries over.
+    assert!(after < before - 1.0, "{before} before, {after} after");
+    // Measuring is not training.
+    assert_eq!(trainer.steps(), 24);
+}
+
+/// With nothing held back there is nothing to measure.
+#[test]
+fn a_run_that_holds_nothing_back_measures_nothing() {
+    let folder = scratch("holds-nothing");
+    let mut trainer = trainer();
+    let mut log = Vec::new();
+    let done = run(&mut trainer, &corpus(), &plan(4), &folder, &mut |line| {
+        log.push(line.to_owned())
+    })
+    .unwrap();
+    assert_eq!(done.held_back_loss, None);
+    assert!(
+        log.iter().all(|line| !line.contains("held-back")),
+        "{log:#?}"
+    );
+    assert_eq!(held_back_loss(&trainer, &corpus(), &plan(4)), None);
+}
+
+/// A held-back part too short to cut one window from can't be measured, and the run says so
+/// before it trains.
+#[test]
+fn a_held_back_part_too_short_to_measure_is_refused() {
+    let folder = scratch("too-short");
+    let mut trainer = trainer();
+    let sliver = RunPlan {
+        held_back: 0.01,
+        ..plan(4)
+    };
+    let error = run(&mut trainer, &corpus(), &sliver, &folder, &mut |_| {}).unwrap_err();
+    assert!(error.contains("held-back"), "{error}");
+    assert_eq!(trainer.steps(), 0);
+    let bad = RunPlan {
+        held_back: 0.75,
+        ..plan(4)
+    };
+    assert!(run(&mut trainer, &corpus(), &bad, &folder, &mut |_| {}).is_err());
 }
 
 /// A run takes the steps asked, logs as it goes and leaves a checkpoint behind.

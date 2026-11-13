@@ -12,7 +12,7 @@
 //! - `tokenizer <manifest> <folder> <out>`: learn the tokenizer from the books.
 //! - `tokens <manifest> <folder> <tokenizer> <out>`: write the corpus as tokens.
 //! - `train <tokens> <checkpoint folder> [--device cpu|gpu|cuda] [--minutes <n>] [--steps <n>]
-//!   [--texts <n>] [--seed <n>]`: train the 20M baseline, starting from the folder's checkpoint
+//!   [--texts <n>] [--seed <n>] [--held-back <part>]`: train the 20M baseline, starting from the folder's checkpoint
 //!   if it has one. It needs `--minutes`, `--steps` or both. Each log line is printed and added to
 //!   `log.txt` in the folder.
 //! - `write <checkpoint folder> <tokenizer> [--device cpu|gpu|cuda] [--prompt <text>] [--lines <n>]
@@ -72,6 +72,8 @@ enum Command {
         steps: Option<u64>,
         texts: usize,
         seed: u64,
+        /// How much of the corpus's end is never trained on.
+        held_back: f64,
     },
     Write {
         checkpoint: PathBuf,
@@ -172,7 +174,17 @@ fn parse(args: &[String]) -> Result<Command, String> {
             })
         }
         ["train", tokens, checkpoint] => {
-            only(&flags, &["device", "minutes", "steps", "texts", "seed"])?;
+            only(
+                &flags,
+                &["device", "minutes", "steps", "texts", "seed", "held-back"],
+            )?;
+            // The owner's choice for the spike (Nov 13): 2% is held back unless a run says.
+            let held_back = flag(&flags, "held-back", 0.02_f64)?;
+            if !(0.0..=0.5).contains(&held_back) {
+                return Err(format!(
+                    "--held-back is from 0 to 0.5 of the corpus, not {held_back}"
+                ));
+            }
             let minutes = flag(&flags, "minutes", f64::NAN)?;
             let steps = flag(&flags, "steps", 0_u64)?;
             let command = Command::Train {
@@ -183,6 +195,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
                 steps: (steps > 0).then_some(steps),
                 texts: flag(&flags, "texts", 64)?,
                 seed: flag(&flags, "seed", 1)?,
+                held_back,
             };
             if minutes.is_nan() && steps == 0 {
                 return Err(
@@ -337,6 +350,7 @@ fn execute(command: Command) -> Result<(), String> {
             steps,
             texts,
             seed,
+            held_back,
         } => {
             let device = device(which)?;
             let corpus = read_tokens(&tokens)?;
@@ -369,7 +383,14 @@ fn execute(command: Command) -> Result<(), String> {
                 most_seconds: minutes.map(|minutes| minutes * 60.0),
                 checkpoint_every: 500,
                 log_every: 50,
+                held_back,
             };
+            let (kept, held) = engine_minds_nn::spike::split(&corpus, held_back);
+            println!(
+                "Training on {} tokens; the last {} are held back and measured at each checkpoint.",
+                kept.len(),
+                held.len()
+            );
             let done = run(&mut trainer, &corpus, &plan, &checkpoint, &mut |line| {
                 println!("{line}");
                 // A log line that can't be written is no reason to stop a run.
@@ -383,6 +404,9 @@ fn execute(command: Command) -> Result<(), String> {
                 trainer.steps(),
                 done.last_loss
             );
+            if let Some(loss) = done.held_back_loss {
+                println!("Its loss on the held-back text is {loss:.3}.");
+            }
             Ok(())
         }
         Command::Write {
@@ -484,8 +508,40 @@ mod tests {
                 steps: None,
                 texts: 64,
                 seed: 1,
+                held_back: 0.02,
             })
         );
+    }
+
+    /// A run holds back 2% of the corpus unless it says otherwise (the owner's choice for the
+    /// spike, Nov 13), and never more than half.
+    #[test]
+    fn a_run_says_how_much_text_it_holds_back() {
+        let held = |value: &str| {
+            parse(&args(&[
+                "train",
+                "t",
+                "run",
+                "--steps",
+                "5",
+                "--held-back",
+                value,
+            ]))
+        };
+        assert!(
+            matches!(held("0"), Ok(Command::Train { held_back, .. }) if held_back == 0.0),
+            "{:?}",
+            held("0")
+        );
+        assert!(
+            matches!(held("0.1"), Ok(Command::Train { held_back, .. }) if held_back == 0.1),
+            "{:?}",
+            held("0.1")
+        );
+        for bad in ["0.9", "-0.1"] {
+            let error = held(bad).unwrap_err();
+            assert!(error.contains("--held-back"), "{error}");
+        }
     }
 
     /// The spike trains through CUDA (`DECISIONS.md`, "Living Minds dialogue spike, step 16").

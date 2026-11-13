@@ -211,6 +211,66 @@ pub struct RunPlan {
     pub checkpoint_every: u64,
     /// Steps between log lines.
     pub log_every: u64,
+    /// How much of the corpus's end is held back: never trained on, and measured at each
+    /// checkpoint. From 0, for none, up to a half.
+    pub held_back: f64,
+}
+
+/// The most batches of held-back windows a measurement reads: enough for a steady number,
+/// few enough to cost a run little (my judgment).
+const HELD_BACK_BATCHES: usize = 8;
+
+/// A corpus as the part training reads and the part held back: the last `held_back` of its
+/// tokens, rounded down. The end of the corpus is the last books of the manifest.
+pub fn split(corpus: &[Token], held_back: f64) -> (&[Token], &[Token]) {
+    let held = (corpus.len() as f64 * held_back.clamp(0.0, 1.0)) as usize;
+    corpus.split_at(corpus.len() - held)
+}
+
+/// The windows a step trains on: cut from the part of the corpus that isn't held back, where
+/// the run's seed and the step's number say.
+pub fn step_windows(corpus: &[Token], plan: &RunPlan, step: u64) -> Vec<Token> {
+    let (kept, _) = split(corpus, plan.held_back);
+    let mut draws = Draws::new(plan.seed, step);
+    windows(kept, plan.length, plan.texts, &mut || draws.next())
+}
+
+/// The held-back windows a measurement reads, a batch to a list: the same ones every time,
+/// spread evenly through the held-back part. None if the plan holds nothing back.
+fn held_back_batches(corpus: &[Token], plan: &RunPlan) -> Vec<Vec<Token>> {
+    let (_, held) = split(corpus, plan.held_back);
+    let window = plan.length + 1;
+    if held.len() < window {
+        return Vec::new();
+    }
+    let starts = held.len() - window + 1;
+    // No more windows than there are places to start one.
+    let batches = HELD_BACK_BATCHES.min((starts / plan.texts).max(1));
+    let all = batches * plan.texts;
+    (0..batches)
+        .map(|batch| {
+            (0..plan.texts)
+                .flat_map(|text| {
+                    let start = (batch * plan.texts + text) * (starts - 1) / (all - 1).max(1);
+                    held[start..start + window].iter().copied()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The model's loss on the held-back part of the corpus, which it never trains on: the mean
+/// over the same windows every time. Nothing if the plan holds nothing back.
+pub fn held_back_loss(trainer: &Trainer, corpus: &[Token], plan: &RunPlan) -> Option<f32> {
+    let batches = held_back_batches(corpus, plan);
+    if batches.is_empty() {
+        return None;
+    }
+    let total: f64 = batches
+        .iter()
+        .map(|batch| f64::from(trainer.loss(batch, plan.texts)))
+        .sum();
+    Some((total / batches.len() as f64) as f32)
 }
 
 /// What one start of a run did.
@@ -224,6 +284,8 @@ pub struct RunDone {
     pub seconds: f64,
     /// The loss of its last step, or not a number if it took none.
     pub last_loss: f32,
+    /// The loss on the held-back text at the end, if the plan holds any back.
+    pub held_back_loss: Option<f32>,
 }
 
 /// Runs training until the plan's step count or time is up, saving checkpoints to `folder` and
@@ -238,12 +300,27 @@ pub fn run(
     if plan.most_steps.is_none() && plan.most_seconds.is_none() {
         return Err("a run needs a limit: a step count, a time, or both".to_owned());
     }
+    if !(0.0..=0.5).contains(&plan.held_back) {
+        return Err(format!(
+            "the held-back part is from 0 to a half of the corpus, not {}",
+            plan.held_back
+        ));
+    }
+    let (_, held) = split(corpus, plan.held_back);
+    if plan.held_back > 0.0 && held.len() < plan.length + 1 {
+        return Err(format!(
+            "the held-back part is {} tokens, shorter than a window of {}",
+            held.len(),
+            plan.length + 1
+        ));
+    }
     let began = Instant::now();
     let mut done = RunDone {
         steps: 0,
         tokens: 0,
         seconds: 0.0,
         last_loss: f32::NAN,
+        held_back_loss: None,
     };
     let (mut lately, mut lately_steps, mut lately_began) = (0.0_f64, 0_u64, Instant::now());
     loop {
@@ -254,8 +331,7 @@ pub fn run(
         if out_of_steps || out_of_time {
             break;
         }
-        let mut draws = Draws::new(plan.seed, trainer.steps());
-        let batch = windows(corpus, plan.length, plan.texts, &mut || draws.next());
+        let batch = step_windows(corpus, plan, trainer.steps());
         let rate = trainer.learning_rate();
         done.last_loss = trainer.step(&batch, plan.texts);
         done.steps += 1;
@@ -276,9 +352,16 @@ pub fn run(
         }
         if plan.checkpoint_every > 0 && step.is_multiple_of(plan.checkpoint_every) {
             trainer.save(folder)?;
+            if let Some(loss) = held_back_loss(trainer, corpus, plan) {
+                log(&format!(
+                    "step {step} held-back loss {loss:.3} elapsed {:.0} s",
+                    began.elapsed().as_secs_f64()
+                ));
+            }
         }
     }
     trainer.save(folder)?;
+    done.held_back_loss = held_back_loss(trainer, corpus, plan);
     done.seconds = began.elapsed().as_secs_f64();
     Ok(done)
 }

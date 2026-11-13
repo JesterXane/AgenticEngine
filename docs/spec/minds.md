@@ -789,7 +789,13 @@ Tests: `tests/heat.rs` (9), `tests/panel.rs` (8), `tests/overlay.rs` (10), throu
 - **Tests** (`tests/cuda.rs`, with `--features cuda,train`): a matrix product on CUDA matches the CPU; the device has a name; the dialogue model scores the same on CUDA as on the CPU and a position still cannot see later tokens there; forty steps on CUDA lower the loss.
 - **A timing run, not the spike's run:** three minutes of `train ... --device cuda` took 1,923 steps, **about 44,400 tokens a second**, 1.35 times wgpu's 32,800, so one pass over the corpus is about 7.1 minutes. With the same seed its loss matches the wgpu run's step for step (4.211 at step 1,000 in both), which checks the two backends against each other.
 
-**Not done:** the spike's own run and its report (training speed, sample lines). How long the run goes is the owner's to say. The line's latency is measured: see "Benchmarks".
+**Held-back text** (the owner's choice, Nov 13; `DECISIONS.md`, "the dialogue spike's run"). The pipeline trained on the whole corpus, so nothing told memorising from learning.
+- **`RunPlan::held_back`** is how much of the corpus's end is never trained on, from 0 to a half. `split(corpus, part)` gives the two parts; `step_windows(corpus, plan, step)` cuts a step's windows from the kept part only.
+- **`held_back_loss(trainer, corpus, plan)`** is the model's mean loss over the same windows of the held-back part every time: up to 8 batches of the plan's windows, spread evenly through it (my judgment). A run logs it at each checkpoint, as `step N held-back loss X`, and gives it at its end. A run whose held-back part is shorter than one window is refused before it trains.
+- **`dialogue-spike train --held-back <part>`:** 0.02 unless a run says, which is the last 376,668 of the corpus's 18,833,400 tokens: the end of the manifest's last books, the smaller plays.
+- **Tests:** the split; no step in 300 reaches the held-back part, and with nothing held back the same steps reach the corpus's end; a run logs the measurement at each checkpoint and it falls as the model learns; a run that holds nothing back measures nothing; a part too short, or over a half, is refused. They would not build before the code existed. One threshold of mine was wrong on its first run (eight steps lower the loss by 0.6, not 1); the test now runs 24 steps.
+
+**The spike's run** (the owner's choice, Nov 13): two hours through CUDA, 2% held back, the one background run allowed on Nov 11. **Not done yet:** the run and its report (training speed, held-back loss, sample lines). The line's latency is measured: see "Benchmarks".
 
 
 **My judgment, not asked:**
