@@ -2909,6 +2909,7 @@ version = "0.1.0"
 dependencies = [
  "engine-ecs",
  "engine-render",
+ "wasm-bindgen-test",
 ]
 
 [[package]]
@@ -2918,7 +2919,11 @@ dependencies = [
  "engine-behavior",
  "engine-core",
  "engine-ecs",
+ "engine-extract",
  "engine-physics",
+ "engine-platform",
+ "engine-render",
+ "engine-testkit",
  "wasm-bindgen-test",
 ]
 

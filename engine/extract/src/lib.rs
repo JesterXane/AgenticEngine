@@ -5,6 +5,7 @@
 //! - an entity with [`Drawn`] and [`Placed`] but no node gets one, and [`DrawNode`] records it;
 //! - an entity whose [`Placed`] changed has its node moved;
 //! - an entity whose [`Drawn`] changed has its node's visual and visibility set;
+//! - an entity whose [`Depth`] changed has its node's Z set (a new node gets its Z when made);
 //! - an entity that's gone has its node removed.
 //!
 //! A still entity costs one change-tick test. Removal checks each tracked entity is still alive,
@@ -45,10 +46,25 @@ impl Drawn {
     }
 }
 
+/// A node's Z (`Scene::set_z`): its depth for sorting and depth fog, blended from the step before as
+/// a transform is; `None` clears it. Per-node settings extraction copies (`DECISIONS.md`,
+/// 2026-11-13, "Track G, the ECS glue crate", Q6, depth first). Must be finite. Removing it leaves
+/// the node's last Z; set `None` to clear it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Depth(pub Option<f64>);
+impl Component for Depth {}
+
 /// The scene node extraction made for an entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawNode(pub NodeId);
 impl Component for DrawNode {}
+
+/// Sets a node's Z from its entity's [`Depth`]. Panics on a Z that isn't finite, naming the entity.
+fn set_depth(scene: &mut Scene, node: NodeId, entity: Entity, depth: &Depth) {
+    if let Err(error) = scene.set_z(node, depth.0) {
+        panic!("{entity:?}'s Depth: {error}");
+    }
+}
 
 /// What one run did, for overlays and tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,14 +73,25 @@ pub struct Extracted {
     pub moved: usize,
     pub restyled: usize,
     pub removed: usize,
+    /// Nodes whose Z was set because their [`Depth`] changed (new nodes not counted).
+    pub depths: usize,
 }
 
 /// One world's extraction into one scene. Its queries remember when they last ran, so each run
 /// sees only what changed since.
 pub struct Extraction {
-    new: QueryState<(Entity, &'static Drawn, &'static Placed), Without<DrawNode>>,
+    new: QueryState<
+        (
+            Entity,
+            &'static Drawn,
+            &'static Placed,
+            Option<&'static Depth>,
+        ),
+        Without<DrawNode>,
+    >,
     moved: QueryState<(&'static Placed, &'static DrawNode), Changed<Placed>>,
     restyled: QueryState<(&'static Drawn, &'static DrawNode), Changed<Drawn>>,
+    depths: QueryState<(Entity, &'static Depth, &'static DrawNode), Changed<Depth>>,
     tracked: Vec<(Entity, NodeId)>,
 }
 
@@ -82,6 +109,7 @@ impl Extraction {
             new: QueryState::new(world),
             moved: QueryState::new(world),
             restyled: QueryState::new(world),
+            depths: QueryState::new(world),
             tracked: Vec::new(),
         }
     }
@@ -108,11 +136,18 @@ impl Extraction {
             scene.set_visible(node.0, drawn.visible);
             done.restyled += 1;
         });
+        self.depths.for_each(world, |(entity, depth, node)| {
+            set_depth(scene, node.0, entity, depth);
+            done.depths += 1;
+        });
         // New: a node each, in the order the query visits them.
         let mut made: Vec<(Entity, NodeId)> = Vec::new();
-        self.new.for_each(world, |(entity, drawn, placed)| {
+        self.new.for_each(world, |(entity, drawn, placed, depth)| {
             let node = scene.add(drawn.pass, None, drawn.layer, drawn.visual, placed.0);
             scene.set_visible(node, drawn.visible);
+            if let Some(depth) = depth {
+                set_depth(scene, node, entity, depth);
+            }
             made.push((entity, node));
         });
         for &(entity, node) in &made {

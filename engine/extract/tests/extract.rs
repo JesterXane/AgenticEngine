@@ -5,6 +5,8 @@ use engine_extract::{DrawNode, Drawn, Extracted, Extraction, Placed};
 use engine_render::color::Color;
 use engine_render::scene::{MeshId, Pass, Scene, Visual};
 use engine_render::transform::Transform;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn mesh() -> Visual {
     Visual::Mesh {
