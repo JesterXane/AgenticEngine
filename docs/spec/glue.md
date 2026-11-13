@@ -64,11 +64,14 @@ Mine, not asked:
 - A body without a `Key` moves but isn't in the crowd.
 - `Moved::default()` (start at the origin, no hits) is what a game spawns with.
 
-**The kitchen parity replay is not committed: it does not match as the design arranged it.** Run through the glue with the design's order (`crowd` at the start of `PrePhysics`, the test's count of who the chef meets right after it), 9 of the 11 checkpoints equal the plain replay's golden (`engine/physics/tests/replay.rs`) and the ones at steps 180 and 600 don't, natively and on WebAssembly. The cause: the plain replay counts the chef's neighbours from a grid built *after* the step's moves, while the glue's `crowd` holds where everyone stood at the step's *start*. So the glue's count lags one step; the chef overlaps someone at steps 180 and 600 (and at no other checkpoint, nor at the start), which is where the hashes part. With `crowd` run a second time in `PostPhysics` and the count after it, every checkpoint matches, natively and on WebAssembly. Which to keep is a question for the owner.
+**When the crowd is built** (Decided Nov 13: `DECISIONS.md`, 2026-11-13, "Track G, ECS glue step 2: when the crowd grid is built"). `crowd` stays at the start of `PrePhysics`, holding positions at the step's start. A game that needs neighbours after the moves runs `crowd` again in `PostPhysics`, before its own query. Not chosen: moving `crowd` after the moves; a glue-only golden for the kitchen.
+
+Why it came up: with only the step-start grid, the kitchen's count of who the chef meets lags one step, and 9 of its 11 checkpoints matched the plain golden (steps 180 and 600, where the chef overlaps someone, did not).
+
+**The kitchen parity replay** (`tests/kitchen_replay.rs`): the M8 kitchen of `engine/physics/tests/replay.rs` through the glue. `crowd` runs at the start of `PrePhysics` and again in `PostPhysics` for the count. The test's own systems are the walk and dice, the bounces and the count. It hashes the plain replay's fields by key, and matches the plain golden at all 11 checkpoints.
 
 ## Not built yet
 
-- The kitchen parity replay, pending the owner's answer (above).
 - Design steps 3 to 15 (`docs/design/g-ecs-glue.md`, section 11).
 
 ## Tests
@@ -76,5 +79,6 @@ Mine, not asked:
 - `tests/keys.rs` (step 1): a key hashes as its `u32` and a kind as its `u16`; both spawn and read back; keys are handed out in order and filed; a despawned key is unfiled and never handed out again; removing or replacing refiles; explicit keys are filed and skipped by the counter after they go; an explicit key may be given again once free; a held key is refused and a missing `Keys` is refused (both native only, since a panic aborts on WebAssembly); after a save and load, `rebuild_keys` files every key again and the counter carries on.
 - `tests/clock.rs` (step 1): `step_now` gives systems the step being run, and inserts `StepNow` when it's missing.
 - `tests/bodies.rs` (step 2): `Body` and `Velocity` hash as `Actor` and `Vec2`; the wrappers spawn and read back; `move_bodies` equals `move_x` then `move_y` on 20 seeded rooms of 30 bodies for 10 steps, with `Moved` right; a body without `Moved` moves and one without `Velocity` stays; `crowd` answers every query as a grid built by hand from the step-start positions, leaving out an unkeyed body; a move reaches the crowd on the next step; a game system orders after `move_bodies` by name.
+- `tests/kitchen_replay.rs` (step 2): the kitchen through the glue matches the plain replay's golden (copied from `engine/physics/tests/replay.rs`), and is the same every run.
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed.
