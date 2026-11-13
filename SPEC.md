@@ -78,7 +78,7 @@ Genre packs on top: runner (from Meat Grinder), platformer, RPG, simulation.
 
 ## Bar test (Decided Nov 13, `DECISIONS.md`, "3e found built; the bar test's shape")
 
-An original scene (not a copy of any existing game) with a hero, an enemy and a large creature, at 1080p and 60 fps on a mid-range phone (that floor is **Decided**, Nov 1; the device is Open, and the bar test is measured on the dev box for now), made entirely through the agent pipeline, judged by the owner side by side with the reference games. The engine is not at the quality bar until this passes. It is a gate in `ROADMAP.md`. **Decided Nov 13:** a short playable vignette in harvest-1621's woods, with its style bible and models; judged in play and in stills against frames the owner captures from their own copies of the reference games, kept on the dev box and out of every repo.
+An original scene (not a copy of any existing game) with a hero, an enemy and a large creature, at 1080p and 60 fps on a mid-range phone (that floor is **Decided**, Nov 1; the device is Open, and the bar test is measured on the dev box for now), made entirely through the agent pipeline, judged by the owner side by side with the reference games. The engine is not at the quality bar until this passes. It is a gate in `ROADMAP.md`. **Decided Nov 13:** a short playable vignette, side-on, in a new original world with its own style bible (moved from harvest-1621's woods the same day, which are first-person; `DECISIONS.md`, "The bar test moves to a new original world"); judged in play and in stills against frames the owner captures from their own copies of the reference games, kept on the dev box and out of every repo.
 
 ## What this repo is not
 
