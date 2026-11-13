@@ -1,0 +1,7 @@
+# The bar test's hero, whole in a rest pose (docs/design/bar-test.md, step 3): the owner keeps the one
+# that is cut into the wanderer's rig.
+format = 1
+id = "wanderer"
+title = "Bar test: the wanderer"
+per_recipe = 7
+recipes = ["bt-wanderer"]
