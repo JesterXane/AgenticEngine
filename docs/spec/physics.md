@@ -4,7 +4,7 @@ Layer 5 of the architecture in `SPEC.md`. Track G, M8 collision and movement. De
 
 ## Decided
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding". The modules are written test-first. Their tests haven't run yet: track G tests wait until 3b-GI is code complete ("Track G working rules").
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding". The modules are written test-first. Their tests first ran on 2026-11-12 and 2026-11-13 (the Tests list below).
 
 - **Model:** Thorson's solids and actors ("Celeste & TowerFall Physics", [S1] in the design doc), on one 2D plane whose axes the game names. Static solids only. Moving solids, riding, squish and the platformer layer come after the game.
 - **`Aabb { pos, size }`** (i32, `IVec2`): overlap when they share area, so touching edges don't count (Meat Grinder's `overlaps`). A zero-size box overlaps a box it lies strictly inside. The sums use i64, so they never overflow.
@@ -39,6 +39,7 @@ Tests:
 - `tests/solids.rs`: equals brute force on 10,000 seeded cases; no change with cell size; the sort order; the outside.
 - `tests/moves.rs`: equals the unit-by-unit reference on 2,000 seeded cases × 10 moves; never ends inside a solid; the 0.25 remainder; flush stops; masks; tile and outside hits; sliding.
 - `tests/actor_grid.rs`: equals brute force; sorted; no despawned handle.
+- `aabb.rs` (13) and `actor_grid.rs` (5) first ran on 2026-11-13 (`DECISIONS.md`, 2026-11-13, "Track G, the game's build plan and what comes before its step 1", item 2), natively and on WebAssembly in Node: all passed. `solids.rs`, `moves.rs` and `replay.rs` ran on 2026-11-12 (below), and M8's code hasn't changed since.
 - `tests/replay.rs`: a kitchen, one chef and 40 wanderers, 600 steps. Its golden was recorded at the ECS Phase 6 gate; on 2026-11-12, after M9 step 3 changed the file, it still held (natively and on WebAssembly in Node, 2 passed).
 
 ## M9: projectiles and hit tests
