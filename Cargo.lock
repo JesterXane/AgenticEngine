@@ -2961,6 +2961,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-minds-harness"
+version = "0.1.0"
+dependencies = [
+ "engine-minds",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-minds-nn"
 version = "0.1.0"
 dependencies = [
