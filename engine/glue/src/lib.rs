@@ -9,8 +9,10 @@
 
 #![forbid(unsafe_code)]
 
+mod bodies;
 mod clock;
 mod keys;
 
+pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
 pub use keys::{Key, Keys, Kind, rebuild_keys};

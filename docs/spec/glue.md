@@ -47,13 +47,34 @@ Mine, not asked:
 - `step_now` panics past `u32::MAX` steps rather than wrapping.
 - A schedule checks its resources when built, so a game inserts `StepNow::default()` before building one that reads it. `step_now` also inserts it if missing.
 
+## M8 collision (step 2, `src/bodies.rs`)
+
+- **`Body(Actor)`:** a component around M8's actor; its hash is the actor's.
+- **`Velocity(Vec2)`:** units a second on M8's plane; its hash is the vector's.
+- **`Moved { before, hit_x, hit_y }`:** this step's start and what stopped each axis. Marked opaque: never saved, rewritten each step.
+- **`Scenery(Solids)`:** the level's solids, a resource the game fills. Not saved.
+- **`Crowd(ActorGrid<Key>)`:** the crowd grid, a resource the game makes with the level's bounds and a cell size. Not saved.
+- **`crowd`** (for the start of `Phase::PrePhysics`): clears the grid and inserts every body that has a `Key`, with its box and layer, as it stands at the step's start. Queries come back sorted by key.
+- **`move_bodies`** (`Phase::Physics`): for every body with a `Velocity`, `move_x(v.x × dt)` then `move_y(v.y × dt)` through the scenery, recording `Moved`. What a bump does (bounce, stop, zero the remainder) is the game's, ordered `.after("move_bodies")`.
+
+`Body` and `Velocity` are not reflected yet. They are saved through mirror types in design step 13 (section 8 of the design), so this step leaves them unmarked rather than opaque.
+
+Mine, not asked:
+- `Moved` is optional: a body without one still moves. A body without a `Velocity` doesn't move.
+- A body without a `Key` moves but isn't in the crowd.
+- `Moved::default()` (start at the origin, no hits) is what a game spawns with.
+
+**The kitchen parity replay is not committed: it does not match as the design arranged it.** Run through the glue with the design's order (`crowd` at the start of `PrePhysics`, the test's count of who the chef meets right after it), 9 of the 11 checkpoints equal the plain replay's golden (`engine/physics/tests/replay.rs`) and the ones at steps 180 and 600 don't, natively and on WebAssembly. The cause: the plain replay counts the chef's neighbours from a grid built *after* the step's moves, while the glue's `crowd` holds where everyone stood at the step's *start*. So the glue's count lags one step; the chef overlaps someone at steps 180 and 600 (and at no other checkpoint, nor at the start), which is where the hashes part. With `crowd` run a second time in `PostPhysics` and the count after it, every checkpoint matches, natively and on WebAssembly. Which to keep is a question for the owner.
+
 ## Not built yet
 
-Design steps 2 to 15 (`docs/design/g-ecs-glue.md`, section 11), except what the sections above list.
+- The kitchen parity replay, pending the owner's answer (above).
+- Design steps 3 to 15 (`docs/design/g-ecs-glue.md`, section 11).
 
 ## Tests
 
 - `tests/keys.rs` (step 1): a key hashes as its `u32` and a kind as its `u16`; both spawn and read back; keys are handed out in order and filed; a despawned key is unfiled and never handed out again; removing or replacing refiles; explicit keys are filed and skipped by the counter after they go; an explicit key may be given again once free; a held key is refused and a missing `Keys` is refused (both native only, since a panic aborts on WebAssembly); after a save and load, `rebuild_keys` files every key again and the counter carries on.
 - `tests/clock.rs` (step 1): `step_now` gives systems the step being run, and inserts `StepNow` when it's missing.
+- `tests/bodies.rs` (step 2): `Body` and `Velocity` hash as `Actor` and `Vec2`; the wrappers spawn and read back; `move_bodies` equals `move_x` then `move_y` on 20 seeded rooms of 30 bodies for 10 steps, with `Moved` right; a body without `Moved` moves and one without `Velocity` stays; `crowd` answers every query as a grid built by hand from the step-start positions, leaving out an unkeyed body; a move reaches the crowd on the next step; a game system orders after `move_bodies` by name.
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only).
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed.
