@@ -9,7 +9,7 @@
 //!
 //! - **[`Delivery::Lines`]** (the sign's): the line's own recording, named by its audio id in the
 //!   line table and kept by the owner (`art/masters/voice/`, voiced by Ming-3.0-tts through
-//!   audio.cpp), plays as the box opens, and the text is paced to it (`Reveal::fitted`) so the
+//!   audio.cpp; the kept takes in turn, one a visit), plays as the box opens, and the text is paced to it (`Reveal::fitted`) so the
 //!   last word appears as it is spoken.
 //! - **[`Delivery::Gibberish`]**: babble, a sampled syllable as each syllable is drawn, never the
 //!   same twice in a row, pitched by the voice and the phrase and hashed from the line's id; the
@@ -63,12 +63,21 @@ const CUTS: [&str; 7] = [
     include_str!("../art/cuts/sign-voice-7.cuts"),
 ];
 
-/// The kept recording of each line with an audio id, by that id (the masters the owner keeps on
-/// the line's contact sheet).
-const RECORDINGS: &[(&str, &[u8])] = &[];
+/// The kept recordings of each line with an audio id, by that id: the takes the owner kept on
+/// the line's contact sheet, played in turn, one a time the line is spoken (DECISIONS.md,
+/// 2026-11-13, "3d part D, the sign's line kept").
+const RECORDINGS: &[(&str, &[&[u8]])] = &[(
+    "sign-welcome",
+    &[
+        include_bytes!("../art/masters/voice/sign-welcome-1.wav"),
+        include_bytes!("../art/masters/voice/sign-welcome-2.wav"),
+        include_bytes!("../art/masters/voice/sign-welcome-3.wav"),
+        include_bytes!("../art/masters/voice/sign-welcome-4.wav"),
+    ],
+)];
 
-/// The recording of the line with audio id `audio`, if one has been kept.
-pub fn recording(audio: &str) -> Option<&'static [u8]> {
+/// The kept recordings of the line with audio id `audio`; none if none has been kept.
+pub fn recording(audio: &str) -> Option<&'static [&'static [u8]]> {
     RECORDINGS
         .iter()
         .find(|(id, _)| *id == audio)
@@ -155,9 +164,9 @@ pub fn slices() -> Result<(u32, Vec<Vec<f32>>), String> {
     Ok((rate, all))
 }
 
-/// Samples written a step at most (my detail: about a twentieth of a second at 48 kHz, so
-/// loading never holds a step up).
-const LOAD_BUDGET: usize = 2_400;
+/// Samples written a step at most (my detail: half a second at 48 kHz, about 750 queue records,
+/// so the sign's four takes load in under a second and loading never holds a step up).
+const LOAD_BUDGET: usize = 24_000;
 
 /// Mono buffers streamed into the graph's PCM arena a few frames a step.
 pub struct PcmLoad {
@@ -233,17 +242,18 @@ impl Loading {
     pub fn new(delivery: Delivery, line: &Line, rate: u32) -> Result<Option<Loading>, String> {
         match delivery {
             Delivery::Lines => {
-                let Some(bytes) = line.audio.as_deref().and_then(recording) else {
+                let Some(takes) = line.audio.as_deref().and_then(recording) else {
                     return Ok(None);
                 };
-                let sound = read(bytes)?;
-                let samples: Vec<f32> = mono(&sound).iter().map(|&s| s as f32).collect();
-                Ok(Some(Loading::Line(PcmLoad::new(
-                    &[samples],
-                    sound.rate(),
-                    rate,
-                    0,
-                ))))
+                // Every take at the first one's rate (they come from one model).
+                let mut from = 0;
+                let mut buffers = Vec::new();
+                for bytes in takes {
+                    let sound = read(bytes)?;
+                    from = sound.rate();
+                    buffers.push(mono(&sound).iter().map(|&s| s as f32).collect());
+                }
+                Ok(Some(Loading::Line(PcmLoad::new(&buffers, from, rate, 0))))
             }
             Delivery::Gibberish(_) => {
                 let (from, slices) = slices()?;
@@ -273,9 +283,10 @@ pub struct Talk {
     reveal: Option<Reveal>,
     /// The voice bus, once audio runs.
     bus: Option<BusId>,
-    /// For lines: the recording's buffer and length in seconds, once loaded, and the voice
-    /// playing it.
-    recording: Option<(PcmId, f64)>,
+    /// For lines: each kept take's buffer and length in seconds, once loaded, the take to play
+    /// next, and the voice playing one.
+    recordings: Vec<(PcmId, f64)>,
+    next_take: usize,
     playing: Option<VoiceId>,
     /// For gibberish: the speaker, once the syllables are loaded.
     speaker: Option<Speaker>,
@@ -301,7 +312,8 @@ impl Talk {
             delivery,
             reveal: None,
             bus: None,
-            recording: None,
+            recordings: Vec::new(),
+            next_take: 0,
             playing: None,
             speaker: None,
             nodes: None,
@@ -321,8 +333,12 @@ impl Talk {
         self.bus = Some(bus);
         match loading {
             Loading::Line(load) => {
-                let seconds = load.frames()[0] as f64 / f64::from(rate);
-                self.recording = Some((load.ids()[0], seconds));
+                self.recordings = load
+                    .ids()
+                    .into_iter()
+                    .zip(load.frames())
+                    .map(|(id, frames)| (id, frames as f64 / f64::from(rate)))
+                    .collect();
             }
             Loading::Syllables(load) => self.speaker = Speaker::new(load.ids(), bus),
         }
@@ -368,8 +384,12 @@ impl Talk {
     /// with nothing loaded yet, revealed at the usual rate.
     fn start(&mut self, now: f64, sender: Option<&mut Sender>) {
         let style = RevealStyle::default();
-        match (self.delivery, self.recording, self.bus, sender) {
+        let take = (!self.recordings.is_empty())
+            .then(|| self.recordings[self.next_take % self.recordings.len()]);
+        match (self.delivery, take, self.bus, sender) {
             (Delivery::Lines, Some((buffer, seconds)), Some(bus), Some(sender)) => {
+                // The kept takes in turn, so repeat visits don't sound the same.
+                self.next_take += 1;
                 self.reveal = Some(Reveal::fitted(&self.line.text, style, now, seconds));
                 let voice = sender.play(Source::Pcm { buffer }, bus, Gain::linear(1.0), None);
                 self.playing = Some(voice);

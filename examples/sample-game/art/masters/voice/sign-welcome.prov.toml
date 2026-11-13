@@ -1,0 +1,755 @@
+format = 1
+asset = "sign-welcome"
+recipe_hash = "7e038fb98944acb5"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "sound"
+
+[bible]
+name = "sample-game"
+format = 1
+hash = "462324831a1ccad2"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 0
+file = "v000.wav"
+sha256 = "fe4024d76ca1d92655881faf15863982a6fc8f702711e80932596c53df0354f3"
+seed = "13042181279258200239"
+gpu_seconds = 4.3331107
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 269010
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 1
+file = "v001.wav"
+sha256 = "d74c799319070148830d090cdd84098928b27a221e11ba7aa07228e36b56e4db"
+seed = "11722582146739895277"
+gpu_seconds = 2.8341621999999997
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 220500
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 2
+file = "v002.wav"
+sha256 = "bdb0c13646f32d691fcaef5a1aca5556797b30b929ca9af950ae64960a878be0"
+seed = "6756214383712502604"
+gpu_seconds = 3.0444343
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 238140
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 3
+file = "v003.wav"
+sha256 = "91751dd2f354b006d44d966be2954e96e89310a2d35a28fa5ea20d4e074d25f8"
+seed = "16629179137264608604"
+gpu_seconds = 3.0014251
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 264600
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 4
+file = "v004.wav"
+sha256 = "44b364e309e483f1066b0c0931af7c0d3df68e25834d40ebb6ef19f3bd1159d4"
+seed = "10704205750574514011"
+gpu_seconds = 2.8711534
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 233730
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 5
+file = "v005.wav"
+sha256 = "3059b2b0a44923c46d0b8635394b0a2b044d7c622b398f8ee0cc6607a06bdb8e"
+seed = "7356533277046826946"
+gpu_seconds = 3.143572
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 295470
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 6
+file = "v006.wav"
+sha256 = "672edd50e5e40a2e64c70d746e92b9901b4e1ac8f3f00d5643c9e4c114995c17"
+seed = "9335957273263066590"
+gpu_seconds = 7.1664074
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 220500
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 7
+file = "v007.wav"
+sha256 = "9cdae00d71a37650d3d13d50f88a48461470b29c99ab728304079293125ecd26"
+seed = "10853310654867344011"
+gpu_seconds = 2.9369187
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 251370
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 8
+file = "v008.wav"
+sha256 = "8e6af437eaef5f3cbcada0c694cceee72e8b20357a6c6194fb048f7bf08a47fc"
+seed = "472486963386201670"
+gpu_seconds = 2.9978178
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 260190
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 9
+file = "v009.wav"
+sha256 = "e37c57f63bbb5376f5e11a52efb1a0dbac8c1a135066b3425bf6974a4a7b2393"
+seed = "2896411320803821472"
+gpu_seconds = 3.0335225
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 264600
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 10
+file = "v010.wav"
+sha256 = "d544ecf75da28fdb31cb33436700492433c5188c76615c85bec908ab9da576de"
+seed = "9131736093935898045"
+gpu_seconds = 7.261485
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 233730
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 11
+file = "v011.wav"
+sha256 = "cfbc3c023c09ecde540f84453c4542a6d7ea841edcaa1b909b1ba7d0d9326661"
+seed = "8194952008891445982"
+gpu_seconds = 2.9674562
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 255780
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 12
+file = "v012.wav"
+sha256 = "e5b09b4ecd706b334424e7666a34b6794080ce4a09e0c6832e94f3e95e2887fb"
+seed = "10815755919265789832"
+gpu_seconds = 2.9882461
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 233730
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 13
+file = "v013.wav"
+sha256 = "6253ffeb9125cd3c1e592cef72bbf9c6e419d35af410862c9ba45d12a9ab814b"
+seed = "17487305161154060518"
+gpu_seconds = 2.9800233
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 242550
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 14
+file = "v014.wav"
+sha256 = "bdfa8b8f4214ba7d34dd2b78f1ee10962251ddea2ae7d3963d3635ddf4195693"
+seed = "2378566206503853555"
+gpu_seconds = 2.8695322
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 233730
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-13"
+variant = 15
+file = "v015.wav"
+sha256 = "4cd20b05abe56f99c747bed5dc0d46ddb764503bbf694af542adb7962b598542"
+seed = "16934348245116187350"
+gpu_seconds = 7.3920324
+runner = "audio.cpp 0.9.4; git: f7ac446f 2026-11-04; build: Release, msvc 19.44.35229.0, Windows AMD64; backends: cpu,cuda"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+weights = ["ming-3.0-tts-0.5b-bf16.gguf 43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312 MIT (read 2026-11-13)"]
+format = "wav"
+rate = 44100
+channels = 1
+bits = 16
+frames = 246960
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 0
+file = "v000.wav"
+sha256 = "fe4024d76ca1d92655881faf15863982a6fc8f702711e80932596c53df0354f3"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -28.65595414974776
+true_peak = -12.22297837832915
+seconds = 6.1
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -28.7 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -12.2 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 1
+file = "v001.wav"
+sha256 = "d74c799319070148830d090cdd84098928b27a221e11ba7aa07228e36b56e4db"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -23.712459127563367
+true_peak = -7.519417079294776
+seconds = 5.0
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -23.7 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.5 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 2
+file = "v002.wav"
+sha256 = "bdb0c13646f32d691fcaef5a1aca5556797b30b929ca9af950ae64960a878be0"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -23.777467495131862
+true_peak = -8.000782896515972
+seconds = 5.4
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -23.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -8.0 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 3
+file = "v003.wav"
+sha256 = "91751dd2f354b006d44d966be2954e96e89310a2d35a28fa5ea20d4e074d25f8"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -24.39082232389928
+true_peak = -6.790259720109933
+seconds = 6.0
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -24.4 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.8 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 4
+file = "v004.wav"
+sha256 = "44b364e309e483f1066b0c0931af7c0d3df68e25834d40ebb6ef19f3bd1159d4"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -23.165466338324283
+true_peak = -3.489286467981254
+seconds = 5.3
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -23.2 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -3.5 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 5
+file = "v005.wav"
+sha256 = "3059b2b0a44923c46d0b8635394b0a2b044d7c622b398f8ee0cc6607a06bdb8e"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -24.933383004012498
+true_peak = -6.549125595438843
+seconds = 6.7
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -24.9 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.5 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 6
+file = "v006.wav"
+sha256 = "672edd50e5e40a2e64c70d746e92b9901b4e1ac8f3f00d5643c9e4c114995c17"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -21.00665599453301
+true_peak = -2.7863060275435902
+seconds = 5.0
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.0 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -2.8 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 7
+file = "v007.wav"
+sha256 = "9cdae00d71a37650d3d13d50f88a48461470b29c99ab728304079293125ecd26"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -22.837213410261928
+true_peak = -6.545824196799243
+seconds = 5.7
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -22.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.5 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 8
+file = "v008.wav"
+sha256 = "8e6af437eaef5f3cbcada0c694cceee72e8b20357a6c6194fb048f7bf08a47fc"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -26.392600195641297
+true_peak = -9.0043025788783
+seconds = 5.9
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -26.4 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -9.0 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 9
+file = "v009.wav"
+sha256 = "e37c57f63bbb5376f5e11a52efb1a0dbac8c1a135066b3425bf6974a4a7b2393"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -21.066604439809325
+true_peak = -6.883629641674904
+seconds = 6.0
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.1 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.9 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 10
+file = "v010.wav"
+sha256 = "d544ecf75da28fdb31cb33436700492433c5188c76615c85bec908ab9da576de"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -26.54577116040422
+true_peak = -9.471137969344559
+seconds = 5.3
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -26.5 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -9.5 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 11
+file = "v011.wav"
+sha256 = "cfbc3c023c09ecde540f84453c4542a6d7ea841edcaa1b909b1ba7d0d9326661"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -18.27899005480865
+true_peak = -1.5153988888818348
+seconds = 5.8
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -18.3 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -1.5 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 12
+file = "v012.wav"
+sha256 = "e5b09b4ecd706b334424e7666a34b6794080ce4a09e0c6832e94f3e95e2887fb"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -24.864660267947706
+true_peak = -7.7720604337810855
+seconds = 5.3
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -24.9 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.8 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 13
+file = "v013.wav"
+sha256 = "6253ffeb9125cd3c1e592cef72bbf9c6e419d35af410862c9ba45d12a9ab814b"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -28.420249127674783
+true_peak = -10.414419804174793
+seconds = 5.5
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -28.4 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -10.4 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 14
+file = "v014.wav"
+sha256 = "bdfa8b8f4214ba7d34dd2b78f1ee10962251ddea2ae7d3963d3635ddf4195693"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -21.052114307007205
+true_peak = -5.269910734646314
+seconds = 5.3
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.1 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -5.3 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-13"
+variant = 15
+file = "v015.wav"
+sha256 = "4cd20b05abe56f99c747bed5dc0d46ddb764503bbf694af542adb7962b598542"
+critic = "level"
+version = 1
+bible_hash = "462324831a1ccad2"
+outcome = "report"
+loudness = -25.445163658736316
+true_peak = -7.629475833630962
+seconds = 5.6
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -25.4 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.6 dB TP"]
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 0
+tile = 0
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 0
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 1
+tile = 1
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 1
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 2
+tile = 2
+sheet = "sign-welcome"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-13"
+variant = 2
+sheet = "sign-welcome"
+master = "sign-welcome-1.wav"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 3
+tile = 3
+sheet = "sign-welcome"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-13"
+variant = 3
+sheet = "sign-welcome"
+master = "sign-welcome-2.wav"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 4
+tile = 4
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 4
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 5
+tile = 5
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 5
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 6
+tile = 6
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 6
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 7
+tile = 7
+sheet = "sign-welcome"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-13"
+variant = 7
+sheet = "sign-welcome"
+master = "sign-welcome-3.wav"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 8
+tile = 8
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 8
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 9
+tile = 9
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 9
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 10
+tile = 10
+sheet = "sign-welcome"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-13"
+variant = 10
+sheet = "sign-welcome"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-13"
+variant = 11
+tile = 11
+sheet = "sign-welcome"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-13"
+variant = 11
+sheet = "sign-welcome"
+master = "sign-welcome-4.wav"
