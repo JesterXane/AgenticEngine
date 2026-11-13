@@ -18,7 +18,10 @@
 //!    rate.
 //! 3. **Convert and send,** at most `budget` frames of the file a call: to f32, through the
 //!    resampler (which gives the same samples however the file is cut), to i16, and into the
-//!    queue as far as it has room. What the queue can't take waits for the next call.
+//!    queue as far as it has room, leaving the queue's last `Sender::command_room()` records
+//!    free so the game's commands in the same frame fit (`DECISIONS.md`, 2026-11-12, "Track G,
+//!    choices revisited in the M9, M3 and M13 demos"). What the queue can't take waits for the
+//!    next call.
 //! 4. **Ready.**
 //!
 //! A file that can't be read, or has no frames or more than two channels, fails before
@@ -230,7 +233,11 @@ impl Convert {
         loop {
             // What is converted goes first: the arena takes its samples in order.
             if self.pending_at < self.pending.len() {
-                let taken = sender.pcm_write(buffer, self.sent, &self.pending[self.pending_at..]);
+                let taken = sender.pcm_write_leaving_room(
+                    buffer,
+                    self.sent,
+                    &self.pending[self.pending_at..],
+                );
                 self.pending_at += taken;
                 self.sent += taken as u32;
                 if self.pending_at < self.pending.len() {

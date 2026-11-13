@@ -178,6 +178,40 @@ fn a_new_stimulus_starts_the_hold_again() {
 }
 
 #[test]
+fn settling_notes_the_step_the_meter_became_alarmed() {
+    // M13 contagion from fresh alarms only (DECISIONS.md, 2026-11-12, "Track G, choices
+    // revisited in the M9, M3 and M13 demos"): the alarm's own clock starts when it begins.
+    let s = settings();
+    let mut a = Meter::new();
+    assert_eq!(a.alarmed_since(), None);
+    // Wary is not alarmed.
+    a.sense(0.5, 3);
+    a.settle(DT, 3, &s);
+    assert_eq!(a.alarmed_since(), None);
+    // Reaching the threshold is, and it is noted at the step's settle.
+    a.sense(0.25, 4);
+    assert_eq!(a.alarmed_since(), None);
+    a.settle(DT, 4, &s);
+    assert_eq!(a.alarmed_since(), Some(4));
+    // More fright while alarmed doesn't restart the clock.
+    a.sense(0.25, 6);
+    a.settle(DT, 6, &s);
+    assert_eq!(a.alarmed_since(), Some(4));
+    // Falling below the threshold ends the alarm (held for steps 7 and 8, then 0.125 a step:
+    // 0.875, 0.75, 0.625); a new one starts its own clock.
+    for step in 7..=10 {
+        a.settle(DT, step, &s);
+    }
+    assert_eq!(a.alarmed_since(), Some(4));
+    a.settle(DT, 11, &s);
+    assert_eq!(a.alert(&s), Alert::Wary);
+    assert_eq!(a.alarmed_since(), None);
+    a.sense(1.0, 20);
+    a.settle(DT, 20, &s);
+    assert_eq!(a.alarmed_since(), Some(20));
+}
+
+#[test]
 fn with_no_decay_awareness_never_falls() {
     // Splinter Cell: Blacklist's guards don't lower raised awareness ([P5]): decay is a setting.
     let s = AwarenessSettings {
@@ -289,7 +323,7 @@ fn the_latest_memory_and_its_freshness() {
 }
 
 #[test]
-fn the_state_hash_covers_the_level_the_hold_and_the_memory() {
+fn the_state_hash_covers_the_level_the_hold_the_alarm_and_the_memory() {
     let s = settings();
     let base = || {
         let mut a = Meter::new();
@@ -308,6 +342,11 @@ fn the_state_hash_covers_the_level_the_hold_and_the_memory() {
     let mut more = base();
     more.remember(2, Vec2::new(1.0, 2.0), 3, &s);
     let fresh = Meter::new();
+    // The same level and hold, one noted as alarmed by a settle and one not yet.
+    let mut unnoted = Meter::new();
+    unnoted.sense(1.0, 3);
+    let mut noted = unnoted.clone();
+    noted.settle(DT, 3, &s);
     let hashes = [
         state_hash(&base()),
         state_hash(&level),
@@ -315,6 +354,8 @@ fn the_state_hash_covers_the_level_the_hold_and_the_memory() {
         state_hash(&place),
         state_hash(&more),
         state_hash(&fresh),
+        state_hash(&unnoted),
+        state_hash(&noted),
     ];
     for i in 0..hashes.len() {
         for j in 0..i {

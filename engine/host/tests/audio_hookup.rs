@@ -527,3 +527,101 @@ fn a_full_music_prefill_leaves_room_for_the_commands_after_it() {
     );
     assert_eq!(sender_dropped(&mut runner), 0);
 }
+
+/// A 16-bit PCM WAV file of mono samples.
+fn mono_wav(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + data.len() as u32).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes()); // plain PCM
+    out.extend(1u16.to_le_bytes()); // one channel
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 2).to_le_bytes());
+    out.extend(2u16.to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(data);
+    out
+}
+
+/// The sound loader through the host's queue (`DECISIONS.md`, 2026-11-12, "Track G, choices
+/// revisited in the M9, M3 and M13 demos", M3 loader headroom): a load bigger than the queue,
+/// then a command in the same frame. The command must not be dropped, and the sound still
+/// loads whole over the next frames.
+#[test]
+fn a_big_sound_load_leaves_room_for_the_commands_after_it() {
+    use engine_audio::Command;
+    use engine_host::audio_load::{LoadDone, SoundLoader};
+    let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
+    config.pcm_arena_bytes = 2 * 700_000;
+    let fake = Fake::new();
+    let mut runner = runner(Listener {
+        setup: Some(config),
+        ..Listener::default()
+    });
+    runner.start_audio_with(fake.clone());
+    // 600,000 samples: more than the 16,384-record queue holds (about 508,000).
+    let samples = vec![8192i16; 600_000];
+    let buffer = PcmId(1);
+    let mut loader = SoundLoader::new(44_100);
+    loader.load(buffer, mono_wav(44_100, &samples));
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    // The first call reads the file; the next sends as much as it may.
+    assert!(loader.pump(sender, usize::MAX).is_empty());
+    assert!(
+        loader.pump(sender, usize::MAX).is_empty(),
+        "too big for one frame"
+    );
+    // A command in the same frame.
+    assert!(
+        sender.send(
+            Command::BusGain {
+                bus: BusId(0),
+                gain: Gain::UNITY
+            },
+            None
+        ),
+        "the command after the load was dropped"
+    );
+    let mut done = Vec::new();
+    for _ in 0..10 {
+        fake.pull(735);
+        runner.frame();
+        let sender = runner.game_mut().sender.as_mut().unwrap();
+        done.extend(loader.pump(sender, usize::MAX));
+        if !done.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(
+        done,
+        [LoadDone::Loaded {
+            buffer,
+            frames: 600_000,
+            channels: 1
+        }]
+    );
+    let sender = runner.game_mut().sender.as_mut().unwrap();
+    sender.play(Source::Pcm { buffer }, BusId(0), Gain::UNITY, None);
+    let out = fake.pull(256);
+    // It starts at the graph's next block, part way into this pull.
+    assert!(
+        out.iter().all(|&s| s == 0.0 || s == 0.25),
+        "the loaded sound plays"
+    );
+    assert_eq!(out[out.len() - 1], 0.25, "the loaded sound plays");
+    runner.frame();
+    let report = &runner.game().report;
+    assert_eq!(
+        (
+            report.stats.invalid,
+            report.stats.pcm_refused,
+            report.stats.dropped
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(sender_dropped(&mut runner), 0);
+}

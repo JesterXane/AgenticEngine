@@ -8,7 +8,8 @@
 //! - **smells** him inside the cone the wind carries downwind of him (M13-Q1);
 //! - **hears** his footsteps and shots and the other animals' alarm calls (M13-Q5);
 //! - keeps an **awareness** meter and a memory of where he was last sensed (M13-Q4);
-//! - catches **alarm** by sight from its neighbours (M13-Q10);
+//! - catches **alarm** by sight from neighbours that became alarmed in the last second
+//!   (M13-Q10; fresh alarms only, `DECISIONS.md` 2026-11-12);
 //! - picks graze, watch or flee with an M11 tree;
 //! - **steers** through the priority budget: avoid, separate, flee, flock or follow the lead
 //!   doe, then wander (M13-Q6 to Q9);
@@ -245,6 +246,7 @@ fn kinds() -> [Kind; 3] {
             alarm: AlarmSettings {
                 call_loudness: 2.5e5,
                 contagion: 1.5,
+                spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
             },
             flock: flock(1000.0, 0.5, 0.1, 45.0),
             wander: wander(60.0),
@@ -278,6 +280,7 @@ fn kinds() -> [Kind; 3] {
             alarm: AlarmSettings {
                 call_loudness: 0.0,
                 contagion: 2.0,
+                spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
             },
             // A herd uses separation only; the lead doe gives the rest.
             flock: flock(2000.0, 0.0, 0.0, 90.0),
@@ -310,6 +313,7 @@ fn kinds() -> [Kind; 3] {
             alarm: AlarmSettings {
                 call_loudness: 1.0e6,
                 contagion: 1.0,
+                spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
             },
             flock: flock(1000.0, 0.5, 0.1, 45.0),
             wander: wander(50.0),
@@ -477,6 +481,7 @@ fn solid_code(solid: SolidRef) -> u32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
     boid: Boid,
+    /// Whether it is spreading alarm: freshly alarmed, by its kind's `spread_steps`.
     alarmed: bool,
 }
 
@@ -789,6 +794,7 @@ fn animal_step(h: &mut Hunt, grid: &ActorGrid<u32>, e: Entity, wind: Vec2) {
     }
     a.meter.settle(DT, step, &kind.awareness);
     let after = a.meter.alert(&kind.awareness);
+    let spreading = kind.alarm.spreads(&a.meter, step);
     if let Some(call) = kind.alarm.call(before, after, pos, me) {
         h.noises.send(call);
         h.calls += 1;
@@ -860,7 +866,7 @@ fn animal_step(h: &mut Hunt, grid: &ActorGrid<u32>, e: Entity, wind: Vec2) {
         me,
         Shown {
             boid: Boid::of(place(&a.actor), &a.car),
-            alarmed: after == Alert::Alarmed,
+            alarmed: spreading,
         },
     );
 }
@@ -1041,29 +1047,31 @@ fn run(reversed: bool) -> (Vec<(u32, u64)>, Hunt) {
     (checkpoints, h)
 }
 
-// GOLDEN: recorded natively 2026-11-12; the wasm build reaches the same values.
+// GOLDEN: re-recorded natively 2026-11-12 when alarm began to spread only from fresh alarms
+// (DECISIONS.md, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos"); the
+// wasm build reaches the same values.
 const GOLDEN: [u64; 21] = [
-    0x2ca26f221b6c0738,
-    0x52fdf0a9e40aba62,
-    0x782d94901c7c7240,
-    0x128f94685ffeaabd,
-    0x4d6b790d68ca722d,
-    0x0e165dd43ab849fe,
-    0x827e23735de049c9,
-    0x8a15ef0148601d78,
-    0x7ebe5a7fe73a9b60,
-    0x7e4227dd8a1b9e3d,
-    0x0e2856325b9f8859,
-    0x9d144c2b4d04fb03,
-    0xd109fda86590d739,
-    0x2c25d11d535c6bf8,
-    0xeb327dac0c8ab535,
-    0x1e43040f9ecbfb80,
-    0xc74b0867e5b42bff,
-    0x3357a93c6950c84c,
-    0x7d1ae3474b2202e8,
-    0x18be2c38cda5ce58,
-    0xa25ca900fab0123a,
+    0xe499e40ca8008507,
+    0x44de707e59184612,
+    0xd62f04967885bd00,
+    0x7d2e49bdd099dee1,
+    0x1a930c86a91c7e58,
+    0xf002c925e1fcf396,
+    0x225a7f0ba98643d0,
+    0x4df310e9248537d5,
+    0xfb166177b524611a,
+    0x93fbdc226b81b5d1,
+    0xcc273a6375cde8a9,
+    0x402d233f92b91c4b,
+    0xd6dc1c6011ff05b6,
+    0xe72c6070a4172e49,
+    0xd0cc811c23733a71,
+    0xf1c475f619a5856f,
+    0x98be0c00db63ae88,
+    0x65336e1429982de3,
+    0xbfecfcc4e8f06a81,
+    0xf425cbb3ae336112,
+    0x83c4a1bbdd4156cd,
 ];
 
 #[test]

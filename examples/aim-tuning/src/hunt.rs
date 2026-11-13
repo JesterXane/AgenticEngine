@@ -136,6 +136,9 @@ pub struct Hunt {
     pub window: AimWindow,
     pub settings: AssistSettings,
     pub preset: Preset,
+    /// Mouse assist, the accessibility setting: its own on/off, kept through preset changes;
+    /// while on, the mouse's strength follows the preset's pad strength.
+    pub mouse_assist: bool,
     pub state: AssistState<u32>,
     /// This step's choice, for the overlay.
     pub target: Option<AimTarget<u32>>,
@@ -203,6 +206,7 @@ impl Hunt {
                 lock_rate: 1.2,
             },
             preset,
+            mouse_assist: false,
             state: AssistState::new(),
             target: None,
             candidates: Vec::new(),
@@ -243,16 +247,20 @@ impl Hunt {
         }
     }
 
-    /// Picks a preset: the pad and touch strengths change, the mouse and lock-on stay.
+    /// Picks a preset: the pad and touch strengths change, and the mouse's with them while
+    /// mouse assist is on; whether mouse assist and lock-on are on stays.
     pub fn set_preset(&mut self, preset: Preset) {
         self.preset = preset;
         let (pad, touch) = preset.strengths();
         self.settings.strength.pad = pad;
         self.settings.strength.touch = touch;
+        self.settings.strength.mouse = if self.mouse_assist { pad } else { 0.0 };
     }
 
     /// The accessibility setting: mouse assist on (at the preset's pad strength) or off.
+    /// It stays on through preset changes, even Off, which gives it strength 0.
     pub fn set_mouse_assist(&mut self, on: bool) {
+        self.mouse_assist = on;
         self.settings.strength.mouse = if on { self.preset.strengths().0 } else { 0.0 };
     }
 

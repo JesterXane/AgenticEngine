@@ -2,7 +2,9 @@
 //! alarmed calls, which its neighbours hear, and neighbours that see an alarmed animal grow
 //! alarmed by its distance and apparent size ([P18] in the design document). Every animal reads
 //! what the others showed and sounded on the step before, so an alarm moves one hop a step and
-//! the order the animals are updated in doesn't matter.
+//! the order the animals are updated in doesn't matter. An animal spreads alarm by sight only
+//! for a short while after it became alarmed, so a herd startles together and then settles
+//! (`DECISIONS.md`, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos").
 
 use core::f64::consts::PI;
 
@@ -10,6 +12,10 @@ use engine_behavior::sense::{
     AlarmSettings, Alert, Awareness, AwarenessSettings, Eye, HearingSettings, Noise, NoiseQueue,
     SightSettings, SightZone, Snapshot,
 };
+use engine_behavior::{
+    Context, Curve, Dice, Tree, action, condition, option, selector, sequence, utility,
+};
+use engine_core::ease::Ease;
 use engine_core::state_hash::{StateHash, StateHasher, state_hash};
 use engine_core::vec::Vec2;
 #[cfg(target_arch = "wasm32")]
@@ -43,6 +49,7 @@ fn eye() -> Eye {
 const ALARM: AlarmSettings = AlarmSettings {
     call_loudness: 144.0,
     contagion: 8.0,
+    spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
 };
 
 #[test]
@@ -181,11 +188,45 @@ fn a_snapshot_shows_the_step_before_in_key_order() {
     assert_eq!(shown.get(7), None);
 }
 
+#[test]
+fn an_animal_spreads_alarm_only_for_a_while_after_it_became_alarmed() {
+    // Never decays, so the animal stays alarmed throughout.
+    let s = steady();
+    let alarm = AlarmSettings {
+        spread_steps: 3,
+        ..ALARM
+    };
+    let mut meter: Awareness<u32> = Awareness::new();
+    // A calm animal spreads nothing.
+    assert!(!alarm.spreads(&meter, 0));
+    meter.sense(1.0, 10);
+    meter.settle(DT, 10, &s);
+    // Three steps from the one it became alarmed on: 10, 11 and 12.
+    for step in 10..13 {
+        meter.settle(DT, step, &s);
+        assert!(alarm.spreads(&meter, step), "step {step}");
+    }
+    for step in 13..40 {
+        meter.settle(DT, step, &s);
+        assert_eq!(meter.alert(&s), Alert::Alarmed);
+        assert!(!alarm.spreads(&meter, step), "step {step}");
+    }
+    // A kind with no spread never passes alarm on by sight.
+    let none = AlarmSettings {
+        spread_steps: 0,
+        ..ALARM
+    };
+    assert!(!none.spreads(&meter, 10));
+    // The default is a second at a 60-a-second step.
+    assert_eq!(AlarmSettings::DEFAULT_SPREAD_STEPS, 60);
+}
+
 // A line of birds, 10 apart, each within reach of the birds beside it only.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
     pos: Vec2,
+    /// Whether it is spreading alarm: freshly alarmed, by its kind's `spread_steps`.
     alarmed: bool,
 }
 
@@ -247,7 +288,7 @@ fn step(m: &mut Marsh, kind: &Kind, order: &[usize]) {
         for heard in kind.ears.hear(*pos, Some(me), m.noises.iter()) {
             meter.hear(&heard, m.step, &kind.awareness);
         }
-        // Last step's alarmed birds, as far as this one sees them.
+        // Last step's freshly alarmed birds, as far as this one sees them.
         let eye = Eye {
             pos: *pos,
             facing: v(1.0, 0.0),
@@ -267,7 +308,7 @@ fn step(m: &mut Marsh, kind: &Kind, order: &[usize]) {
             me,
             Shown {
                 pos: *pos,
-                alarmed: after == Alert::Alarmed,
+                alarmed: kind.alarm.spreads(meter, m.step),
             },
         );
     }
@@ -308,6 +349,7 @@ fn callers() -> Kind {
         alarm: AlarmSettings {
             call_loudness: 144.0,
             contagion: 0.0,
+            spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
         },
     }
 }
@@ -326,6 +368,7 @@ fn watchers() -> Kind {
         alarm: AlarmSettings {
             call_loudness: 0.0,
             contagion: 8.0,
+            spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
         },
     }
 }
@@ -381,6 +424,7 @@ fn any_update_order_gives_the_same_states() {
         alarm: AlarmSettings {
             call_loudness: 150.0,
             contagion: 2.0,
+            spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
         },
     };
     let orders: [Vec<usize>; 4] = [
@@ -407,4 +451,174 @@ fn any_update_order_gives_the_same_states() {
     assert!(count >= 3, "{count} alarmed: {:?}", first.1);
     // The hashes change while it travels.
     assert_ne!(first.0[0], first.0[5]);
+}
+
+// A herd huddled on a 3 by 3 grid, 5 apart (as wide as an animal, so a neighbour beside one
+// fills its view), all in sight of each other, silent, with the hunt replay's awareness
+// rates: a single fright at one corner and nothing after it.
+
+/// Awareness as in the hunt replay (decay 0.15 a second), held half a second at this file's
+/// quarter-second step.
+fn herd_awareness() -> AwarenessSettings {
+    AwarenessSettings {
+        wary: 0.3,
+        alarmed: 0.75,
+        decay: 0.15,
+        hold_steps: 2,
+        memory_slots: 2,
+        forget_steps: 100,
+    }
+}
+
+fn herd_kind(spread_steps: u32) -> Kind {
+    Kind {
+        awareness: herd_awareness(),
+        ears: HearingSettings {
+            threshold: 0.0,
+            gain: 0.0,
+            max_noises: 0,
+        },
+        sight: all_round(100.0),
+        alarm: AlarmSettings {
+            call_loudness: 0.0,
+            contagion: 2.0,
+            spread_steps,
+        },
+    }
+}
+
+fn herd() -> Marsh {
+    Marsh {
+        birds: (0..9)
+            .map(|i| {
+                (
+                    v(5.0 * (i % 3) as f64, 5.0 * (i / 3) as f64),
+                    Awareness::new(),
+                )
+            })
+            .collect(),
+        noises: NoiseQueue::new(),
+        shown: Snapshot::new(),
+        step: 0,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Flee,
+    Watch,
+    Graze,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cond {
+    Alarmed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum In {
+    Awareness,
+    Ease,
+}
+
+struct View {
+    alarmed: bool,
+    level: f64,
+}
+
+impl Context<Cond, In> for View {
+    fn condition(&self, c: &Cond) -> bool {
+        match c {
+            Cond::Alarmed => self.alarmed,
+        }
+    }
+
+    fn input(&self, k: &In) -> f64 {
+        match k {
+            In::Awareness => self.level,
+            In::Ease => 1.0 - self.level,
+        }
+    }
+}
+
+/// What each animal would do now, by the hunt replay's tree: flee when alarmed, otherwise
+/// watch by its awareness or graze by its ease.
+fn intents(m: &Marsh, kind: &Kind) -> Vec<Option<Act>> {
+    let tree: Tree<Act, Cond, In> = Tree::build(selector(vec![
+        sequence(vec![condition(Cond::Alarmed), action(Act::Flee)]),
+        utility(vec![
+            option(action(Act::Watch)).consider(In::Awareness, Curve::Ease(Ease::Linear)),
+            option(action(Act::Graze))
+                .weight(0.3)
+                .consider(In::Ease, Curve::Ease(Ease::Linear))
+                .running_bonus(0.25),
+        ]),
+    ]))
+    .unwrap_or_else(|errors| panic!("{errors:?}"));
+    m.birds
+        .iter()
+        .enumerate()
+        .map(|(i, (_, meter))| {
+            let mut brain = tree.brain();
+            let view = View {
+                alarmed: meter.alert(&kind.awareness) == Alert::Alarmed,
+                level: meter.level(),
+            };
+            let dice = Dice {
+                seed: 1,
+                entity: i as u32,
+                step: m.step,
+            };
+            tree.tick(&mut brain, &view, dice);
+            tree.intent(&brain).copied()
+        })
+        .collect()
+}
+
+#[test]
+fn a_herd_alarmed_by_one_fright_startles_together_and_then_settles() {
+    // A second of spreading at this file's quarter-second step.
+    let kind = herd_kind(4);
+    let order: Vec<usize> = (0..9).collect();
+    let mut m = herd();
+    let mut ever = [false; 9];
+    // Together: within two seconds every animal has been alarmed, not only the one frightened.
+    for _ in 0..8 {
+        step(&mut m, &kind, &order);
+        for (i, alarmed) in alarmed(&m, &kind).into_iter().enumerate() {
+            ever[i] |= alarmed;
+        }
+    }
+    assert_eq!(ever, [true; 9], "not all startled");
+    // Then, with no further cause, within twenty seconds of the fright every animal's awareness
+    // is below wary and it is grazing again.
+    let mut settled_at = None;
+    for _ in 8..80 {
+        step(&mut m, &kind, &order);
+        let calm = m
+            .birds
+            .iter()
+            .all(|(_, meter)| meter.alert(&kind.awareness) == Alert::Calm);
+        let grazing = intents(&m, &kind).iter().all(|&a| a == Some(Act::Graze));
+        if calm && grazing {
+            settled_at.get_or_insert(m.step);
+        }
+    }
+    let settled_at = settled_at.expect("the herd never settled");
+    // And it stays settled.
+    assert!(intents(&m, &kind).iter().all(|&a| a == Some(Act::Graze)));
+    assert!(settled_at <= 80, "settled at step {settled_at}");
+}
+
+#[test]
+fn a_herd_that_spreads_alarm_for_as_long_as_it_lasts_never_settles() {
+    // The behaviour before 2026-11-12, kept as a control: an alarm that spreads for as long as
+    // it lasts feeds itself, since each animal's neighbours keep its meter full.
+    let kind = herd_kind(u32::MAX);
+    let order: Vec<usize> = (0..9).collect();
+    let mut m = herd();
+    for _ in 0..400 {
+        step(&mut m, &kind, &order);
+    }
+    assert_eq!(alarmed(&m, &kind), vec![true; 9]);
 }

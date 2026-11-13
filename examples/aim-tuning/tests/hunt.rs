@@ -143,3 +143,34 @@ fn a_scripted_hunt_is_the_same_every_time() {
     assert_eq!(a, scripted());
     assert_eq!(a.1, 13);
 }
+
+/// Mouse assist is its own on/off setting (found in M10's demo review: with it on, Off set the
+/// mouse's strength to 0 and a later Gentle or Strong left it off). A preset changes its
+/// strength and never turns it off or on.
+#[test]
+fn mouse_assist_stays_on_through_the_presets() {
+    let mut h = Hunt::new();
+    assert!(!h.mouse_assist);
+    h.set_mouse_assist(true);
+    assert!(h.mouse_assist);
+    assert_eq!(h.settings.strength.mouse, Preset::Gentle.strengths().0);
+    h.set_preset(Preset::Off);
+    assert!(h.mouse_assist, "Off doesn't turn mouse assist off");
+    assert_eq!(h.settings.strength.mouse, 0.0);
+    for preset in [Preset::Gentle, Preset::Strong, Preset::Gentle] {
+        h.set_preset(preset);
+        assert!(h.mouse_assist);
+        assert_eq!(
+            h.settings.strength.mouse,
+            preset.strengths().0,
+            "{preset:?}"
+        );
+    }
+    // Turned off, presets leave it off.
+    h.set_mouse_assist(false);
+    for preset in [Preset::Off, Preset::Strong] {
+        h.set_preset(preset);
+        assert!(!h.mouse_assist);
+        assert_eq!(h.settings.strength.mouse, 0.0);
+    }
+}

@@ -22,6 +22,8 @@ engine-physics = { path = "../../engine/physics" }
 engine-platform = { path = "../../engine/platform" }
 # No runtime text: the scene logs to the console instead.
 engine-render = { path = "../../engine/render", default-features = false }
+# The on-screen touch controls' drawing (M2, `TouchDraw`).
+engine-ui = { path = "../../engine/ui" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"
