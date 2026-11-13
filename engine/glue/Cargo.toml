@@ -1,0 +1,17 @@
+[package]
+name = "engine-glue"
+version = "0.1.0"
+description = "Track G's modules as ECS components, resources and systems (the glue crate)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Path dependencies on engine crates only (`DECISIONS.md`, 2026-11-13, "Track G, the ECS glue crate", Q1).
+[dependencies]
+engine-core = { path = "../core" }
+engine-behavior = { path = "../behavior" }
+engine-ecs = { path = "../ecs" }
+engine-physics = { path = "../physics" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
