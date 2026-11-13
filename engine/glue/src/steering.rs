@@ -13,7 +13,6 @@ use engine_behavior::steer::{
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{Vec2, Vec3};
 use engine_ecs::Component;
-use engine_ecs::component::Component;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
 
@@ -24,8 +23,7 @@ use crate::keys::{Key, Keys, Kind};
 
 /// Something others can sense: the hunter, or a metroidvania's player. Where it is comes from
 /// its [`Body`]'s middle, and who it is from its [`Key`]. The game writes these each step.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
-#[component(opaque)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sensed {
     /// How it stands, for sight rays.
     pub stature: Stature,
@@ -43,9 +41,6 @@ pub struct Sensed {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Steering(pub Vehicle);
 
-/// Not reflected yet: saves come with the glue's step 13.
-impl Component for Steering {}
-
 impl StateHash for Steering {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.0.hash_state(hasher);
@@ -55,9 +50,6 @@ impl StateHash for Steering {
 /// An animal's wander state. Its hash is the wander's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wandering(pub Wander);
-
-/// Not reflected yet, as [`Steering`].
-impl Component for Wandering {}
 
 impl StateHash for Wandering {
     fn hash_state(&self, hasher: &mut StateHasher) {

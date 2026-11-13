@@ -17,5 +17,10 @@ engine-physics = { path = "../physics" }
 # For the first-person view helper; without runtime text, as engine-extract has it.
 engine-render = { path = "../render", default-features = false }
 
+[dev-dependencies]
+# M14's slots and the in-memory backend, for the owed round trip through a slot (step 13).
+engine-platform = { path = "../platform" }
+engine-testkit = { path = "../testkit" }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

@@ -18,6 +18,7 @@ mod eye;
 mod flipbooks;
 mod keys;
 mod lifetimes;
+mod saves;
 mod shots;
 mod steering;
 
@@ -39,6 +40,7 @@ pub use eye::{
 pub use flipbooks::{Animated, Clips, ScaledDt, advance_clock, animate, show_frames};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
 pub use lifetimes::{Lifetime, lifetimes};
+pub use saves::{SlotError, WORLD_KEY, register_saved, world_from_slot, world_to_slot};
 pub use shots::{
     CardForward, CardGrid, HurtShapes, Hurtbox, ProjectileKinds, Shot, ShotLimits, cards,
     fly_shots, launch, spent_shots,

@@ -5,11 +5,10 @@
 use engine_core::first_person::{DirectionView, EyePose, direction_view};
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::Vec3;
-use engine_ecs::Component;
-use engine_ecs::component::Component;
 use engine_ecs::query::{Query, QueryState, With};
 use engine_ecs::schedule::ResMut;
 use engine_ecs::world::World;
+use engine_ecs::{Component, Reflect};
 use engine_render::first_person::view_from_pose;
 use engine_render::scene::View;
 
@@ -20,9 +19,6 @@ use crate::shots::CardForward;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye(pub EyePose);
 
-/// Not reflected yet: saves come with the glue's step 13.
-impl Component for Eye {}
-
 impl StateHash for Eye {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.0.hash_state(hasher);
@@ -30,16 +26,13 @@ impl StateHash for Eye {
 }
 
 /// Marks the eye that draws and listens. One at a time.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[component(opaque)]
+#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[component(id = "engine_glue::Viewer")]
 pub struct Viewer;
 
 /// How high an eye stands over its body's middle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EyeHeight(pub f64);
-
-/// Not reflected yet, as [`Eye`].
-impl Component for EyeHeight {}
 
 /// A painted billboard's heading on the floor plan (radians, 0 along +y, as M5 counts), how many
 /// views it has painted evenly round, and whether the far side's are drawn mirrored. The game sets
@@ -50,9 +43,6 @@ pub struct Facing {
     pub views: u32,
     pub mirror: bool,
 }
-
-/// Not reflected yet, as [`Eye`].
-impl Component for Facing {}
 
 /// The view a billboard shows the viewer, which [`direction_views`] sets. Which sprite each view
 /// is stays the game's. Not saved: it's worked out again every step.

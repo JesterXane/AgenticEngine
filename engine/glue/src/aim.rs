@@ -9,10 +9,9 @@ use engine_core::aim_assist::{
 use engine_core::first_person::Look;
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{Vec2, Vec3};
-use engine_ecs::Component;
-use engine_ecs::component::Component;
 use engine_ecs::query::{Query, With};
 use engine_ecs::schedule::{Res, ResMut};
+use engine_ecs::{Component, Reflect};
 use engine_physics::{BendTarget, ProjectileKind, bend_shot, mark_hidden};
 
 use crate::bodies::{Body, Scenery, Velocity};
@@ -24,9 +23,6 @@ use crate::keys::Key;
 /// state's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Assist(pub AssistState<Key>);
-
-/// Not reflected yet: saves come with the glue's step 13.
-impl Component for Assist {}
 
 impl StateHash for Assist {
     fn hash_state(&self, hasher: &mut StateHasher) {
@@ -45,12 +41,9 @@ pub struct AimMark {
     pub velocity: Vec3,
 }
 
-/// Not reflected yet, as [`Assist`].
-impl Component for AimMark {}
-
 /// How high above its body's middle [`aim_from_bodies`] puts an [`AimMark`]'s point.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
-#[component(opaque)]
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
+#[component(id = "engine_glue::AimHeight")]
 pub struct AimHeight(pub f64);
 
 /// The game's aim settings: the window, the assist's tuning, the look, and the solid layers that

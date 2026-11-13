@@ -6,9 +6,7 @@
 use engine_core::animation::ClipId;
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{IVec2, Vec2, Vec3};
-use engine_ecs::Component;
 use engine_ecs::commands::CommandBuffer;
-use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
 use engine_ecs::message::MessageWriter;
 use engine_ecs::query::Query;
@@ -32,9 +30,6 @@ pub struct Shot {
     pub stopped_for: u32,
 }
 
-/// Not reflected yet: saves come with the glue's step 13.
-impl Component for Shot {}
-
 impl StateHash for Shot {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.kind.hash_state(hasher);
@@ -46,8 +41,7 @@ impl StateHash for Shot {
 /// What shots can hit on an entity: its card this step, its shape (a row of [`HurtShapes`]), its
 /// target layers, the clip frame it shows for zones that follow animation, and half its card's
 /// thickness. [`cards`] sets the card of one with a [`Body`]; a game sets other cards itself.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
-#[component(opaque)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hurtbox {
     pub card: HurtCard,
     pub shape: u16,

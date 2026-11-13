@@ -5,7 +5,6 @@
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{IVec2, Vec2};
 use engine_ecs::Component;
-use engine_ecs::component::Component;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
 use engine_physics::{Actor, ActorGrid, Hit, Solids};
@@ -16,9 +15,6 @@ use crate::keys::Key;
 /// A moving box: M8's [`Actor`]. Its hash is the actor's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body(pub Actor);
-
-/// Not reflected yet: saves come with the glue's step 13 (`docs/design/g-ecs-glue.md`, section 8).
-impl Component for Body {}
 
 impl Body {
     /// The middle of its box on the plane, with the part of a unit it has yet to move: where its
@@ -37,9 +33,6 @@ impl StateHash for Body {
 /// A body's velocity in units a second, on M8's plane. Its hash is the vector's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Velocity(pub Vec2);
-
-/// Not reflected yet, as [`Body`].
-impl Component for Velocity {}
 
 impl StateHash for Velocity {
     fn hash_state(&self, hasher: &mut StateHasher) {
