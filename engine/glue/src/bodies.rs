@@ -20,6 +20,14 @@ pub struct Body(pub Actor);
 /// Not reflected yet: saves come with the glue's step 13 (`docs/design/g-ecs-glue.md`, section 8).
 impl Component for Body {}
 
+impl Body {
+    /// The middle of its box on the plane, with the part of a unit it has yet to move: where its
+    /// senses are, and where others sense it.
+    pub fn middle(&self) -> Vec2 {
+        self.0.pos.as_vec2() + self.0.remainder + self.0.size.as_vec2() * 0.5
+    }
+}
+
 impl StateHash for Body {
     fn hash_state(&self, hasher: &mut StateHasher) {
         self.0.hash_state(hasher);

@@ -70,9 +70,29 @@ Why it came up: with only the step-start grid, the kitchen's count of who the ch
 
 **The kitchen parity replay** (`tests/kitchen_replay.rs`): the M8 kitchen of `engine/physics/tests/replay.rs` through the glue. `crowd` runs at the start of `PrePhysics` and again in `PostPhysics` for the count. The test's own systems are the walk and dice, the bounces and the count. It hashes the plain replay's fields by key, and matches the plain golden at all 11 checkpoints.
 
+## M13 part 1: wind, buffers, calls and awareness (step 3, `src/awareness.rs`)
+
+- **`WindPlace { settings, seed }`:** a resource, the game's. `now(step)` gives that step's `WindNow`.
+- **`WindNow(Wind)`:** this step's wind. **`wind`** (`Phase::Input`, after `step_now`) sets it from `WindSettings::at(step, seed)`. Not saved: it's worked out again from the step. A game inserts `place.now(0)` before building.
+- **`Shown { boid, alarmed }`:** what an animal shows the others. Its hash is the boid's place, velocity and heading, then the flag, as the hunt replay's own `Shown` is.
+- **`Heard(NoiseQueue<Key>)`**, **`Showing(Snapshot<Key, Shown>)`** and **`Calls(GroupCalls<u16, Key>)`:** resources, each hashing as the module type does. Not saved.
+- **`flip`** (`Phase::PostPhysics`, last): flips `Heard` and `Showing`.
+- **`Aware(Awareness<Key>)`:** a component, marked opaque (Q4: private fields, not saved). Its hash is the meter's, so it equals an `Awareness<u32>` keyed by the same numbers.
+- **`settle`** (`Phase::PrePhysics`, after the senses): `Awareness::settle`, then the kind's `AlarmSettings::call` from the alert at the step's start to the alert now, from the body's middle, offered to `Calls` for the animal's group.
+- **`send_calls`** (`Phase::PrePhysics`, after `settle`): `GroupCalls::take(step)` into `Heard`, heard on the next step.
+- **`SenseKinds(Vec<SenseKind>)`:** the per-kind table (Q5). A row has sight, rays, scent, hearing, awareness, alarm, flock, leader, wander, eye height and stature, as the design lists, plus `avoid_seconds`. `get(kind)` panics, naming the kind, past the table's end.
+- **`Staggers { look, sniff }`:** how often sight and scent are checked.
+
+Mine, not asked:
+- **`AlertBefore(Alert)`:** a component, marked opaque. A call is given only when the alert goes from not alarmed at the step's start to alarmed after the settle, and the senses come between, so the start's alert has to be kept. `sense` (step 4) notes it and `settle` reads it. Without it, an animal whose level a hit filled between steps would call when the hunt replay's doesn't (`tests/awareness.rs`, `an_alarm_already_showing_at_the_steps_start_gives_no_call`).
+- **`Body::middle()`** (`src/bodies.rs`): `pos + remainder + size / 2`. It is where an animal's senses are and where others sense it (the hunt replay's `place`).
+- **`avoid_seconds`** in the table: the hunt replay passes a constant 1 to `avoid_collisions`. Settings are passed in, so it is a setting.
+- **The group a call is offered for is the animal's `Kind`.** The hunt has one flock per kind. The design names `GroupCalls<u16, Key>` but not where the group comes from; this is listed as a question in the step 4 report.
+- `WindPlace::now`, and the panic on a kind past the table.
+
 ## Not built yet
 
-- Design steps 3 to 15 (`docs/design/g-ecs-glue.md`, section 11).
+- Design steps 4 to 15 (`docs/design/g-ecs-glue.md`, section 11).
 
 ## Tests
 
@@ -80,5 +100,6 @@ Why it came up: with only the step-start grid, the kitchen's count of who the ch
 - `tests/clock.rs` (step 1): `step_now` gives systems the step being run, and inserts `StepNow` when it's missing.
 - `tests/bodies.rs` (step 2): `Body` and `Velocity` hash as `Actor` and `Vec2`; the wrappers spawn and read back; `move_bodies` equals `move_x` then `move_y` on 20 seeded rooms of 30 bodies for 10 steps, with `Moved` right; a body without `Moved` moves and one without `Velocity` stays; `crowd` answers every query as a grid built by hand from the step-start positions, leaving out an unkeyed body; a move reaches the crowd on the next step; a game system orders after `move_bodies` by name.
 - `tests/kitchen_replay.rs` (step 2): the kitchen through the glue matches the plain replay's golden (copied from `engine/physics/tests/replay.rs`), and is the same every run.
+- `tests/awareness.rs` (step 3): `wind` equals `WindSettings::at` for 1,000 steps; `Shown` hashes as the hunt replay's; `Aware`, `Heard`, `Showing` and `Calls` hash as the module types keyed by `u32`; `Aware` spawns and reads back; `settle` and `send_calls` equal the module calls the hunt makes, on 40 animals of three kinds (one silent) with random stimuli for 600 steps; a call is heard on the next step only; an alert already showing at the step's start gives no call; `flip` hands over both buffers; a kind picks its row, and one past the table is refused (native only).
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both.

@@ -9,6 +9,7 @@ publish.workspace = true
 # Path dependencies on engine crates only (`DECISIONS.md`, 2026-11-13, "Track G, the ECS glue crate", Q1).
 [dependencies]
 engine-core = { path = "../core" }
+engine-behavior = { path = "../behavior" }
 engine-ecs = { path = "../ecs" }
 engine-physics = { path = "../physics" }
 

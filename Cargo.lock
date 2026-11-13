@@ -2915,6 +2915,7 @@ dependencies = [
 name = "engine-glue"
 version = "0.1.0"
 dependencies = [
+ "engine-behavior",
  "engine-core",
  "engine-ecs",
  "engine-physics",
