@@ -70,9 +70,9 @@ fn the_scripted_playthrough_sounds_the_same_every_time() {
     assert!(first.left().iter().any(|&s| s != 0.0), "it is heard");
 }
 
-/// The playthrough's audio, recorded after the gate's demo review (`DECISIONS.md`, rule: goldens
-/// are recorded after the demo checklist's review). `None` until then.
-const PLAYTHROUGH_GOLDEN: Option<u64> = None;
+/// The playthrough's audio, recorded on Nov 13, 2026 after the owner reviewed 3d's demo
+/// document and signed the gate off (`DECISIONS.md`, "3d signed off").
+const PLAYTHROUGH_GOLDEN: Option<u64> = Some(0x33ab_0592_705b_4c1c);
 
 #[test]
 fn the_scripted_playthrough_matches_its_golden() {
