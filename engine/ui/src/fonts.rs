@@ -11,8 +11,8 @@ pub struct Fonts {
     fonts: HashMap<FontId, Font>,
 }
 
-/// A measured text: its box, and how far its glyphs reach right (past the box when a word is
-/// longer than the wrap width).
+/// A measured text: its box, and how far its glyphs' advances reach right (past the box when
+/// a word is longer than the wrap width).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Measured {
     pub width: f64,
@@ -60,10 +60,18 @@ impl Fonts {
         };
         match layout(font, spec) {
             Ok(laid) => {
+                // Each glyph reaches to its pen position plus its advance, the same measure
+                // as the box's width, so a fitted box holds its text. Not the quad's right
+                // edge: that carries the distance field's margin (half the font's range) and
+                // a glyph's normal overhang, which a fitted box was never sized for.
                 let ink_right = laid
                     .glyphs
                     .iter()
-                    .map(|g| (g.rect[0] + g.rect[2]) as f64)
+                    .map(|g| {
+                        let glyph = font.glyph(g.ch);
+                        let left = glyph.quad.map_or(0.0, |q| q.plane[0]);
+                        (g.rect[0] + (glyph.advance - left) * spec.size) as f64
+                    })
                     .fold(laid.size.0 as f64, f64::max);
                 Measured {
                     width: laid.size.0 as f64,

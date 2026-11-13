@@ -25,6 +25,7 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 ## Settings
 
 **Decided:** text size 0.75 to 2.0 and UI scale 0.75 to 1.5, passed in and saved by the game. `UiSettings::new` clamps; `to_bytes` and `from_bytes` are what the game stores. UI scale multiplies every length; text sizes are also multiplied by the text size. `Ui::overflows` lists widgets whose text or box doesn't fit (the 200%-text check).
+- **Mine, not asked** (2026-11-13, first test run): a text "fits" by its glyphs' advances, the same measure a fitted box is sized by. The glyph quads, which reach about 1.3 px past the advance at 16 px (half the font's 8 px distance range, plus a glyph's own overhang of about 0.1 px), are not counted, so a fitted label is never its own overflow; a word longer than the wrap width still is.
 
 ## Focus and pointers
 
