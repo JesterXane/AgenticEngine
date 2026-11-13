@@ -201,6 +201,43 @@ fn a_steps_draws_depend_only_on_the_seed_and_the_step() {
     assert!((mean - 0.5).abs() < 0.02, "{mean}");
 }
 
+/// Each step cuts its own windows. The first real run (Nov 13) showed they didn't: a step's
+/// draws were the step before's moved along by one, so 63 of a step's 64 windows had just been
+/// trained on, and the loss fell to 0.6 on text the model could not write a line of.
+#[test]
+fn no_two_steps_share_a_draw() {
+    for seed in [0, 1, 7, u64::MAX] {
+        let mut seen = std::collections::HashSet::new();
+        for step in 0..200 {
+            let mut draws = Draws::new(seed, step);
+            for _ in 0..64 {
+                let draw = draws.next();
+                assert!(
+                    seen.insert(draw.to_bits()),
+                    "seed {seed}: step {step} drew {draw} again"
+                );
+            }
+        }
+    }
+}
+
+/// A run is not a step of another seed's run moved along either.
+#[test]
+fn no_two_seeds_share_a_draw() {
+    let mut seen = std::collections::HashSet::new();
+    for seed in 0..50 {
+        for step in 0..20 {
+            let mut draws = Draws::new(seed, step);
+            for _ in 0..64 {
+                assert!(
+                    seen.insert(draws.next().to_bits()),
+                    "seed {seed} step {step}"
+                );
+            }
+        }
+    }
+}
+
 // --- a run ---
 
 const TINY: DialogueShape = DialogueShape {

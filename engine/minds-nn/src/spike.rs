@@ -161,20 +161,26 @@ pub struct Draws {
 
 impl Draws {
     pub fn new(seed: u64, step: u64) -> Draws {
-        let mut draws = Draws {
-            state: seed ^ step.wrapping_mul(0x9E37_79B9_7F4A_7C15),
-        };
-        // Stir once, so neighbouring steps don't start alike.
-        draws.next_u64();
-        draws
+        // Where a step's numbers start is the seed and the step stirred all the way through,
+        // so one step's run of numbers is nowhere near the next step's. Starting a step's
+        // numbers a fixed stride after the step before's, as this did until Nov 13, made each
+        // step's numbers the last step's moved along by one: 63 of a step's 64 windows had
+        // just been trained on.
+        Draws {
+            state: Draws::mix(Draws::mix(seed).wrapping_add(step)),
+        }
+    }
+
+    /// SplitMix64's stir: every bit of the number changes about half the bits of the result.
+    fn mix(mut mixed: u64) -> u64 {
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^ (mixed >> 31)
     }
 
     fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut mixed = self.state;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        mixed ^ (mixed >> 31)
+        Draws::mix(self.state)
     }
 
     /// The next number, from 0 up to 1.

@@ -243,8 +243,8 @@ fn is_marker(line: &str, which: &str) -> bool {
 /// blank space at each end cut off. A text with no start marker is kept from its beginning, and
 /// one with no end marker to its end.
 ///
-/// The markers' wording is as I know it from Project Gutenberg's files; it is checked against
-/// the fetched books when the corpus is first built.
+/// The markers' wording was checked against the 63 fetched books on Nov 13: each has exactly
+/// one line of each.
 pub fn strip_gutenberg(text: &str) -> &str {
     let mut start = 0;
     let mut end = text.len();
