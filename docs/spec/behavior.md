@@ -58,6 +58,7 @@ Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, 
     - `revision()` and `changed_since(revision, nodes)` tell a game which paths to plan again.
     - `SizeClasses` re-inflates only around a stamp.
 - **`Follower`:** turns waypoints into `Steer::Move(desired velocity)`, `Arrived`, or `Repath` after `blocked_steps` steps without `min_progress`.
+    - A step makes progress when it brings the distance to the waypoint more than `min_progress` below the nearest the agent has been, and that nearest distance is updated every step. So an agent creeping by less than `min_progress` a step counts as blocked, and backing away never counts as progress. (Fixed 2026-11-13 on the first run of `tests/follow.rs`: the nearest distance was updated only on a step of progress, so small steps added up to progress and a creeping agent never asked for a repath, which `slow_progress_counts_as_blocked` caught. `path_replay.rs` and M13's `avoid.rs`, which use the follower, still pass with their goldens unchanged.)
 
 **Decided** (Nov 9, "Track G wave 1, the builders' questions": the builder's own judgments, accepted as built):
 - A step's cost uses the entered cell's cost, and a cell cost of 0 is refused.

@@ -12,8 +12,9 @@ pub struct FollowSettings {
     pub arrive_radius: f64,
     /// Within this distance of any other waypoint the follower moves on to the next.
     pub waypoint_radius: f64,
-    /// A step counts as progress when the distance to the waypoint drops below the best so far
-    /// by more than this.
+    /// A step counts as progress when it brings the distance to the waypoint more than this
+    /// below the best so far. The best is the nearest the agent has been, updated every step,
+    /// so creeping by less than this each step counts as blocked, and backing away never counts.
     pub min_progress: f64,
     /// After this many steps in a row without progress, the follower asks for a repath.
     pub blocked_steps: u32,
@@ -80,6 +81,7 @@ impl Follower {
             self.best = distance;
             self.blocked = 0;
         } else {
+            self.best = self.best.min(distance);
             self.blocked += 1;
             if self.blocked >= settings.blocked_steps {
                 self.blocked = 0;
