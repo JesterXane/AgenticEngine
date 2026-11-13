@@ -1,0 +1,48 @@
+# The bar test's style bible (DECISIONS.md, 2026-11-13, "The bar test's world, characters,
+# animation and model"; docs/design/bar-test.md): a luminous hand-painted forest at dusk, side-on.
+# Agents write rules only as proposed or pending; the owner approves them. The palette is left
+# pending until it is calibrated from the art the owner keeps (`cargo xtask asset-calibrate`).
+format = 1
+name = "bar-test"
+styles = ["hand_painted"]
+
+[palette]
+near = { status = "pending", check = "pixel" }
+share_within = { status = "pending", check = "pixel" }
+
+[characters]
+canvas = { status = "pending", check = "exact" }
+thumbnail_height = { status = "pending", check = "geometry" }
+
+[[motion.note]]
+id = "dusk-calm"
+text = "The forest breathes slowly: leaves sway, motes drift; only the beetle moves quickly."
+status = "proposed"
+check = "owner"
+
+[places.dusk-forest]
+script = { status = "pending", check = "pixel" }
+
+# The bar test's asset classes.
+[classes.backdrop]
+style = "hand_painted"
+
+[classes.character]
+style = "hand_painted"
+
+[classes.prop]
+style = "hand_painted"
+
+# The reference games define a quality level only (SPEC.md): no prompt, brief or asset name may
+# lean on them, their characters or their places.
+[[forbidden_work]]
+id = "ori"
+names = ["Ori and the Blind Forest", "Ori and the Will of the Wisps", "Ori", "Sein", "Kuro", "Nibel", "Niwen"]
+source = "SPEC.md: reference games define a quality level only; the bar test is an original scene"
+status = "proposed"
+
+[[forbidden_work]]
+id = "hollow-knight"
+names = ["Hollow Knight", "Hallownest", "Hornet", "Silksong"]
+source = "SPEC.md: reference games define a quality level only; the bar test is an original scene"
+status = "proposed"

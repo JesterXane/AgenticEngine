@@ -1,0 +1,8 @@
+# GPU seconds per class for one recipe's run: placeholders (about six images of klein base at
+# about 21 s each) until the first runs are timed.
+format = 1
+
+[gpu_seconds]
+backdrop = 130
+character = 130
+prop = 130
