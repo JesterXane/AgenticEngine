@@ -1,0 +1,456 @@
+//! A world from a game's documents (`DECISIONS.md`, "Living Minds Phase 1 step 2"): the eleven
+//! documents read together, a world that holds them with everything the start document names,
+//! and the systems that run it, in order.
+//!
+//! This is what the Phase 0 showcase did for itself, moved here so the showcase and the
+//! divergence harness share it. A game that wants only some parts still builds its own world
+//! and schedule from the parts' own modules.
+//!
+//! - **Which kinds have minds:** a kind with a personality class of its own name. A mind is
+//!   spawned for each of its named entities, at its home, so each needs one.
+//! - **Everything else** the start document names is spawned where its home is, and not at all
+//!   if it has none.
+//! - **No player is spawned.** A game spawns its own.
+
+use std::fmt;
+
+use engine_ecs::entity::Entity;
+use engine_ecs::schedule::{IntoSystem, Schedule};
+use engine_ecs::world::{Threads, World, WorldConfig};
+
+use crate::Part;
+use crate::affordances::Affordances;
+use crate::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
+use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
+use crate::decisions::{DecisionSettings, Intent, act, decide, finish_on_time};
+use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
+use crate::episodes::{EpisodeSettings, Episodes, remember};
+use crate::events::{EventKinds, witness};
+use crate::feelings::{GameTime, newborn, settle_feelings};
+use crate::geography::Geography;
+use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize};
+use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
+use crate::known::{EntityNumbers, WorldNumber};
+use crate::places::{PlaceFeelings, Whereabouts};
+use crate::relationships::forget_the_despawned;
+use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, take_census};
+use crate::start::StartState;
+use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
+use crate::trace::ChoiceTrace;
+
+/// The documents a game supplies, each as its text.
+#[derive(Clone, Copy, Debug)]
+pub struct Documents<'a> {
+    pub world: &'a str,
+    pub geography: &'a str,
+    pub feelings: &'a str,
+    pub personalities: &'a str,
+    pub affordances: &'a str,
+    pub events: &'a str,
+    pub gossip: &'a str,
+    pub decisions: &'a str,
+    pub tiers: &'a str,
+    pub episodes: &'a str,
+    pub start: &'a str,
+}
+
+/// The documents as read, and the world's entity numbers worked out from them. Read once, it
+/// builds any number of worlds.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    pub world: WorldSchema,
+    pub geography: Geography,
+    pub feelings: FeelingsSchema,
+    pub personalities: Personalities,
+    pub affordances: Affordances,
+    pub events: EventKinds,
+    pub gossip: GossipSettings,
+    pub decisions: DecisionSettings,
+    pub tiers: TierSettings,
+    pub episodes: EpisodeSettings,
+    pub start: StartState,
+    pub numbers: EntityNumbers,
+}
+
+/// What a world is built with besides the documents.
+#[derive(Clone, Debug)]
+pub struct WorldSettings {
+    /// The world's fixed steps a second.
+    pub step_hz: u32,
+    /// How many threads the world's systems may use.
+    pub threads: Threads,
+    /// How the world's entropy is refreshed.
+    pub entropy: EntropySettings,
+    /// The catalogue each mind draws its personality trait from.
+    pub catalogue: Catalogue,
+}
+
+impl Default for WorldSettings {
+    /// 60 steps a second on one thread, the default entropy settings, and the engine's own
+    /// catalogue of traits.
+    fn default() -> Self {
+        WorldSettings {
+            step_hz: 60,
+            threads: Threads::Exactly(1),
+            entropy: EntropySettings::default(),
+            catalogue: Catalogue::standard(),
+        }
+    }
+}
+
+/// One NPC with a mind, as built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mind {
+    /// Its name in the start document.
+    pub name: String,
+    /// Its kind.
+    pub kind: KindId,
+    /// Its entity in the world.
+    pub entity: Entity,
+}
+
+/// A world as built, and its minds: kind by kind in the world document's order, each kind's in
+/// the start document's.
+pub struct Built {
+    pub world: World,
+    pub minds: Vec<Mind>,
+}
+
+/// Why a world wasn't built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupError {
+    /// The settings don't make a world. The text says why.
+    World(String),
+    /// The source gave no entropy.
+    Entropy(EntropyError),
+}
+
+impl fmt::Display for SetupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SetupError::World(why) => write!(f, "the settings don't make a world: {why}"),
+            SetupError::Entropy(error) => write!(f, "no entropy for the world: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for SetupError {}
+
+/// Keeps a document that read, or its problems.
+fn take<T>(result: Result<T, Vec<DataError>>, errors: &mut Vec<DataError>) -> Option<T> {
+    match result {
+        Ok(read) => Some(read),
+        Err(problems) => {
+            errors.extend(problems);
+            None
+        }
+    }
+}
+
+impl Loaded {
+    /// Reads the eleven documents, or returns every problem in every one that could be read. A
+    /// document read against another (the start against the world and the geography, say) waits
+    /// until that one is right.
+    pub fn parse(documents: &Documents<'_>) -> Result<Loaded, Vec<DataError>> {
+        let mut errors = Vec::new();
+        let world = take(WorldSchema::parse(documents.world), &mut errors);
+        let geography = take(Geography::parse(documents.geography), &mut errors);
+        let feelings = take(FeelingsSchema::parse(documents.feelings), &mut errors);
+        let personalities = feelings.as_ref().and_then(|feelings| {
+            take(
+                Personalities::parse(documents.personalities, feelings),
+                &mut errors,
+            )
+        });
+        let affordances = match (&world, &feelings) {
+            (Some(world), Some(feelings)) => take(
+                Affordances::parse(documents.affordances, world, feelings),
+                &mut errors,
+            ),
+            _ => None,
+        };
+        let events = feelings
+            .as_ref()
+            .and_then(|feelings| take(EventKinds::parse(documents.events, feelings), &mut errors));
+        let gossip = take(GossipSettings::parse(documents.gossip), &mut errors);
+        let decisions = take(DecisionSettings::parse(documents.decisions), &mut errors);
+        let tiers = take(TierSettings::parse(documents.tiers), &mut errors);
+        let episodes = take(EpisodeSettings::parse(documents.episodes), &mut errors);
+        let start = match (&world, &geography) {
+            (Some(world), Some(geography)) => take(
+                StartState::parse(documents.start, world, geography),
+                &mut errors,
+            ),
+            _ => None,
+        };
+        // A mind is spawned at its home, so each needs one.
+        if let (Some(world), Some(personalities), Some(start)) = (&world, &personalities, &start) {
+            for kind in minded(world, personalities) {
+                for name in start.entities(kind) {
+                    if start.home(name).is_none() {
+                        errors.push(DataError {
+                            document: "start",
+                            path: format!("homes.{name}"),
+                            message: format!(
+                                "{name} is a {kind}, a kind with minds, and has no home"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        let (
+            Some(world),
+            Some(geography),
+            Some(feelings),
+            Some(personalities),
+            Some(affordances),
+            Some(events),
+            Some(gossip),
+            Some(decisions),
+            Some(tiers),
+            Some(episodes),
+            Some(start),
+        ) = (
+            world,
+            geography,
+            feelings,
+            personalities,
+            affordances,
+            events,
+            gossip,
+            decisions,
+            tiers,
+            episodes,
+            start,
+        )
+        else {
+            return Err(errors);
+        };
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let numbers = EntityNumbers::new(&geography, &world, &start);
+        Ok(Loaded {
+            world,
+            geography,
+            feelings,
+            personalities,
+            affordances,
+            events,
+            gossip,
+            decisions,
+            tiers,
+            episodes,
+            start,
+            numbers,
+        })
+    }
+
+    /// The kinds that have minds: those with a personality class of their own name, in the
+    /// world document's order.
+    pub fn minded_kinds(&self) -> Vec<&str> {
+        minded(&self.world, &self.personalities)
+    }
+
+    /// Builds a world at game time 0: the documents' settings as resources, everything the start
+    /// document names that has a home, and a mind for every entity of a kind that has them,
+    /// each with its own stream, a personality drawn from its class and a trait drawn from the
+    /// catalogue. `source` is the world's entropy.
+    pub fn build(
+        &self,
+        source: impl EntropySource,
+        settings: &WorldSettings,
+    ) -> Result<Built, SetupError> {
+        let mut world = World::with_config(WorldConfig {
+            threads: settings.threads,
+            step_hz: settings.step_hz,
+            ..WorldConfig::default()
+        })
+        .map_err(|error| SetupError::World(format!("{error:?}")))?;
+        let entropy = Entropy::new(source, settings.entropy).map_err(SetupError::Entropy)?;
+        world.insert_resource(GameTime { seconds: 0.0 });
+        world.insert_resource(self.affordances.clone());
+        world.insert_resource(self.gossip);
+        world.insert_resource(self.decisions);
+        world.insert_resource(self.tiers);
+        world.insert_resource(self.episodes);
+        world.insert_resource(self.events.clone());
+        world.insert_resource(Census::default());
+        world.insert_resource(TierTable::default());
+        world.insert_resource(GossipTally::default());
+        world.insert_resource(VillageFeelings::default());
+        world.insert_resource(entropy);
+        world.insert_resource(self.geography.clone());
+        world.insert_resource(self.numbers.clone());
+        world.insert_resource(self.feelings.clone());
+        install_tiers(&mut world);
+
+        let minded = self.minded_kinds();
+        // Everything named that has no mind, where its home is.
+        for kind in self.world.kinds() {
+            if minded.contains(&kind.name.as_str()) {
+                continue;
+            }
+            let Some(kind_id) = self.world.kind_id(&kind.name) else {
+                continue;
+            };
+            for name in self.start.entities(&kind.name) {
+                if let (Some(number), Some(home)) =
+                    (self.numbers.named(name), self.start.home(name))
+                {
+                    world.spawn((Whereabouts(home), Kind(kind_id), WorldNumber(number)));
+                }
+            }
+        }
+
+        let mut minds = Vec::new();
+        for kind in minded {
+            let (Some(class), Some(kind_id)) =
+                (self.personalities.class(kind), self.world.kind_id(kind))
+            else {
+                continue;
+            };
+            for name in self.start.entities(kind) {
+                // `parse` checked both.
+                let (Some(home), Some(number)) = (self.start.home(name), self.numbers.named(name))
+                else {
+                    continue;
+                };
+                let (stream, traits, drives, moods, settled) = {
+                    let entropy = world.resource_mut::<Entropy>().expect("just inserted");
+                    newborn(class, entropy, 0.0)
+                };
+                let entity = world.spawn((
+                    stream,
+                    traits,
+                    drives,
+                    moods,
+                    settled,
+                    Whereabouts(home),
+                    Kind(kind_id),
+                    WorldNumber(number),
+                    Intent::default(),
+                    Percepts::default(),
+                    self.start.known_entities(name, &self.numbers),
+                ));
+                // A spawn takes twelve parts at most; the rest are added one by one.
+                world.insert(entity, PlaceFeelings::default());
+                world.insert(entity, ChattedAt(0.0));
+                world.insert(entity, MindTier::default());
+                world.insert(entity, Episodes::default());
+                world.insert(entity, ChoiceTrace::default());
+                minds.push(Mind {
+                    name: name.clone(),
+                    kind: kind_id,
+                    entity,
+                });
+            }
+        }
+        // Relationships are kept by entity handle, so they wait until everyone is spawned.
+        for mind in &minds {
+            let held = self.start.relationships(&mind.name, |name| {
+                minds
+                    .iter()
+                    .find(|other| other.name == name)
+                    .map(|other| other.entity)
+            });
+            world.insert(mind.entity, held);
+        }
+        // Each mind draws a personality trait from the catalogue, from its own stream. A
+        // catalogue with nothing to draw leaves a mind without one.
+        world.insert_resource(settings.catalogue.clone());
+        world.insert_resource(TraitTally::default());
+        for mind in &minds {
+            give_temperament(&mut world, mind.entity);
+        }
+        Ok(Built { world, minds })
+    }
+}
+
+/// The kinds with a personality class of their own name, in the world document's order.
+fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a str> {
+    world
+        .kinds()
+        .iter()
+        .map(|kind| kind.name.as_str())
+        .filter(|name| personalities.class(name).is_some())
+        .collect()
+}
+
+/// The systems [`add_systems`] adds, in the order they run.
+pub const SYSTEMS: [&str; 14] = [
+    "advance_entropy",
+    "tally_traits",
+    "finish_on_time",
+    "settle_feelings",
+    "take_census",
+    "tier",
+    "witness",
+    "remember",
+    "perceive",
+    "socialize",
+    "act",
+    "decide",
+    "forget_the_despawned",
+    "survey_place_feelings",
+];
+
+/// Adds every Living Minds system built so far to a schedule, one after another in the order
+/// each part's spec asks for. The game builds the schedule afterwards, and sets [`GameTime`]
+/// before each step.
+pub fn add_systems(schedule: &mut Schedule) {
+    let decisions = Part::Decisions.set_name();
+    schedule.add(advance_entropy);
+    schedule.add(tally_traits.after("advance_entropy"));
+    schedule.add(
+        finish_on_time
+            .in_set(decisions)
+            .after("advance_entropy")
+            .tick_rates(mind_rates()),
+    );
+    schedule.add(
+        settle_feelings
+            .in_set(Part::Feelings.set_name())
+            .after("finish_on_time")
+            .tick_rates(mind_rates()),
+    );
+    schedule.add(take_census.in_set(SENSES_SET).after("settle_feelings"));
+    schedule.add(tier.in_set(SENSES_SET).after("take_census"));
+    schedule.add(witness.in_set(SENSES_SET).after("tier"));
+    schedule.add(remember.in_set(Part::Episodes.set_name()).after("witness"));
+    schedule.add(
+        perceive
+            .in_set(SENSES_SET)
+            .after("remember")
+            .tick_rates(mind_rates()),
+    );
+    schedule.add(
+        socialize
+            .in_set(Part::Gossip.set_name())
+            .after("perceive")
+            .tick_rates(mind_rates()),
+    );
+    schedule.add(
+        act.in_set(decisions)
+            .after("socialize")
+            .tick_rates(mind_rates()),
+    );
+    schedule.add(
+        decide
+            .in_set(decisions)
+            .after("act")
+            .tick_rates(mind_rates()),
+    );
+    schedule.add(
+        forget_the_despawned
+            .in_set(Part::Relationships.set_name())
+            .after("decide"),
+    );
+    // The village's mean feeling about each region.
+    schedule.add(
+        survey_place_feelings
+            .in_set(INSPECTOR_SET)
+            .after("forget_the_despawned"),
+    );
+}

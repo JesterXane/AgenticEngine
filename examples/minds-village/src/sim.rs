@@ -20,41 +20,49 @@
 
 use engine_core::json::Json;
 use engine_ecs::entity::Entity;
-use engine_ecs::schedule::{IntoSystem, Schedule};
-use engine_ecs::world::{Threads, World, WorldConfig};
-use engine_minds::Part;
-use engine_minds::affordances::Affordances;
-use engine_minds::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
-use engine_minds::data::{FeelingsSchema, Personalities, WorldSchema};
-use engine_minds::decisions::{DecisionSettings, Doing, Intent, act, decide, finish_on_time};
-use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy, advance_entropy};
-use engine_minds::episodes::{EpisodeSettings, Episodes, remember};
-use engine_minds::events::{EventKindId, EventKinds, Happened, witness};
-use engine_minds::feelings::{GameTime, newborn, settle_feelings};
+use engine_ecs::schedule::Schedule;
+use engine_ecs::world::{Threads, World};
+use engine_minds::catalogue::Catalogue;
+use engine_minds::decisions::{Doing, Intent};
+use engine_minds::entropy::FixedEntropy;
+use engine_minds::episodes::Episodes;
+use engine_minds::events::{EventKindId, Happened};
+use engine_minds::feelings::GameTime;
 use engine_minds::geography::{Geography, RegionId};
-use engine_minds::gossip::{ChattedAt, GossipSettings, GossipTally, socialize};
-use engine_minds::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
-use engine_minds::known::{EntityNumber, EntityNumbers, WorldNumber};
+use engine_minds::gossip::GossipTally;
+use engine_minds::inspect::VillageFeelings;
+use engine_minds::known::EntityNumber;
 use engine_minds::pace::{Pace, set_pace};
 use engine_minds::places::{PlaceFeelings, Whereabouts};
-use engine_minds::relationships::forget_the_despawned;
-use engine_minds::senses::{Census, Kind, Percepts, Player, SENSES_SET, perceive, take_census};
-use engine_minds::start::StartState;
+use engine_minds::senses::Player;
+use engine_minds::setup::{Built, Documents, Loaded, WorldSettings, add_systems};
 use engine_minds::temperament::Temperament;
-use engine_minds::tiers::{
-    MindTier, Tier, TierSettings, TierTable, install_tiers, mind_rates, tier,
-};
-use engine_minds::trace::ChoiceTrace;
+use engine_minds::tiers::{MindTier, Tier};
 
 /// Steps a second: the engine's fixed step.
 pub const STEP_HZ: u32 = 60;
 
-/// The kind villagers are, in the world document.
-const VILLAGER: &str = "villager";
-
 /// A document parsed, or a panic listing what is wrong with it: the data is the showcase's own.
 fn parsed<T, E: std::fmt::Debug>(what: &str, result: Result<T, E>) -> T {
     result.unwrap_or_else(|errors| panic!("the village's {what} document is wrong: {errors:#?}"))
+}
+
+/// The village's documents, as a game supplies them to `engine_minds::setup`. The people
+/// document is the showcase's own and is not among them.
+pub fn documents() -> Documents<'static> {
+    Documents {
+        world: include_str!("../data/world.json"),
+        geography: include_str!("../data/geography.json"),
+        feelings: include_str!("../data/feelings.json"),
+        personalities: include_str!("../data/personalities.json"),
+        affordances: include_str!("../data/affordances.json"),
+        events: include_str!("../data/events.json"),
+        gossip: include_str!("../data/gossip.json"),
+        decisions: include_str!("../data/decisions.json"),
+        tiers: include_str!("../data/tiers.json"),
+        episodes: include_str!("../data/episodes.json"),
+        start: include_str!("../data/start.json"),
+    }
 }
 
 /// Which figure a villager is drawn as, from the people document. It is also what gives the
@@ -216,155 +224,61 @@ impl Village {
     /// The village at the start of its day. `seed` is its entropy's, so the same seed and the
     /// same actions give the same village.
     pub fn new(seed: u64) -> Village {
-        let schema = parsed(
-            "world",
-            WorldSchema::parse(include_str!("../data/world.json")),
-        );
-        let geography = parsed(
-            "geography",
-            Geography::parse(include_str!("../data/geography.json")),
-        );
-        let feelings = parsed(
-            "feelings",
-            FeelingsSchema::parse(include_str!("../data/feelings.json")),
-        );
-        let personalities = parsed(
-            "personalities",
-            Personalities::parse(include_str!("../data/personalities.json"), &feelings),
-        );
-        let start = parsed(
-            "start",
-            StartState::parse(include_str!("../data/start.json"), &schema, &geography),
-        );
-        let numbers = EntityNumbers::new(&geography, &schema, &start);
-        let kinds = parsed(
-            "events",
-            EventKinds::parse(include_str!("../data/events.json"), &feelings),
-        );
-        let wolf_attack = kinds.kind("wolf_attack").expect("the wolf attack's kind");
-        let regions: Vec<String> = geography
+        let loaded = parsed("data", Loaded::parse(&documents()));
+        let wolf_attack = loaded
+            .events
+            .kind("wolf_attack")
+            .expect("the wolf attack's kind");
+        let regions: Vec<String> = loaded
+            .geography
             .regions()
             .iter()
             .map(|region| region.name.clone())
             .collect();
-        let region = |name: &str| geography.region(name).expect("a region of the village");
+        let region = |name: &str| {
+            loaded
+                .geography
+                .region(name)
+                .expect("a region of the village")
+        };
         let (mill, market) = (region("mill"), region("market"));
-        let wolf = numbers.named("wolf").expect("the wolf");
+        let wolf = loaded.numbers.named("wolf").expect("the wolf");
 
-        // One thread: fifty minds are far too few to share out, and the stills must repeat.
-        let mut world = World::with_config(WorldConfig {
-            threads: Threads::Exactly(1),
+        // The world, everything the start document names and the fifty minds, as any game's
+        // documents are built (`engine_minds::setup`). One thread: fifty minds are far too few
+        // to share out, and the stills must repeat.
+        let settings = WorldSettings {
             step_hz: STEP_HZ,
-            ..WorldConfig::default()
-        })
-        .expect("a usable world configuration");
-        world.insert_resource(GameTime { seconds: 0.0 });
-        world.insert_resource(parsed(
-            "affordances",
-            Affordances::parse(include_str!("../data/affordances.json"), &schema, &feelings),
-        ));
-        world.insert_resource(parsed(
-            "gossip",
-            GossipSettings::parse(include_str!("../data/gossip.json")),
-        ));
-        world.insert_resource(parsed(
-            "decisions",
-            DecisionSettings::parse(include_str!("../data/decisions.json")),
-        ));
-        world.insert_resource(parsed(
-            "tiers",
-            TierSettings::parse(include_str!("../data/tiers.json")),
-        ));
-        world.insert_resource(parsed(
-            "episodes",
-            EpisodeSettings::parse(include_str!("../data/episodes.json")),
-        ));
-        world.insert_resource(kinds);
-        world.insert_resource(Census::default());
-        world.insert_resource(TierTable::default());
-        world.insert_resource(GossipTally::default());
-        world.insert_resource(VillageFeelings::default());
-        world.insert_resource(
-            Entropy::new(FixedEntropy::new(seed), EntropySettings::default())
-                .expect("a fixed source never fails"),
-        );
-        install_tiers(&mut world);
-
-        // Everything the start document names that isn't a villager: stalls, hearths, fields,
-        // the forge, and the wolf, each where its home is.
-        for kind in schema.kinds() {
-            if kind.name == VILLAGER {
-                continue;
-            }
-            let kind_id = schema.kind_id(&kind.name).expect("a kind of the world");
-            for name in start.entities(&kind.name) {
-                let number = numbers.named(name).expect("a named entity");
-                if let Some(home) = start.home(name) {
-                    world.spawn((Whereabouts(home), Kind(kind_id), WorldNumber(number)));
-                }
-            }
-        }
+            threads: Threads::Exactly(1),
+            ..WorldSettings::default()
+        };
+        let Built { mut world, minds } = loaded
+            .build(FixedEntropy::new(seed), &settings)
+            .expect("a fixed source never fails");
         // The player the tiers are worked out from stands in the market.
         world.spawn((Whereabouts(market), Player));
 
         let people = People::parse(include_str!("../data/people.json"));
-        let class = personalities.class(VILLAGER).expect("the villagers' class");
-        let villager_kind = Kind(schema.kind_id(VILLAGER).expect("the villager kind"));
-        let mut villagers = Vec::new();
-        for name in start.entities(VILLAGER) {
-            let home = start
-                .home(name)
-                .unwrap_or_else(|| panic!("{name} has no home in the start document"));
-            let (stream, traits, drives, moods, settled) = {
-                let entropy = world.resource_mut::<Entropy>().expect("just inserted");
-                newborn(class, entropy, 0.0)
-            };
-            let entity = world.spawn((
-                stream,
-                traits,
-                drives,
-                moods,
-                settled,
-                Whereabouts(home),
-                villager_kind,
-                WorldNumber(numbers.named(name).expect("a named villager")),
-                Intent::default(),
-                Percepts::default(),
-                start.known_entities(name, &numbers),
-            ));
-            // A spawn takes twelve parts at most; the rest are added one by one.
-            world.insert(entity, PlaceFeelings::default());
-            world.insert(entity, ChattedAt(0.0));
-            world.insert(entity, MindTier::default());
-            world.insert(entity, Episodes::default());
-            world.insert(entity, ChoiceTrace::default());
-            villagers.push(Villager {
-                name: name.clone(),
-                entity,
-                figure: people.figure(name),
-            });
-        }
-        // Relationships are kept by entity handle, so they wait until everyone is spawned.
-        for villager in &villagers {
-            let held = start.relationships(&villager.name, |name| {
-                villagers
-                    .iter()
-                    .find(|other| other.name == name)
-                    .map(|other| other.entity)
-            });
-            world.insert(villager.entity, held);
-        }
+        let villagers: Vec<Villager> = minds
+            .into_iter()
+            .map(|mind| Villager {
+                figure: people.figure(&mind.name),
+                name: mind.name,
+                entity: mind.entity,
+            })
+            .collect();
         let last_regions = villagers
             .iter()
-            .map(|villager| start.home(&villager.name).expect("checked above"))
+            .map(|villager| {
+                loaded
+                    .start
+                    .home(&villager.name)
+                    .expect("every mind has a home")
+            })
             .collect();
         let arrivals = vec![0; regions.len()];
-        world.insert_resource(geography);
-        world.insert_resource(numbers);
-        world.insert_resource(feelings);
 
-        // The elders and the children start with a pace of their own. It is given through
-        // `set_pace`, which needs the documents above in the world.
+        // The elders and the children start with a pace of their own, given through `set_pace`.
         let own_pace: Vec<Pace> = villagers
             .iter()
             .map(|villager| people.pace(villager.figure))
@@ -379,75 +293,18 @@ impl Village {
             }
         }
         let ill = vec![false; villagers.len()];
-
-        // Each villager draws a personality trait from the engine's catalogue, from its own
-        // stream, so no two of the fifty share one.
-        world.insert_resource(Catalogue::standard());
-        world.insert_resource(TraitTally::default());
+        // Each villager drew a personality trait from the engine's catalogue as it was built.
         for villager in &villagers {
             assert!(
-                give_temperament(&mut world, villager.entity).is_some(),
-                "{} could not be given a trait",
+                world.get::<Temperament>(villager.entity).is_some(),
+                "{} was given no trait",
                 villager.name
             );
         }
 
-        // One system after another, in the order each part's spec asks for.
-        let decisions = Part::Decisions.set_name();
+        // Living Minds' systems, one after another in the order each part's spec asks for.
         let mut schedule = Schedule::new();
-        schedule.add(advance_entropy);
-        // Nobody is spawned or dies in the showcase, so the tally only confirms what was drawn.
-        schedule.add(tally_traits.after("advance_entropy"));
-        schedule.add(
-            finish_on_time
-                .in_set(decisions)
-                .after("advance_entropy")
-                .tick_rates(mind_rates()),
-        );
-        schedule.add(
-            settle_feelings
-                .in_set(Part::Feelings.set_name())
-                .after("finish_on_time")
-                .tick_rates(mind_rates()),
-        );
-        schedule.add(take_census.in_set(SENSES_SET).after("settle_feelings"));
-        schedule.add(tier.in_set(SENSES_SET).after("take_census"));
-        schedule.add(witness.in_set(SENSES_SET).after("tier"));
-        schedule.add(remember.in_set(Part::Episodes.set_name()).after("witness"));
-        schedule.add(
-            perceive
-                .in_set(SENSES_SET)
-                .after("remember")
-                .tick_rates(mind_rates()),
-        );
-        schedule.add(
-            socialize
-                .in_set(Part::Gossip.set_name())
-                .after("perceive")
-                .tick_rates(mind_rates()),
-        );
-        schedule.add(
-            act.in_set(decisions)
-                .after("socialize")
-                .tick_rates(mind_rates()),
-        );
-        schedule.add(
-            decide
-                .in_set(decisions)
-                .after("act")
-                .tick_rates(mind_rates()),
-        );
-        schedule.add(
-            forget_the_despawned
-                .in_set(Part::Relationships.set_name())
-                .after("decide"),
-        );
-        // The village's mean feeling about each region, for the heatmap with nobody open.
-        schedule.add(
-            survey_place_feelings
-                .in_set(INSPECTOR_SET)
-                .after("forget_the_despawned"),
-        );
+        add_systems(&mut schedule);
         if let Err(problems) = schedule.build(&mut world) {
             panic!("the village's schedule doesn't build: {problems:?}");
         }

@@ -4,7 +4,7 @@ Living Minds Phase 1. The design is the Living Minds spec, [Living Minds: Neural
 
 **What it is for.** A shipped build has no run seed (the spec's R2), so no test can compare one run with another. The harness plays many headless runs of one world and measures the spread: how far apart runs drift over game time, and whether they collapse into a few outcomes. Later phases use it as their measure.
 
-**Tests run so far** (the owner's standing go-ahead of Nov 13 covers this crate's tests and programs, natively and in the foreground): step 1's 14 tests, natively, all passing. Not run on WebAssembly; the crate was checked to build for it.
+**Tests run so far** (the owner's standing go-ahead of Nov 13 covers this crate's tests and programs, natively and in the foreground): step 1's 14 tests, natively, all passing. Not run on WebAssembly; the crate was checked to build for it. Step 2a's world builder is in `engine-minds` and its test runs are logged in `docs/spec/minds.md`.
 
 ## The crate (Phase 1 step 1)
 
@@ -35,5 +35,5 @@ A batch plays many runs of one world, each from its own seed, for a number of ga
 
 ## Open
 
-- **Step 2, the harness's world** (the owner's answers, Nov 13; `DECISIONS.md`, "Living Minds Phase 1 step 2"): the harness builds a world from a game's documents, first the showcase village's, with the code that does it moved into engine-minds; and four things happen in it over game-years: world events by chance, organic events between NPCs, mood changing how events land, and a festival on the calendar. **None is built yet,** and each has design questions still to ask, as do a game-day's length and a harness step's size. My split: 2a the world from documents and a game-day; 2b events by chance; 2c mood; 2d organic events; 2e the festival.
+- **Step 2, the harness's world** (the owner's answers, Nov 13; `DECISIONS.md`, "Living Minds Phase 1 step 2"): the harness builds a world from a game's documents, first the showcase village's, with the code that does it moved into engine-minds; and four things happen in it over game-years: world events by chance, organic events between NPCs, mood changing how events land, and a festival on the calendar. **Built so far (2a, first half):** `engine_minds::setup` builds a world and its schedule from the eleven documents, and the showcase uses it (`docs/spec/minds.md`, "A world from a game's documents"). **Not built:** the harness's own `Playthrough` over such a world, and the four happenings. Each has design questions still to ask, as do a game-day's length and a harness step's size. My split: 2a the world from documents and a game-day; 2b events by chance; 2c mood; 2d organic events; 2e the festival.
 - **Whether the harness runs on the web** (step 11), and how the long run is left unattended (step 10).
