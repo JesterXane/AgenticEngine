@@ -2,7 +2,7 @@
 
 A ninth layer after rendering (track G, M1): retained screens, layout, focus and widgets, drawn in the scene's screen pass. Design questions and sources: `docs/design/g-ui-saves-loading.md` (M1-Q1 to Q14).
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation". Written test-first; the tests haven't run yet (track G's rule until 3b-GI is code complete), and the goldens are placeholders until their first run.
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation". Written test-first; first run 2026-11-13 (see Tests below).
 
 ## Screens and the step (`Ui`)
 
@@ -95,6 +95,8 @@ Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, 
 ## Tests
 
 `tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs` (`navigation.rs` and `pointer.rs` also cover repeat and taps within a step); `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.
+
+**First run of the M1 files, 2026-11-13**, natively and as Wasm in Node: `layout.rs` 18, `navigation.rs` 24, `pointer.rs` 16, `widgets.rs` 10, `draw.rs` 10, `loading.rs` 4 and `slot_screen.rs` 6 pass. Four failed first, all on `Ui::overflows` calling a fitted text its own overflow (the glyph quads were measured, not the advances; fixed in `fonts.rs`, see Settings). The three replay goldens, `NAVIGATION_GOLDEN`, `POINTER_GOLDEN` and `SLOT_SCREEN_GOLDEN`, were placeholders and were recorded then, the same on both builds.
 
 ## Open
 

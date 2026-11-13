@@ -357,8 +357,13 @@ fn a_ready_groups_pack_stays_readable() {
 /// One step of a scripted load.
 type Action<'a> = &'a dyn Fn(&mut Loader, &mut Recording);
 
-/// GOLDEN: record on first run.
-const LOADER_GOLDEN: [Checkpoint; 4] = [(0, 0), (4, 0), (8, 0), (10, 0)];
+/// GOLDEN: recorded on its first run, 2026-11-13, the same natively and as Wasm in Node.
+const LOADER_GOLDEN: [Checkpoint; 4] = [
+    (0, 0xeb71ed3c7b489882),
+    (4, 0x611b3204d830a93d),
+    (8, 0xd877a746c2cac0da),
+    (10, 0x8366b6d0b7fbd342),
+];
 
 #[test]
 fn a_scripted_load_replays_to_its_golden_hashes() {

@@ -190,8 +190,12 @@ fn the_screen_fits_without_overflow_at_200_percent_text() {
     assert_eq!(ui.overflows(&fonts), []);
 }
 
-/// GOLDEN: record on first run.
-const SLOT_SCREEN_GOLDEN: [Checkpoint; 3] = [(0, 0), (4, 0), (6, 0)];
+/// GOLDEN: recorded on its first run, 2026-11-13, the same natively and as Wasm in Node.
+const SLOT_SCREEN_GOLDEN: [Checkpoint; 3] = [
+    (0, 0x8a0b2dbc1cdcae02),
+    (4, 0x01d77e6bb8aee2b4),
+    (6, 0x396b5b337319fac8),
+];
 
 #[test]
 fn a_scripted_slot_choice_replays_to_its_golden_hashes() {

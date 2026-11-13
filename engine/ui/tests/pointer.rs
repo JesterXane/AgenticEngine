@@ -245,8 +245,13 @@ fn the_wheel_scrolls_the_list_under_the_mouse() {
     assert!(ui.is_shown(items[5]) && !ui.is_shown(items[0]));
 }
 
-/// GOLDEN: record on first run.
-const POINTER_GOLDEN: [Checkpoint; 4] = [(0, 0), (5, 0), (10, 0), (12, 0)];
+/// GOLDEN: recorded on its first run, 2026-11-13, the same natively and as Wasm in Node.
+const POINTER_GOLDEN: [Checkpoint; 4] = [
+    (0, 0x4af3b75278f65a0c),
+    (5, 0x19b8e6631a1ba3b4),
+    (10, 0x5629e8498e4baf99),
+    (12, 0xc7fc43c675b3cf45),
+];
 
 #[test]
 fn a_scripted_pointer_session_replays_to_its_golden_hashes() {

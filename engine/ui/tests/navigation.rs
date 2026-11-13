@@ -375,8 +375,13 @@ fn the_ring_glides_to_the_new_focus_over_its_steps() {
 
 // Replay: the same inputs reach the same UI states on every run and build.
 
-/// GOLDEN: record on first run.
-const NAVIGATION_GOLDEN: [Checkpoint; 4] = [(0, 0), (4, 0), (8, 0), (10, 0)];
+/// GOLDEN: recorded on its first run, 2026-11-13, the same natively and as Wasm in Node.
+const NAVIGATION_GOLDEN: [Checkpoint; 4] = [
+    (0, 0xf8a0aa5c236e7b97),
+    (4, 0xd25cf94aba888c90),
+    (8, 0x4117e28f18514968),
+    (10, 0xde73b524b3df77f9),
+];
 
 #[test]
 fn a_scripted_navigation_replays_to_its_golden_hashes() {
