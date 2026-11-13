@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod aim;
 mod awareness;
 mod bodies;
 mod brains;
@@ -18,6 +19,10 @@ mod keys;
 mod shots;
 mod steering;
 
+pub use aim::{
+    AimHeight, AimMark, AimNow, AimSettings, Assist, LookInput, aim, aim_from_bodies, bend_at_fire,
+    look,
+};
 pub use awareness::{
     AlertBefore, Aware, Calls, Heard, SenseKind, SenseKinds, Showing, Shown, Staggers, WindNow,
     WindPlace, flip, send_calls, settle, wind,
