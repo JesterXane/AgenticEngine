@@ -6,6 +6,7 @@
 //! build.
 
 mod asset;
+mod audiocpp_runner;
 mod comfy_runner;
 mod font;
 mod gi_reference;

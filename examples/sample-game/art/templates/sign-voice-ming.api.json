@@ -1,0 +1,14 @@
+{
+  "1": {
+    "class_type": "AudioCpp",
+    "inputs": {
+      "family": "ming3_tts",
+      "task": "vdes",
+      "model": "ming-3.0-tts-0.5b-bf16.gguf",
+      "text": "",
+      "instruct": "A kindly old man with a warm, slightly gravelly voice, friendly and unhurried, like a village elder greeting a guest.",
+      "language": "en",
+      "seed": 0
+    }
+  }
+}

@@ -1987,17 +1987,30 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
         first_variant: first,
     };
 
-    let client = Client::new(&options.comfy)?;
-    let server = Server::ensure(
-        &client,
-        options.comfy_root.as_deref(),
-        &options.log,
-        START_WAIT,
-    )?;
-    let mut runner = ComfyRunner::new(client);
-    let run = run_recipe(&mut runner, &plan).map_err(|problems| problems.join("\n"))?;
-    let stopped_comfy = server.started_here();
-    drop(server);
+    // An audio.cpp template runs on audio.cpp (3d part D's voices); everything else on ComfyUI.
+    let (run, stopped_comfy) = if crate::audiocpp_runner::uses_audiocpp(&workflow) {
+        let target = options.log.parent().unwrap_or(Path::new("target"));
+        let repo = target.parent().unwrap_or(Path::new("."));
+        let env = std::env::var(crate::audiocpp_runner::ROOT_VAR).ok();
+        let root = crate::audiocpp_runner::root(repo, env.as_deref());
+        let mut runner =
+            crate::audiocpp_runner::AudioCppRunner::new(&root, &target.join("audiocpp"))?;
+        let run = run_recipe(&mut runner, &plan).map_err(|problems| problems.join("\n"))?;
+        (run, false)
+    } else {
+        let client = Client::new(&options.comfy)?;
+        let server = Server::ensure(
+            &client,
+            options.comfy_root.as_deref(),
+            &options.log,
+            START_WAIT,
+        )?;
+        let mut runner = ComfyRunner::new(client);
+        let run = run_recipe(&mut runner, &plan).map_err(|problems| problems.join("\n"))?;
+        let stopped = server.started_here();
+        drop(server);
+        (run, stopped)
+    };
 
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let mut saved = Vec::new();

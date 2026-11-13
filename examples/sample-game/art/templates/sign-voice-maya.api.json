@@ -1,0 +1,14 @@
+{
+  "1": {
+    "class_type": "AudioCpp",
+    "inputs": {
+      "family": "maya1",
+      "task": "tts",
+      "model": "maya1-orig.gguf",
+      "text": "",
+      "instruct": "A kindly old man with a warm, slightly gravelly voice, friendly and unhurried, like a village elder greeting a guest.",
+      
+      "seed": 0
+    }
+  }
+}

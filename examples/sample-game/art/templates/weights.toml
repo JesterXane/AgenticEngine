@@ -10,3 +10,28 @@ sha256 = "67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc"
 licence = "Apache-2.0"
 licence_read = "2026-11-12"
 source = "https://huggingface.co/Comfy-Org/ACE-Step-1.5"
+
+# The voice bake-off's models (DECISIONS.md, 2026-11-13, "3d part D, the voice model: a blind
+# bake-off, run through audio.cpp" and "the bake-off's licences as read"), run by audio.cpp
+# v0.9.4, not ComfyUI: `file` is under audio.cpp's `models` folder. The hashes are the ones
+# Hugging Face publishes for audio.cpp's GGUF packages, and each download matched on Nov 13.
+[[weights]]
+file = "ming-3.0-tts-0.5b-bf16.gguf"
+sha256 = "43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312"
+licence = "MIT"
+licence_read = "2026-11-13"
+source = "https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF"
+
+[[weights]]
+file = "maya1-orig.gguf"
+sha256 = "52b3d12ec44bd484cad61a3630dfd4645c70e124c7f285f714c484b1a4b7e390"
+licence = "Apache-2.0 as declared; treated as Llama 3.2 Community Licence (owner, 2026-11-13); SNAC decoder MIT"
+licence_read = "2026-11-13"
+source = "https://huggingface.co/audio-cpp/audio.cpp-gguf"
+
+[[weights]]
+file = "voxcpm2-bf16.gguf"
+sha256 = "dc48028ebf08b9fd2456cbf5fa1ab52568d16660e34d0fa418c35e251ca1ecab"
+licence = "Apache-2.0"
+licence_read = "2026-11-13"
+source = "https://huggingface.co/audio-cpp/audio.cpp-gguf"

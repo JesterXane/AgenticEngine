@@ -1,0 +1,20 @@
+# The talking sign's line `sign.welcome` (examples/sample-game/lines.txt), spoken by the voice
+# bake-off's voxcpm entry (DECISIONS.md, 2026-11-13, "3d part D, the voice model: a blind bake-off,
+# run through audio.cpp"). The template is the sign's voice in that model; the prompt is the line.
+format = 1
+id = "sign-welcome-voxcpm"
+kind = "audio"
+class = "voice"
+route = "model"
+brief = "The talking sign greets the player: a kindly old village elder, warm and unhurried."
+seed = 1621
+gpu_seconds = 90
+
+[model]
+workflow = "templates/sign-voice-voxcpm.api.json"
+workflow_sha256 = "f7da7a9d1aad4a836e1d794fb9a3be0ebf6cb09dd887872590edd3e71f8cc330"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+
+[model.slots]
+prompt = { node = "1", input = "text" }
+seed = { node = "1", input = "seed" }

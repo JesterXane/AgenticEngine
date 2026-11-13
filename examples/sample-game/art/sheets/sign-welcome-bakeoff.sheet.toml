@@ -1,0 +1,10 @@
+# The voice bake-off's blind sheet (DECISIONS.md, 2026-11-13, "3d part D, the voice model: a blind
+# bake-off, run through audio.cpp"): every model's takes of the sign's line mixed, the model
+# hidden. A keep here is a score only; the winner becomes the voice model.
+format = 1
+id = "sign-welcome-bakeoff"
+title = "Voice bake-off: the sign's line"
+blind = true
+score_only = true
+per_recipe = 8
+recipes = ["sign-welcome-ming", "sign-welcome-maya", "sign-welcome-voxcpm"]
