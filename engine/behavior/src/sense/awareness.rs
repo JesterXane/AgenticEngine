@@ -17,6 +17,11 @@ pub struct AwarenessSettings {
     pub wary: f64,
     /// At or above this level the animal is alarmed.
     pub alarmed: f64,
+    /// How far below a state's threshold the level must fall before the animal leaves that
+    /// state (alarmed for wary, wary for calm); entering is by the thresholds alone. Not above 0
+    /// is no band (`DECISIONS.md`, 2026-11-13, "Track G, M13's choices revisited in its demo,
+    /// and three choices built Nov 12", item 2).
+    pub hysteresis: f64,
     /// Awareness lost per second once nothing has been sensed for more than `hold_steps`
     /// steps. 0 never decays (Splinter Cell: Blacklist's guards don't lower raised awareness,
     /// \[P5\] in the design document).
@@ -27,6 +32,12 @@ pub struct AwarenessSettings {
     pub memory_slots: u32,
     /// A memory more than this many steps old is forgotten.
     pub forget_steps: u32,
+}
+
+impl AwarenessSettings {
+    /// A tuning default for `hysteresis`. Why this value: `docs/spec/behavior.md`, "Awareness
+    /// and memory".
+    pub const DEFAULT_HYSTERESIS: f64 = 0.15;
 }
 
 /// What the meter's level means.
@@ -62,6 +73,8 @@ pub struct Awareness<K> {
     level: f64,
     /// The step of the last stimulus, if there has been one.
     sensed: Option<u32>,
+    /// The state the last settle found, which the hysteresis band holds on to.
+    state: Alert,
     /// The step a settle first found the level alarmed, while it stays alarmed.
     alarmed_since: Option<u32>,
     /// Sorted by source.
@@ -73,6 +86,7 @@ impl<K> Default for Awareness<K> {
         Awareness {
             level: 0.0,
             sensed: None,
+            state: Alert::Calm,
             alarmed_since: None,
             memories: Vec::new(),
         }
@@ -90,12 +104,18 @@ impl<K: Copy + Ord> Awareness<K> {
         self.level
     }
 
-    /// Calm, wary or alarmed, by the settings' thresholds. A level equal to a threshold has
-    /// reached it.
+    /// Calm, wary or alarmed. A level equal to a threshold has reached it. With a `hysteresis`
+    /// band, the state the last settle found is kept while the level is no more than the band
+    /// below that state's threshold, so a level hovering at a threshold doesn't flicker. Read
+    /// between settles, the state rises with the level at once and falls only at a settle.
     pub fn alert(&self, settings: &AwarenessSettings) -> Alert {
-        if self.level >= settings.alarmed {
+        let holds = |threshold: f64, state: Alert| {
+            self.level >= threshold
+                || (self.state >= state && self.level >= threshold - settings.hysteresis)
+        };
+        if holds(settings.alarmed, Alert::Alarmed) {
             Alert::Alarmed
-        } else if self.level >= settings.wary {
+        } else if holds(settings.wary, Alert::Wary) {
             Alert::Wary
         } else {
             Alert::Calm
@@ -188,8 +208,9 @@ impl<K: Copy + Ord> Awareness<K> {
 
     /// Ends a step, after the senses: once more than `hold_steps` steps have passed since the
     /// last stimulus, the level falls by `decay` per second, to 0 at the lowest; and memories
-    /// more than `forget_steps` old are dropped. It also notes the step the level became
-    /// alarmed ([`Awareness::alarmed_since`]).
+    /// more than `forget_steps` old are dropped. It also notes the state ([`Awareness::alert`],
+    /// which the hysteresis band holds) and the step the state became alarmed
+    /// ([`Awareness::alarmed_since`]).
     pub fn settle(&mut self, dt: f64, step: u32, settings: &AwarenessSettings) {
         let held = self
             .sensed
@@ -197,7 +218,8 @@ impl<K: Copy + Ord> Awareness<K> {
         if !held && settings.decay > 0.0 {
             self.level = (self.level - settings.decay * dt).max(0.0);
         }
-        if self.level < settings.alarmed {
+        self.state = self.alert(settings);
+        if self.state != Alert::Alarmed {
             self.alarmed_since = None;
         } else if self.alarmed_since.is_none() {
             self.alarmed_since = Some(step);
@@ -207,7 +229,8 @@ impl<K: Copy + Ord> Awareness<K> {
     }
 
     /// The step on which a settle first found this animal alarmed, for as long as it stays
-    /// alarmed; `None` when the last settle found it below the alarmed threshold. It is noted at
+    /// alarmed; `None` when the last settle found it no longer alarmed (below the alarmed
+    /// threshold by more than the hysteresis band). It is noted at
     /// the settle, so it is the step on which the state became alarmed as
     /// [`super::AlarmSettings::call`] sees it; a stimulus sensed after a step's settle is noted
     /// on the next step's.
@@ -252,6 +275,7 @@ impl<K: StateHash> StateHash for Awareness<K> {
         self.level.hash_state(hasher);
         self.sensed.is_some().hash_state(hasher);
         self.sensed.unwrap_or(0).hash_state(hasher);
+        (self.state as u8).hash_state(hasher);
         self.alarmed_since.is_some().hash_state(hasher);
         self.alarmed_since.unwrap_or(0).hash_state(hasher);
         (self.memories.len() as u64).hash_state(hasher);

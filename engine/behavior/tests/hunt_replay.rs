@@ -181,6 +181,7 @@ fn awareness() -> AwarenessSettings {
     AwarenessSettings {
         wary: 0.3,
         alarmed: 0.75,
+        hysteresis: AwarenessSettings::DEFAULT_HYSTERESIS,
         decay: 0.15,
         hold_steps: 30,
         memory_slots: 3,
@@ -1047,31 +1048,31 @@ fn run(reversed: bool) -> (Vec<(u32, u64)>, Hunt) {
     (checkpoints, h)
 }
 
-// GOLDEN: re-recorded natively 2026-11-12 when alarm began to spread only from fresh alarms
-// (DECISIONS.md, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos"); the
-// wasm build reaches the same values.
+// GOLDEN: re-recorded natively 2026-11-13 when the alert thresholds gained hysteresis
+// (DECISIONS.md, 2026-11-13, "Track G, M13's choices revisited in its demo, and three choices
+// built Nov 12", item 2); the wasm build reaches the same values.
 const GOLDEN: [u64; 21] = [
-    0xe499e40ca8008507,
-    0x44de707e59184612,
-    0xd62f04967885bd00,
-    0x7d2e49bdd099dee1,
-    0x1a930c86a91c7e58,
-    0xf002c925e1fcf396,
-    0x225a7f0ba98643d0,
-    0x4df310e9248537d5,
-    0xfb166177b524611a,
-    0x93fbdc226b81b5d1,
-    0xcc273a6375cde8a9,
-    0x402d233f92b91c4b,
-    0xd6dc1c6011ff05b6,
-    0xe72c6070a4172e49,
-    0xd0cc811c23733a71,
-    0xf1c475f619a5856f,
-    0x98be0c00db63ae88,
-    0x65336e1429982de3,
-    0xbfecfcc4e8f06a81,
-    0xf425cbb3ae336112,
-    0x83c4a1bbdd4156cd,
+    0xbd700e6f5df9fcd8,
+    0xea3149e30b4b26a1,
+    0xf82e84f40fb045c3,
+    0x3314f74a0e1224e8,
+    0x7f56963cf545e78e,
+    0x8f78d20b0e86076b,
+    0xd356e496702d5035,
+    0xd8ba851206958890,
+    0x05027657b7881dae,
+    0x1248f1b2f7420028,
+    0xaa5ec749d09283e3,
+    0x887021ee5dbdd71f,
+    0xce544d9200ab6144,
+    0x9447f64bd2861d59,
+    0x3158ac5f88d8fe5b,
+    0x85ca8dacba35f86c,
+    0x6fa562a2b3a93365,
+    0x63a3e38edf617a89,
+    0x28c73a67c16d4bdd,
+    0x6c68a02932584c4e,
+    0x1e3fd66548d2cabb,
 ];
 
 #[test]

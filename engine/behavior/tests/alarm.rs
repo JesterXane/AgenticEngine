@@ -221,6 +221,52 @@ fn an_animal_spreads_alarm_only_for_a_while_after_it_became_alarmed() {
     assert_eq!(AlarmSettings::DEFAULT_SPREAD_STEPS, 60);
 }
 
+#[test]
+fn an_alarm_hovering_at_its_threshold_calls_and_spreads_once() {
+    // Hysteresis (DECISIONS.md, 2026-11-13, "Track G, M13's choices revisited in its demo, and
+    // three choices built Nov 12", item 2): a level that dips just under the alarmed threshold
+    // and comes back is one alarm, not a new one each time, so it calls once and spreads for
+    // one window. Without the band, each return was a fresh alarm that called and spread again.
+    let alarm = AlarmSettings {
+        spread_steps: 3,
+        ..ALARM
+    };
+    let run = |hysteresis: f64| {
+        // A thirty-second a step down with no hold, a thirty-second back up on even steps.
+        let s = AwarenessSettings {
+            hysteresis,
+            decay: 0.125,
+            hold_steps: 0,
+            ..steady()
+        };
+        let mut meter: Awareness<u32> = Awareness::new();
+        let (mut calls, mut spreading) = (Vec::new(), Vec::new());
+        for step in 0..40u32 {
+            let before = meter.alert(&s);
+            if step == 0 {
+                meter.sense(0.75, step);
+            } else if step % 2 == 0 {
+                meter.sense(0.03125, step);
+            }
+            meter.settle(DT, step, &s);
+            if alarm
+                .call(before, meter.alert(&s), Vec2::ZERO, 1u32)
+                .is_some()
+            {
+                calls.push(step);
+            }
+            if alarm.spreads(&meter, step) {
+                spreading.push(step);
+            }
+        }
+        (calls, spreading)
+    };
+    assert_eq!(run(0.125), (vec![0], vec![0, 1, 2]));
+    let (calls, spreading) = run(0.0);
+    let evens: Vec<u32> = (0..40).step_by(2).collect();
+    assert_eq!((calls, spreading), (evens.clone(), evens));
+}
+
 // A line of birds, 10 apart, each within reach of the birds beside it only.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -328,6 +374,7 @@ fn steady() -> AwarenessSettings {
     AwarenessSettings {
         wary: 0.25,
         alarmed: 0.75,
+        hysteresis: AwarenessSettings::DEFAULT_HYSTERESIS,
         decay: 0.0,
         hold_steps: 0,
         memory_slots: 2,
@@ -463,6 +510,7 @@ fn herd_awareness() -> AwarenessSettings {
     AwarenessSettings {
         wary: 0.3,
         alarmed: 0.75,
+        hysteresis: AwarenessSettings::DEFAULT_HYSTERESIS,
         decay: 0.15,
         hold_steps: 2,
         memory_slots: 2,
