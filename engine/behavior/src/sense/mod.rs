@@ -12,7 +12,8 @@
 //!   and M13 as built");
 //! - an **awareness** meter with thresholds, and a memory of each source's last known place
 //!   ([`Awareness`]), read by M11's trees through the game's `Context`;
-//! - **alarm** passed on by calls and by the sight of an alarmed animal ([`AlarmSettings`]);
+//! - **alarm** passed on by calls and by the sight of an alarmed animal ([`AlarmSettings`]),
+//!   with at most one call per group in a gap ([`GroupCalls`]);
 //! - **double buffering**, so every animal reads the step before ([`NoiseQueue`],
 //!   [`Snapshot`]);
 //! - checks **staggered** over the steps by a hash of the entity ([`Stagger`]).
@@ -30,7 +31,7 @@ mod scent;
 mod sight;
 mod stagger;
 
-pub use alarm::AlarmSettings;
+pub use alarm::{AlarmSettings, GroupCalls};
 pub use awareness::{Alert, Awareness, AwarenessSettings, Memory};
 pub use buffer::{NoiseQueue, Snapshot};
 pub use hearing::{Heard, HearingSettings, Noise, decibels};

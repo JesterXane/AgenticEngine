@@ -9,8 +9,8 @@
 use core::f64::consts::PI;
 
 use engine_behavior::sense::{
-    AlarmSettings, Alert, Awareness, AwarenessSettings, Eye, HearingSettings, Noise, NoiseQueue,
-    SightSettings, SightZone, Snapshot,
+    AlarmSettings, Alert, Awareness, AwarenessSettings, Eye, GroupCalls, HearingSettings, Noise,
+    NoiseQueue, SightSettings, SightZone, Snapshot,
 };
 use engine_behavior::{
     Context, Curve, Dice, Tree, action, condition, option, selector, sequence, utility,
@@ -50,6 +50,7 @@ const ALARM: AlarmSettings = AlarmSettings {
     call_loudness: 144.0,
     contagion: 8.0,
     spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
+    call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
 };
 
 #[test]
@@ -81,6 +82,135 @@ fn an_animal_calls_when_it_becomes_alarmed_and_only_then() {
         ..ALARM
     };
     assert_eq!(silent.call(Alert::Calm, Alert::Alarmed, pos, 7u32), None);
+}
+
+// At most one alarm call per group within a few seconds (DECISIONS.md, 2026-11-13, "Track G,
+// M13's choices revisited in its demo, and three choices built Nov 12", item 3). The game names
+// the groups; here a group is a number.
+
+fn call_from(source: u32) -> Noise<u32> {
+    Noise {
+        pos: v(source as f64, 0.0),
+        loudness: 144.0,
+        source,
+    }
+}
+
+#[test]
+fn a_group_calls_once_in_its_gap_and_again_after_it() {
+    let alarm = AlarmSettings {
+        call_gap_steps: 5,
+        ..ALARM
+    };
+    let mut calls: GroupCalls<u8, u32> = GroupCalls::new();
+    assert_eq!(calls.last_call(0), None);
+    assert!(!calls.quiet(0, 0, &alarm));
+    // Three of group 0 and one of group 1 become alarmed on step 10: one call each.
+    for source in [7, 3, 9] {
+        calls.offer(0, call_from(source), 10, &alarm);
+    }
+    calls.offer(1, call_from(20), 10, &alarm);
+    // The smallest source of each group calls, in group order.
+    assert_eq!(calls.take(10), vec![call_from(3), call_from(20)]);
+    assert_eq!(calls.last_call(0), Some(10));
+    // Inside the gap (steps 10 to 14) group 0 is quiet: its members' calls are dropped.
+    for step in 11..15 {
+        assert!(calls.quiet(0, step, &alarm), "step {step}");
+        calls.offer(0, call_from(1), step, &alarm);
+        assert_eq!(calls.take(step), vec![], "step {step}");
+    }
+    // After it, the group may call again; its window starts over from that call.
+    assert!(!calls.quiet(0, 15, &alarm));
+    calls.offer(0, call_from(8), 15, &alarm);
+    assert_eq!(calls.take(15), vec![call_from(8)]);
+    assert_eq!(calls.last_call(0), Some(15));
+    assert_eq!(calls.last_call(1), Some(10));
+    // A step with no offers sends nothing and changes nothing.
+    assert_eq!(calls.take(16), vec![]);
+    assert_eq!(calls.last_call(0), Some(15));
+}
+
+#[test]
+fn which_member_calls_does_not_depend_on_the_order_of_the_offers() {
+    let orders: [[u32; 5]; 3] = [[1, 2, 3, 4, 5], [5, 4, 3, 2, 1], [3, 5, 1, 4, 2]];
+    let mut first = None;
+    for order in orders {
+        let mut calls: GroupCalls<u8, u32> = GroupCalls::new();
+        for source in order {
+            calls.offer((source % 2) as u8, call_from(source), 0, &ALARM);
+        }
+        let sent = calls.take(0);
+        assert_eq!(sent, vec![call_from(2), call_from(1)], "order {order:?}");
+        match &first {
+            None => first = Some(state_hash(&calls)),
+            Some(hash) => assert_eq!(state_hash(&calls), *hash, "order {order:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_silent_kind_offers_no_call_and_the_gap_has_a_default() {
+    // Deer are silent (call loudness 0): no call to offer, so none is sent.
+    let silent = AlarmSettings {
+        call_loudness: 0.0,
+        ..ALARM
+    };
+    let mut calls: GroupCalls<u8, u32> = GroupCalls::new();
+    if let Some(call) = silent.call(Alert::Calm, Alert::Alarmed, Vec2::ZERO, 1u32) {
+        calls.offer(0, call, 0, &silent);
+    }
+    assert_eq!(calls.take(0), vec![]);
+    assert_eq!(calls.last_call(0), None);
+    // Three seconds at a 60-a-second step.
+    assert_eq!(AlarmSettings::DEFAULT_CALL_GAP_STEPS, 180);
+    // A gap of 0 still lets a group call only once a step.
+    let none = AlarmSettings {
+        call_gap_steps: 0,
+        ..ALARM
+    };
+    calls.offer(0, call_from(4), 1, &none);
+    calls.offer(0, call_from(2), 1, &none);
+    assert_eq!(calls.take(1), vec![call_from(2)]);
+    assert!(!calls.quiet(0, 1, &none));
+    calls.offer(0, call_from(4), 2, &none);
+    assert_eq!(calls.take(2), vec![call_from(4)]);
+}
+
+#[test]
+fn the_group_calls_hash_covers_the_last_calls_and_the_offers() {
+    let base = || {
+        let mut calls: GroupCalls<u8, u32> = GroupCalls::new();
+        calls.offer(0, call_from(3), 10, &ALARM);
+        calls.take(10);
+        calls
+    };
+    assert_eq!(state_hash(&base()), state_hash(&base()));
+    let later = {
+        let mut calls: GroupCalls<u8, u32> = GroupCalls::new();
+        calls.offer(0, call_from(3), 11, &ALARM);
+        calls.take(11);
+        calls
+    };
+    let other_group = {
+        let mut calls: GroupCalls<u8, u32> = GroupCalls::new();
+        calls.offer(1, call_from(3), 10, &ALARM);
+        calls.take(10);
+        calls
+    };
+    let mut offered = base();
+    offered.offer(2, call_from(5), 12, &ALARM);
+    let hashes = [
+        state_hash(&base()),
+        state_hash(&later),
+        state_hash(&other_group),
+        state_hash(&offered),
+        state_hash(&GroupCalls::<u8, u32>::new()),
+    ];
+    for i in 0..hashes.len() {
+        for j in 0..i {
+            assert_ne!(hashes[i], hashes[j], "{i} and {j}");
+        }
+    }
 }
 
 #[test]
@@ -397,6 +527,7 @@ fn callers() -> Kind {
             call_loudness: 144.0,
             contagion: 0.0,
             spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
+            call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
         },
     }
 }
@@ -416,6 +547,7 @@ fn watchers() -> Kind {
             call_loudness: 0.0,
             contagion: 8.0,
             spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
+            call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
         },
     }
 }
@@ -472,6 +604,7 @@ fn any_update_order_gives_the_same_states() {
             call_loudness: 150.0,
             contagion: 2.0,
             spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
+            call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
         },
     };
     let orders: [Vec<usize>; 4] = [
@@ -531,6 +664,7 @@ fn herd_kind(spread_steps: u32) -> Kind {
             call_loudness: 0.0,
             contagion: 2.0,
             spread_steps,
+            call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
         },
     }
 }

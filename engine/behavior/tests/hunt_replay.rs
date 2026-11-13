@@ -6,7 +6,8 @@
 //! Each animal, every step:
 //! - **sees** the hunter in zones, staggered, past the scenery by three rays (M13-Q2, Q3, Q12);
 //! - **smells** him inside the cone the wind carries downwind of him (M13-Q1);
-//! - **hears** his footsteps and shots and the other animals' alarm calls (M13-Q5);
+//! - **hears** his footsteps and shots and the other animals' alarm calls (M13-Q5), of which
+//!   each flock gives at most one in three seconds (`DECISIONS.md` 2026-11-13);
 //! - keeps an **awareness** meter and a memory of where he was last sensed (M13-Q4);
 //! - catches **alarm** by sight from neighbours that became alarmed in the last second
 //!   (M13-Q10; fresh alarms only, `DECISIONS.md` 2026-11-12);
@@ -30,9 +31,9 @@
 use core::f64::consts::PI;
 
 use engine_behavior::sense::{
-    AlarmSettings, Alert, Awareness, AwarenessSettings, Eye, HearingSettings, Noise, NoiseQueue,
-    ScentSettings, SightRays, SightSettings, SightZone, Snapshot, Stagger, Stature, Target,
-    visible_fraction,
+    AlarmSettings, Alert, Awareness, AwarenessSettings, Eye, GroupCalls, HearingSettings, Noise,
+    NoiseQueue, ScentSettings, SightRays, SightSettings, SightZone, Snapshot, Stagger, Stature,
+    Target, visible_fraction,
 };
 use engine_behavior::steer::{
     Boid, FlockSettings, LeaderSettings, STARLING_NEIGHBORS, Vehicle, Wander, WanderSettings,
@@ -248,6 +249,7 @@ fn kinds() -> [Kind; 3] {
                 call_loudness: 2.5e5,
                 contagion: 1.5,
                 spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
+                call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
             },
             flock: flock(1000.0, 0.5, 0.1, 45.0),
             wander: wander(60.0),
@@ -282,6 +284,7 @@ fn kinds() -> [Kind; 3] {
                 call_loudness: 0.0,
                 contagion: 2.0,
                 spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
+                call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
             },
             // A herd uses separation only; the lead doe gives the rest.
             flock: flock(2000.0, 0.0, 0.0, 90.0),
@@ -315,6 +318,7 @@ fn kinds() -> [Kind; 3] {
                 call_loudness: 1.0e6,
                 contagion: 1.0,
                 spread_steps: AlarmSettings::DEFAULT_SPREAD_STEPS,
+                call_gap_steps: AlarmSettings::DEFAULT_CALL_GAP_STEPS,
             },
             flock: flock(1000.0, 0.5, 0.1, 45.0),
             wander: wander(50.0),
@@ -546,12 +550,17 @@ struct Hunt {
     /// The deer the herd follows.
     lead_doe: u32,
     noises: NoiseQueue<u32>,
+    /// Alarm calls, at most one per group in its gap. A group is a kind: each kind in the hunt
+    /// is one flock or herd.
+    group_calls: GroupCalls<u8, u32>,
     shown: Snapshot<u32, Shown>,
     step: u32,
     next_shot: u32,
     log: Vec<Logged>,
     /// Counts for the tests below. Not part of the state.
     calls: u32,
+    /// Each call sent: the step and the group.
+    call_log: Vec<(u32, u8)>,
     smells: u32,
     hidden: u32,
 }
@@ -572,6 +581,7 @@ impl StateHash for Hunt {
         }
         self.lead_doe.hash_state(hasher);
         self.noises.hash_state(hasher);
+        self.group_calls.hash_state(hasher);
         self.shown.hash_state(hasher);
         self.step.hash_state(hasher);
         self.next_shot.hash_state(hasher);
@@ -716,11 +726,13 @@ fn hunt() -> Hunt {
         shots: Vec::new(),
         lead_doe,
         noises: NoiseQueue::new(),
+        group_calls: GroupCalls::new(),
         shown,
         step: 0,
         next_shot: 0,
         log: Vec::new(),
         calls: 0,
+        call_log: Vec::new(),
         smells: 0,
         hidden: 0,
     }
@@ -796,9 +808,9 @@ fn animal_step(h: &mut Hunt, grid: &ActorGrid<u32>, e: Entity, wind: Vec2) {
     a.meter.settle(DT, step, &kind.awareness);
     let after = a.meter.alert(&kind.awareness);
     let spreading = kind.alarm.spreads(&a.meter, step);
+    // The call is offered for the animal's flock, which gives at most one in its gap.
     if let Some(call) = kind.alarm.call(before, after, pos, me) {
-        h.noises.send(call);
-        h.calls += 1;
+        h.group_calls.offer(a.kind, call, step, &kind.alarm);
     }
 
     // The brain: graze, watch or flee.
@@ -934,6 +946,20 @@ fn step(h: &mut Hunt, order: &[Entity]) {
         animal_step(h, &grid, e, wind);
     }
 
+    // The step's alarm calls: one from each flock that may call, from the smallest key among
+    // its newly alarmed. They are heard on the next step.
+    for call in h.group_calls.take(step) {
+        let group = h
+            .order
+            .iter()
+            .find(|e| e.index() == call.source)
+            .and_then(|&e| h.world.get::<Animal>(e))
+            .map_or(u8::MAX, |a| a.kind);
+        h.noises.send(call);
+        h.calls += 1;
+        h.call_log.push((step, group));
+    }
+
     // 3. Each animal's hurt card for this step. Cards face the hunter's view, which looks
     // toward the middle of the field.
     let view = (Vec2::new(WIDTH as f64 / 2.0, HEIGHT as f64 / 2.0) - hunter).normalized_or_zero();
@@ -1048,31 +1074,31 @@ fn run(reversed: bool) -> (Vec<(u32, u64)>, Hunt) {
     (checkpoints, h)
 }
 
-// GOLDEN: re-recorded natively 2026-11-13 when the alert thresholds gained hysteresis
-// (DECISIONS.md, 2026-11-13, "Track G, M13's choices revisited in its demo, and three choices
-// built Nov 12", item 2); the wasm build reaches the same values.
+// GOLDEN: re-recorded natively 2026-11-13 when each flock began to call at most once in three
+// seconds (DECISIONS.md, 2026-11-13, "Track G, M13's choices revisited in its demo, and three
+// choices built Nov 12", item 3); the wasm build reaches the same values.
 const GOLDEN: [u64; 21] = [
-    0xbd700e6f5df9fcd8,
-    0xea3149e30b4b26a1,
-    0xf82e84f40fb045c3,
-    0x3314f74a0e1224e8,
-    0x7f56963cf545e78e,
-    0x8f78d20b0e86076b,
-    0xd356e496702d5035,
-    0xd8ba851206958890,
-    0x05027657b7881dae,
-    0x1248f1b2f7420028,
-    0xaa5ec749d09283e3,
-    0x887021ee5dbdd71f,
-    0xce544d9200ab6144,
-    0x9447f64bd2861d59,
-    0x3158ac5f88d8fe5b,
-    0x85ca8dacba35f86c,
-    0x6fa562a2b3a93365,
-    0x63a3e38edf617a89,
-    0x28c73a67c16d4bdd,
-    0x6c68a02932584c4e,
-    0x1e3fd66548d2cabb,
+    0x0a277f9aa4fd59e6,
+    0x22240911046f5e18,
+    0xf2786dedb49272ec,
+    0xd082f9a28c5ecc99,
+    0xbb7bb2f1b4378193,
+    0x0abc6348f7ee55b4,
+    0x39055b18183ebe71,
+    0x84aa597b62671f84,
+    0x909cfc58840289f6,
+    0x0b13e55905a30f33,
+    0x4f2f292198ab0ce4,
+    0x85c1a5c4a2d99e00,
+    0x36329beb0d1fe453,
+    0x0fba49d5ca5d7509,
+    0x29a42ce03473a96f,
+    0x568e46ab9df5bdb9,
+    0xe357f48eaa1e9793,
+    0x45114fee55403adc,
+    0x9039b31d89a7710b,
+    0xb3feee7980169f8c,
+    0x5090a6a9d3380a9e,
 ];
 
 #[test]
@@ -1118,6 +1144,33 @@ fn the_hunt_has_grazing_flight_and_alarm_calls() {
     assert!(fled_by_kind[TURKEY], "no turkey fled");
     assert!(h.calls > 0, "no alarm call was made");
     let _ = GOOSE;
+}
+
+#[test]
+fn each_flock_calls_at_most_once_in_its_gap_and_deer_never_call() {
+    let (_, h) = run(false);
+    assert_eq!(h.call_log.len() as u32, h.calls);
+    for (i, &(step, group)) in h.call_log.iter().enumerate() {
+        assert!(
+            group as usize == TURKEY || group as usize == GOOSE,
+            "step {step}: group {group}"
+        );
+        let gap = h.kinds[group as usize].alarm.call_gap_steps;
+        for &(earlier, other) in &h.call_log[..i] {
+            assert!(
+                other != group || step - earlier >= gap,
+                "group {group} called on steps {earlier} and {step}"
+            );
+        }
+    }
+    // The musket shot alarms both flocks: one call from each.
+    let at_shot: Vec<u8> = h
+        .call_log
+        .iter()
+        .filter(|&&(step, _)| (300..=305).contains(&step))
+        .map(|&(_, group)| group)
+        .collect();
+    assert_eq!(at_shot, [TURKEY as u8, GOOSE as u8]);
 }
 
 #[test]
