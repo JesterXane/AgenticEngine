@@ -262,6 +262,12 @@ fn the_script_plays_the_showcases_story() {
         "{by_ford} by the ford, {by_mill} by the mill, in two game minutes"
     );
     assert_eq!(afraid(&showcase), 50);
+    // The second caption: the wash is lighter there than in the fifth and seventh stills.
+    let wash_at_six_minutes = showcase.village().village_feeling(mill).unwrap();
+    assert!(
+        wash_at_six_minutes < wash_when_heard - 0.05,
+        "{wash_at_six_minutes} at six minutes, {wash_when_heard} at two"
+    );
 
     // 8 and 9, an hour on: the ill witness and a well one whose trait treats memories alike.
     play_to(&mut showcase, 7);

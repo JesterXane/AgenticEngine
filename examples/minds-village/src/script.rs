@@ -38,13 +38,13 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "02-the-wolf",
-        caption: "Six game seconds after a wolf attack at the mill. The thirteen villagers who saw it are reddened, the more the more they fear the mill; four of them were leaving as it came, and are drawn on the roads out or in the next place. The mill's wash is faint: it is the whole village's mean feeling, and thirteen of fifty fear the mill so far. The figures at the mill that are not reddened were not there when the wolf came.",
+        caption: "Six game seconds after a wolf attack at the mill. The thirteen villagers who saw it are reddened, the more the more they fear the mill; four of them were leaving as it came, and are drawn on the roads out or in the next place. The mill's wash is at its lightest here, lighter than in the fifth and seventh stills: it is the whole village's mean feeling, and thirteen of fifty fear the mill so far. The figures at the mill that are not reddened were not there when the wolf came.",
         acts: &[Act::Press(Control::Wolf)],
         steps: 45,
     },
     Stage {
         name: "03-a-fearless-witness",
-        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: her memory records the attack as half as frightening as the event is (felt -0.45 of 0.9), she fears the mill about half as much as Thomas in the next still, and her figure is paler than his. Her mood, afraid, is about as high as his: a trait can't tell one of a game's moods from another.",
+        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: her memory records the attack as half as frightening as the event is (the panel's \"felt -0.45\"; the event carries 0.9, which the panel doesn't show), she fears the mill about half as much as Thomas in the next still, and her figure is paler than his. Her mood, afraid, is about as high as his: a trait can't tell one of a game's moods from another.",
         acts: &[Act::Open("dorothy")],
         steps: 2,
     },
