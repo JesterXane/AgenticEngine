@@ -19,7 +19,7 @@ use engine_ecs::entity::Entity;
 use engine_ecs::schedule::{IntoSystem, Phase, Phases};
 use engine_ecs::world::World;
 use engine_glue::{
-    AlertBefore, Aware, Body, Calls, FixedDt, Heard, Key, Keys, Kind, STEP_NOW, SenseKind,
+    AlertBefore, Aware, Body, Calls, FixedDt, Group, Heard, Key, Keys, Kind, STEP_NOW, SenseKind,
     SenseKinds, Showing, Shown, StepNow, WindNow, WindPlace, flip, send_calls, settle, step_now,
     wind,
 };
@@ -405,6 +405,77 @@ fn settle_and_send_calls_equal_the_module_calls_the_hunt_makes() {
         heard_from_silent,
         "the silent kind should become alarmed too"
     );
+}
+
+/// Two animals of kind 0 that both become alarmed on step 0, in the groups given (or none).
+fn two_callers(groups: [Option<Group>; 2]) -> Herd {
+    let mut h = herd(9, 2);
+    for (i, group) in groups.into_iter().enumerate() {
+        let e = h.entities[i];
+        h.world.insert(e, Kind(0));
+        if let Some(group) = group {
+            h.world.insert(e, group);
+        }
+        h.world.get_mut::<Aware>(e).unwrap().0.sense(1.0, 0);
+    }
+    h.phases.run_step(&mut h.world);
+    h
+}
+
+#[test]
+fn two_flocks_of_one_kind_keep_their_own_call_gaps() {
+    let h = two_callers([Some(Group(1)), Some(Group(2))]);
+    let sources: Vec<Key> = h
+        .world
+        .resource::<Heard>()
+        .unwrap()
+        .0
+        .iter()
+        .map(|n| n.source)
+        .collect();
+    assert_eq!(sources, vec![Key(0), Key(1)]);
+    let calls = &h.world.resource::<Calls>().unwrap().0;
+    assert_eq!(calls.last_call(1), Some(0));
+    assert_eq!(calls.last_call(2), Some(0));
+    assert_eq!(
+        calls.last_call(0),
+        None,
+        "the kind isn't the group when a group is set"
+    );
+}
+
+#[test]
+fn without_a_group_the_kind_is_the_group() {
+    let h = two_callers([None, None]);
+    let sources: Vec<Key> = h
+        .world
+        .resource::<Heard>()
+        .unwrap()
+        .0
+        .iter()
+        .map(|n| n.source)
+        .collect();
+    assert_eq!(
+        sources,
+        vec![Key(0)],
+        "one call for the kind's group, from the smaller key"
+    );
+    assert_eq!(h.world.resource::<Calls>().unwrap().0.last_call(0), Some(0));
+}
+
+#[test]
+fn one_flock_in_a_group_and_one_without_call_apart() {
+    let h = two_callers([Some(Group(5)), None]);
+    let heard = &h.world.resource::<Heard>().unwrap().0;
+    assert_eq!(heard.len(), 2);
+}
+
+#[test]
+fn a_group_hashes_as_its_u16_and_spawns() {
+    assert_eq!(state_hash(&Group(4)), state_hash(&4u16));
+    let mut world = World::new();
+    let e = world.spawn((Group(3),));
+    assert_eq!(world.get::<Group>(e), Some(&Group(3)));
 }
 
 #[test]

@@ -28,6 +28,7 @@ The component and system names are the design's own choices ("Mine, not asked" t
     - Reflected, with the stable id `engine_glue::Keys`. The counter and the skip list are saved; the map is not.
 - **`rebuild_keys(&mut World)`:** files every `Key` again, from scratch. Hooks are silent during a load, so a game calls it after one.
 - **`Kind(u16)`:** a component. Reflected, with the stable id `engine_glue::Kind`; its hash writes the bytes of a `u16`.
+- **`Group(u16)`:** a component, the call group a game sets (a flock id). Decided Nov 13 (`DECISIONS.md`, 2026-11-13, "Track G, ECS glue steps 3 and 4: call groups and movement", item 1). An animal without one calls in its `Kind`'s group, so groups and kinds share one number space. Reflected, with the stable id `engine_glue::Group`; its hash writes the bytes of a `u16`. (Added after step 4.)
 
 Mine, not asked:
 - The method names `next_key`, `entity`, `len`, `is_empty`.
@@ -78,7 +79,7 @@ Why it came up: with only the step-start grid, the kitchen's count of who the ch
 - **`Heard(NoiseQueue<Key>)`**, **`Showing(Snapshot<Key, Shown>)`** and **`Calls(GroupCalls<u16, Key>)`:** resources, each hashing as the module type does. Not saved.
 - **`flip`** (`Phase::PostPhysics`, last): flips `Heard` and `Showing`.
 - **`Aware(Awareness<Key>)`:** a component, marked opaque (Q4: private fields, not saved). Its hash is the meter's, so it equals an `Awareness<u32>` keyed by the same numbers.
-- **`settle`** (`Phase::PrePhysics`, after the senses): `Awareness::settle`, then the kind's `AlarmSettings::call` from the alert at the step's start to the alert now, from the body's middle, offered to `Calls` for the animal's group.
+- **`settle`** (`Phase::PrePhysics`, after the senses): `Awareness::settle`, then the kind's `AlarmSettings::call` from the alert at the step's start to the alert now, from the body's middle, offered to `Calls` for the animal's group: its `Group`, or its `Kind` without one.
 - **`send_calls`** (`Phase::PrePhysics`, after `settle`): `GroupCalls::take(step)` into `Heard`, heard on the next step.
 - **`SenseKinds(Vec<SenseKind>)`:** the per-kind table (Q5). A row has sight, rays, scent, hearing, awareness, alarm, flock, leader, wander, eye height and stature, as the design lists, plus `avoid_seconds`. `get(kind)` panics, naming the kind, past the table's end.
 - **`Staggers { look, sniff }`:** how often sight and scent are checked.
@@ -87,12 +88,11 @@ Mine, not asked:
 - **`AlertBefore(Alert)`:** a component, marked opaque. A call is given only when the alert goes from not alarmed at the step's start to alarmed after the settle, and the senses come between, so the start's alert has to be kept. `sense` (step 4) notes it and `settle` reads it. Without it, an animal whose level a hit filled between steps would call when the hunt replay's doesn't (`tests/awareness.rs`, `an_alarm_already_showing_at_the_steps_start_gives_no_call`).
 - **`Body::middle()`** (`src/bodies.rs`): `pos + remainder + size / 2`. It is where an animal's senses are and where others sense it (the hunt replay's `place`).
 - **`avoid_seconds`** in the table: the hunt replay passes a constant 1 to `avoid_collisions`. Settings are passed in, so it is a setting.
-- **The group a call is offered for is the animal's `Kind`.** The hunt has one flock per kind. The design names `GroupCalls<u16, Key>` but not where the group comes from; this is listed as a question in the step 4 report.
 - `WindPlace::now`, and the panic on a kind past the table.
 
 ## M13 part 2: senses, steering and what is shown (step 4, `src/steering.rs`)
 
-- **`Sensed { stature, scent, movement, posture, visible }`:** a component on whatever can be sensed (the hunter; a metroidvania's player), written by the game. Marked opaque. Where it is comes from its `Body`'s middle, and who it is from its `Key`.
+- **`Sensed { stature, scent, movement, posture, visible }`:** a component on whatever can be sensed (the hunter; a metroidvania's player), written by the game. Marked opaque. Where it is comes from its `Body`'s middle, and who it is from its `Key`. The `movement` field was decided Nov 13 (same row, item 2): the game writes it each step, like posture (not chosen: working it out from velocity).
 - **`sense`** (`Phase::PrePhysics`, after `crowd`): each animal first notes its alert as the step begins in `AlertBefore`. Then it senses from its body's middle, facing its vehicle's heading:
     - every `Sensed` thing but itself, in key order: by sight past the scenery (`see_among`) on its `Staggers::look` steps, then by scent on `WindNow`'s velocity on its `Staggers::sniff` steps;
     - the noises in `Heard`, its own left out;
@@ -111,7 +111,6 @@ Mine, not asked:
 - **`dice(key, step, seed)`:** M11's `Dice` with the key in the slot index's place. **`DiceSeed(u64)`** is the seed resource it is rolled with.
 
 Mine, not asked:
-- **`Sensed::movement`:** M13's `Target` needs a movement factor, which the design's field list leaves out. It is a field the game writes, as `posture` is.
 - **A neighbour's width and stature for alarm by sight are its own:** its `Body` width and its kind's stature, found through `Keys`. The hunt replay passes the watcher's own, which is the same there, since neighbours are always of its kind. A neighbour that is gone is skipped.
 - **Neighbours are those on the animal's own layers** (the hunt's `kind.layer`).
 - `DiceSeed` and its name; `Wandering` is optional (`wander` without one adds nothing); `wander` and `hold_still` both set add both, wander first.
@@ -127,7 +126,7 @@ Mine, not asked:
 - `tests/clock.rs` (step 1): `step_now` gives systems the step being run, and inserts `StepNow` when it's missing.
 - `tests/bodies.rs` (step 2): `Body` and `Velocity` hash as `Actor` and `Vec2`; the wrappers spawn and read back; `move_bodies` equals `move_x` then `move_y` on 20 seeded rooms of 30 bodies for 10 steps, with `Moved` right; a body without `Moved` moves and one without `Velocity` stays; `crowd` answers every query as a grid built by hand from the step-start positions, leaving out an unkeyed body; a move reaches the crowd on the next step; a game system orders after `move_bodies` by name.
 - `tests/kitchen_replay.rs` (step 2): the kitchen through the glue matches the plain replay's golden (copied from `engine/physics/tests/replay.rs`), and is the same every run.
-- `tests/awareness.rs` (step 3): `wind` equals `WindSettings::at` for 1,000 steps; `Shown` hashes as the hunt replay's; `Aware`, `Heard`, `Showing` and `Calls` hash as the module types keyed by `u32`; `Aware` spawns and reads back; `settle` and `send_calls` equal the module calls the hunt makes, on 40 animals of three kinds (one silent) with random stimuli for 600 steps; a call is heard on the next step only; an alert already showing at the step's start gives no call; `flip` hands over both buffers; a kind picks its row, and one past the table is refused (native only).
+- `tests/awareness.rs` (step 3): `wind` equals `WindSettings::at` for 1,000 steps; `Shown` hashes as the hunt replay's; `Aware`, `Heard`, `Showing` and `Calls` hash as the module types keyed by `u32`; `Aware` spawns and reads back; `settle` and `send_calls` equal the module calls the hunt makes, on 40 animals of three kinds (one silent) with random stimuli for 600 steps; a call is heard on the next step only; an alert already showing at the step's start gives no call; two flocks of one kind with their own `Group`s keep their own call gaps, without groups the kind is the group, and a grouped and an ungrouped animal call apart; `Group` hashes as its `u16`; `flip` hands over both buffers; a kind picks its row, and one past the table is refused (native only).
 - `tests/steering.rs` (step 4): a small hunt (a calling flock of 20, a silent herd of 10 behind a lead animal, a hedge, trees, a swinging wind, a hunter walking a loop) run through the glue equals the hunt replay's `animal_step` loop after every one of 900 steps: every body, vehicle, wander state and meter, and the noise, shown and call buffers. The run is checked to cover sight, wariness, alarm and calls. The same holds for 300 steps with rows reordered by despawns. Also: the wrappers hash as the module types; `dice` puts the key where the slot was; `sense` notes the alert as the step began; `steer` works without a `Wandering`.
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed.

@@ -36,6 +36,20 @@ impl StateHash for Kind {
     }
 }
 
+/// Which flock or herd an entity calls with: alarm calls are held to one per group in its gap
+/// (`DECISIONS.md`, 2026-11-13, "Track G, ECS glue steps 3 and 4: call groups and movement"). The
+/// game sets it, a flock id; without one, an entity's [`Kind`] is its group. Groups and kinds
+/// share one number space there. Its hash writes the bytes of a `u16`.
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[component(id = "engine_glue::Group")]
+pub struct Group(pub u16);
+
+impl StateHash for Group {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        self.0.hash_state(hasher);
+    }
+}
+
 /// The world's keys: the counter [`Keys::next_key`] hands them out from, and which entity holds
 /// each. Insert it before the first [`Key`] is spawned.
 ///
