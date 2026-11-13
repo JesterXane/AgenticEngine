@@ -56,3 +56,14 @@ fn the_lit_square_is_the_chosen_preset() {
     h.set_preset(Preset::Strong);
     assert_eq!(squares(&h)[..3], [false, false, true]);
 }
+
+#[test]
+fn the_mouse_square_shows_mouse_assist_on_even_at_off() {
+    let mut h = Hunt::new();
+    assert_eq!(squares(&h)[3..], [false, false]);
+    h.set_mouse_assist(true);
+    h.set_preset(Preset::Off);
+    assert_eq!(squares(&h)[3..], [true, false], "on, at strength 0");
+    h.set_lock_on(true);
+    assert_eq!(squares(&h)[3..], [true, true]);
+}

@@ -133,9 +133,6 @@ impl Tuning {
 
     fn preset(&mut self, preset: Preset) {
         self.hunt.set_preset(preset);
-        if self.hunt.settings.strength.mouse > 0.0 {
-            self.hunt.set_mouse_assist(true);
-        }
         self.say(&format!("assist {preset:?}"));
     }
 }
@@ -254,7 +251,7 @@ impl Game for Tuning {
             self.preset(self.hunt.preset.next());
         }
         if pressed(Action::MouseAssist) {
-            let on = self.hunt.settings.strength.mouse == 0.0;
+            let on = !self.hunt.mouse_assist;
             self.hunt.set_mouse_assist(on);
             self.say(&format!("mouse assist {}", if on { "on" } else { "off" }));
         }

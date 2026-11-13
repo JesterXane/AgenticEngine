@@ -251,13 +251,7 @@ impl Drawing {
                 let x = 12.0 + 18.0 * i as f64;
                 p.rect(x, 12.0, 14.0, 14.0, lit(hunt.preset == preset));
             }
-            p.rect(
-                80.0,
-                12.0,
-                14.0,
-                14.0,
-                lit(hunt.settings.strength.mouse > 0.0),
-            );
+            p.rect(80.0, 12.0, 14.0, 14.0, lit(hunt.mouse_assist));
             p.rect(98.0, 12.0, 14.0, 14.0, lit(hunt.settings.strength.lock_on));
         }
         // The reticle, tinted while a target is chosen (Q10 B).
