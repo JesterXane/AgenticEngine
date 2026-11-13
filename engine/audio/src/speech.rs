@@ -275,3 +275,16 @@ impl VoiceDesc {
         }
     }
 }
+
+/// How a character speaks: a design choice a game makes per character (`DECISIONS.md`,
+/// 2026-11-13, "3d part D redesigned: natural voiced lines", point 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Delivery {
+    /// Each line's own recording (the line table's audio id), played as the line opens; the text
+    /// is paced to it (`engine_ui::reveal::Reveal::fitted`).
+    #[default]
+    Lines,
+    /// Gibberish: a sampled syllable as each syllable of the text is drawn, in this voice
+    /// ([`Speaker`], [`VoiceDesc`]).
+    Gibberish(VoiceDesc),
+}

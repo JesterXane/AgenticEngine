@@ -4,7 +4,7 @@
 //! Losing focus during play pauses it, as Meat Grinder does.
 
 use crate::audio::{self, Music, MusicEvent, Sfx};
-use crate::talk::{Syllables, Talk};
+use crate::talk::{Loading, Talk};
 use crate::{Action, Sc, Sim, Sound, VIEW, bind};
 use engine_audio::{Clock, Gain, Report, Sender};
 use engine_host::{AudioInfo, AudioSetup, Config, Game, Graphics, GraphicsConfig};
@@ -34,9 +34,10 @@ pub struct SampleGame {
     /// Whether the director has been told play began; a scene that began before the audio
     /// started is told when the music is ready.
     told_start: bool,
-    /// The talking sign (3d step 10c), and its syllables while they load.
+    /// The talking sign (3d step 10c), and its voice while it loads (with the device's rate
+    /// and the voice bus).
     talk: Talk,
-    syllables: Option<Syllables>,
+    loading: Option<(Loading, u32, engine_audio::BusId)>,
 }
 
 impl SampleGame {
@@ -65,18 +66,23 @@ impl SampleGame {
             },
             told_start: false,
             talk: Talk::new(),
-            syllables: None,
+            loading: None,
         }
     }
 
-    /// The talking sign's step: its syllables loading, then the line revealed and spoken.
+    /// The talking sign's step: its voice loading, then the line revealed and spoken.
     fn step_talk(&mut self) {
-        if let (Some(loading), Some((sender, _))) = (&mut self.syllables, &mut self.audio)
-            && let Some(speaker) = loading.pump(sender)
+        if let (Some((loading, rate, bus)), Some((sender, _))) =
+            (&mut self.loading, &mut self.audio)
         {
-            self.talk.set_speaker(speaker);
-            self.syllables = None;
-            self.say("audio: the sign's voice is loaded".into());
+            let done = match loading {
+                Loading::Line(load) | Loading::Syllables(load) => load.pump(sender),
+            };
+            if done {
+                self.talk.loaded(loading, *rate, *bus);
+                self.loading = None;
+                self.say("audio: the sign's voice is loaded".into());
+            }
         }
         let dt = 1.0 / f64::from(self.config().rate_hz);
         let sender = self.audio.as_mut().map(|(sender, _)| sender);
@@ -222,8 +228,12 @@ impl Game for SampleGame {
             Err(e) => self.say(format!("audio: no music ({e})")),
         }
         let voice_bus = layout.bus("voice").map_err(|e| format!("{e:?}"));
-        match voice_bus.and_then(|bus| Syllables::new(rate, 0, bus)) {
-            Ok(syllables) => self.syllables = Some(syllables),
+        let loading = voice_bus.and_then(|bus| {
+            Loading::new(self.talk.delivery(), self.talk.line(), rate).map(|l| (l, bus))
+        });
+        match loading {
+            Ok((Some(loading), bus)) => self.loading = Some((loading, rate, bus)),
+            Ok((None, _)) => self.say("audio: the sign's line has no kept recording yet".into()),
             Err(e) => self.say(format!("audio: the sign has no voice ({e})")),
         }
     }

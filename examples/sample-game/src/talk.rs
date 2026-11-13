@@ -1,21 +1,29 @@
 //! The talking sign (3d step 10c; `docs/design/3d-audio-rest.md`, "Step 10, the gate, in
-//! parts"; `DECISIONS.md`, "3d's remaining parts, the design questions", Q5 to Q8, and "3d step
-//! 9, the sign's syllables approved").
+//! parts"; `DECISIONS.md`, "3d's remaining parts, the design questions", Q6 to Q8, and the Nov 13
+//! rows "3d part D redesigned: natural voiced lines" and "3d part D, the voice model chosen").
 //!
-//! A wooden sign stands near the start. Walking up to it reveals its line from the game's line
-//! table (`lines.txt`) in a dialogue box, letter by letter in simulation time
-//! (`engine_ui::reveal`), and each syllable is spoken as its letter is drawn: one of the sign's
-//! sampled syllables, never the same twice in a row, pitched by its voice and the phrase
-//! (`engine_audio::VoiceDesc`), hashed from the line's id so the line always sounds the same.
-//! Walking away skips the rest and hushes it; coming back speaks it again.
+//! A wooden sign stands near the start. Walking up to it opens a dialogue box and reveals its
+//! line from the game's line table (`lines.txt`) letter by letter in simulation time
+//! (`engine_ui::reveal`). Walking away skips the rest and silences it; coming back speaks it
+//! again. How the sign speaks is its [`Delivery`], a design choice:
 //!
-//! The syllables are the owner's seven kept takes (`art/masters/voice/`), each sliced by its cut
-//! list (`art/cuts/`) at load, resampled to the device's rate and streamed into the graph's PCM
-//! arena a few a step ([`Syllables`]). Every text the box can show (each prefix of the line) is
+//! - **[`Delivery::Lines`]** (the sign's): the line's own recording, named by its audio id in the
+//!   line table and kept by the owner (`art/masters/voice/`, voiced by Ming-3.0-tts through
+//!   audio.cpp), plays as the box opens, and the text is paced to it (`Reveal::fitted`) so the
+//!   last word appears as it is spoken.
+//! - **[`Delivery::Gibberish`]**: babble, a sampled syllable as each syllable is drawn, never the
+//!   same twice in a row, pitched by the voice and the phrase and hashed from the line's id; the
+//!   syllables are the owner's seven kept sung strips sliced by their cut lists.
+//!
+//! Sounds are resampled to the device's rate at load and streamed into the graph's PCM arena a
+//! few frames a step ([`PcmLoad`]). Every text the box can show (each prefix of the line) is
 //! registered at load, as the game's other texts are.
 
 use crate::{Sim, TILE};
-use engine_audio::{BusId, Mood, PcmId, Sender, Speaker, Tone, VoiceDesc, resample, sample_to_i16};
+use engine_audio::{
+    BusId, Command, Delivery, Gain, Mood, PcmId, Sender, Source, Speaker, Tone, VoiceDesc, VoiceId,
+    resample, sample_to_i16,
+};
 use engine_audio_decode::{cuts, wav::Sound};
 use engine_render::color::Color;
 use engine_render::renderer::Renderer;
@@ -30,7 +38,12 @@ pub const LINES: &str = include_str!("../lines.txt");
 /// The sign's line in it.
 pub const SIGN_LINE: &str = "sign.welcome";
 
-/// The kept takes and their cut lists, in order.
+/// How the sign speaks: its line's recording. `Delivery::Gibberish(voice())` makes it babble.
+pub fn sign_delivery() -> Delivery {
+    Delivery::Lines
+}
+
+/// The kept sung strips and their cut lists, for gibberish.
 const MASTERS: [&[u8]; 7] = [
     include_bytes!("../art/masters/voice/sign-voice-1.flac"),
     include_bytes!("../art/masters/voice/sign-voice-2.flac"),
@@ -49,6 +62,18 @@ const CUTS: [&str; 7] = [
     include_str!("../art/cuts/sign-voice-6.cuts"),
     include_str!("../art/cuts/sign-voice-7.cuts"),
 ];
+
+/// The kept recording of each line with an audio id, by that id (the masters the owner keeps on
+/// the line's contact sheet).
+const RECORDINGS: &[(&str, &[u8])] = &[];
+
+/// The recording of the line with audio id `audio`, if one has been kept.
+pub fn recording(audio: &str) -> Option<&'static [u8]> {
+    RECORDINGS
+        .iter()
+        .find(|(id, _)| *id == audio)
+        .map(|(_, bytes)| *bytes)
+}
 
 /// The fades each sliced syllable gets: in over 4 ms, out over 20 ms (as the owner heard them).
 const FADE_IN_SECONDS: f64 = 0.004;
@@ -94,42 +119,56 @@ pub fn load_texts(renderer: &mut Renderer) -> Result<(), String> {
     Ok(())
 }
 
-/// The sign's syllables, sliced at the masters' rate (mono, -1 to 1).
+/// A sound's channels mixed to mono.
+fn mono(sound: &Sound) -> Vec<f64> {
+    let channels = sound.channels();
+    (0..sound.frames())
+        .map(|i| channels.iter().map(|c| c[i]).sum::<f64>() / channels.len() as f64)
+        .collect()
+}
+
+/// A FLAC or WAV file, read.
+fn read(bytes: &[u8]) -> Result<Sound, String> {
+    if bytes.starts_with(b"fLaC") {
+        Sound::from_flac(bytes)
+    } else {
+        Sound::from_wav(bytes)
+    }
+}
+
+/// The sign's syllables, sliced at the strips' rate (mono, -1 to 1).
 pub fn slices() -> Result<(u32, Vec<Vec<f32>>), String> {
     let mut rate = 0;
     let mut all = Vec::new();
     for (bytes, list) in MASTERS.iter().zip(CUTS) {
         let sound = Sound::from_flac(bytes)?;
         rate = sound.rate();
-        let channels = sound.channels();
-        let mono: Vec<f64> = (0..sound.frames())
-            .map(|i| channels.iter().map(|c| c[i]).sum::<f64>() / channels.len() as f64)
-            .collect();
         let fade_in = (FADE_IN_SECONDS * f64::from(rate)).round() as usize;
         let fade_out = (FADE_OUT_SECONDS * f64::from(rate)).round() as usize;
-        all.extend(cuts::slice(&mono, &cuts::parse(list)?, fade_in, fade_out));
+        all.extend(cuts::slice(
+            &mono(&sound),
+            &cuts::parse(list)?,
+            fade_in,
+            fade_out,
+        ));
     }
     Ok((rate, all))
 }
 
-/// Streams the syllables into the graph's PCM arena, a few frames a step, then gives the
-/// speaker.
-pub struct Syllables {
-    /// Each buffer's samples at the device's rate, and how many have been written.
-    queue: Vec<(PcmId, Vec<i16>, usize, bool)>,
-    bus: BusId,
-}
-
-/// Samples written a step at most (my detail: about a twentieth of a second of syllables at
-/// 48 kHz, so loading never holds a step up).
+/// Samples written a step at most (my detail: about a twentieth of a second at 48 kHz, so
+/// loading never holds a step up).
 const LOAD_BUDGET: usize = 2_400;
 
-impl Syllables {
-    /// The sign's syllables for a device at `rate`, as buffers `PcmId(first)` and up, for the
-    /// voice bus `bus`.
-    pub fn new(rate: u32, first: u32, bus: BusId) -> Result<Syllables, String> {
-        let (from, slices) = slices()?;
-        let queue = slices
+/// Mono buffers streamed into the graph's PCM arena a few frames a step.
+pub struct PcmLoad {
+    /// Each buffer's samples at the device's rate, how many are written, and whether reserved.
+    queue: Vec<(PcmId, Vec<i16>, usize, bool)>,
+}
+
+impl PcmLoad {
+    /// `buffers` (mono, -1 to 1, at `from` Hz) as `PcmId(first)` and up, at the device's `rate`.
+    pub fn new(buffers: &[Vec<f32>], from: u32, rate: u32, first: u32) -> PcmLoad {
+        let queue = buffers
             .iter()
             .enumerate()
             .map(|(i, s)| {
@@ -138,11 +177,20 @@ impl Syllables {
                 (PcmId(first + i as u32), samples, 0, false)
             })
             .collect();
-        Ok(Syllables { queue, bus })
+        PcmLoad { queue }
     }
 
-    /// One step's share of loading. Returns the speaker once every syllable is in.
-    pub fn pump(&mut self, sender: &mut Sender) -> Option<Speaker> {
+    pub fn ids(&self) -> Vec<PcmId> {
+        self.queue.iter().map(|q| q.0).collect()
+    }
+
+    /// Each buffer's length in frames at the device's rate.
+    pub fn frames(&self) -> Vec<usize> {
+        self.queue.iter().map(|q| q.1.len()).collect()
+    }
+
+    /// One step's share of loading. True once every buffer is in.
+    pub fn pump(&mut self, sender: &mut Sender) -> bool {
         let mut budget = LOAD_BUDGET;
         for (id, samples, written, reserved) in &mut self.queue {
             if *written == samples.len() && *reserved {
@@ -150,7 +198,7 @@ impl Syllables {
             }
             if !*reserved {
                 if !sender.pcm_reserve(*id, samples.len() as u32, 1) {
-                    return None;
+                    return false;
                 }
                 *reserved = true;
             }
@@ -158,21 +206,57 @@ impl Syllables {
                 let take = (samples.len() - *written).min(budget);
                 let n = sender.pcm_write(*id, *written as u32, &samples[*written..*written + take]);
                 if n == 0 {
-                    return None;
+                    return false;
                 }
                 *written += n;
                 budget -= n;
             }
             if *written < samples.len() || !sender.pcm_ready(*id) {
-                return None;
+                return false;
             }
         }
-        Speaker::new(self.queue.iter().map(|q| q.0).collect(), self.bus)
+        true
     }
 }
 
-/// The sign's voice (my tuning: a little lower than the recordings, a narrow range, a little
-/// emphasis).
+/// The sounds a delivery needs, loading.
+pub enum Loading {
+    /// The line's recording.
+    Line(PcmLoad),
+    /// The syllables.
+    Syllables(PcmLoad),
+}
+
+impl Loading {
+    /// What `delivery` needs for `line` at the device's `rate`, as buffers from `PcmId(0)`;
+    /// `None` for a line with no kept recording.
+    pub fn new(delivery: Delivery, line: &Line, rate: u32) -> Result<Option<Loading>, String> {
+        match delivery {
+            Delivery::Lines => {
+                let Some(bytes) = line.audio.as_deref().and_then(recording) else {
+                    return Ok(None);
+                };
+                let sound = read(bytes)?;
+                let samples: Vec<f32> = mono(&sound).iter().map(|&s| s as f32).collect();
+                Ok(Some(Loading::Line(PcmLoad::new(
+                    &[samples],
+                    sound.rate(),
+                    rate,
+                    0,
+                ))))
+            }
+            Delivery::Gibberish(_) => {
+                let (from, slices) = slices()?;
+                Ok(Some(Loading::Syllables(PcmLoad::new(
+                    &slices, from, rate, 0,
+                ))))
+            }
+        }
+    }
+}
+
+/// The sign's babble voice (my tuning: a little lower than the strips, a narrow range, a little
+/// emphasis), for [`Delivery::Gibberish`].
 pub fn voice() -> VoiceDesc {
     VoiceDesc {
         pitch: 0.95,
@@ -185,8 +269,15 @@ pub fn voice() -> VoiceDesc {
 /// The talking sign's state (see the module's notes).
 pub struct Talk {
     line: Line,
-    voice: VoiceDesc,
+    delivery: Delivery,
     reveal: Option<Reveal>,
+    /// The voice bus, once audio runs.
+    bus: Option<BusId>,
+    /// For lines: the recording's buffer and length in seconds, once loaded, and the voice
+    /// playing it.
+    recording: Option<(PcmId, f64)>,
+    playing: Option<VoiceId>,
+    /// For gibberish: the speaker, once the syllables are loaded.
     speaker: Option<Speaker>,
     /// The sign, the box behind the text and the text, once made.
     nodes: Option<[NodeId; 3]>,
@@ -199,19 +290,42 @@ impl Default for Talk {
 }
 
 impl Talk {
+    /// The sign, speaking as [`sign_delivery`] says.
     pub fn new() -> Talk {
+        Talk::with(sign_delivery())
+    }
+
+    pub fn with(delivery: Delivery) -> Talk {
         Talk {
             line: sign_line(),
-            voice: voice(),
+            delivery,
             reveal: None,
+            bus: None,
+            recording: None,
+            playing: None,
             speaker: None,
             nodes: None,
         }
     }
 
-    /// Gives the sign its voice, once the syllables are loaded.
-    pub fn set_speaker(&mut self, speaker: Speaker) {
-        self.speaker = Some(speaker);
+    pub fn line(&self) -> &Line {
+        &self.line
+    }
+
+    pub fn delivery(&self) -> Delivery {
+        self.delivery
+    }
+
+    /// Takes what finished loading: the recording (at `rate`) or the syllables, for `bus`.
+    pub fn loaded(&mut self, loading: &Loading, rate: u32, bus: BusId) {
+        self.bus = Some(bus);
+        match loading {
+            Loading::Line(load) => {
+                let seconds = load.frames()[0] as f64 / f64::from(rate);
+                self.recording = Some((load.ids()[0], seconds));
+            }
+            Loading::Syllables(load) => self.speaker = Speaker::new(load.ids(), bus),
+        }
     }
 
     /// Whether the line is showing.
@@ -232,29 +346,56 @@ impl Talk {
         let distance = (dx * dx + dy * dy).sqrt();
         let now = step as f64 * dt;
         if self.reveal.is_none() && distance <= TALK_NEAR {
-            self.reveal = Some(Reveal::new(&self.line.text, RevealStyle::default(), now));
-            if let Some(speaker) = &mut self.speaker {
-                speaker.begin_line();
-            }
+            self.start(now, sender.as_deref_mut());
         } else if self.reveal.is_some() && distance >= TALK_FAR {
-            self.reveal = None;
-            if let (Some(speaker), Some(sender)) = (&mut self.speaker, sender.as_deref_mut()) {
-                speaker.hush(sender);
-            }
+            self.stop(sender.as_deref_mut());
         }
-        if let (Some(reveal), Some(speaker), Some(sender)) =
-            (&self.reveal, &mut self.speaker, sender)
+        if let (Delivery::Gibberish(voice), Some(reveal), Some(speaker), Some(sender)) =
+            (self.delivery, &self.reveal, &mut self.speaker, sender)
         {
             for mark in reveal.in_step(step, dt) {
                 let tone = Tone::of(mark.before_pause, mark.question);
                 let syllable =
-                    self.voice
-                        .syllable(speaker, self.line.key(), mark.index, tone, Mood::CALM);
-                let voice = sender.next_voice();
-                speaker.say(sender, voice, syllable, None);
+                    voice.syllable(speaker, self.line.key(), mark.index, tone, Mood::CALM);
+                let id = sender.next_voice();
+                speaker.say(sender, id, syllable, None);
             }
         }
         self.draw(sim, now);
+    }
+
+    /// Opens the box: the line paced to its recording, which starts playing; or, babbling or
+    /// with nothing loaded yet, revealed at the usual rate.
+    fn start(&mut self, now: f64, sender: Option<&mut Sender>) {
+        let style = RevealStyle::default();
+        match (self.delivery, self.recording, self.bus, sender) {
+            (Delivery::Lines, Some((buffer, seconds)), Some(bus), Some(sender)) => {
+                self.reveal = Some(Reveal::fitted(&self.line.text, style, now, seconds));
+                let voice = sender.play(Source::Pcm { buffer }, bus, Gain::linear(1.0), None);
+                self.playing = Some(voice);
+            }
+            _ => {
+                self.reveal = Some(Reveal::new(&self.line.text, style, now));
+                if let Some(speaker) = &mut self.speaker {
+                    speaker.begin_line();
+                }
+            }
+        }
+    }
+
+    /// Closes the box and silences what it was saying.
+    fn stop(&mut self, sender: Option<&mut Sender>) {
+        self.reveal = None;
+        let Some(sender) = sender else {
+            self.playing = None;
+            return;
+        };
+        if let Some(voice) = self.playing.take() {
+            sender.send(Command::Stop { voice }, None);
+        }
+        if let Some(speaker) = &mut self.speaker {
+            speaker.hush(sender);
+        }
     }
 
     fn draw(&mut self, sim: &mut Sim, now: f64) {

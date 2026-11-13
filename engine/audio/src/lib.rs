@@ -67,7 +67,7 @@ pub use spatial::{
     distance_gain, plane_point, spatialize,
 };
 pub use spatializer::{CommandSink, Spatializer};
-pub use speech::{Mood, SPEAKER_VOICES, Speaker, Syllable, Tone, VoiceDesc};
+pub use speech::{Delivery, Mood, SPEAKER_VOICES, Speaker, Syllable, Tone, VoiceDesc};
 pub use synth::{
     FilterKind, Param, ParamEvent, Wave, biquad_coefficients, q_from_web_audio_db, wave_sample,
 };
