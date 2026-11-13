@@ -66,7 +66,8 @@ fn the_same_rolls_pick_the_same_samples() {
 
 fn sink() -> RecordingSink {
     let mut config = AudioConfig::new(vec![BusDesc::root("master")]);
-    config.pcm_arena_bytes = 4 * 4096;
+    // Room for the hush test's one-second buffer (96 KB).
+    config.pcm_arena_bytes = 256 * 1024;
     RecordingSink::new(&config, RATE).unwrap()
 }
 
