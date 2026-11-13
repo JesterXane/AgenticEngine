@@ -22,11 +22,11 @@ Tests:
 
 - `MemoryBackend` keeps saves in `saves` and corrupt ones in `set_aside`, which tests can read and seed; `with(namespace, text)` starts it with one save.
 - `FailingBackend::everything()` fails every call, like blocked storage. `FailingBackend::writes()` fails only writes, like full storage. Its flags can be set one by one.
-- Tests: `tests/storage.rs`.
+- Tests: `tests/storage.rs` (its track G, M14 cases, list and remove, first run 2026-11-13 with the rest of the file, natively and as Wasm in Node: 11 pass).
 
 ## Fake clock (`clock`)
 
-`FakeClock::new(ns)` implements `engine-platform`'s `Clock`. `advance(ns)` (saturating) and `set(ns)` (backward too) move it. Clones share one time, so a test keeps one handle and gives another to the code under test. Tests: `tests/clock.rs`.
+`FakeClock::new(ns)` implements `engine-platform`'s `Clock`. `advance(ns)` (saturating) and `set(ns)` (backward too) move it. Clones share one time, so a test keeps one handle and gives another to the code under test. Tests: `tests/clock.rs` (with the M14 `FakeWallClock`, first run 2026-11-13 natively and as Wasm in Node: 4 pass).
 
 ## Recording render backend (`render`)
 
