@@ -2919,6 +2919,7 @@ dependencies = [
  "engine-core",
  "engine-ecs",
  "engine-physics",
+ "engine-render",
  "wasm-bindgen-test",
 ]
 

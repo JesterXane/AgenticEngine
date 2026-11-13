@@ -172,9 +172,28 @@ How the test matches the plain replay:
 
 Not carried over: the plain replay's own counts of smells, hidden sightings and calls, and its tests of them. They are not glue state, and the plain replay still checks them. Design test 5 (rows reordered by despawns) is in `tests/steering.rs` (step 4), not in this replay.
 
+## M5 first person (step 8, `src/eye.rs`)
+
+- **`Eye(EyePose)`:** a component, whose hash is the pose's. **`EyeHeight(f64)`** is how high it stands over its body. Neither is reflected yet (step 13).
+- **`Viewer`:** a tag on the eye that draws and listens. Only one entity may have it.
+- **`eye_follows_body`** (`Phase::Physics`, after `move_bodies`): an eye with a `Body` and an `EyeHeight` stands over the body's middle at that height. Its turn, look and field of view are left alone.
+- **`Facing { heading, views, mirror }`:** a billboard's heading and painted views, set by the game.
+- **`ShownView(DirectionView)`:** what a billboard shows, marked opaque.
+- **`direction_views`** (`Phase::PostPhysics`): `ShownView` from `direction_view(heading, viewer's yaw, views, mirror)`. With no viewer nothing changes.
+- **`view(&mut World, logical_height) -> Option<View>`:** the viewer's eye through `view_from_pose`, for the game's render sync. It is `None` with no viewer.
+- **`viewer_forward`** (`Phase::Physics`, before `cards`): sets `CardForward` to the viewer's forward, so cards face the viewer, as the design says. A game whose cards face another way (the hunt replay's face the field's middle) leaves it out and sets `CardForward` itself.
+
+`engine-glue` now also depends on `engine-render`, without its default features as engine-extract has it (Q1).
+
+Mine, not asked:
+- `view` takes `&mut World`, since a query state needs one. The design wrote `&World`.
+- Two viewers panic, naming the count.
+- `viewer_forward` and its name, and leaving `CardForward` alone with no viewer.
+- `Facing::heading` is the game's to set, for example from a vehicle's heading.
+
 ## Not built yet
 
-- Design steps 8 to 15 (`docs/design/g-ecs-glue.md`, section 11).
+- Design steps 9 to 15 (`docs/design/g-ecs-glue.md`, section 11).
 
 ## Tests
 
@@ -188,5 +207,6 @@ Not carried over: the plain replay's own counts of smells, hidden sightings and 
 - `tests/projectile_replay.rs` (step 5): the projectile hunt through the glue matches the plain replay's golden (copied from `engine/physics/tests/projectile_replay.rs`), and hits animals and scenery.
 - `tests/brains.rs` (step 6): `Brain` and `Intent` hash as said; a kind picks its tree, and one past the end is refused (native only); a game `think` through the glue (`Trees`, `dice` by key, 24 animals keyed out of storage order, a tree with a random node) equals ticking each brain with `Dice` by key for 300 steps, and every action comes up.
 - `tests/hunt_replay.rs` (step 7): the hunt through the glue matches the plain replay's golden (copied from `engine/behavior/tests/hunt_replay.rs`), and does on 1, 2, 4 and 8 threads with the deterministic flag off and on.
+- `tests/eye.rs` (step 8): `Eye` hashes as `EyePose`, and the wrappers read back; the eye stands over its body's middle at its height after the move, and one with no body stays; `direction_views` equals `direction_view` against the viewer's yaw, and does nothing without a viewer; `view` is the viewer's eye through `view_from_pose`, or `None`; two viewers are refused (native only); `viewer_forward` sets `CardForward` to the viewer's forward, and leaves it without one.
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both. After step 7: `tests/hunt_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both. After step 7: `tests/hunt_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 8: `tests/eye.rs` natively 7 passed, on WebAssembly 6 passed (the refusal is native only); every earlier file still passes on both.

@@ -13,6 +13,7 @@ mod awareness;
 mod bodies;
 mod brains;
 mod clock;
+mod eye;
 mod keys;
 mod shots;
 mod steering;
@@ -24,6 +25,10 @@ pub use awareness::{
 pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
 pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
+pub use eye::{
+    Eye, EyeHeight, Facing, ShownView, Viewer, direction_views, eye_follows_body, view,
+    viewer_forward,
+};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
 pub use shots::{
     CardForward, CardGrid, HurtShapes, Hurtbox, ProjectileKinds, Shot, ShotLimits, cards,

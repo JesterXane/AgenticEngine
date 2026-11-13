@@ -12,6 +12,8 @@ engine-core = { path = "../core" }
 engine-behavior = { path = "../behavior" }
 engine-ecs = { path = "../ecs" }
 engine-physics = { path = "../physics" }
+# For the first-person view helper; without runtime text, as engine-extract has it.
+engine-render = { path = "../render", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
