@@ -5375,6 +5375,22 @@ const SIX_LIGHT_KINDS: [Kind; 4] = [
     Kind::SixLightRays,
 ];
 
+/// Whether a pipeline kind draws particles (the item, motion, count and GI variants).
+fn is_particle_kind(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Particles | Kind::VelParticles | Kind::CountParticles | Kind::GiParticles(_)
+    )
+}
+
+/// Whether a frame's batches draw any particles.
+fn draws_particles(batches: &Batches) -> bool {
+    batches
+        .draws
+        .iter()
+        .any(|d| matches!(d.source, Source::Particles(_)))
+}
+
 /// A texture's coverage mask is at most this many texels a side.
 const MASK_SIDE: u32 = 64;
 
@@ -6812,6 +6828,11 @@ pub struct Renderer {
     overdraw_target: Option<Offscreen>,
     /// The last rendered frame's passes and target memory.
     frame_cost: Option<FrameCost>,
+    /// Whether the frame being rendered draws particles: their pipelines are built only for a
+    /// frame that does, not up front, for load time and so a renderer needs no particle shader
+    /// until one is drawn (`DECISIONS.md`, "Track G, the modules' test runs: WARP and the Wasm
+    /// runner", and "3d step 9, making the syllables", point 3).
+    particles_this_frame: bool,
 }
 
 /// How many frames the overlay averages.
@@ -7417,6 +7438,7 @@ impl Renderer {
             gi_debug: None,
             overdraw_target: None,
             frame_cost: None,
+            particles_this_frame: false,
         };
         for kind in ITEM_KINDS {
             renderer.pipeline(gpu, kind, TARGET_FORMAT, samples);
@@ -7524,6 +7546,10 @@ impl Renderer {
         samples: u32,
         depth: Option<DepthMode>,
     ) {
+        // Particle pipelines wait for a frame that draws particles.
+        if is_particle_kind(kind) && !self.particles_this_frame {
+            return;
+        }
         let made = match depth {
             None => self.pipelines.contains_key(&(kind, format, samples)),
             Some(mode) => self
@@ -10325,6 +10351,7 @@ impl Renderer {
                 add(&[&frame.screen]);
             }
         }
+        self.particles_this_frame = draws_particles(&batches);
         self.push_overlay(&mut batches, viewport, target.size);
         if let Some(last) = runs.last_mut() {
             if self.gi_auto.is_some()
@@ -13557,6 +13584,7 @@ impl Renderer {
             let added = batch_passes_at(&passes, device_scale, region, mesh_known, text);
             batches.append(added);
         }
+        self.particles_this_frame = draws_particles(&batches);
         self.push_overlay(&mut batches, viewport, target.size);
         self.upload_meshes(gpu, &batches, frame.time);
         let rows = self.ramps.capacity as f32;
