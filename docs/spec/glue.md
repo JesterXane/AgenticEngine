@@ -153,9 +153,28 @@ Mine, not asked:
 - `Intent`'s hash. `Option` has no `StateHash` in engine-core, so it is a flag, then the action.
 - `Intent<A>`'s `Component` is implemented by hand, since `A` is the game's type and the derive would reflect it.
 
+## The M13 hunt through the glue (step 7, `tests/hunt_replay.rs`)
+
+No new crate code. The M13 hunt of `engine/behavior/tests/hunt_replay.rs` runs through the glue's systems in `Phases`, in this order:
+- **Input:** `step_now`, `wind` and the game's hunter.
+- **PrePhysics:** `crowd`, `sense`, `settle`, `send_calls`, the game's `think` (`Trees`, `dice`, `Drive`), then `steer`.
+- **Physics:** `move_bodies`, `cards`, `fly_shots`, the game's hit reactions, `spent_shots`, then the game's footsteps and firing.
+- **PostPhysics:** `show`, then `flip`.
+
+How the test matches the plain replay:
+- **Keys:** animals keep keys 0 to 47, given explicitly, and the hunter `u32::MAX`. The hunter is a `Sensed` entity with a zero-size `Body` whose middle is exactly his place.
+- **Call groups:** no animal has a `Group`, so each calls in its `Kind`'s group, as the plain replay's flocks do.
+- **The hash** reads the plain replay's fields in its order, by key.
+    - Shots are written by their launch numbers.
+    - The plain replay keys call groups by a `u8` and the glue by a `u16`, so the test writes each group's last call (`GroupCalls::last_call`) in the plain replay's bytes. A step's offers are always taken by the checkpoint.
+
+**It matches the plain golden** (re-recorded 2026-11-13 for group calls) at all 21 checkpoints, natively and on WebAssembly. It matches again on 1, 2, 4 and 8 threads, with the deterministic flag off and on (design test 6). On WebAssembly's stable build a world runs on one thread (`docs/spec/ecs.md`, "The web"), so there the thread counts check only that the setting changes nothing.
+
+Not carried over: the plain replay's own counts of smells, hidden sightings and calls, and its tests of them. They are not glue state, and the plain replay still checks them. Design test 5 (rows reordered by despawns) is in `tests/steering.rs` (step 4), not in this replay.
+
 ## Not built yet
 
-- Design steps 7 to 15 (`docs/design/g-ecs-glue.md`, section 11).
+- Design steps 8 to 15 (`docs/design/g-ecs-glue.md`, section 11).
 
 ## Tests
 
@@ -168,5 +187,6 @@ Mine, not asked:
 - `tests/shots.rs` (step 5): `cards` faces the card forward from the step's start to its end; `fly_shots` equals `Projectile::step` against every target, with hits sorted by shot key, on 6 seeded ranges of 40 shots of two kinds stored in the reverse of key order, for 40 steps; `spent_shots` removes after lingering stopped and after the longest flight; `launch` spawns with a new key and `Projectile::launch`'s flight; a shot's hash.
 - `tests/projectile_replay.rs` (step 5): the projectile hunt through the glue matches the plain replay's golden (copied from `engine/physics/tests/projectile_replay.rs`), and hits animals and scenery.
 - `tests/brains.rs` (step 6): `Brain` and `Intent` hash as said; a kind picks its tree, and one past the end is refused (native only); a game `think` through the glue (`Trees`, `dice` by key, 24 animals keyed out of storage order, a tree with a random node) equals ticking each brain with `Dice` by key for 300 steps, and every action comes up.
+- `tests/hunt_replay.rs` (step 7): the hunt through the glue matches the plain replay's golden (copied from `engine/behavior/tests/hunt_replay.rs`), and does on 1, 2, 4 and 8 threads with the deterministic flag off and on.
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both. After step 7: `tests/hunt_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both.
