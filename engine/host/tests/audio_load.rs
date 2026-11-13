@@ -308,3 +308,58 @@ fn an_idle_loader_does_nothing() {
     assert!(loader.pump(&mut sender, 4096).is_empty());
     assert_eq!(sender.dropped(), 0);
 }
+
+/// The loader leaves the queue's last `Sender::command_room()` records free and sends the rest
+/// over the next frames, as the music feeder does (`DECISIONS.md`, 2026-11-12, "Track G,
+/// choices revisited in the M9, M3 and M13 demos", M3 loader headroom). So commands a game
+/// sends after a big load in the same frame are not dropped.
+#[test]
+fn a_big_load_leaves_room_for_the_commands_after_it() {
+    // 4096 records hold about 127,000 samples; the room left is 1024 records.
+    let (mut graph, mut sender, mut consumer) = graph(200_000, 4096);
+    assert_eq!(sender.command_room(), 1024);
+    let samples = pattern(200_000);
+    let mut loader = SoundLoader::new(RATE);
+    loader.load(PcmId(4), wav(1, RATE, &samples));
+    // The first call reads the file.
+    assert!(loader.pump(&mut sender, usize::MAX).is_empty());
+    graph.drain(&mut consumer);
+    // The next may send it all, by its budget, but the queue can't take it in one frame.
+    assert!(loader.pump(&mut sender, usize::MAX).is_empty());
+    // Commands sent after it in the same frame fit.
+    let master = graph.layout().root();
+    for n in 0..16 {
+        assert!(
+            sender.send(
+                Command::BusGain {
+                    bus: master,
+                    gain: Gain::UNITY
+                },
+                None
+            ),
+            "command {n} was dropped"
+        );
+    }
+    assert_eq!(sender.dropped(), 0);
+    graph.drain(&mut consumer);
+    // And the rest of the load follows over the next frames, every sample of it.
+    let (done, _) = run(
+        &mut loader,
+        &mut graph,
+        &mut sender,
+        &mut consumer,
+        usize::MAX,
+    );
+    assert_eq!(
+        done,
+        [LoadDone::Loaded {
+            buffer: PcmId(4),
+            frames: 200_000,
+            channels: 1
+        }]
+    );
+    assert_eq!(sender.dropped(), 0);
+    assert_eq!((graph.stats().invalid, graph.stats().dropped), (0, 0));
+    let (left, _) = play(&mut graph, PcmId(4), 200_000);
+    assert!((0..200_000).all(|n| left[n] == sample_from_i16(samples[n])));
+}
