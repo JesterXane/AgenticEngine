@@ -8,13 +8,14 @@
 use engine_behavior::Dice;
 use engine_behavior::sense::{Eye, Stature, Target, visible_fraction};
 use engine_behavior::steer::{
-    Boid, Vehicle, Wander, avoid_collisions, flee, flock, follow_leader, match_velocity, wander,
+    Boid, Obstacle as Circle, Vehicle, Wander, avoid_collisions, avoid_obstacles, flee, flock,
+    follow_leader, match_velocity, wander,
 };
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{Vec2, Vec3};
-use engine_ecs::Component;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
+use engine_ecs::{Component, Reflect};
 
 use crate::awareness::{AlertBefore, Aware, Heard, SenseKinds, Showing, Shown, Staggers, WindNow};
 use crate::bodies::{Body, Crowd, Scenery, Velocity};
@@ -184,6 +185,17 @@ pub fn sense(
     });
 }
 
+/// Something steered animals curve round (`DECISIONS.md`, 2026-11-13, "Track G, ECS glue: steering
+/// avoids obstacles"): a circle of `radius` at its [`Body`]'s middle, which [`steer`] gives
+/// engine-behavior's `avoid_obstacles`. The game puts it on what animals should go round, such as
+/// the hunter. Every steered animal avoids every obstacle but its own; an obstacle with no body
+/// is left out. Saved, with the fixed id `engine_glue::Obstacle`.
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
+#[component(id = "engine_glue::Obstacle")]
+pub struct Obstacle {
+    pub radius: f64,
+}
+
 /// What [`steer`] reads and writes of each animal.
 type Steered = (
     &'static Key,
@@ -197,14 +209,29 @@ type Steered = (
 
 /// For `Phase::PrePhysics`, after the game's `think`: each animal's steering from its
 /// [`Drive`], in the decided budget order (`docs/spec/behavior.md`, steering, M13-Q7 C): avoid
+/// the [`Obstacle`]s ahead (a corridor as wide as its body, the kind's `avoid_seconds` long), then
 /// its neighbours, keep its distance, flee, then follow its lead animal or flock, then wander or
 /// hold still. Its [`Velocity`] is the vehicle's new velocity, for `move_bodies`.
 pub fn steer(
     (now, dt, seed): (Res<StepNow>, Res<FixedDt>, Res<DiceSeed>),
     (crowd, showing, kinds): (Res<Crowd>, Res<Showing>, Res<SenseKinds>),
     mut animals: Query<Steered>,
+    mut obstacles: Query<(&Key, &Body, &Obstacle)>,
 ) {
     let (step, dt) = (now.0, dt.0);
+    let mut circles: Vec<(Key, Circle)> = Vec::new();
+    obstacles.for_each(|(&key, body, obstacle)| {
+        let center = body.middle();
+        circles.push((
+            key,
+            Circle {
+                center,
+                radius: obstacle.radius,
+            },
+        ));
+    });
+    // By key, so which of two equally near obstacles is met first doesn't depend on row order.
+    circles.sort_by_key(|c| c.0);
     animals.for_each(|(&me, &kind, body, drive, steering, wandering, velocity)| {
         let settings = kinds.get(kind);
         let car = &mut steering.0;
@@ -217,6 +244,18 @@ pub fn steer(
             });
         let flocking = flock(pos, car, &near, &settings.flock);
         let mut budget = car.budget(dt);
+        let around: Vec<Circle> = circles
+            .iter()
+            .filter(|(key, _)| *key != me)
+            .map(|(_, circle)| *circle)
+            .collect();
+        budget.add(avoid_obstacles(
+            pos,
+            car,
+            body.0.size.x as f64 * 0.5,
+            settings.avoid_seconds,
+            &around,
+        ));
         budget.add(avoid_collisions(
             pos,
             car,

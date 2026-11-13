@@ -22,7 +22,7 @@ use crate::eye::{Eye, EyeHeight, Facing, Viewer};
 use crate::keys::{Group, Key, Keys, Kind, rebuild_keys};
 use crate::lifetimes::Lifetime;
 use crate::shots::{Hurtbox, Shot};
-use crate::steering::{Sensed, Steering, Wandering};
+use crate::steering::{Obstacle, Sensed, Steering, Wandering};
 
 /// The mirror types: plain data with the same fields as the module types, deriving `Reflect`.
 mod parts {
@@ -502,6 +502,7 @@ pub fn register_saved(world: &mut World) {
     world.register::<Shot>().expect(fresh);
     world.register::<Hurtbox>().expect(fresh);
     world.register::<Sensed>().expect(fresh);
+    world.register::<Obstacle>().expect(fresh);
     world.register_reflected_resource::<Keys>();
 }
 

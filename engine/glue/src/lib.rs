@@ -45,4 +45,6 @@ pub use shots::{
     CardForward, CardGrid, HurtShapes, Hurtbox, ProjectileKinds, Shot, ShotLimits, cards,
     fly_shots, launch, spent_shots,
 };
-pub use steering::{DiceSeed, Drive, Sensed, Steering, Wandering, dice, sense, show, steer};
+pub use steering::{
+    DiceSeed, Drive, Obstacle, Sensed, Steering, Wandering, dice, sense, show, steer,
+};
