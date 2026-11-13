@@ -35,5 +35,5 @@ A batch plays many runs of one world, each from its own seed, for a number of ga
 
 ## Open
 
-- **Step 2, the harness's village:** what world the runs play, how long a game-day is, and what happens in it over game-years. The three things put off on Nov 12 are asked there (`DECISIONS.md`, "scripted and unscripted events").
+- **Step 2, the harness's world** (the owner's answers, Nov 13; `DECISIONS.md`, "Living Minds Phase 1 step 2"): the harness builds a world from a game's documents, first the showcase village's, with the code that does it moved into engine-minds; and four things happen in it over game-years: world events by chance, organic events between NPCs, mood changing how events land, and a festival on the calendar. **None is built yet,** and each has design questions still to ask, as do a game-day's length and a harness step's size. My split: 2a the world from documents and a game-day; 2b events by chance; 2c mood; 2d organic events; 2e the festival.
 - **Whether the harness runs on the web** (step 11), and how the long run is left unattended (step 10).
