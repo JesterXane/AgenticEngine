@@ -1,0 +1,7 @@
+# The talking sign's line in the chosen voice (Ming-3.0-tts): the owner keeps the take that ships
+# (DECISIONS.md, 2026-11-13, "3d part D, the voice model chosen").
+format = 1
+id = "sign-welcome"
+title = "Talking sign: its line"
+per_recipe = 12
+recipes = ["sign-welcome"]

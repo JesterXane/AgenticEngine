@@ -1,0 +1,20 @@
+# The talking sign's line `sign.welcome` (examples/sample-game/lines.txt, audio id
+# `sign-welcome`), in the sign's voice on Ming-3.0-tts, the bake-off's winner (DECISIONS.md,
+# 2026-11-13, "3d part D, the voice model chosen"). The owner keeps the take that ships.
+format = 1
+id = "sign-welcome"
+kind = "audio"
+class = "voice"
+route = "model"
+brief = "The talking sign greets the player: a kindly old village elder, warm and unhurried."
+seed = 1622
+gpu_seconds = 60
+
+[model]
+workflow = "templates/sign-voice-ming.api.json"
+workflow_sha256 = "c95697cdc83ccd8ecf6fa61a8e4f579f9c4885b08e22c8c06acfd079de998845"
+prompt = "Welcome, traveller! Gather every spark, mind the beasts, and the door will open."
+
+[model.slots]
+prompt = { node = "1", input = "text" }
+seed = { node = "1", input = "seed" }
