@@ -38,7 +38,7 @@ Mine, not asked (M2 host wiring):
 - **The scale factor is read every frame,** like the safe area, rather than from winit's scale-factor event; a changed value refits the viewport.
 - **The flush runs before every step,** so with several steps in one frame a release made in one step is in the next step's frame.
 
-Tests: `tests/runner.rs` (the cases from `a_game_is_given_each_event_on_its_way_to_the_map` on are M2's: the input hook, the flush and the scale factor; written first; first run 2026-11-12, natively and as Wasm in Node: all seven pass).
+Tests: `tests/runner.rs` (the cases from `a_game_is_given_each_event_on_its_way_to_the_map` on are M2's: the input hook, the flush and the scale factor; written first; first run 2026-11-12, natively and as Wasm in Node: all seven pass). The whole file, M1's safe-area cases included, ran natively on 2026-11-13: 15 pass.
 
 ## Translation (`translate`)
 
@@ -96,12 +96,12 @@ Tests: `tests/mouse_look.rs` (nothing locked before a click; a mouse click asks 
 - **A touch lost mid-press** (design M2-Q10): a finger that leaves without lifting comes from winit as `PointerLeft` and becomes `PointerGone`, which releases whatever it held, an on-screen control included (`tests/translate.rs`, `a_touch_that_leaves_mid_press_lets_go_of_what_it_held`; written first; first run 2026-11-12, natively and as Wasm in Node: passes). **Not confirmed:** that winit-web turns a browser `pointercancel` into `PointerLeft`. The design found no `pointercancel` listener in winit-web 0.31.0-beta.4, and only a real device shows whether the `pointerout` that may follow one arrives. Losing focus releases everything either way.
 - Each redraw requests the next animation frame.
 - The clock is `performance.now()`, since `Instant` is a stub on `wasm32-unknown-unknown`.
-- `HostWallClock` (track G, M14) is the platform `WallClock`: `Date.now()` on the web, `SystemTime` natively; a clock before 1970 reads 0 (`tests/wall_clock.rs`).
+- `HostWallClock` (track G, M14) is the platform `WallClock`: `Date.now()` on the web, `SystemTime` natively; a clock before 1970 reads 0 (`tests/wall_clock.rs`; first run 2026-11-13, natively and as Wasm in Node: passes).
 - **`LocalStorageBackend`** (web only):
     - One key per game, `agentic-save:<namespace>`, holding the same save text as a native file.
     - Corrupt saves move to `agentic-save:<namespace>.corrupt-<n>`.
     - Storage is looked up on every call, so blocked storage (where reading `window.localStorage` throws), missing storage and full storage all become errors that the save store degrades on.
-    - `list` scans the page's keys with the prefix (without set-aside copies) and `remove` deletes one key (track G, M14).
+    - `list` scans the page's keys with the prefix (without set-aside copies) and `remove` deletes one key (track G, M14). Their tests in `tests/browser.rs`, first run 2026-11-13 in headless Chrome (SwiftShader): the file's 7 pass.
 
 ## Quality tiers (`quality`, 3b-P gate)
 
@@ -182,7 +182,7 @@ Once there is a display, each frame requests the next redraw and presenting pace
 
 ## Asset packs and loading (`pack`, `loader`, `pack_files`; track G, M16)
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md` (M16-Q1 to Q8). Written test-first; not yet run. The builder's details (the pack layout, one fetch at a time, the progress weighting) were accepted as built (`DECISIONS.md`, "Track G wave 1, the builders' questions", Nov 9).
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md` (M16-Q1 to Q8). Written test-first; first run 2026-11-13 (see Tests below). The builder's details (the pack layout, one fetch at a time, the progress weighting) were accepted as built (`DECISIONS.md`, "Track G wave 1, the builders' questions", Nov 9).
 - **Pack format** (`pack`): `AGNTPACK`, format 1, an entry count, then per entry (sorted by name) the name, size and XXH3-64; an index checksum; then the files' bytes. `write_pack`, `read_index` (from a download's first bytes), `Pack::parse` (rejects short, long, not-a-pack, unknown format, damaged index), `get` and `file` (check the file's hash), `lookup` (for `Renderer::load_packed_atlas`). Files are stored as they are; a `.pck` name travels gzipped from itch.io.
 - **`Loader`** (`loader`, no I/O): named groups of packs (`GroupSpec`, optional ones don't block), asked for in order and fetched one pack at a time (`poll` gives `Command::Fetch`); the fetcher reports `fetch_progress`, `fetch_done` and `fetch_failed`. Failures (including damaged or cut-short packs) retry after doubling delays (`RetryPolicy`), then fail the group until `retry`. `decode(clock, budget, decoder)` time-slices the main thread: it checks every file's hash, then hands files to the game's `Decoder`, until the budget is spent (at least one file a call); a file that won't decode fails its group. `progress(group)` gives bytes and files; `Progress::fraction` weighs receiving and decoding half each. `StateHash` for replay goldens.
 - **Native** (`pack_files::FileFetcher`): the same pack files, read from beside the executable by default.
@@ -190,4 +190,5 @@ Once there is a display, each frame requests the next redraw and presenting pace
 - **Budget** (Decided Nov 9): `cargo xtask package-itch` fails when the look test's upload adds up to more than `FIRST_LOAD_BUDGET` unpacked bytes (20 MB, 10^6 bytes each), listing the files largest first (`xtask/src/web.rs`, `check_budget`).
 - **The page's Wasm download bar** (Decided Nov 9): `examples/look-test/web/loader.js`, in `itch_files`. It fetches the Wasm, counts each chunk into the bar's `data-progress` (held at 99 until the last byte, since whether `Content-Length` is the packed size is not confirmed), and gives wasm-bindgen's `init` a counted `Response` typed `application/wasm`. `package-itch` checks it: `xtask/src/itch_page.rs` serves the upload from a local `std::net` server, loads `?look` in Chrome for Testing with `--dump-dom` and `--virtual-time-budget`, and fails unless the bar reached 100. That the budget makes Chrome wait for the fetch is not confirmed.
 - Tests: `tests/pack.rs`, `tests/loader.rs` (natively and as Wasm), `tests/pack_files.rs` (native), `tests/browser_fetch.rs` (headless Chrome; the pack served as a `data:` URL); `xtask/src/itch_page.rs` (server, parsing and arguments).
+- **First run, 2026-11-13:** natively, `tests/pack.rs` 12 of 12, `tests/loader.rs` 14 of 14 once its replay golden `LOADER_GOLDEN` was recorded (it was a placeholder; the same natively and as Wasm in Node), `tests/pack_files.rs` 3 of 3; as Wasm in Node, `pack.rs` 12 and `loader.rs` 14; xtask's `itch_page` tests 5 of 5 and `check_budget`'s 3 (with `the_itch_package_is_the_start_page_and_the_look_tests_bindings`) pass. `tests/browser_fetch.rs` in headless Chrome (SwiftShader): 2 of 2. Not run: `package-itch`'s check of the page's download bar in Chrome (`itch_page::check_page`), which runs inside `cargo xtask package-itch` and its whole web build.
 

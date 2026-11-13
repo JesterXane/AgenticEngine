@@ -205,7 +205,7 @@ Tests: `tests/save_text.rs` (RFC 4648 vectors, format), `tests/save_store.rs`, `
 
 ## Save slots (`storage::slots`)
 
-**Decided** (Nov 9): track G, M14 (`DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md`, M14-Q1 to Q8). Written test-first; not yet run. The builder's details (namespaces, metadata keys, save order, roll order) were accepted as built (Nov 9, "Track G wave 1, the builders' questions").
+**Decided** (Nov 9): track G, M14 (`DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading ..."; design `docs/design/g-ui-saves-loading.md`, M14-Q1 to Q8). Written test-first; first run 2026-11-13 (see Tests below). The builder's details (namespaces, metadata keys, save order, roll order) were accepted as built (Nov 9, "Track G wave 1, the builders' questions").
 - **`Slots::new(backend, SlotConfig { game, manual, auto, version, migrations, build }, wall_clock)`:** the counts are the game's. Slots are `Slot::Manual(n)` and `Slot::Auto(n)` from 1.
 - **Namespaces:** `<game>.slot-<n>` or `<game>.auto-<n>` for the data, plus `<namespace>.meta`; each keeps its last good copy and is written in format 2. Data is written before metadata, and deleted after it, so a listed slot always has its data.
 - **Metadata:** saved-at (Unix ms from the wall clock), playtime (ms, from the game), build, save version, a save order (`sequence`), the game's own bytes, and an optional thumbnail (`None` by default). Stored as text values (decimal numbers).
@@ -216,7 +216,7 @@ Tests: `tests/save_text.rs` (RFC 4648 vectors, format), `tests/save_store.rs`, `
 
 The slot screen is `engine_ui::slot_screen` (`docs/spec/ui.md`).
 
-Tests: `tests/save_slots.rs`. The itch.io embed device test (`docs/device-tests/itch-storage/`) is prepared but not run; export/import and `persist()` come after it.
+Tests: `tests/save_slots.rs`; first run 2026-11-13, natively and as Wasm in Node: 24 of 24 pass. `tests/save_store.rs` (31, 29 in Wasm, which has no `should_panic`), `tests/save_text.rs` (13) and `tests/file_backend.rs` (11, native only), which M14 changed, pass the same day. The itch.io embed device test (`docs/device-tests/itch-storage/`) is prepared but not run (it needs the owner's iPhone); export/import and `persist()` come after it. **Owed:** a test that an ECS `World::save()` fits a slot round trip (none exists yet; M14 slots store bytes, so it should).
 
 ## Size fit (`viewport`)
 

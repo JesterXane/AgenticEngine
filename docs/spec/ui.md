@@ -2,7 +2,7 @@
 
 A ninth layer after rendering (track G, M1): retained screens, layout, focus and widgets, drawn in the scene's screen pass. Design questions and sources: `docs/design/g-ui-saves-loading.md` (M1-Q1 to Q14).
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation". Written test-first; the tests haven't run yet (track G's rule until 3b-GI is code complete), and the goldens are placeholders until their first run.
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M1 UI, M14 save slots, M16 loading, M4 depth and M6 animation". Written test-first; first run 2026-11-13 (see Tests below).
 
 ## Screens and the step (`Ui`)
 
@@ -25,6 +25,7 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 ## Settings
 
 **Decided:** text size 0.75 to 2.0 and UI scale 0.75 to 1.5, passed in and saved by the game. `UiSettings::new` clamps; `to_bytes` and `from_bytes` are what the game stores. UI scale multiplies every length; text sizes are also multiplied by the text size. `Ui::overflows` lists widgets whose text or box doesn't fit (the 200%-text check).
+- **Mine, not asked** (2026-11-13, first test run): a text "fits" by its glyphs' advances, the same measure a fitted box is sized by. The glyph quads, which reach about 1.3 px past the advance at 16 px (half the font's 8 px distance range, plus a glyph's own overhang of about 0.1 px), are not counted, so a fitted label is never its own overflow; a word longer than the wrap width still is.
 
 ## Focus and pointers
 
@@ -94,6 +95,10 @@ Tests: `tests/touch.rs` (the UI's areas; recorded draws at rest, held, pressed, 
 ## Tests
 
 `tests/layout.rs`, `navigation.rs`, `pointer.rs`, `widgets.rs`, `draw.rs` (recorded draws through the test kit's `describe`), `loading.rs`, `slot_screen.rs` (`navigation.rs` and `pointer.rs` also cover repeat and taps within a step); `pixels.rs` (WARP, lavapipe) and `browser.rs` (SwiftShader, WebGPU) with goldens to record.
+
+**First run of the M1 files, 2026-11-13**, natively and as Wasm in Node: `layout.rs` 18, `navigation.rs` 24, `pointer.rs` 16, `widgets.rs` 10, `draw.rs` 10, `loading.rs` 4 and `slot_screen.rs` 6 pass. Four failed first, all on `Ui::overflows` calling a fitted text its own overflow (the glyph quads were measured, not the advances; fixed in `fonts.rs`, see Settings). The three replay goldens, `NAVIGATION_GOLDEN`, `POINTER_GOLDEN` and `SLOT_SCREEN_GOLDEN`, were placeholders and were recorded then, the same on both builds.
+
+**The M1 pixel cases, first run 2026-11-13:** `tests/pixels.rs`'s seven (the menu at text size 1 and 2, hovered, pressed, the focus ring, and the loading screen a quarter through and after a failure) on lavapipe and WARP, and `tests/browser.rs`'s two menu cases on SwiftShader, each pass every check and stop at their placeholder goldens; on WebGPU (this box's RTX 5070 Ti, off the pin) the two pass with the goldens skipped. Two test fixes first: the scenes render untoned (`common::untoned`, as the touch cases since Nov 12; the corner read (19, 23, 31) on lavapipe, the dither's work; WARP was first run with the fix in), the browser's menu too so the builds draw the same scene; and the loading screen's full backdrop dims the corner, so its blank-render guard expects the corner darker than the background and something drawn over it. **These goldens stay placeholders,** for the demo review (`CLAUDE.md` rule 9). Seen in the renders, for that review: the test theme's focus ring is a solid cell, so it hides the focused widget (the slider, the Retry button's label).
 
 ## Open
 
