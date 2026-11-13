@@ -11,6 +11,7 @@
 
 mod awareness;
 mod bodies;
+mod brains;
 mod clock;
 mod keys;
 mod shots;
@@ -21,6 +22,7 @@ pub use awareness::{
     WindPlace, flip, send_calls, settle, wind,
 };
 pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
+pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
 pub use shots::{
