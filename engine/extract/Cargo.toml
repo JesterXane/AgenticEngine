@@ -10,3 +10,6 @@ publish.workspace = true
 # The two sides it joins (`DECISIONS.md`, "ECS Phase 6 step 5, extraction").
 engine-ecs = { path = "../ecs" }
 engine-render = { path = "../render", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
