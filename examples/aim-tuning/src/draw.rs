@@ -159,7 +159,8 @@ impl Drawing {
             srgb(96, 120, 62, 255),
         );
 
-        // Trees and deer, far first.
+        // Trees, deer and arrows, far first (each by the depth of its foot, or for an arrow its
+        // centre), so a trunk hides what is behind it.
         let t = f64::from(hunt.step) * crate::hunt::DT;
         let mut things: Vec<(f64, Vec3, f64, f64, Color)> = Vec::new();
         for (x, y) in TREES {
@@ -185,12 +186,6 @@ impl Drawing {
                 Some((depth, x - w / 2.0, top, w, y - top, tint))
             })
             .collect();
-        placed.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, x, y, w, h, tint) in placed {
-            p.rect(x, y, w, h, tint);
-        }
-
-        // Arrows.
         for arrow in &hunt.arrows {
             if let Some(((x, y), depth)) = at(&view, size, arrow.flight.position()) {
                 let s = (focal * 0.12 / depth).clamp(2.0, 8.0);
@@ -199,8 +194,13 @@ impl Drawing {
                 } else {
                     srgb(30, 30, 30, 255)
                 };
-                p.rect(x - s / 2.0, y - s / 2.0, s, s, tint);
+                placed.push((depth, x - s / 2.0, y - s / 2.0, s, s, tint));
             }
+        }
+        // A stable sort: at equal depths, trees, then deer, then arrows.
+        placed.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, x, y, w, h, tint) in placed {
+            p.rect(x, y, w, h, tint);
         }
 
         let (cx, cy) = (size.0 / 2.0, size.1 / 2.0);
