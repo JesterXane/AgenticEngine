@@ -11,8 +11,10 @@
 
 mod awareness;
 mod bodies;
+mod brains;
 mod clock;
 mod keys;
+mod shots;
 mod steering;
 
 pub use awareness::{
@@ -20,6 +22,11 @@ pub use awareness::{
     WindPlace, flip, send_calls, settle, wind,
 };
 pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
+pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
-pub use keys::{Key, Keys, Kind, rebuild_keys};
+pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
+pub use shots::{
+    CardForward, CardGrid, HurtShapes, Hurtbox, ProjectileKinds, Shot, ShotLimits, cards,
+    fly_shots, launch, spent_shots,
+};
 pub use steering::{DiceSeed, Drive, Sensed, Steering, Wandering, dice, sense, show, steer};

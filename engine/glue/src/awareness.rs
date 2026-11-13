@@ -15,7 +15,7 @@ use engine_physics::{Wind, WindSettings};
 
 use crate::bodies::Body;
 use crate::clock::{FixedDt, StepNow};
-use crate::keys::{Key, Kind};
+use crate::keys::{Group, Key, Kind};
 
 /// Where the wind comes from: its settings and seed, the game's.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,7 +77,8 @@ impl StateHash for Showing {
     }
 }
 
-/// Alarm calls, at most one per group in its gap. A group is a [`Kind`]. Not saved.
+/// Alarm calls, at most one per group in its gap. A group is a [`Group`], or the [`Kind`] of an
+/// animal without one. Not saved.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Calls(pub GroupCalls<u16, Key>);
 
@@ -164,23 +165,34 @@ pub struct Staggers {
     pub sniff: Stagger,
 }
 
+/// What [`settle`] reads and writes of each animal.
+type Settling = (
+    &'static Key,
+    &'static Kind,
+    Option<&'static Group>,
+    &'static Body,
+    &'static mut Aware,
+    &'static AlertBefore,
+);
+
 /// For `Phase::PrePhysics`, after the senses: each animal's [`Awareness::settle`], then the call
 /// its kind gives if its state became alarmed this step ([`AlarmSettings::call`], from the
-/// middle of its body), offered for its group (its kind) to [`Calls`].
+/// middle of its body), offered to [`Calls`] for its group: its [`Group`], or its [`Kind`] without one.
 pub fn settle(
     now: Res<StepNow>,
     dt: Res<FixedDt>,
     kinds: Res<SenseKinds>,
     mut calls: ResMut<Calls>,
-    mut animals: Query<(&Key, &Kind, &Body, &mut Aware, &AlertBefore)>,
+    mut animals: Query<Settling>,
 ) {
     let (step, dt) = (now.0, dt.0);
-    animals.for_each(|(&key, &kind, body, aware, before)| {
+    animals.for_each(|(&key, &kind, group, body, aware, before)| {
         let settings = kinds.get(kind);
         aware.0.settle(dt, step, &settings.awareness);
         let after = aware.0.alert(&settings.awareness);
         if let Some(call) = settings.alarm.call(before.0, after, body.middle(), key) {
-            calls.0.offer(kind.0, call, step, &settings.alarm);
+            let group = group.map_or(kind.0, |g| g.0);
+            calls.0.offer(group, call, step, &settings.alarm);
         }
     });
 }
