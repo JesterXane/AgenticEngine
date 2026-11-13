@@ -740,7 +740,7 @@ Tests: `tests/heat.rs` (9), `tests/panel.rs` (8), `tests/overlay.rs` (10), throu
 
 ## Dialogue spike (`engine-minds-nn`, `tokenizer` and `dialogue`, Phase 0 step 16)
 
-**Decided** Nov 11 (`DECISIONS.md`, "Living Minds dialogue spike, step 16"). The spec's biggest risk is whether a 20M-parameter model trained from scratch can write usable lines, so Phase 0 trains one on a first corpus and reports training speed, line latency and sample lines. **Done Nov 13:** the corpus is fetched and written as tokens, the 20M baseline has trained on it through CUDA, and the report is below under "The spike's run and its report". In short: it trains at about 46,900 tokens a second, a line of 24 tokens takes 59 ms on the CPU, and the lines it writes have the corpus's voice but do not keep to a prompt or hold their sense, so they are not usable as an NPC's speech (my judgment; the gate is the owner's).
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds dialogue spike, step 16"). The spec's biggest risk is whether a 20M-parameter model trained from scratch can write usable lines, so Phase 0 trains one on a first corpus and reports training speed, line latency and sample lines. **Done Nov 13:** the corpus is fetched and written as tokens, the 20M baseline has trained on it through CUDA, and the report is below under "The spike's run and its report". In short: it trains at about 46,900 tokens a second, a line of 24 tokens takes 59 ms on the CPU, and the lines it writes have the corpus's voice but do not keep to a prompt or hold their sense, so they are not usable as an NPC's speech (my judgment). **The owner signed off Gate 0 on Nov 13** and put seven improvements into Phase 4: see "What Phase 4 takes from the spike".
 
 **The tokenizer** (`tokenizer.rs`) is plain Rust, with no Burn in it.
 - **Tokens:** 0 to 255 are the bytes, so any text can be written; 256 (`END`) ends a text; 257 up to 8,191 are learned, each joining two earlier tokens; 8,192 to 8,447 are world entities, one each. 8,448 in all.
@@ -892,7 +892,22 @@ POM
 - **A prompt that ends in a space can get blank space back:** all five lines after `Good morrow, ` are nothing but spaces, and after `What news from the market? ` each of the five opens with a run of spaces, with a stage direction after it in four. After `I saw a wolf by the mill, and ` words do follow. Why was not looked into.
 - **At temperature 0.5 it repeats itself** ("Good morrow, sir." three times running; "No, no, no, no.").
 
-**My judgment of the spike's question, for the owner's gate:** these lines are not usable as an NPC's speech. The model learned how the corpus reads in under an hour and a half, and the held-back loss stopped improving at under seven passes, so more training on this corpus would not change that. What limits it is what it was trained on: 18.8 million tokens of whole books, with nothing in them that ties a line to a speaker, a mood or a subject. What to do about that is a design question and is not decided here.
+**My judgment of the spike's question, for the owner's gate:** these lines are not usable as an NPC's speech. The model learned how the corpus reads in under an hour and a half, and the held-back loss stopped improving at under seven passes, so more training on this corpus would not change that. What limits it is what it was trained on: 18.8 million tokens of whole books, with nothing in them that ties a line to a speaker, a mood or a subject.
+
+**What Phase 4 takes from the spike** (the owner's choice, Nov 13; `DECISIONS.md`, "the Phase 0 gate is signed off"). Asked for ways to make dialogue better, I gave seven; the owner put all of them in the plan, in Phase 4 (Dialogue), and signed off Gate 0 without a second spike. The plan has steps only for Phase 0, so these go into Phase 4's steps when they are written. The order is by how much I expect each to matter, and the placement within Phase 4 is mine. **None is built, and each has design points still to ask.**
+
+| # | What | What the spike showed | Where in Phase 4 | Still to ask |
+|---|---|---|---|---|
+| 1 | Fine-tune on (intent, state) → line pairs: seed lines the owner writes, expanded by a grammar generator, with the NPC's intent and state as the prefix | No line kept to its prompt; the model was never shown that a line follows from a speaker, a mood or a subject | Stage two of training, the design spec's own plan ("Training") | Which intents; how many seed lines; the grammar's form; the state's buckets |
+| 2 | A narrower, cleaner corpus: strip editors' apparatus (speaker headings, stage directions, sidenotes, verse numbers, credits), keep spoken lines, drop or normalise the oldest spellings | The lines reproduce the books' pages and their apparatus | Stage one's data: the corpus filter the spec lists under "Tooling" | How hard to cut; which spellings; whether prose narration stays |
+| 3 | Line-shaped training text: each window starts at a line and each line ends with `END` | Windows were cut from anywhere in a book, so lines never end, and a prompt ending in a space got blank space | Stage one's training | What counts as a line in prose |
+| 4 | A validator and an authored fallback: reject a line that leaks knowledge, uses an anachronism or repeats, and say an authored line instead | Nothing; the spec plans it ("Risks") and it sets a floor on what the player sees | `speak` | What is rejected; who writes the fallbacks; how many |
+| 5 | Sampling at the spec's temperature 0.9 and top-p 0.95, with a guard against repeats | The tool has only temperature; at 0.5 lines loop ("No, no, no, no"), and a few words are made up | `speak`, and `DialogueModel::write` | The guard's rule |
+| 6 | Keep the checkpoint with the lowest held-back loss | The saved checkpoint was 0.08 worse than the best, which was overwritten | Stage one's training | Nothing I know of |
+| 7 | More period dialogue in the corpus | 18.8M tokens were memorised within seven passes; the spec's estimate assumes a billion tokens processed | Stage one's data | Each book list, approved by the owner before it is fetched |
+
+Left alone: the model's size (10M to 30M in the spec). The text ran out before the model did.
+
 
 
 
@@ -1330,3 +1345,5 @@ Tests: `engine/minds-nn/tests/cpu.rs`.
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
 - Everything listed as still open in `DECISIONS.md`, "Living Minds joins track G".
+- **Phase 4's dialogue work:** each of the seven improvements under "What Phase 4 takes from the spike" has design points to ask when Phase 4's steps are written.
+- **Phase 1's steps** (the divergence harness): proposed for the owner's approval before anything is built.
