@@ -94,6 +94,12 @@ pub const SIGN_AT: (f64, f64) = (6.0 * TILE, 11.0 * TILE);
 pub const TALK_NEAR: f64 = 20.0;
 pub const TALK_FAR: f64 = 44.0;
 
+/// The dialogue box's margin from the view's edge, and its text's inset in the box.
+const BOX_MARGIN: f64 = 8.0;
+/// Where the box's top sits when it is at the top of the view: under the HUD (its 10 px text at
+/// y 4).
+const BOX_TOP: f64 = 22.0;
+
 /// The dialogue texts' ids: `DIALOGUE_TEXT + n` shows the line's first `n` chars.
 pub const DIALOGUE_TEXT: u32 = 1_000;
 
@@ -419,6 +425,10 @@ impl Talk {
     }
 
     fn draw(&mut self, sim: &mut Sim, now: f64) {
+        // The box goes where it can't cover the speaker: at the top while the player is in the
+        // lower half of the view, else at the bottom (`DECISIONS.md`, "3d signed off").
+        let player = sim.player();
+        let low = player.pos.1 + player.size.1 / 2.0 >= sim.camera().view_center().1;
         let scene = &mut sim.render_mut().scene;
         let [_, panel, text] = *self.nodes.get_or_insert_with(|| {
             let sign = scene.add(
@@ -447,6 +457,13 @@ impl Talk {
             );
             [sign, panel, text]
         });
+        let panel_y = if low {
+            BOX_TOP
+        } else {
+            crate::VIEW.1 - crate::draw::PANEL_SIZE.1 - BOX_MARGIN
+        };
+        scene.teleport(panel, Transform::at(BOX_MARGIN, panel_y));
+        scene.teleport(text, Transform::at(2.0 * BOX_MARGIN, panel_y + BOX_MARGIN));
         let shown = self.reveal.as_ref().map(|r| r.shown(now));
         scene.set_visible(panel, shown.is_some());
         scene.set_visible(text, shown.is_some());
