@@ -64,26 +64,61 @@ fn render(r: Rasterizer, scene: &Scene, changes: &TextChanges) -> Vec<u8> {
     block_on(read_rgba(&gpu, &target)).unwrap()
 }
 
-/// Never record a golden from a blank render: the corner is background, the middle isn't.
-fn check_drawn(rgba: &[u8]) {
+/// What a scene's top-left corner shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Corner {
+    /// The cleared background: nothing is drawn there.
+    Background,
+    /// A screen's full backdrop, darker than the background (the loading screen's dim).
+    Backdrop,
+}
+
+/// Never record a golden from a blank render: the corner is background (or, under a
+/// backdrop, darker than it), the middle isn't background, and something is drawn over the
+/// corner's colour.
+fn check_drawn(rgba: &[u8], corner: Corner) {
     let pixel = |x: u32, y: u32| {
         let i = ((y * SIZE.0 + x) * 4) as usize;
         [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
     };
-    assert_eq!(pixel(0, 0), BACKGROUND);
-    assert_ne!(pixel(SIZE.0 / 2, SIZE.1 / 2), BACKGROUND);
+    let at_corner = pixel(0, 0);
+    match corner {
+        Corner::Background => assert_eq!(at_corner, BACKGROUND),
+        Corner::Backdrop => assert!(
+            (0..3).all(|c| at_corner[c] < BACKGROUND[c]),
+            "the backdrop darkens the corner: {at_corner:?}"
+        ),
+    }
+    let middle = pixel(SIZE.0 / 2, SIZE.1 / 2);
+    assert_ne!(middle, BACKGROUND);
+    assert!(
+        rgba.as_chunks::<4>().0.iter().any(|p| *p != at_corner),
+        "nothing is drawn over the corner's colour"
+    );
 }
 
 /// Steps the UI through `script`, syncs, and checks the render on every rasterizer.
 fn check(
     test: &str,
+    ui: Ui,
+    script: &[&[engine_platform::input::InputEvent]],
+    goldens: &[(Rasterizer, u64)],
+) {
+    check_on(test, ui, script, goldens, Corner::Background);
+}
+
+/// [`check`], for a scene whose corner shows `corner`.
+fn check_on(
+    test: &str,
     mut ui: Ui,
     script: &[&[engine_platform::input::InputEvent]],
     goldens: &[(Rasterizer, u64)],
+    corner: Corner,
 ) {
     let fonts = fonts();
     let mut map = map();
     let mut scene = Scene::new();
+    untoned(&mut scene);
     let mut texts = TextChanges::default();
     for events in script {
         scene.begin_step();
@@ -98,7 +133,7 @@ fn check(
     );
     for r in native_rasterizers() {
         let rgba = render(r, &scene, &texts);
-        check_drawn(&rgba);
+        check_drawn(&rgba, corner);
         assert_pixels(test, r, SIZE, &rgba, goldens);
     }
 }
@@ -174,7 +209,13 @@ fn the_loading_screen_a_quarter_through() {
         received: 3_000_000,
         total: 12_000_000,
     });
-    check("ui-loading-quarter", ui, &[&[]], &LOADING_QUARTER);
+    check_on(
+        "ui-loading-quarter",
+        ui,
+        &[&[]],
+        &LOADING_QUARTER,
+        Corner::Backdrop,
+    );
 }
 
 #[test]
@@ -183,11 +224,12 @@ fn the_loading_screen_after_a_failure_shows_retry() {
         message: "Couldn't download the game's art. Check the connection.".into(),
     });
     ui.set_mode(InputMode::Navigate);
-    check(
+    check_on(
         "ui-loading-failed",
         ui,
         &[&[], &[], &[], &[], &[]],
         &LOADING_FAILED,
+        Corner::Backdrop,
     );
 }
 

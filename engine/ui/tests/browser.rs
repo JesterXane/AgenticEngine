@@ -32,6 +32,8 @@ async fn check(test: &str, settings: UiSettings, goldens: &[(Rasterizer, u64)]) 
     let fonts = fonts();
     step(&mut ui, &mut map(), &fonts, &[]);
     let mut scene = Scene::new();
+    // Untoned, as in `tests/pixels.rs`: the cleared background stays the colour cleared to.
+    untoned(&mut scene);
     let changes: TextChanges = ui.sync(&mut scene, &fonts);
     assert!(ui.overflows(&fonts).is_empty());
 
