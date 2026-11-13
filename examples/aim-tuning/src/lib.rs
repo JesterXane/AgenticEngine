@@ -24,9 +24,10 @@
 //! The overlay: the chosen deer drawn lighter, its window's outer edge (white, fainter as the
 //! weight falls) and inner edge (yellow); hidden deer marked red; the bend cone round the
 //! reticle (blue); magnetism's turn as pink dots from the reticle; bent arrows yellow; the
-//! preset, mouse and lock-on as squares at the top left. The reticle turns red while a target
-//! is chosen. The log (stdout natively, the console on the web) reports each change, and every
-//! ten seconds the shots fired, bent and hit.
+//! preset (three squares, Off, Gentle and Strong, the chosen one lit), mouse and lock-on as
+//! squares at the top left. The reticle turns red while a target is chosen. The log (stdout
+//! natively, the console on the web) reports each change, and every ten seconds the shots
+//! fired, bent and hit.
 
 pub mod draw;
 pub mod hunt;

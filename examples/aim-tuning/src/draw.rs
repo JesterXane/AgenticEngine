@@ -235,7 +235,8 @@ impl Drawing {
                     srgb(255, 80, 200, 255),
                 );
             }
-            // Settings: three squares for the preset, then the mouse and lock-on.
+            // Settings: a square for each preset (Off, Gentle, Strong), the chosen one lit;
+            // then the mouse and lock-on.
             let lit = |on: bool| {
                 if on {
                     srgb(255, 255, 255, 230)
@@ -243,13 +244,12 @@ impl Drawing {
                     srgb(40, 40, 40, 160)
                 }
             };
-            let level = match hunt.preset {
-                Preset::Off => 0,
-                Preset::Gentle => 1,
-                Preset::Strong => 2,
-            };
-            for i in 0..3 {
-                p.rect(12.0 + 18.0 * f64::from(i), 12.0, 14.0, 14.0, lit(i < level));
+            for (i, preset) in [Preset::Off, Preset::Gentle, Preset::Strong]
+                .into_iter()
+                .enumerate()
+            {
+                let x = 12.0 + 18.0 * i as f64;
+                p.rect(x, 12.0, 14.0, 14.0, lit(hunt.preset == preset));
             }
             p.rect(
                 80.0,
