@@ -519,3 +519,13 @@ Read from four of the pixel-camera example's variants (lamplighter v001 and v003
 - **Not used yet:** the ComfyUI runner, the next step, is its first user.
 
 Tests: `tests/recipes.rs`, `tests/jobs.rs` and `tests/comfy.rs`, with fixtures in `tests/fixtures/recipes/` (two recipes for the minimal bible, a hand-written workflow template, pipeline settings) and `tests/fixtures/comfy/`. `tests/jobs.rs` and `tests/comfy.rs` were written after their code, not before it. Run natively on Nov 10, at the owner's word: 74 pass here, and 38 in xtask (the HTTP client, the runner, the asset commands and their parsing). The wave 1 tests above are still owed their first run, and none of these has run for WebAssembly.
+
+## The audio.cpp runner (Nov 13)
+
+`xtask/src/audiocpp_runner.rs`; `DECISIONS.md`, 2026-11-13, "3d part D, the voice model: a blind bake-off, run through audio.cpp".
+
+- **What:** M15's second runner. A template whose node has class `AudioCpp` runs on audio.cpp's command-line tool (`audiocpp_cli`) instead of ComfyUI; everything else about a recipe, its run, its contact sheet and its provenance is unchanged.
+- **The node's inputs:** `family`, `task`, `model` (a file in audio.cpp's `models` folder) and `text` are required; `instruct`, `language`, `seed`, `backend` (CUDA by default) and `options` (more `--request-option key=value` pairs) are optional. The recipe's slots fill them as they fill a ComfyUI graph: the prompt fills `text`, the seed fills `seed`. The seed is folded to 31 bits (`seed % 2^31`) for every model, since VoxCPM2 refuses more.
+- **Where audio.cpp is:** `AUDIOCPP_ROOT`, or `audio.cpp` beside the repository. On the dev box: v0.9.4, Windows, CUDA 13.3, with its CUDA runtime, unpacked in `SecondWindStudios\audio.cpp\bin`; models in `audio.cpp\models` (Ming-3.0-tts bf16, Maya1, VoxCPM2 bf16), each matching the SHA-256 Hugging Face publishes.
+- **Provenance:** the runner describes itself by `audiocpp_cli --version` ("audio.cpp 0.9.4; git: f7ac446f ..."); the models are entries in the art folder's `templates/weights.toml` like ComfyUI's. A take is the WAV audio.cpp writes, kept byte for byte.
+- **It refuses** a reference image (no cloning yet), a template with no `AudioCpp` node or missing a required input, and a model path that leaves the models folder.

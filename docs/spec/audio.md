@@ -418,3 +418,10 @@ Tests (written first; first run 2026-11-12, passing: "First test runs", above): 
 - **`Tone::{Level, Fall, Rise}`**, from the reveal's marks with `Tone::of(before_pause, question)`: a falling syllable ends a phrase, a rising one comes before a `?`.
 - **`VoiceDesc::syllable(speaker, line, index, tone, mood)`** gives the `Syllable` to say. Its pick, pitch and emphasis each come from their own hash stream of (line id, syllable index), so changing one rule doesn't move the others. With **`Speaker::begin_line`** at each line's start (new in this step: the never-twice rule then holds within a line), the same line always sounds the same, whatever came before.
 - **Tests** (added to `engine/audio/tests/speech.rs`, written, not run): a line sounds the same after other lines, never the same sample twice in a row over 50 lines, intonation moving a syllable by exactly its semitones, pitch inside the range, emphasis about as often as its chance (and never or always at 0 and 1), and moods ordering pitch and level.
+
+## 3d part D redesigned: a character's delivery (Nov 13)
+
+`engine/audio/src/speech.rs`; `DECISIONS.md`, 2026-11-13, "3d part D redesigned: natural voiced lines".
+
+- **`Delivery`**, a character's voice setting: `Lines` (the default: each line's own recording, named by its audio id in the line table, played as the line opens, its text paced to it with `engine_ui::reveal::Reveal::fitted`) or `Gibberish(VoiceDesc)` (a sampled syllable as each syllable is drawn, steps 4 to 6). Babble is a design choice a game makes per character.
+- **The sample game's sign** (`examples/sample-game/src/talk.rs`) speaks `Lines`: the four kept Ming-3.0-tts takes of its line, resampled to the device's rate and streamed into the PCM arena at load (half a second of samples a step), played in turn one a visit, stopped when the player walks away.

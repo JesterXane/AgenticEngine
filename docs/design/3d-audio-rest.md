@@ -148,3 +148,13 @@ Q9 as answered, split so each part ships something testable:
 - **10c. The talking sign:** a sign near the start; walking up to it reveals its line from the sample game's line table, spoken with the approved syllables (the seven masters sliced by their cut lists at load) through the speaker, in a dialogue box drawn with baked text.
 - **10d. The gate's sink tests:** traits 26 to 30 on the sample game itself, and a replay golden of its audio command log.
 - **10e. The demo document.**
+
+## Part D redesigned (Nov 13)
+
+`DECISIONS.md`, the Nov 13 rows "3d part D redesigned: natural voiced lines", "the voice model: a blind bake-off, run through audio.cpp", "the bake-off's licences as read", "the voice model chosen" and "the sign's line kept".
+
+- **Why:** the owner played the talking sign with sampled-syllable babble and asked for "a convincing sounding model generated voice that doesn't sound robotic or AI generated".
+- **What changed:** a character's voice is now a setting, `engine_audio::Delivery`: `Lines`, each line's own recording with the text paced to it (`Reveal::fitted`), or `Gibberish(VoiceDesc)`, the syllable speech built in steps 4 to 6, kept as a design choice. The sample game's sign speaks `Lines`.
+- **The model:** Ming-3.0-tts 0.5B (MIT), the winner of the owner's blind bake-off against Maya1 and VoxCPM2 (3, 2 and 0 of 8 takes kept), run through audio.cpp 0.9.4, a C++ runtime with no Python, as M15's second runner (`xtask/src/audiocpp_runner.rs`).
+- **Making a line:** a template is a character's voice (an `AudioCpp` node: model, voice description); a recipe is a line (its prompt is the line's text, its id the line's audio id). The owner keeps takes on the contact sheet; every kept take ships and they play in turn.
+- **Still to do for the gate:** 10d (the sink tests for traits 26 to 30 on the sample game, and a replay golden of its audio command log) and 10e (the demo document).
