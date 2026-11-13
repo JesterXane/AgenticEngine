@@ -12,7 +12,7 @@ seed = 3103
 [model]
 workflow = "templates/flux2-klein-base-4b-cutout.api.json"
 workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
-prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a row of mossy ancient forest tree trunks with roots, glowing blue-green mushrooms and luminous moss, a wide strip from side to side, on a plain flat background"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, three or four separate mossy ancient tree trunks with roots, glowing blue-green mushrooms and luminous moss at their feet, each trunk standing alone with space between them, isolated on a plain flat light grey background, nothing behind the trunks"
 negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature"
 width = 1344
 height = 768
