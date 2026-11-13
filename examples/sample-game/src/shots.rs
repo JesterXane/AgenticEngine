@@ -87,26 +87,48 @@ mod native {
         let frames = Sim::scripted_frames();
         let mut sim = Sim::new();
         let mut done = 0;
-        for checkpoint in CHECKPOINTS {
-            while done < checkpoint {
-                sim.step(&frames[done]);
-                done += 1;
-            }
+        let mut save = |sim: &Sim, name: &str| -> Result<(), String> {
             let target = Target::new(&gpu, size);
-            let frame = scene_of(&sim).frame(1.0, VIEW);
+            let frame = scene_of(sim).frame(1.0, VIEW);
             renderer.render(&gpu, &frame, VIEW, &target, sample_game::draw::CLEAR);
             let rgba = block_on(read_rgba(&gpu, &target))?;
-            let path = format!("{folder}/step-{checkpoint:03}.png");
+            let path = format!("{folder}/{name}.png");
             std::fs::write(&path, Image::new(size, rgba.clone())?.encode_png()?)
                 .map_err(|e| e.to_string())?;
             let big = (size.0 * SCALE, size.1 * SCALE);
-            let path_big = format!("{folder}/step-{checkpoint:03}-x4.png");
+            let path_big = format!("{folder}/{name}-x4.png");
             std::fs::write(
                 &path_big,
                 Image::new(big, scaled(&rgba, size))?.encode_png()?,
             )
             .map_err(|e| e.to_string())?;
             println!("{path}");
+            Ok(())
+        };
+        for checkpoint in CHECKPOINTS {
+            while done < checkpoint {
+                sim.step(&frames[done]);
+                done += 1;
+            }
+            save(&sim, &format!("step-{checkpoint:03}"))?;
+        }
+        // The talking sign (3d step 10c): the player held at the sign while its line reveals,
+        // drawn part-way and whole. No audio here: the line reveals at its usual rate.
+        let mut sim = Sim::new();
+        let mut talk = sample_game::talk::Talk::new();
+        let at = (
+            sample_game::talk::SIGN_AT.0 + sample_game::TILE / 2.0
+                - sample_game::PLAYER_SIZE.0 / 2.0,
+            sample_game::talk::SIGN_AT.1 - sample_game::PLAYER_SIZE.1,
+        );
+        for step in 0..=240u64 {
+            sim.set_player_pos(at);
+            sim.step(&frames[0]);
+            sim.set_player_pos(at);
+            talk.step(&mut sim, step, 1.0 / 60.0, None);
+            if step == 70 || step == 240 {
+                save(&sim, &format!("sign-{step:03}"))?;
+            }
         }
         Ok(())
     }
