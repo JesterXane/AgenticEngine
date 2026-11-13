@@ -7,8 +7,161 @@ name = "bar-test"
 styles = ["hand_painted"]
 
 [palette]
-near = { status = "pending", check = "pixel" }
-share_within = { status = "pending", check = "pixel" }
+near = { value = 0.06, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "In delta E OK. Harvest-1621's threshold; with it every one of the 16 kept backdrop layers has 0.82 to 0.97 of its pixels near the palette." }
+share_within = { value = 0.70, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "The least share of a picture within palette.near of the palette; holds the characters to the forest's colours." }
+lightness_range = { value = [0.119, 0.867], status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "From asset-calibrate over the 16 kept layers; 3 of 22 rejects fall outside it." }
+max_chroma = { value = 0.156, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "From asset-calibrate over the 16 kept layers; 6 of 22 rejects exceed it." }
+no_pure_black = { value = true, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "None of the kept layers has pure black." }
+no_pure_white = { value = true, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "None of the kept layers has pure white." }
+
+
+# The palette (DECISIONS.md, 2026-11-13, "The bar test's palette approved"): 16 colours measured from the
+# owner's 16 kept backdrop layers (opaque pixels, k-means in OKLab), dark to light, all approved by
+# the owner. Names are the builder's.
+
+[[palette.color]]
+id = "night-sky"
+value = "#040b17"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 7.5% of their pixels."
+
+[[palette.color]]
+id = "deep-dusk"
+value = "#0d112a"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 9.8% of their pixels."
+
+[[palette.color]]
+id = "shadow-violet"
+value = "#1c1b2c"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 12.7% of their pixels."
+
+[[palette.color]]
+id = "indigo"
+value = "#1d1d57"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 3.5% of their pixels."
+
+[[palette.color]]
+id = "moss-shadow"
+value = "#1d2a2c"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 9.4% of their pixels."
+
+[[palette.color]]
+id = "dusk-slate"
+value = "#2a3051"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 4.4% of their pixels."
+
+[[palette.color]]
+id = "deep-moss"
+value = "#2b3e38"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 9.6% of their pixels."
+
+[[palette.color]]
+id = "twilight-blue"
+value = "#294384"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 5.4% of their pixels."
+
+[[palette.color]]
+id = "moss"
+value = "#315646"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 8.6% of their pixels."
+
+[[palette.color]]
+id = "evening-blue"
+value = "#365a9b"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 7.7% of their pixels."
+
+[[palette.color]]
+id = "lichen"
+value = "#63694e"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 5.1% of their pixels."
+
+[[palette.color]]
+id = "haze-blue"
+value = "#4c73b3"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 5.9% of their pixels."
+
+[[palette.color]]
+id = "fern"
+value = "#579151"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 2.2% of their pixels."
+
+[[palette.color]]
+id = "mist-blue"
+value = "#6897c5"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 4.0% of their pixels."
+
+[[palette.color]]
+id = "amber-glow"
+value = "#d18344"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 2.0% of their pixels."
+
+[[palette.color]]
+id = "spore-glow"
+value = "#92c8d5"
+status = "approved"
+check = "exact"
+decided = "2026-11-13"
+decision = "The bar test's palette approved"
+rationale = "Measured from the kept layers: 2.3% of their pixels."
 
 [characters]
 canvas = { status = "pending", check = "exact" }
