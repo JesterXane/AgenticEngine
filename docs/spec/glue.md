@@ -191,6 +191,65 @@ Mine, not asked:
 - `viewer_forward` and its name, and leaving `CardForward` alone with no viewer.
 - `Facing::heading` is the game's to set, for example from a vehicle's heading.
 
+## M10 aim assist (step 9, `src/aim.rs`)
+
+- **`Assist(AssistState<Key>)`:** a component on the aiming eye, whose hash is the state's.
+- **`AimMark { radius, priority, point, velocity }`:** a component on what may be aimed at. The game writes the aim point and velocity each step. Decided Nov 13: `DECISIONS.md`, 2026-11-13, "Track G, ECS glue step 9: where aim candidates come from" (not chosen: worked out from the body at the step's start; from the hurt card). Neither is reflected yet (step 13).
+- **`aim_from_bodies`** (optional, `Phase::PostPhysics` after the moves): an `AimMark` with a `Body` and an `AimHeight` gets its point over the body's middle at that height, and its velocity from the body's `Velocity`. This is the decided helper for ground animals.
+- **`AimSettings { window, tuning, look, cover_mask }`**, **`LookInput(Vec<LookSource>)`** (written by the game) and **`AimNow(Option<AimTarget<Key>>)`:** resources.
+- **`aim`** (`Phase::PrePhysics`): for the `Viewer` with an `Assist`, every `AimMark` becomes a candidate, in key order. `mark_hidden` from the eye on `cover_mask`, then `choose_target`, into `AimNow`. With no aiming eye there is no target.
+- **`look`** (`Phase::PrePhysics`, after `aim`): `assist_look` on the viewer's eye from `LookInput`. A viewer without an `Assist` gets `Look::apply` on the sources' summed deltas and sticks.
+- **`bend_at_fire(settings, state, target, kind, origin, velocity, wind, weapon_cone) -> Vec3`:** `AssistSettings::bend_cone`, then `bend_shot`. Without a target the velocity is unchanged.
+
+Mine, not asked:
+- `AimSettings::cover_mask`: the layers `mark_hidden` casts on, the shots' mask in both existing users.
+- `AimHeight` and the helper's name and phase.
+- The aiming eye is the `Viewer` with an `Assist`. The no-assist look sums the sources' input.
+- `bend_at_fire`'s shape.
+
+**The aim-assist parity replay** (`tests/aim_assist_replay.rs`): the pad hunt of `engine/physics/tests/aim_assist_replay.rs` through the glue's `aim`, `look`, `launch`, `fly_shots` and `bend_at_fire`.
+- The game writes the deer's marks and cards from their scripted path at the step's end.
+- It sets `CardForward` in Input, since the replay's cards face the eye's forward before the look turns it.
+- It matches the plain golden `HUNT_GOLDEN`.
+
+## M6 flipbooks (step 10, `src/flipbooks.rs`)
+
+- **`Animated(Player)`:** a component, marked opaque (Q4: private fields, not saved). Its hash is the player's.
+- **`Clips<F, E>(Vec<Clip<F, E>>)`:** the game's clips, not saved.
+- **`ScaledDt(f64)`:** the step's length in scaled seconds.
+- **`advance_clock`** (optional, the start of `Phase::Input`): advances the game's `ScaledClock` by `FixedDt` and sets `ScaledDt`.
+- **`animate::<F, E>`** (`Phase::Physics`): `Player::advance` by `ScaledDt`. What fires is sent as `(Key, Fired<E>)` messages, sorted by key and then in the order each player fired them.
+- **`show_frames::<E>`** (`Phase::PostPhysics`, before the render sync): an `Animated` with a `Drawn` shows its frame's `FrameImage::sprite`, keeping its sprite's tint. `Drawn` is replaced (by a command) only when the sprite changed, so a still sprite costs extraction nothing.
+
+`engine-glue` now also depends on `engine-extract` (Q1).
+
+**Generic systems:** `Phases::add` takes `animate::<FrameImage, Ev>`. This settles the design's "Not confirmed" item. Such a system is named with its type parameters (`animate<FrameImage, Ev>`), so a game orders against it after giving it a short name with `.named("animate")`.
+
+Mine, not asked:
+- **`ScaledDt` and `advance_clock`:** the design said players advance by "the `ScaledClock` resource if present, else `FixedDt`". A plain system can't ask whether a resource is present, and `ScaledClock` gives no step length except from `advance`. So the step's scaled length is a resource: `advance_clock` fills it from the clock, or a game without hit-stops sets it to its fixed step.
+- `show_frames` keeps the tint (white for a visual that isn't a sprite yet) and changes `Drawn` by a command, so an unchanged `Drawn` isn't marked changed.
+
+## M7 one-shot effects (step 11, `src/lifetimes.rs`)
+
+- **No wrapper for emitters:** a continuous emitter is `Drawn { visual: Visual::Particles(..) }` as it is.
+- **`Lifetime(u32)`:** steps left. Reflected (saved), with the fixed id `engine_glue::Lifetime`; its hash writes the bytes of a `u32`. The design names it as the builder's own.
+- **`lifetimes`** (`Phase::PostPhysics`): each `Lifetime` loses a step, and an entity whose lifetime is then 0 is despawned by a command. So `Lifetime(n)` lives through `n` steps, one at least.
+
+Mine, not asked: `Lifetime(0)` goes on the first step, as `Lifetime(1)` does.
+
+## Extraction's per-node depth (step 12, in `engine/extract/src/lib.rs`)
+
+Decided Nov 13 (`DECISIONS.md`, 2026-11-13, "Track G, the ECS glue crate", Q6): per-node settings that extraction didn't copy are added to engine-extract, depth first. Q7 builds only depth before the game's step 1, for the kitchen's painter's sort and billboards at depth. Draw order, sort root, the opaque mark, flash and rig nodes are not built.
+
+- **`Depth(Option<f64>)`:** a component beside `Drawn` and `Placed`, the node's Z (`Scene::set_z`), blended from the step before as a transform is. `None` clears it.
+- **`Extraction::run`** sets a new node's Z when it makes the node, and a node's Z whenever its `Depth` changes, counting the latter in **`Extracted::depths`**. A still `Depth` costs one change-tick test. Entities without a `Depth` are drawn as before: the sample game has none, and its drawing tests (`examples/sample-game/tests/drawn.rs`) still pass natively and on WebAssembly.
+- A Z that isn't finite panics, naming the entity.
+
+Mine, not asked:
+- `Depth` holds an `Option`, so a game can clear a node's Z. Removing the component leaves the node's last Z, since extraction doesn't track removals.
+- The `Extracted::depths` count.
+- engine-extract's tests now also run on WebAssembly: its `wasm-bindgen-test` dev-dependency is the workspace's existing `=0.3.80`, and `tests/extract.rs` gained the usual attribute line.
+
 ## Not built yet
 
 - Design steps 13 to 15 (`docs/design/g-ecs-glue.md`, section 11).
@@ -208,5 +267,10 @@ Mine, not asked:
 - `tests/brains.rs` (step 6): `Brain` and `Intent` hash as said; a kind picks its tree, and one past the end is refused (native only); a game `think` through the glue (`Trees`, `dice` by key, 24 animals keyed out of storage order, a tree with a random node) equals ticking each brain with `Dice` by key for 300 steps, and every action comes up.
 - `tests/hunt_replay.rs` (step 7): the hunt through the glue matches the plain replay's golden (copied from `engine/behavior/tests/hunt_replay.rs`), and does on 1, 2, 4 and 8 threads with the deterministic flag off and on.
 - `tests/eye.rs` (step 8): `Eye` hashes as `EyePose`, and the wrappers read back; the eye stands over its body's middle at its height after the move, and one with no body stays; `direction_views` equals `direction_view` against the viewer's yaw, and does nothing without a viewer; `view` is the viewer's eye through `view_from_pose`, or `None`; two viewers are refused (native only); `viewer_forward` sets `CardForward` to the viewer's forward, and leaves it without one.
+- `tests/aim.rs` (step 9): `Assist` hashes as `AssistState`; `aim` and `look` equal `choose_target` and `assist_look` for 200 steps with marks stored in the reverse of key order and a post that hides some; a viewer without `Assist` looks by the summed input, and nobody aims; `aim_from_bodies` fills the marks; `bend_at_fire` equals `bend_cone` and `bend_shot`, and changes nothing without a target.
+- `tests/aim_assist_replay.rs` (step 9): the pad hunt through the glue matches the plain replay's golden (copied from `engine/physics/tests/aim_assist_replay.rs`).
+- `tests/flipbooks.rs` (step 10): `Animated` hashes as `Player`; `animate::<FrameImage, Ev>` (a generic system) equals `Player::advance` by the scaled step on three players stored in the reverse of key order, with a switch partway, and sends what fired in key order; `advance_clock` gives the clock's scaled step through a hit-stop; `show_frames` draws the frame shown through extraction (the scene's frame has its sprite) and restyles only when the frame changes (six times in a second of a three-frame loop); it keeps the sprite's tint.
+- `tests/lifetimes.rs` (step 11): a lifetime hashes as its `u32`; entities with lifetimes 0 to 4 live their steps and go, their keys unfiled, and one without stays.
+- `engine/extract/tests/depth.rs` (step 12): a new node gets its depth and one without has none; a changed depth sets the node's Z and a still one costs nothing; a depth added later reaches the node; a depth that isn't finite is refused (native only).
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both. After step 7: `tests/hunt_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 8: `tests/eye.rs` natively 7 passed, on WebAssembly 6 passed (the refusal is native only); every earlier file still passes on both. After step 9: `tests/aim.rs` natively 5 passed, on WebAssembly 5 passed; `tests/aim_assist_replay.rs` natively 1 passed, on WebAssembly 1 passed; every earlier file still passes on both. After step 10: `tests/flipbooks.rs` natively 5 passed, on WebAssembly 5 passed; every earlier file still passes on both. After step 11: `tests/lifetimes.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 12: `engine/extract/tests/depth.rs` natively 4 passed, on WebAssembly 3 passed; `engine/extract/tests/extract.rs` natively 2 passed, on WebAssembly 2 passed (its first Wasm run); `examples/sample-game/tests/drawn.rs` natively 7 passed, on WebAssembly 7 passed.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both. After step 7: `tests/hunt_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 8: `tests/eye.rs` natively 7 passed, on WebAssembly 6 passed (the refusal is native only); every earlier file still passes on both. After step 9: `tests/aim.rs` natively 5 passed, on WebAssembly 5 passed; `tests/aim_assist_replay.rs` natively 1 passed, on WebAssembly 1 passed; every earlier file still passes on both. After step 10: `tests/flipbooks.rs` natively 5 passed, on WebAssembly 5 passed; every earlier file still passes on both. After step 11: `tests/lifetimes.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 12: `engine/extract/tests/depth.rs` natively 4 passed, on WebAssembly 3 passed; `engine/extract/tests/extract.rs` natively 2 passed, on WebAssembly 2 passed (its first Wasm run); `examples/sample-game/tests/drawn.rs` natively 7 passed, on WebAssembly 7 passed. After step 9: `tests/aim.rs` natively 5 passed, on WebAssembly 5 passed; `tests/aim_assist_replay.rs` natively 1 passed, on WebAssembly 1 passed; every earlier file still passes on both. After step 10: `tests/flipbooks.rs` natively 5 passed, on WebAssembly 5 passed; every earlier file still passes on both. After step 11: `tests/lifetimes.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 12: `engine/extract/tests/depth.rs` natively 4 passed, on WebAssembly 3 passed; `engine/extract/tests/extract.rs` natively 2 passed, on WebAssembly 2 passed (its first Wasm run); `examples/sample-game/tests/drawn.rs` natively 7 passed, on WebAssembly 7 passed.
