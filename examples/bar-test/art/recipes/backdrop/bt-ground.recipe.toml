@@ -1,0 +1,25 @@
+# The bar test's backdrop (docs/design/bar-test.md, step 2): one parallax layer of the luminous dusk
+# forest. The owner keeps the best on the contact sheet.
+format = 1
+id = "bt-ground"
+kind = "image"
+class = "backdrop"
+place = "dusk-forest"
+route = "model"
+brief = "The ground the characters walk on: a mossy forest floor ledge seen from the side, flat on top."
+seed = 3105
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a long mossy forest floor ledge with roots, stones and small glowing flowers, a flat walkable top edge, seen straight from the side, a wide strip, on a plain flat background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature"
+width = 1344
+height = 768
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }

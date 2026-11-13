@@ -1,0 +1,25 @@
+# The bar test's backdrop (docs/design/bar-test.md, step 2): one parallax layer of the luminous dusk
+# forest. The owner keeps the best on the contact sheet.
+format = 1
+id = "bt-sky"
+kind = "image"
+class = "backdrop"
+place = "dusk-forest"
+route = "model"
+brief = "The sky behind the forest at dusk: the farthest layer, opaque."
+seed = 3101
+
+[model]
+workflow = "templates/flux2-klein-base-4b.api.json"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a dusk sky above a forest, deep teal fading to warm amber at the horizon, soft painted clouds, faint first stars, no trees, no ground, wide view"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature"
+width = 1344
+height = 768
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }

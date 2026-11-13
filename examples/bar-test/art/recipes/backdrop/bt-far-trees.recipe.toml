@@ -1,0 +1,25 @@
+# The bar test's backdrop (docs/design/bar-test.md, step 2): one parallax layer of the luminous dusk
+# forest. The owner keeps the best on the contact sheet.
+format = 1
+id = "bt-far-trees"
+kind = "image"
+class = "backdrop"
+place = "dusk-forest"
+route = "model"
+brief = "The farthest trees: tall pale silhouettes in blue haze, a parallax layer cut out of its background."
+seed = 3102
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a row of tall distant forest trees as soft blue-grey silhouettes in misty haze, a wide strip filling the frame from side to side, on a plain flat pale background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature"
+width = 1344
+height = 768
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }

@@ -1,0 +1,7 @@
+# The bar test's backdrop (docs/design/bar-test.md, step 2): the five parallax layers of the
+# luminous dusk forest. The owner keeps the best of each; the palette is then calibrated from them.
+format = 1
+id = "backdrop"
+title = "Bar test: the dusk forest's layers"
+per_recipe = 8
+recipes = ["bt-sky", "bt-far-trees", "bt-mid-trees", "bt-near-foliage", "bt-ground"]
