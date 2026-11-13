@@ -18,6 +18,9 @@
 //! - **O** (or the pad's North): the overlay on or off.
 //! - **Escape** quits natively.
 //!
+//! The touch controls (a ring and knob for the stick, a dark disc for the fire button) are
+//! drawn with M2's `TouchDraw` over everything else, faint until touched.
+//!
 //! The overlay: the chosen deer drawn lighter, its window's outer edge (white, fainter as the
 //! weight falls) and inner edge (yellow); hidden deer marked red; the bend cone round the
 //! reticle (blue); magnetism's turn as pink dots from the reticle; bent arrows yellow; the
@@ -28,7 +31,7 @@
 pub mod draw;
 pub mod hunt;
 
-use draw::{Drawing, WHITE};
+use draw::{DISC, Drawing, RING, TOUCH_LAYER, WHITE, round_image, touch_look};
 use engine_host::{Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::touch::{
     ButtonSpec, LookSpec, Place, Span, StickSpec, TouchConfig, TouchControls, TouchLayout,
@@ -42,6 +45,7 @@ use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
 use engine_render::image::Image;
 use engine_render::scene::Scene;
+use engine_ui::touch::TouchDraw;
 use hunt::{Hunt, HuntInput, Preset, RATE};
 
 /// Touch ids: the move stick, the look zone, the fire button.
@@ -74,6 +78,8 @@ pub struct Tuning {
     hunt: Hunt,
     drawing: Drawing,
     touch: TouchControls,
+    /// The controls' drawing (M2, `docs/spec/ui.md`, "On-screen touch controls").
+    touch_draw: TouchDraw,
     overlay: bool,
     quit: bool,
     echo: bool,
@@ -107,6 +113,7 @@ impl Tuning {
             hunt: Hunt::new(),
             drawing: Drawing::default(),
             touch,
+            touch_draw: TouchDraw::new(touch_look(TOUCH_FIRE), TOUCH_LAYER),
             overlay: true,
             quit: false,
             echo: true,
@@ -229,6 +236,9 @@ impl Game for Tuning {
 
     fn step(&mut self, input: &InputFrame<Action>) {
         self.touch.step();
+        // The controls as screen-pass sprites, once a step after its input, so a knob blends.
+        self.drawing.scene.begin_step();
+        self.touch_draw.sync(&mut self.drawing.scene, &self.touch);
         let pressed = |a: Action| input.presses(a) > 0;
         if pressed(Action::Off) {
             self.preset(Preset::Off);
@@ -301,6 +311,8 @@ impl Game for Tuning {
             WHITE,
             Image::new((4, 4), vec![255; 64]).expect("a 4 by 4 image"),
         );
+        atlas.add(DISC, round_image(0.0));
+        atlas.add(RING, round_image(0.7));
         if let Err(e) = graphics.renderer.load_atlas(graphics.gpu, &atlas) {
             self.say(&format!("aim-tuning: {e}"));
         }

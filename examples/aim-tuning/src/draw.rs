@@ -8,12 +8,75 @@ use engine_core::math::{cos, sin, tan};
 use engine_core::vec::Vec3;
 use engine_render::color::Color;
 use engine_render::first_person::{focal_for_fov, view_from_pose};
+use engine_render::image::Image;
 use engine_render::scene::{NodeId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
+use engine_ui::SpriteStyle;
+use engine_ui::touch::TouchLook;
 use std::f64::consts::TAU;
 
 /// A 4 by 4 white texture, tinted for every shape.
 pub const WHITE: TextureId = TextureId(1);
+/// A white disc on clear, for the touch controls' knob and button.
+pub const DISC: TextureId = TextureId(2);
+/// A white ring on clear, for the touch stick's base.
+pub const RING: TextureId = TextureId(3);
+/// The textures the touch controls draw from.
+pub const TOUCH_TEXTURES: [TextureId; 2] = [DISC, RING];
+/// The touch controls' screen-pass layer, above everything [`Drawing`] draws (it numbers its
+/// shapes up from 0, a few hundred a frame).
+pub const TOUCH_LAYER: i32 = 1 << 20;
+/// The side of the disc and ring images, in texels.
+const ROUND: u32 = 64;
+
+/// A `ROUND`-texel white disc (`hole` 0) or ring (the clear middle's radius as a part of the
+/// outer one), its edge smoothed over a texel. Straight alpha, as atlases take.
+pub fn round_image(hole: f64) -> Image {
+    let r = f64::from(ROUND) / 2.0;
+    let mut rgba = Vec::with_capacity((ROUND * ROUND * 4) as usize);
+    for y in 0..ROUND {
+        for x in 0..ROUND {
+            let (dx, dy) = (f64::from(x) + 0.5 - r, f64::from(y) + 0.5 - r);
+            let d = (dx * dx + dy * dy).sqrt();
+            let outer = (r - 1.0 - d + 0.5).clamp(0.0, 1.0);
+            let inner = if hole > 0.0 {
+                (d - hole * r + 0.5).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            rgba.extend([255, 255, 255, (255.0 * outer * inner).round() as u8]);
+        }
+    }
+    Image::new((ROUND, ROUND), rgba).expect("a square image")
+}
+
+fn round(texture: TextureId, tint: Color) -> SpriteStyle {
+    SpriteStyle {
+        texture,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: f64::from(ROUND),
+            height: f64::from(ROUND),
+        },
+        tint,
+    }
+}
+
+/// How the touch controls look (M2's `TouchLook`): a ring for the stick's base, a disc for
+/// its knob, and a dark disc for the fire button (lighter while pressed) with a small light
+/// dot on it, the button with id `fire`.
+pub fn touch_look(fire: u32) -> TouchLook {
+    TouchLook {
+        stick_base: round(RING, srgb(255, 255, 255, 200)),
+        stick_knob: round(DISC, srgb(255, 255, 255, 200)),
+        knob_scale: 0.5,
+        button: round(DISC, srgb(40, 40, 40, 170)),
+        button_pressed: round(DISC, srgb(200, 60, 40, 220)),
+        icons: vec![(fire, round(DISC, srgb(255, 255, 255, 230)))],
+        icon_scale: 0.35,
+    }
+}
 
 fn srgb(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::srgb8(r, g, b, a)
