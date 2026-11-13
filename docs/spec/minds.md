@@ -1346,4 +1346,4 @@ Tests: `engine/minds-nn/tests/cpu.rs`.
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
 - Everything listed as still open in `DECISIONS.md`, "Living Minds joins track G".
 - **Phase 4's dialogue work:** each of the seven improvements under "What Phase 4 takes from the spike" has design points to ask when Phase 4's steps are written.
-- **Phase 1's steps** (the divergence harness): proposed for the owner's approval before anything is built.
+- **Phase 1** (the divergence harness): its eleven steps were approved on Nov 13 (`DECISIONS.md`, "Living Minds Phase 1 plan"); what is built is in `docs/spec/minds-harness.md`. Each step's design points are asked when it starts.
