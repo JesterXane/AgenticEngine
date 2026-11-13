@@ -166,10 +166,11 @@ fn a_new_overlay_has_nothing_open_and_shows_the_village() {
     let (_ui, overlay) = overlay();
     assert_eq!(overlay.opened(), None);
     assert_eq!(overlay.heat(), HeatOf::Open);
-    // The mill's mean is over Ada and Bo; the market and the ford have one feeling each.
+    // Each mean is over Ada and Bo. Only one of them has a feeling about the market, and one
+    // about the ford, and the other counts as 0 there (the owner's choice, Nov 13).
     assert!(close_to(shown(&overlay, &world, MILL).unwrap(), -0.6));
-    assert!(close_to(shown(&overlay, &world, MARKET).unwrap(), 0.5));
-    assert!(close_to(shown(&overlay, &world, FORD).unwrap(), 0.2));
+    assert!(close_to(shown(&overlay, &world, MARKET).unwrap(), 0.25));
+    assert!(close_to(shown(&overlay, &world, FORD).unwrap(), 0.1));
 }
 
 #[test]
@@ -240,9 +241,9 @@ fn without_a_map_the_panel_lists_a_bar_for_each_feeling() {
         overlay.lines(&world),
         [
             "village feelings:",
-            "  market +0.50 [..........|#####.....]",
+            "  market +0.25 [..........|###.......]",
             "  mill -0.60 [....######|..........]",
-            "  ford +0.20 [..........|##........]",
+            "  ford +0.10 [..........|#.........]",
         ]
     );
 

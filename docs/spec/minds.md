@@ -704,7 +704,7 @@ Tests: `benches/minds` (14 in the library, `tests/village.rs` 8, `tests/report.r
 - **Everything is as of now.** Drives and moods are faded from when they were last settled, on copies, so a Far mind that last ticked a minute ago reads true. Place feelings and episodes' intensities are read at the game's time.
 - **A part the NPC lacks, or whose document isn't in the world, is left empty.**
 - **`lines()`** is the view as plain ASCII text, one part to a line or a short block, for a panel. **`to_json()`** is every field as JSON, for an agent.
-- **`survey_place_feelings`** is a dev system for the heatmap with no NPC open: `survey_place_feelings.in_set(INSPECTOR_SET)`, never with tick rates. It fills the `VillageFeelings` resource with each region's mean feeling over every NPC that has one about it, sleepers included, as of now. `mean(region)` is nothing where nobody has a feeling.
+- **`survey_place_feelings`** is a dev system for the heatmap with no NPC open: `survey_place_feelings.in_set(INSPECTOR_SET)`, never with tick rates. It fills the `VillageFeelings` resource with each region's mean feeling as of now over every NPC that has place feelings, sleepers included; one with no feeling about a region counts as 0 there, so a mean deepens as a feeling spreads (the owner's choice, Nov 13; before that the mean was over only those with a feeling about the region). `surveyed()` is how many NPCs were read. `mean(region)` is nothing where nobody has a feeling.
 
 **My judgment, not asked:**
 - **A region is listed if the NPC knows of it.** With no `KnownEntities`, the view lists the regions it has a feeling about.
@@ -850,7 +850,7 @@ Tests: `tests/start.rs` (9). An older test in `tests/known.rs` used `relationshi
     - **Figures pile up where a region is crowded** (the mill's wheel before the attack, the smithy later), and a red figure on the mill's red wash is held apart only by its outline.
     - **A walker's panel names the region it left until it arrives,** while its figure is drawn along the road.
     - **A fearless villager's mood, afraid, is as high as anyone's.** A trait multiplies an event's effect on the feeling about its place by `fright`, and its effect on moods by `mood_swing`; it cannot tell one of a game's moods from another. The third still's caption says so.
-    - **The village's heat is the mean over villagers who have a feeling about the place,** so the mill's wash is stronger six seconds after the attack, when only the thirteen witnesses have one (−0.79), than two minutes later, when all fifty do (−0.37). Whether it should be the mean over everyone is a question for the owner.
+    - **The village's heat was the mean over villagers who have a feeling about the place,** so the mill's wash was stronger six seconds after the attack, when only the thirteen witnesses had one (−0.79), than two minutes later, when all fifty did (−0.37). **Changed Nov 13 by the owner's choice** to the mean over every villager: −0.21 at six seconds, −0.37 at two minutes, −0.52 at six.
     - **The inspector's words are the engine's, not the showcase's:** "near" (a tier), "a player", "go to farm by farm", and a `trait:` line beside a `traits:` line. The notes under the map carry what the panel doesn't say (elder, ill).
     - **"Close villager" and "Fall ill" are shown with nobody open,** when they do nothing.
     - **The eighth and ninth stills are four game seconds apart,** not one moment, and figures have moved between them.
@@ -865,23 +865,42 @@ Tests: `tests/start.rs` (9). An older test in `tests/known.rs` used `relationshi
 - **Still known limits,** beside those above:
     - **The web stills are softer than the native ones throughout,** have a one-pixel dark line round the frame, and their region pictures average 2 to 3 levels brighter. The cause was not found on Nov 12; the page is the sample game's. **Looked into Nov 13:**
         - **The softness is the engine's web quality tier.** With quality left at Auto, as the showcase leaves it, a WebGPU device gets Medium and a WebGL2 device Low, and both render at a scale of 0.75 (`engine/host/src/quality.rs`), so a 1920 by 1080 page is drawn at 1440 by 810 and stretched; natively Auto is High, at 1. Measured on the first pair: the native still shrunk to 1440 by 810 and stretched back agrees with the web still better (35.3 dB) than at any other scale tried (0.5, 0.625, 0.875: 32.3, 33.3, 34.1) or as it is (29.8). Which of the two web tiers the stills' Chrome gave was not checked.
-        - **The line is one pixel of colour (16, 16, 16) on all four sides, blended at the corners.** It is not the host's bars, which are black. My guess, not confirmed: the browser's focus outline on the canvas. Chromium's style sheet gives a focused element `outline: auto 1px -webkit-focus-ring-color` ([html.css](https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/core/html/resources/html.css), read Nov 13), but what colour that is on Windows was not confirmed, nor that the canvas has focus when the still is taken.
+        - **The line was the browser's focus outline on the canvas,** and is gone: with `canvas { outline: none; }` on the showcase's page (the owner's choice, Nov 13) the stills taken again have the background's colour at every edge. It was one pixel of colour (16, 16, 16) on all four sides, blended at the corners, and not the host's bars, which are black. Chromium's style sheet gives a focused element `outline: auto 1px -webkit-focus-ring-color` ([html.css](https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/core/html/resources/html.css), read Nov 13). What colour that is on Windows was not confirmed from a page; that the line goes when the outline is turned off is the evidence.
         - **The brighter region pictures** were not looked into; stretching a picture drawn at 0.75 would shift its averages a little, which is a guess.
     - **Walkers on one road overlap,** now that they share its line.
-    - **The village's wash is redder with 13 afraid than with 50** (the question for the owner above).
+    - **The village's wash was redder with 13 afraid than with 50;** fixed Nov 13, as above.
     - **In the eighth and ninth stills the status counts all fifty as fearing a mill** that has almost no wash and figures only faintly pink: each fears it a little, as the legend says.
     - **Claims a still cannot show** stay in three captions: "hardly talked down" (the fifth), that Joan fell ill six game seconds after the attack (the eighth), and that Tabitha's trait treats memories as Joan's does (the ninth). The script's tests check the last two.
     - **The ring can take in a neighbour;** pale flecks remain at the foot of the market's and the mill's pictures; the notes and the panel end about ten pixels from the frame's foot.
-- **Not reviewed again:** the stills as rendered after these last fixes. I looked at the ninth pair only.
+- **Not reviewed again** on Nov 12: the stills as rendered after these last fixes. I looked at the ninth pair only.
 
-**The script's ten stills, rendered Nov 12 on the dev box's RTX 5070 Ti** (`target/minds-village/`, not committed), with what the program printed for each. They are of the showcase as it is now: the Nov 12 gossip rule, paces, traits, figures and the owner's region pictures. Seed 1.
+**The reviewer's third pass** (Nov 13), by an agent that did not build the scene, over the twenty stills as they stood in the demo document. It found all ten pairs alike in text and in where figures stand (walkers within a pixel), and the four fixes of the second pass in place. What it found new, and what was done:
+- **Acted on:**
+    - **The wash was strongest when the fewest feared** (already a known limit). The owner chose the mean over every villager (`DECISIONS.md`, Nov 13); see below.
+    - **The frame line and the softness** (already known limits): the line is gone, the softness explained; see above and below.
+    - **Four of the thirteen reddened figures in the second still are not at the mill,** which the caption didn't account for. Measured: all thirteen remember the attack; four were walking out of the mill as it came (three still on their way, one arrived at the market). The caption now says so and the script's test counts them.
+    - **The third caption said Dorothy's mood was "as high as anyone's" and her fear "about half as much as the event carries".** Her mood reads 0.86 against Thomas's 0.88, and her fear −0.51, which is 57% of 0.9, since six seconds of talk have already added to the 0.45 the event gave her. The caption now gives the memory's −0.45 as the half, compares her fear with Thomas's, and says "about as high as his"; the test checks all three.
+    - **"Pale figures" and "the paler a figure"** in the second and fifth captions: figures differ in colour by kind before any fear (women and children cream, men beige, elders grey), so the captions now say "not reddened" and "the less red".
+- **Recorded as known limits, not fixed:**
+    - **A walker on the last leg of its walk is drawn inside the next place's picture while the village still has it in the place it left.** So the second and third stills show five unreddened figures at the mill where the note counts four arrivals since the wolf, and in the ninth still Tabitha's figure and ring stand in the smithy while her panel says "in market". The earlier limit said only "along the road".
+    - **Nothing on screen says that a figure's colour before fear depends on its kind,** so how red two figures of different kinds are can't be compared exactly.
+    - **The seventh still doesn't show the bend itself:** the ford is empty at that moment and the note carries it. Its caption's last sentence (few come to the mill in the last two minutes) is a fourth claim a still cannot show; the script's test checks it.
+    - **Stills 2, 3 and 4 share a clock reading but are two steps apart each,** as stills 8 and 9 are: a walker moves and the arrivals note goes from 4 to 5.
+    - **The panel names things the map doesn't draw:** "a player" in what a villager perceives, and an inn among Tabitha's choices.
+    - **The wood is empty in all twenty stills.**
+    - **The ring** is faint on the market's pale sky in the eighth still and crosses the mill's edge by about three pixels in the fourth.
+    - **Every diagonal road shows stair-steps natively** when magnified, not only the two nearly level ones.
+    - **Nothing inside a frame says whether it is the native or the web render.**
+- **After the third pass the twenty stills were rendered again** (the heat, the page's outline, three captions). I looked at the second native still and the fifth web still and measured the mill's wash and the web frame's edge. No independent agent has reviewed this last set.
+
+**The script's ten stills, rendered Nov 12 on the dev box's RTX 5070 Ti and again Nov 13 with the village's heat as the mean over every villager** (`target/minds-village/`, not committed), with what the program printed for each. They are of the showcase as it is now: the Nov 12 gossip rule, paces, traits, figures and the owner's region pictures. Seed 1.
 
 | Still | Game time | Villagers who fear the mill | Arrivals so far: mill, ford | Village's mean feeling about the mill |
 | --- | --- | --- | --- | --- |
 | 1, an ordinary day | 4:00 | 0 | 65, 0 | none |
-| 2, the wolf | 4:06 | 13 | 69, 0 | −0.79 |
-| 3, a fearless witness | 4:06 | 13 | 69, 0 | −0.79 |
-| 4, a fearful witness | 4:06 | 13 | 70, 0 | −0.79 |
+| 2, the wolf | 4:06 | 13 | 69, 0 | −0.21 |
+| 3, a fearless witness | 4:06 | 13 | 69, 0 | −0.21 |
+| 4, a fearful witness | 4:06 | 13 | 70, 0 | −0.21 |
 | 5, the news spreads | 6:06 | 50 | 89, 3 | −0.37 |
 | 6, an elder's mind | 6:06 | 50 | 89, 3 | −0.37 |
 | 7, the long way round | 10:06 | 50 | 98, 30 | −0.52 |
@@ -890,7 +909,7 @@ Tests: `tests/start.rs` (9). An older test in `tests/known.rs` used `relationshi
 | 10, the fear fades | 3:10:10 | 0 | 2,018, 306 | −0.001 |
 
 - **The script** (`script.rs`) is acts and steps: an act presses a button or opens a villager by name (`Showcase::open_named`). Stills 3, 4 and 6 and stills 8 and 9 are the owner's three additions (`DECISIONS.md`, "figures that read on the pictures, the script's new stills, and the trait groups").
-- **Two witnesses, two traits.** Thirteen villagers see the attack. Dorothy drew `fearless` (fright ×0.50) and Thomas `hapless` (fright ×2.00): six game seconds after, Dorothy's feeling about the mill is about half the event's −0.9 and Thomas's is −1.0.
+- **Two witnesses, two traits.** Thirteen villagers see the attack. Dorothy drew `fearless` (fright ×0.50) and Thomas `hapless` (fright ×2.00): six game seconds after, Dorothy's memory records the attack as −0.45, half the event's −0.9, her feeling about the mill is −0.51 (talk has already added to it) and Thomas's is −1.0.
 - **An elder's mind.** Alice is an elder and a witness: her panel shows the data's pace for elders and her trait, `unfaltering`.
 - **An ill witness remembers longer.** Joan is made ill with the button just after the attack. An hour of game time on her memory of the wolf is at 0.30 and Tabitha's, who stayed well, at 0.10 (read from the two stills). Their traits multiply memory fading by 0.79 and 0.74 and vividness by 1.17 and 1.22, so the trait favours Tabitha a little and the difference is the illness.
 - **Paths bend.** In the two game minutes before the attack about 33 arrive at the mill and none at the ford; between the fifth and seventh stills, four game minutes, 9 arrive at the mill and 27 at the ford.

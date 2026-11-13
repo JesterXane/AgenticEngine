@@ -48,6 +48,24 @@ fn mill_feeling(showcase: &Showcase, name: &str) -> f32 {
     showcase.village().feeling(named(showcase, name), mill)
 }
 
+/// How frightening a villager's memory records the wolf as, from -1; 0 with no memory of it.
+fn felt(showcase: &Showcase, name: &str) -> f32 {
+    let view = inspect(showcase.village().world(), named(showcase, name)).unwrap();
+    view.episodes
+        .iter()
+        .find(|episode| episode.what == "wolf_attack")
+        .map_or(0.0, |episode| episode.felt)
+}
+
+/// How afraid a villager's mood is now.
+fn afraid_mood(showcase: &Showcase, name: &str) -> f32 {
+    let view = inspect(showcase.village().world(), named(showcase, name)).unwrap();
+    view.moods
+        .iter()
+        .find(|(mood, _)| mood == "afraid")
+        .map_or(0.0, |&(_, level)| level)
+}
+
 /// How intense a villager's memory of the wolf is now.
 fn memory(showcase: &Showcase, name: &str) -> f32 {
     let view = inspect(showcase.village().world(), named(showcase, name)).unwrap();
@@ -110,6 +128,28 @@ fn the_script_plays_the_showcases_story() {
         }
     }
     assert!(pale_at_the_mill >= 1, "somebody walked in after the attack");
+    // The caption: the thirteen who saw it are reddened, and some of them were leaving. Everyone
+    // who fears the mill this soon remembers the attack, and not all of them stand at the mill.
+    let mut reddened = 0;
+    let mut reddened_and_gone = 0;
+    for villager in showcase.village().villagers() {
+        if showcase.village().feeling(villager.entity, mill) < -0.05 {
+            reddened += 1;
+            assert!(memory(&showcase, &villager.name) > 0.0, "{}", villager.name);
+            let place = showcase.village().place(villager.entity);
+            if place.region != mill || place.toward.is_some() {
+                reddened_and_gone += 1;
+            }
+        }
+    }
+    assert_eq!((reddened, saw_it), (13, 13));
+    assert_eq!(reddened_and_gone, 4, "on the roads out, or just arrived");
+    // The caption: the wash is faint, since it is the mean over all fifty and thirteen fear.
+    let wash_when_seen = showcase.village().village_feeling(mill).unwrap();
+    assert!(
+        (-0.3..=-0.1).contains(&wash_when_seen),
+        "thirteen of fifty afraid: {wash_when_seen}"
+    );
 
     // 3 and 4, two witnesses of two traits. The event's fright is 0.9.
     play_to(&mut showcase, 2);
@@ -125,6 +165,8 @@ fn the_script_plays_the_showcases_story() {
         "about half of 0.9: {dorothy}"
     );
     assert!(memory(&showcase, "dorothy") > 0.5, "she saw it");
+    let recorded = felt(&showcase, "dorothy");
+    assert!((recorded + 0.45).abs() < 0.01, "half of 0.9: {recorded}");
 
     play_to(&mut showcase, 3);
     assert_eq!(showcase.opened(), Some("thomas"));
@@ -135,6 +177,20 @@ fn the_script_plays_the_showcases_story() {
     assert!((multiplier(&showcase, "thomas", Rate::Fright) - 2.0).abs() < 0.01);
     let thomas = mill_feeling(&showcase, "thomas");
     assert!(thomas < -0.95, "as afraid as can be: {thomas}");
+    // The third caption: she fears the mill about half as much as he does, and her mood is
+    // about as high as his.
+    assert!(
+        (0.4..=0.6).contains(&(dorothy / thomas)),
+        "{dorothy} against {thomas}"
+    );
+    let (her_mood, his_mood) = (
+        afraid_mood(&showcase, "dorothy"),
+        afraid_mood(&showcase, "thomas"),
+    );
+    assert!(
+        her_mood > 0.7 && (her_mood - his_mood).abs() < 0.05,
+        "{her_mood} against {his_mood}"
+    );
     // And the map tells the two apart: Dorothy's figure is clearly paler than Thomas's.
     let (pale, red) = (dot_color(-dorothy), dot_color(-thomas));
     assert!(pale.g > red.g + 0.3, "{pale:?} against {red:?}");
@@ -150,6 +206,13 @@ fn the_script_plays_the_showcases_story() {
         "all fifty fear it at least a little, as the caption says"
     );
     assert!(heard >= saw_it + 15, "{heard} now fear it, {saw_it} saw it");
+    // The caption: the wash is deeper than in the second still, now the fear is in every head
+    // (the owner's choice, Nov 13: the village's heat is the mean over every villager).
+    let wash_when_heard = showcase.village().village_feeling(mill).unwrap();
+    assert!(
+        wash_when_heard < wash_when_seen - 0.1,
+        "{wash_when_heard} when all have heard, {wash_when_seen} when thirteen had seen"
+    );
 
     // 6, an elder's mind.
     play_to(&mut showcase, 5);

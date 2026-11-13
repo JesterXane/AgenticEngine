@@ -38,13 +38,13 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "02-the-wolf",
-        caption: "Six game seconds after a wolf attack at the mill. The villagers who saw it are reddened, the more the more they fear the mill, and the mill is washed red. The pale figures at the mill were not there when the wolf came.",
+        caption: "Six game seconds after a wolf attack at the mill. The thirteen villagers who saw it are reddened, the more the more they fear the mill; four of them were leaving as it came, and are drawn on the roads out or in the next place. The mill's wash is faint: it is the whole village's mean feeling, and thirteen of fifty fear the mill so far. The figures at the mill that are not reddened were not there when the wolf came.",
         acts: &[Act::Press(Control::Wolf)],
         steps: 45,
     },
     Stage {
         name: "03-a-fearless-witness",
-        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: she fears the mill about half as much as the event carries (0.9), her memory records it as half as frightening, and her figure is paler than Thomas's in the next still. Her mood, afraid, is as high as anyone's: a trait can't tell one of a game's moods from another.",
+        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: her memory records the attack as half as frightening as the event is (felt -0.45 of 0.9), she fears the mill about half as much as Thomas in the next still, and her figure is paler than his. Her mood, afraid, is about as high as his: a trait can't tell one of a game's moods from another.",
         acts: &[Act::Open("dorothy")],
         steps: 2,
     },
@@ -56,7 +56,7 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "05-the-news-spreads",
-        caption: "Two game minutes after the attack. All fifty now fear the mill at least a little, as the status line counts; the paler a figure, the less it does. Those who saw it are hardly talked down.",
+        caption: "Two game minutes after the attack. All fifty now fear the mill at least a little, as the status line counts; the less red a figure, the less it does. The mill's wash is deeper than in the second still, now that the fear is in every head. Those who saw it are hardly talked down.",
         acts: &[
             Act::Open("joan"),
             Act::Press(Control::Ill),

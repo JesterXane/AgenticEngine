@@ -545,30 +545,75 @@ fn surveying(world: &mut World) -> Schedule {
     schedule
 }
 
-/// Each region's mean is over the NPCs that have a feeling about it, sleepers included. A region
-/// nobody has a feeling about has none.
+/// Each region's mean is over every NPC that has place feelings, sleepers included, and one with
+/// no feeling about the region counts as 0 (the owner's choice, Nov 13: the village's heat
+/// should deepen as a fear spreads, where a mean over only those who have a feeling is deepest
+/// when the fewest know). A region nobody has a feeling about has none.
 #[test]
-fn the_survey_gives_each_regions_mean_feeling() {
+fn the_survey_gives_each_regions_mean_feeling_over_everyone() {
     let mut world = world();
     feeling_npc(&mut world, MILL, -0.8);
     feeling_npc(&mut world, MILL, -0.4);
     let sleeper = feeling_npc(&mut world, MILL, -0.6);
     feeling_npc(&mut world, MARKET, 0.5);
-    world.spawn(Whereabouts(MARKET));
     world.sleep(sleeper);
     let mut schedule = surveying(&mut world);
     schedule.run(&mut world);
 
     let village = world.resource::<VillageFeelings>().unwrap();
+    assert_eq!(village.surveyed(), 4);
+    // Three of the four fear the mill; the fourth counts as 0.
     assert!(
-        close(village.mean(MILL).unwrap(), -0.6),
+        close(village.mean(MILL).unwrap(), -0.45),
         "{:?}",
         village.mean(MILL)
     );
     assert_eq!(village.feeling(MILL), 3, "the sleeper counts");
-    assert!(close(village.mean(MARKET).unwrap(), 0.5));
+    assert!(
+        close(village.mean(MARKET).unwrap(), 0.125),
+        "{:?}",
+        village.mean(MARKET)
+    );
     assert_eq!(village.mean(FORD), None);
     assert_eq!(village.feeling(FORD), 0);
+}
+
+/// A fear that spreads deepens the village's mean: the same fright in more heads.
+#[test]
+fn the_villages_mean_deepens_as_more_npcs_share_a_fear() {
+    let mut world = world();
+    feeling_npc(&mut world, MILL, -0.8);
+    let hearers: Vec<Entity> = (0..3)
+        .map(|_| world.spawn((Whereabouts(MARKET), PlaceFeelings::default())))
+        .collect();
+    let mut schedule = surveying(&mut world);
+    schedule.run(&mut world);
+    let one_afraid = world.resource::<VillageFeelings>().unwrap().mean(MILL);
+    assert!(close(one_afraid.unwrap(), -0.2), "{one_afraid:?}");
+
+    for hearer in hearers {
+        let at = geography().at(0.0);
+        world
+            .get_mut::<PlaceFeelings>(hearer)
+            .unwrap()
+            .set(MILL, -0.4, at);
+    }
+    schedule.run(&mut world);
+    let all_afraid = world.resource::<VillageFeelings>().unwrap().mean(MILL);
+    assert!(close(all_afraid.unwrap(), -0.5), "{all_afraid:?}");
+}
+
+/// An NPC with no place feelings at all isn't part of the village's mean.
+#[test]
+fn an_npc_without_place_feelings_is_not_surveyed() {
+    let mut world = world();
+    feeling_npc(&mut world, MILL, -0.8);
+    world.spawn(Whereabouts(MARKET));
+    let mut schedule = surveying(&mut world);
+    schedule.run(&mut world);
+    let village = world.resource::<VillageFeelings>().unwrap();
+    assert_eq!(village.surveyed(), 1);
+    assert!(close(village.mean(MILL).unwrap(), -0.8));
 }
 
 /// The survey is as of now: feelings that fade are read faded.

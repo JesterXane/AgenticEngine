@@ -650,13 +650,22 @@ impl MindView {
 pub struct VillageFeelings {
     /// For each region, the feelings about it added up, and how many NPCs have one.
     regions: Vec<(f32, u32)>,
+    /// How many NPCs the survey read: every one with place feelings.
+    surveyed: u32,
 }
 
 impl VillageFeelings {
-    /// The mean feeling about a region, over the NPCs that have one. Nothing if none has.
+    /// The mean feeling about a region over every NPC the survey read, one with no feeling
+    /// about it counting as 0, so the mean deepens as a feeling spreads (the owner's choice,
+    /// Nov 13). Nothing if none has a feeling about it.
     pub fn mean(&self, region: RegionId) -> Option<f32> {
         let &(sum, count) = self.regions.get(usize::from(region.0))?;
-        (count > 0).then(|| sum / count as f32)
+        (count > 0).then(|| sum / self.surveyed as f32)
+    }
+
+    /// How many NPCs the survey read: every one with place feelings, sleepers included.
+    pub fn surveyed(&self) -> u32 {
+        self.surveyed
     }
 
     /// How many NPCs have a feeling about a region.
@@ -668,7 +677,7 @@ impl VillageFeelings {
 }
 
 /// Works out the village's mean feeling about each region, as of now, over every NPC that has
-/// one, sleepers included.
+/// place feelings, sleepers included; one with no feeling about a region counts as 0 there.
 ///
 /// A dev system: a game adds it only while a heatmap wants it,
 /// `survey_place_feelings.in_set(INSPECTOR_SET)`, never with tick rates. It reads every region of
@@ -685,8 +694,10 @@ pub fn survey_place_feelings(
     let at = geography.at(time.seconds);
     village.regions.clear();
     village.regions.resize(regions, (0.0, 0));
+    let mut surveyed = 0;
     let totals = &mut village.regions;
     npcs.for_each(|(places, _asleep)| {
+        surveyed += 1;
         for (index, total) in totals.iter_mut().enumerate() {
             let feeling = places.feeling(RegionId(index as u8), at);
             if feeling != 0.0 {
@@ -695,4 +706,5 @@ pub fn survey_place_feelings(
             }
         }
     });
+    village.surveyed = surveyed;
 }

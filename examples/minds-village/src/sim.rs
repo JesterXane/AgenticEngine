@@ -659,8 +659,8 @@ impl Village {
             })
     }
 
-    /// The village's mean feeling about a region, over the villagers that have one, as of the
-    /// last step. Nothing if none has.
+    /// The village's mean feeling about a region as of the last step, over every villager, one
+    /// with no feeling about it counting as 0. Nothing if none has one.
     pub fn village_feeling(&self, region: RegionId) -> Option<f32> {
         self.world.resource::<VillageFeelings>()?.mean(region)
     }
