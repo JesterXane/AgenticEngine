@@ -16,7 +16,7 @@ use engine_core::vec::{IVec2, Vec2, Vec3};
 
 use crate::aabb::Aabb;
 use crate::solids::{SolidRef, Solids};
-use crate::sweep::{Box3, sweep_box};
+use crate::sweep::{Box3, sweep_sphere};
 
 /// One named zone of a kind of target: a box on its card, with what a hit there is worth.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,8 +193,9 @@ impl HurtCard {
         Vec3::new(flat.dot(self.right), flat.dot(facing), offset.z)
     }
 
-    /// The first zone of `shape` met by a projectile of half size `half` (a cube aligned with
-    /// the card) whose centre goes straight from `from` to `to` during the step, with the
+    /// The first zone of `shape` met by a projectile that is a sphere of radius `radius`
+    /// (`DECISIONS.md`, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos",
+    /// M9 item 6) whose centre goes straight from `from` to `to` during the step, with the
     /// zones read on `pose`. Zones met at the same time are told apart by priority (highest
     /// first), then by their order in the shape. Touching doesn't count.
     pub fn sweep(
@@ -203,12 +204,11 @@ impl HurtCard {
         pose: Option<(ClipId, usize)>,
         from: Vec3,
         to: Vec3,
-        half: f64,
+        radius: f64,
     ) -> Option<ZoneHit> {
         let start = self.in_card_axes(from - self.previous);
         let end = self.in_card_axes(to - self.previous);
         let motion = self.in_card_axes(self.anchor - self.previous);
-        let size = Vec3::new(half, half, half);
         let mut best: Option<(ZoneHit, i32)> = None;
         for (index, zone) in shape.zones.iter().enumerate() {
             let (min, max) = shape.zone_box(index as u32, pose);
@@ -216,7 +216,7 @@ impl HurtCard {
                 min: Vec3::new(min.x, -self.half_depth, min.y),
                 max: Vec3::new(max.x, self.half_depth, max.y),
             };
-            let Some(t) = sweep_box(start, end, size, &slab, motion) else {
+            let Some(t) = sweep_sphere(start, end, radius, &slab, motion) else {
                 continue;
             };
             let better =
@@ -252,7 +252,8 @@ pub struct HurtTarget<'a, K> {
 pub struct Chord {
     pub from: Vec3,
     pub to: Vec3,
-    /// The projectile's half size: it is a cube, aligned with whatever it is tested against.
+    /// The projectile's radius: it is a sphere (the field kept its name from when it was a
+    /// cube's half size, the same number).
     /// Zero is a point.
     pub half: f64,
     /// The solid layers that stop it.
@@ -308,8 +309,7 @@ where
     K: Copy + Ord,
     I: IntoIterator<Item = HurtTarget<'a, K>>,
 {
-    let size = Vec3::new(chord.half, chord.half, chord.half);
-    let wall = solids.cast_box(chord.from, chord.to, size, chord.solid_mask);
+    let wall = solids.cast_sphere(chord.from, chord.to, chord.half, chord.solid_mask);
     let mut met: Vec<(f64, K, u32)> = targets
         .into_iter()
         .filter(|target| target.layer & chord.target_mask != 0 && !passed.contains(&target.key))
@@ -367,8 +367,9 @@ fn plane_box(min: Vec2, max: Vec2) -> Aabb {
 impl Chord {
     /// A whole-unit box on the plane holding everywhere the projectile can be during this
     /// move, for asking an [`crate::ActorGrid`] of card footprints ([`HurtCard::footprint`])
-    /// which targets are worth testing. It reaches one and a half times the half size past the
-    /// move's ends, which covers the projectile's cube turned to face any card.
+    /// which targets are worth testing. It reaches one and a half times the radius past the
+    /// move's ends: more than the sphere needs, kept from when the projectile was a cube that
+    /// could be turned to face any card (it changes which targets are tested, never a result).
     pub fn footprint(&self) -> Aabb {
         let reach = 1.5 * self.half;
         let (a, b) = (self.from.xy(), self.to.xy());

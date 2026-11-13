@@ -209,10 +209,16 @@ fn a_lowered_head_is_hit_where_it_is_on_that_frame() {
 #[test]
 fn a_projectile_with_size_reaches_a_little_further() {
     let (deer, card) = (deer(), card());
-    // Past the body's end by 0.2: a point misses, a pellet of half size 0.25 clips it, and it
-    // touches the card's near face a quarter of a unit sooner.
+    // Past the body's end by 0.2: a point misses, and a pellet of radius 0.25 clips the body's
+    // rounded edge (the projectile is a sphere since 2026-11-12) once its centre is within
+    // sqrt(0.25^2 - 0.2^2) = 0.15 of the card's near face along y.
     let (from, to) = shot(-1.0, 1.0);
     assert_eq!(card.sweep(&deer, None, from, to, 0.0), None);
+    let hit = card.sweep(&deer, None, from, to, 0.25).unwrap();
+    assert_eq!(hit.zone, BODY);
+    assert!((hit.t - 15.35 / 31.0).abs() < 1.0e-12, "{hit:?}");
+    // Head on, it touches the card's near face a quarter of a unit sooner than a point.
+    let (from, to) = shot(0.0, 1.0);
     assert_eq!(
         card.sweep(&deer, None, from, to, 0.25),
         zone_hit(BODY, 15.25 / 31.0)
@@ -222,6 +228,42 @@ fn a_projectile_with_size_reaches_a_little_further() {
     let (from, to) = shot(0.0, 1.0);
     assert_eq!(flat.sweep(&deer, None, from, to, 0.0), None);
     assert_eq!(flat.sweep(&deer, None, from, to, 0.5), zone_hit(BODY, 0.5));
+}
+
+#[test]
+fn a_sphere_slips_past_a_zones_corner_that_a_cube_would_clip() {
+    let (deer, card) = (deer(), card());
+    // 0.2 right of the head's right side and 0.2 above its top: 0.28 from its corner, which a
+    // cube of half size 0.25 reaches and a sphere of radius 0.25 does not.
+    let (from, to) = shot(1.2, 2.0);
+    assert_eq!(card.sweep(&deer, None, from, to, 0.25), None);
+    // A radius of 0.3 meets the corner's ball first, where the corner edge meets the near face:
+    // 0.1 before the face along y (0.3^2 = 0.08 + 0.1^2).
+    let hit = card.sweep(&deer, None, from, to, 0.3).unwrap();
+    assert_eq!(hit.zone, HEAD);
+    assert!((hit.t - 15.4 / 31.0).abs() < 1.0e-12, "{hit:?}");
+}
+
+#[test]
+fn a_sphere_entering_two_zones_at_once_hits_the_higher_priority() {
+    let (deer, card) = (deer(), card());
+    // Through the corner the head and the body share, head on: both near faces at once.
+    let (from, to) = shot(0.7, 1.35);
+    assert_eq!(
+        card.sweep(&deer, None, from, to, 0.25),
+        zone_hit(HEAD, 15.25 / 31.0)
+    );
+}
+
+#[test]
+fn a_fast_sphere_cannot_tunnel_through_a_thin_card() {
+    let deer = deer();
+    // A card 0.02 thick and a shot crossing 2,000 units in one step.
+    let thin = HurtCard::facing(v(0.0, 16.0, 0.0), v(0.0, 16.0, 0.0), v2(0.0, 1.0), 0.01);
+    let (from, to) = (v(0.0, -1000.0, 1.0), v(0.0, 1000.0, 1.0));
+    let hit = thin.sweep(&deer, None, from, to, 0.05).unwrap();
+    assert_eq!(hit.zone, BODY);
+    assert!((hit.t - 1015.94 / 2000.0).abs() < 1.0e-12, "{hit:?}");
 }
 
 #[test]

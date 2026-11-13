@@ -5,12 +5,15 @@
 //! Heights matter only to casts: boxes queries and actors' moves ignore them, so M8's own tests
 //! (`solids.rs`, `moves.rs`, `replay.rs`) are unchanged apart from saying `height: None`.
 //!
-//! Written before the code; not run yet.
+//! The projectile became a sphere on 2026-11-12 (`DECISIONS.md`, "Track G, choices revisited in
+//! the M9, M3 and M13 demos", M9 item 6): `Solids::cast_sphere` is checked the same way, and its
+//! tests at the end were written before it. The rest were first run on 2026-11-12.
 
 use engine_core::rng::Pcg32;
 use engine_core::vec::{IVec2, Vec3};
 use engine_physics::{
     Aabb, Box3, CastHit, HeightSpan, SolidBox, SolidId, SolidRef, Solids, TileMap, sweep_box,
+    sweep_sphere,
 };
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -343,6 +346,20 @@ fn box3(aabb: &Aabb, height: Option<HeightSpan>, from: Vec3, to: Vec3, half: Vec
 
 /// Every solid tested one by one.
 fn brute_force(solids: &Solids, from: Vec3, to: Vec3, half: Vec3, mask: u32) -> Option<CastHit> {
+    brute_force_with(solids, from, to, half, mask, |shape| {
+        sweep_box(from, to, half, shape, Vec3::ZERO)
+    })
+}
+
+/// Every solid tested one by one with `sweep`; `half` is the mover's size as `box3` reads it.
+fn brute_force_with(
+    solids: &Solids,
+    from: Vec3,
+    to: Vec3,
+    half: Vec3,
+    mask: u32,
+    sweep: impl Fn(&Box3) -> Option<f64>,
+) -> Option<CastHit> {
     let mut best: Option<CastHit> = None;
     let mut offer = |solid: SolidRef, t: Option<f64>| {
         if let Some(t) = t
@@ -358,10 +375,7 @@ fn brute_force(solids: &Solids, from: Vec3, to: Vec3, half: Vec3, mask: u32) -> 
             for col in 0..map.cols() as i32 {
                 if map.is_solid(col, row) {
                     let shape = box3(&map.tile_box(col, row), map.height, from, to, half);
-                    offer(
-                        SolidRef::Tile { row, col },
-                        sweep_box(from, to, half, &shape, Vec3::ZERO),
-                    );
+                    offer(SolidRef::Tile { row, col }, sweep(&shape));
                 }
             }
         }
@@ -375,20 +389,14 @@ fn brute_force(solids: &Solids, from: Vec3, to: Vec3, half: Vec3, mask: u32) -> 
                 Box3::new(v(-INF, hi.y, lo.z), v(INF, INF, hi.z)),
             ];
             for side in sides {
-                offer(
-                    SolidRef::Outside,
-                    sweep_box(from, to, half, &side, Vec3::ZERO),
-                );
+                offer(SolidRef::Outside, sweep(&side));
             }
         }
     }
     for (i, solid) in solids.boxes().iter().enumerate() {
         if solid.layer & mask != 0 {
             let shape = box3(&solid.aabb, solid.height, from, to, half);
-            offer(
-                SolidRef::Box(SolidId(i as u32)),
-                sweep_box(from, to, half, &shape, Vec3::ZERO),
-            );
+            offer(SolidRef::Box(SolidId(i as u32)), sweep(&shape));
         }
     }
     best
@@ -596,4 +604,156 @@ fn a_world_with_no_solids_blocks_nothing() {
         solids.cast(v(0.0, 0.0, 0.0), v(100.0, 50.0, 3.0), u32::MAX),
         None
     );
+}
+
+// ---- The sphere (2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos") -----
+
+#[test]
+fn a_sphere_of_no_radius_casts_as_a_point_at_both_ends_of_a_span() {
+    let solids = wall(Some(HeightSpan::new(0, 10)));
+    let level = |z: f64| solids.cast_sphere(v(0.0, 10.0, z), v(20.0, 10.0, z), 0.0, WALLS);
+    // [z0, z1): level with the bottom is blocked, level with the top passes over.
+    assert_eq!(level(0.0), hit(WALL, 0.5));
+    assert_eq!(level(10.0), None);
+    assert_eq!(level(5.0), hit(WALL, 0.5));
+    assert_eq!(level(-0.001), None);
+}
+
+#[test]
+fn a_sphere_is_blocked_while_it_reaches_into_a_span() {
+    let solids = wall(Some(HeightSpan::new(0, 10)));
+    let level = |z: f64| solids.cast_sphere(v(0.0, 10.0, z), v(20.0, 10.0, z), 0.5, WALLS);
+    // Its centre at either end of the span: half of it is in the wall.
+    assert_eq!(level(0.0), hit(WALL, 0.475));
+    assert_eq!(level(10.0), hit(WALL, 0.475));
+    // A radius clear of either end it only touches; a little nearer, it meets the rounded edge.
+    assert_eq!(level(-0.5), None);
+    assert_eq!(level(10.5), None);
+    let near = |gap: f64| (10.0 - (0.25 - gap * gap).sqrt()) / 20.0;
+    let low = level(-0.4).unwrap();
+    assert_eq!(low.solid, WALL);
+    assert!((low.t - near(0.4)).abs() < 1.0e-15, "{low:?}");
+    let high = level(10.4).unwrap();
+    assert!((high.t - near(0.4)).abs() < 1.0e-15, "{high:?}");
+}
+
+#[test]
+fn a_sphere_slips_past_corners_a_cube_is_caught_on() {
+    let solids = wall(Some(HeightSpan::new(0, 10)));
+    let r = 1.0;
+    let cube = v(r, r, r);
+    // Head on, as the cube.
+    let (from, to) = (v(0.0, 10.0, 5.0), v(20.0, 10.0, 5.0));
+    assert_eq!(solids.cast_sphere(from, to, r, WALLS), hit(WALL, 0.45));
+    // Past the wall's end at y = 20, half a unit clear: the cube's corner catches at x = 9, the
+    // sphere meets the rounded edge later.
+    let edge = (10.0 - 0.75f64.sqrt()) / 20.0;
+    let (from, to) = (v(0.0, 20.5, 5.0), v(20.0, 20.5, 5.0));
+    assert_eq!(solids.cast_box(from, to, cube, WALLS), hit(WALL, 0.45));
+    let got = solids.cast_sphere(from, to, r, WALLS).unwrap();
+    assert!((got.t - edge).abs() < 1.0e-15, "{got:?}");
+    // Over its top, half a unit clear: the same.
+    let (from, to) = (v(0.0, 10.0, 10.5), v(20.0, 10.0, 10.5));
+    let got = solids.cast_sphere(from, to, r, WALLS).unwrap();
+    assert!((got.t - edge).abs() < 1.0e-15, "{got:?}");
+    // Past the top corner of the wall's end, 0.8 clear on both: the cube is caught, and the
+    // sphere, 0.8 * sqrt(2) = 1.13 from the edge, is not.
+    let (from, to) = (v(0.0, 20.8, 10.8), v(20.0, 20.8, 10.8));
+    assert!(solids.cast_box(from, to, cube, WALLS).is_some());
+    assert_eq!(solids.cast_sphere(from, to, r, WALLS), None);
+}
+
+#[test]
+fn a_fast_sphere_cannot_tunnel_through_a_thin_wall() {
+    // A wall one unit thick and a shot crossing 400 units in one cast.
+    let thin = SolidBox {
+        aabb: b(0, -5, 1, 10),
+        layer: WALLS,
+        height: None,
+    };
+    let solids = Solids::new(vec![thin], None, 8);
+    let got = solids.cast_sphere(v(-200.0, 0.0, 1.0), v(200.0, 0.0, 1.0), 0.05, WALLS);
+    assert_eq!(got, hit(WALL, (-0.05 + 200.0) / 400.0));
+}
+
+/// Every solid tested one by one, for a sphere.
+fn brute_force_sphere(
+    solids: &Solids,
+    from: Vec3,
+    to: Vec3,
+    radius: f64,
+    mask: u32,
+) -> Option<CastHit> {
+    // The level rule of `box3` is for movers of no height, and a sphere has none only at zero.
+    let flat = if radius == 0.0 {
+        POINT
+    } else {
+        v(0.0, 0.0, 1.0)
+    };
+    brute_force_with(solids, from, to, flat, mask, |shape| {
+        sweep_sphere(from, to, radius, shape, Vec3::ZERO)
+    })
+}
+
+#[test]
+fn sphere_casts_equal_brute_force_on_10000_seeded_cases() {
+    let mut rng = Pcg32::new(1621, 14);
+    let (mut hits, mut misses) = (0, 0);
+    for case in 0..10_000 {
+        let outside = case % 4 == 0;
+        let cell = [1, 4, 16, 50][case % 4];
+        let solids = random_solids(&mut rng, cell, outside);
+        let (from, to, _) = random_move(&mut rng);
+        let radius = match rng.below(4) {
+            0 => 0.0,
+            1 => 1.0,
+            _ => rng.range_f64(0.0, 4.0),
+        };
+        let mask = [WALLS, BRUSH, WALLS | BRUSH, WALLS | BRUSH, 0][rng.below(5) as usize];
+        let got = solids.cast_sphere(from, to, radius, mask);
+        let expected = brute_force_sphere(&solids, from, to, radius, mask);
+        assert!(
+            same(got, expected),
+            "case {case}: {got:?} against {expected:?} for {from:?} to {to:?}, radius {radius}"
+        );
+        if radius == 0.0 {
+            assert!(same(solids.cast(from, to, mask), got), "case {case}");
+        }
+        if let Some(h) = got {
+            hits += 1;
+            assert!((0.0..=1.0).contains(&h.t), "case {case}");
+        } else {
+            misses += 1;
+        }
+    }
+    assert!(hits >= 500 && misses >= 500, "{hits} hits, {misses} misses");
+}
+
+#[test]
+fn sphere_casts_dont_change_with_cell_size() {
+    let mut rng = Pcg32::new(1621, 15);
+    for case in 0..300 {
+        let seed = rng.next_u32() as u64;
+        let moves: Vec<(Vec3, Vec3, f64)> = (0..20)
+            .map(|_| {
+                let (from, to, _) = random_move(&mut rng);
+                (from, to, rng.range_f64(0.0, 4.0))
+            })
+            .collect();
+        let answers: Vec<Vec<Option<CastHit>>> = [1, 2, 7, 32, 1000]
+            .iter()
+            .map(|&cell| {
+                let solids = random_solids(&mut Pcg32::new(seed, 3), cell, true);
+                moves
+                    .iter()
+                    .map(|&(from, to, r)| solids.cast_sphere(from, to, r, WALLS | BRUSH))
+                    .collect()
+            })
+            .collect();
+        for other in &answers[1..] {
+            for (a, b) in other.iter().zip(&answers[0]) {
+                assert!(same(*a, *b), "case {case}: {a:?} against {b:?}");
+            }
+        }
+    }
 }

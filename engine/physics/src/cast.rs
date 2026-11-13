@@ -17,7 +17,7 @@ use engine_core::vec::{Vec2, Vec3};
 
 use crate::aabb::Span;
 use crate::solids::{HeightSpan, SolidId, SolidRef, Solids};
-use crate::sweep::{Box3, sweep_box};
+use crate::sweep::{Box3, sweep_box, sweep_sphere};
 
 /// What a cast met first.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,8 +44,47 @@ impl Solids {
             finite(from) && finite(to) && finite(half),
             "a cast must be finite: {from:?} to {to:?}, half {half:?}"
         );
+        self.cast_with(from, to, half.xy(), half.z == 0.0, mask, |shape| {
+            sweep_box(from, to, half, shape, Vec3::ZERO)
+        })
+    }
+
+    /// [`Solids::cast`] for a sphere of radius `radius` centred on the moving point: the
+    /// projectile's test against the solids (`DECISIONS.md`, 2026-11-12, "Track G, choices
+    /// revisited in the M9, M3 and M13 demos", M9 item 6). Radius zero is [`Solids::cast`] bit
+    /// for bit, `[z0, z1)` rule included. A sphere with a radius is blocked while any of it
+    /// reaches into a span: moving level, while its centre is strictly within `radius` of
+    /// `[z0, z1]`, so at either end of the span it is blocked, and a radius clear of either
+    /// end it only touches.
+    pub fn cast_sphere(&self, from: Vec3, to: Vec3, radius: f64, mask: u32) -> Option<CastHit> {
+        debug_assert!(
+            finite(from) && finite(to) && radius.is_finite() && radius >= 0.0,
+            "a cast must be finite: {from:?} to {to:?}, radius {radius}"
+        );
+        self.cast_with(
+            from,
+            to,
+            Vec2::new(radius, radius),
+            radius == 0.0,
+            mask,
+            |shape| sweep_sphere(from, to, radius, shape, Vec3::ZERO),
+        )
+    }
+
+    /// The cast behind [`Solids::cast_box`] and [`Solids::cast_sphere`]: `pad` is how far the
+    /// mover reaches on the plane, `flat` whether it has no height, and `sweep` the exact test
+    /// of one solid's box.
+    fn cast_with(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        pad: Vec2,
+        flat: bool,
+        mask: u32,
+        sweep: impl Fn(&Box3) -> Option<f64>,
+    ) -> Option<CastHit> {
         // A mover with no height that moves level is inside a span whose bottom it lies on.
-        let level = (from.z == to.z && half.z == 0.0).then_some(from.z);
+        let level = (from.z == to.z && flat).then_some(from.z);
         let shape = |s: &Span, height: Option<HeightSpan>| {
             let (z0, z1) = match height {
                 Some(h) if level == Some(h.z0 as f64) => (f64::NEG_INFINITY, h.z1 as f64),
@@ -59,13 +98,13 @@ impl Solids {
         };
         let mut best: Option<CastHit> = None;
         let mut offer = |shape: Box3, solid: SolidRef| {
-            if let Some(t) = sweep_box(from, to, half, &shape, Vec3::ZERO)
+            if let Some(t) = sweep(&shape)
                 && best.is_none_or(|b| t < b.t || (t == b.t && solid < b.solid))
             {
                 best = Some(CastHit { solid, t });
             }
         };
-        let (a, b, pad) = (from.xy(), to.xy(), half.xy());
+        let (a, b) = (from.xy(), to.xy());
 
         if let Some(map) = self.tiles.as_ref().filter(|m| m.layer & mask != 0) {
             let cells = Cells {

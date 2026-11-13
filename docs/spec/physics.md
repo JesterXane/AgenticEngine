@@ -98,6 +98,23 @@ Tests, `tests/sweep.rs` (run 2026-11-12, natively and on WebAssembly in Node: 13
 - equal to interval halving, to 1e-9, on 10,000 seeded cases, with at least 500 hits and 500 misses;
 - the same times every run.
 
+**`sweep_sphere(from, to, radius, &target, target_motion) -> Option<f64>`** (added 2026-11-12 for the owner's answer that the projectile becomes a sphere: `DECISIONS.md`, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos", M9 item 6): `sweep_box` for a mover that is a sphere, with the same arguments and rules (touching doesn't count, a start inside gives `+0.0`, sharing volume first exactly as the move ends is left to the next move).
+- **Method (exact):** the centre is tested against the Minkowski sum of the box and the sphere: the box with its faces pushed out by `radius` and its edges and corners rounded. That shape is the union of 23 open convex pieces: the box pushed out along one axis (3), a cylinder round each edge, as long as the edge (12), and a ball round each corner (8). Each piece meets the move's line in one open span of time (slabs for the boxes, the roots of a quadratic for the cylinders and balls), and the answer is the earliest start among the spans that overlap the move. A cube of half size `radius` that misses is tested first, since the rounded shape lies inside it.
+- **Radius zero is the point test bit for bit:** it calls `sweep_box` with no size.
+- A sphere is never hit where the same-size cube misses, nor sooner. Through a face they are hit at the same time; at an edge or a corner the sphere is hit later, or not at all.
+- **Determinism:** only `+ - * /`, `sqrt`, `min`, `max` and `copysign`, all exact or correctly rounded on every target. The quadratic's roots are taken as `q / a` and `c / q` with `q = -(b + sign(b) sqrt(b² - ac))`, so the smaller root doesn't cancel.
+
+Mine, not asked:
+- The 23-piece union (the brief allowed it, or a slab test on the grown box plus edge and corner tests), and the cube test first as a quick reject.
+- A line that only touches a cylinder or ball (no room between the quadratic's roots) is a miss, as touching is everywhere.
+
+Tests, also in `tests/sweep.rs` (written before `sweep_sphere`, when the file failed to compile without it; run 2026-11-12, natively and on WebAssembly in Node: all 23 tests of the file passed):
+- through a face the sphere and the cube are hit at the same time; past a box's edge and past its corner the cube is hit and the sphere is not; into an edge and a corner the sphere is hit at `(2 - 1/√2) / 8` and `(2 - 1/√3) / 8` where the cube is hit at `1/8`; a line just inside and just outside a radius from an edge;
+- radius zero equals `sweep_box`'s point on the hand cases, and bit for bit on 5,000 seeded cases;
+- a flat target is hit by a sphere and not by a point; a fast sphere doesn't tunnel through a thin wall, nor a fast thin target past a still sphere; starts inside and overlapping;
+- equal, to 1e-7, to a reference by another method on 10,000 seeded cases (the distance to the box is convex in time: ternary search for its lowest point, then bisection for the entry), with at least 500 hits and 500 misses; the cases too close to grazing for the reference are skipped, and must be fewer than 100;
+- never hit where or before its cube is not, on 10,000 seeded cases, at least 100 of which tell the two apart; the same times every run.
+
 ### Step 3: height spans and `Solids::cast` (X-Q1 B)
 
 - **`HeightSpan { z0, z1 }`**: the heights a solid fills, `[z0, z1)` in whole units; `new` panics when `z1 < z0`, and equal ends make an empty span that nothing meets.
@@ -123,6 +140,15 @@ Tests, `tests/cast.rs` (run 2026-11-12, natively and on WebAssembly in Node: 14 
 - no change across five cell sizes on 500 worlds × 20 moves;
 - 2,000 long casts across a 60 by 40 tile map and 200 boxes equal brute force.
 
+**`Solids::cast_sphere(from, to, radius, mask)`** (added 2026-11-12, for the sphere projectile): the same cast for a sphere, each candidate tested with `sweep_sphere`, the grid walk padded by `radius` on the plane. `cast_box` stays, unchanged, for M13's sight rays (which are flat boxes). Both share one walk.
+- **Height spans and radius zero:** a sphere of radius 0 is `cast` bit for bit, so a level ray at a wall's bottom `z0` is blocked and at its top `z1` passes over.
+- **With a radius,** a sphere is blocked while any of it reaches into the span: moving level, while its centre is strictly within `radius` of `[z0, z1]`. At either end of the span it is blocked (half of it is in the wall); exactly a radius below `z0` or above `z1` it only touches and passes; nearer than that it meets the wall's rounded edge, a little later than its centre reaching the wall's face would.
+
+Mine, not asked:
+- A box that reaches to infinity (the outside of a map, a solid of every height) has no rounded edges or corners at infinity; `sweep_sphere` skips them.
+
+Tests, also in `tests/cast.rs` (written before `cast_sphere`, when the file failed to compile without it; run 2026-11-12, natively and on WebAssembly in Node: all 20 tests of the file passed): radius zero at both ends of a span; a radius at both ends, a radius clear and a little nearer, with exact times; the head-on hit, the wall's end and top where the cube's corner catches sooner, and the top corner of its end, which catches a cube and not a sphere; a fast sphere through a one-unit wall in a 400-unit cast; equal to brute force bit for bit on 10,000 seeded cases (and to `cast` at radius zero); no change across five cell sizes on 300 worlds × 20 moves. `tests/sweep.rs` gains a sphere against a half-space and an endless post.
+
 ### Step 4: hurt cards, zones and the order of hits (M9-Q1 C, M9-Q7 C, M9-Q10 A and C)
 
 - **`Zone { name, min, max, multiplier, priority }`**: a named box on a target's card, in (across, up) units from the card's anchor, with the damage multiplier the game reads and a priority.
@@ -130,7 +156,7 @@ Tests, `tests/cast.rs` (run 2026-11-12, natively and on WebAssembly in Node: 14 
 - **`HurtCard { anchor, previous, right, half_depth }`**: where a target's card is during one step. It is a thin slab through the anchor: across along `right` (a unit vector on the plane), up along +z, `half_depth` thick either side along the way it faces. It moves straight from `previous` to `anchor` during the step (M9-Q6 B).
     - `HurtCard::facing(anchor, previous, forward, half_depth)` faces a camera looking along `forward` on the plane. Every card faces the same way (M5's plane-aligned billboards). `card_right(forward)` is the camera's right, `(forward.y, -forward.x)` normalised.
     - `HurtCard::world_box(anchor, previous, half_depth)` is the fallback without billboards (M9-Q1 B): across along +x, thickness along y, so the target is a box along the world's axes.
-    - `sweep(shape, pose, from, to, half) -> Option<ZoneHit { zone, t }>`: the first zone a projectile of half size `half` meets. The move is turned into the card's axes and each zone gets step 2's `sweep_box`. Zones met at the same time: highest priority, then first in the list.
+    - `sweep(shape, pose, from, to, radius) -> Option<ZoneHit { zone, t }>`: the first zone a projectile of radius `radius` meets (a sphere since 2026-11-12). The move is turned into the card's axes, a turn that keeps a sphere a sphere, and each zone gets step 2's `sweep_sphere`. Zones met at the same time: highest priority, then first in the list.
 - **`contacts(&Chord, &Solids, targets, pierce, passed) -> Contacts { list, stopped }`**: everything one straight move meets, in order. `Chord { from, to, half, solid_mask, target_mask }` is a step's piece of a flight; a target is `HurtTarget { key, layer, card, shape, pose }`.
     - **Order:** by time; at the same time a solid before a target; targets at the same time by key (M9-Q10 A). Each target is met once, in its best zone.
     - **Stopping:** a solid always stops the move. The projectile passes through `pierce` targets and the next one stops it (M9-Q10 C). Nothing after the stop is listed, nor is a target met at the same time as the solid that stops the move.
@@ -144,18 +170,19 @@ Mine, not asked:
 - Zone names are `&'static str`.
 - **One hit per target per move**, in the best zone; a target's other zones are not listed.
 - A higher `priority` number wins.
-- **The projectile is a cube** of half size `half`, aligned with the card it is tested against (and with the world's axes against solids).
+- **The projectile is a sphere** of radius `half` (the owner's answer of 2026-11-12, `DECISIONS.md`, "Track G, choices revisited in the M9, M3 and M13 demos", M9 item 6, replacing my cube of Nov 11): the same number as the cube's half size, tested against zones (`sweep_sphere`) and solids (`cast_sphere`). The field is still named `half` in `ProjectileKind` and `Chord`, because renaming it would touch M10's and M13's code and tests outside this change. Through a zone's face a sphere is hit when the cube was; near a zone's edge or corner it is hit later or not at all. Where it enters two zones at the same instant (a shared face, as where the deer's head overlaps its body), priority decides, as before.
 - The `passed` list (the design gave a pierce count but not how a pierced target avoids being hit again on the next step).
 - A card of no thickness is hit only by a projectile with size (it follows from "touching doesn't count").
 - Panics: a zone box with `min` above `max`, an override for a zone the shape lacks, a zero or non-finite `forward`.
 
-Tests, `tests/hurt.rs` (run 2026-11-12, natively and on WebAssembly in Node: 19 passed):
+Tests, `tests/hurt.rs` (run 2026-11-12, natively and on WebAssembly in Node: 19 passed; after the sphere, 22 passed on both):
 - zone names and boxes, frame overrides, the two panics;
 - `card_right` for four cameras; the world box;
 - exact hand cases on a deer card: each zone, misses over the back and under the belly, edges, overlapping zones by priority and by order, a zone entered sooner from the side, a lowered head on its frame, a pellet with size, a card with no thickness, a camera turned a quarter, a card edge on;
 - a running target is hit where it is when the shot arrives, and missed if tested only at either end;
 - 4,000 seeded cases: a turned and moved scene gives the same zone, and the same time to 1e-9, as the scene unturned;
 - `contacts`: order by time, pierce counts 0, 1, 2 and 9, input order, masks, `passed`, a solid and a target at the same time, three targets at the same time by key, one contact per target, poses.
+- the sphere (written before the cards became spheres; two of them failed on the cube): **changed:** a pellet of radius 0.25 passing 0.2 beyond the body's end now meets its rounded edge at `15.35 / 31` (the cube met the face at `15.25 / 31`), and head on it still meets the face at `15.25 / 31`; **new:** a sphere slips past the head's corner 0.28 away that a cube of the same size clips, and a larger one meets the corner's ball at `15.4 / 31`; a sphere entering the head and the body at once, through the corner they share, hits the head by priority; a sphere at 2,000 units a step is stopped by a card 0.02 thick.
 
 ### Step 5: `Spread`, shot spread (M9-Q8)
 
@@ -204,13 +231,13 @@ Mine, not asked:
 - The flight time is kept as an f64 sum of the `dt`s given, so a game on a scaled clock can pass a different `dt` each step.
 - `ProjectileHit::stopped`, and that a stopped projectile stays in place until the game removes it.
 - `kind` is passed to every step rather than copied into the projectile (gravity and drag are copied into the trajectory at launch).
-- The projectile's cube also applies against solids (`cast_box`), not only against zones.
-- The footprint helpers, with a chord reaching 1.5 times its half size (a cube turned to any card reaches at most √2 times), and coordinates kept within a billion units.
+- The projectile's shape also applies against solids (`cast_sphere` since 2026-11-12, `cast_box` before), not only against zones.
+- The footprint helpers, with a chord reaching 1.5 times its radius (kept from the cube, which turned to any card reached at most √2 times; a sphere needs 1 time, and the extra changes only which targets are tested), and coordinates kept within a billion units.
 - **No lifetime or range:** a projectile that meets nothing flies on until the game removes it.
 
-Tests (run 2026-11-12, natively and on WebAssembly in Node: `projectile.rs` 14 passed, `projectile_replay.rs` 3 passed once its golden was recorded):
-- `tests/projectile.rs`: the launch state; a free flight equals its arc bit for bit and chords chain exactly; the same place for three step sizes; a wall stop with exact time; a wall exactly at a step's end is hit once, at the start of the next; a target stop; piercing a thick target without hitting it again; two targets and a wall in one step; steady wind keeps one arc and a change starts a new one; no wind effect without drag; a lobbed ball lands on a shot-only floor that a walker crosses; the `StateHash` fields; footprints overlap whenever a chord hits a card, on 20,000 seeded cases; footprints on hand cases.
-- `tests/projectile_replay.rs`: a musket, a fowling piece and a bow fired in turn at 12 deer and 20 turkeys among trees, boulders and a fence, under a swinging camera and a changing wind, 600 steps, hashed every 60, with animals and shots as entities of an ECS world. Each step every shot is stepped both through an `ActorGrid` of footprints and against every target, and the two must agree. Its eleven checkpoint hashes were recorded on 2026-11-12 and match on Wasm.
+Tests (run 2026-11-12, natively and on WebAssembly in Node: `projectile.rs` 14 passed, `projectile_replay.rs` 3 passed once its golden was recorded; after the sphere, 2026-11-12, `projectile.rs` 15 passed and `projectile_replay.rs` 3 passed with its golden unchanged, on both targets):
+- `tests/projectile.rs`: the launch state; a free flight equals its arc bit for bit and chords chain exactly; the same place for three step sizes; a wall stop with exact time; a wall exactly at a step's end is hit once, at the start of the next; a target stop; piercing a thick target without hitting it again; two targets and a wall in one step; steady wind keeps one arc and a change starts a new one; no wind effect without drag; a lobbed ball lands on a shot-only floor that a walker crosses; the `StateHash` fields; footprints overlap whenever a chord hits a card, on 20,000 seeded cases; footprints on hand cases; the sphere (written before the projectile became one, and failing on the cube): a ball passes 1.06 from a low wall's corner edge, is stopped 0.71 from it at the exact point, and a ball at 1,000 units a step is stopped by a card 0.02 thick.
+- `tests/projectile_replay.rs`: a musket, a fowling piece and a bow fired in turn at 12 deer and 20 turkeys among trees, boulders and a fence, under a swinging camera and a changing wind, 600 steps, hashed every 60, with animals and shots as entities of an ECS world. Each step every shot is stepped both through an `ActorGrid` of footprints and against every target, and the two must agree. Its eleven checkpoint hashes were recorded on 2026-11-12 and match on Wasm. **The sphere did not move them:** a temporary probe (removed before the commit) compared the cube and the sphere at every contact of the run, 976 against solids and 280 against cards (each counted twice, through the grid and against every target), and none differed in time or in what was hit: every contact in this scene comes through a face, where the two agree exactly.
 
 ### Not built in M9
 
