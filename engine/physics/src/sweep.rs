@@ -142,18 +142,19 @@ pub fn sweep_sphere(
         let (i, j) = ((k + 1) % 3, (k + 2) % 3);
         let pushed = Span::slab(p[k], d[k], lo[k] - radius, hi[k] + radius);
         offer(pushed.and(inside(i)).and(inside(j)));
-        // The four edges along axis k.
-        for ci in [lo[i], hi[i]] {
-            for cj in [lo[j], hi[j]] {
+        // The four edges along axis k. A box reaching to infinity (a cast's outside of a map,
+        // or a solid of every height) has no edges or corners out there.
+        for ci in [lo[i], hi[i]].into_iter().filter(|c| c.is_finite()) {
+            for cj in [lo[j], hi[j]].into_iter().filter(|c| c.is_finite()) {
                 let round = Span::ball(&[p[i] - ci, p[j] - cj], &[d[i], d[j]], radius);
                 offer(round.and(inside(k)));
             }
         }
     }
     // The eight corners.
-    for cx in [lo[0], hi[0]] {
-        for cy in [lo[1], hi[1]] {
-            for cz in [lo[2], hi[2]] {
+    for cx in [lo[0], hi[0]].into_iter().filter(|c| c.is_finite()) {
+        for cy in [lo[1], hi[1]].into_iter().filter(|c| c.is_finite()) {
+            for cz in [lo[2], hi[2]].into_iter().filter(|c| c.is_finite()) {
                 let m = [p[0] - cx, p[1] - cy, p[2] - cz];
                 offer(Span::ball(&m, &d, radius));
             }

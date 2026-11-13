@@ -620,3 +620,23 @@ fn the_sphere_gives_the_same_times_every_run() {
     };
     assert_eq!(run(), run());
 }
+
+#[test]
+fn a_sphere_meets_a_box_that_reaches_to_infinity() {
+    // A cast's outside of a map is a half-space; a solid of every height is endless in z.
+    let inf = f64::INFINITY;
+    let half_space = Box3::new(v(-inf, -inf, -inf), v(0.0, inf, inf));
+    let hit = sweep_sphere(v(5.0, 0.0, 0.0), v(-5.0, 0.0, 0.0), 1.0, &half_space, STILL);
+    assert_eq!(hit, Some(0.4));
+    // Moving along it, inside its reach, and outside.
+    let along = |x: f64| sweep_sphere(v(x, -10.0, 3.0), v(x, 10.0, 3.0), 1.0, &half_space, STILL);
+    assert_eq!(along(0.5), Some(0.0));
+    assert_eq!(along(1.0), None);
+    assert_eq!(along(2.0), None);
+    // An endless post: its vertical edges are rounded, at any height.
+    let post = Box3::new(v(0.0, 0.0, -inf), v(4.0, 4.0, inf));
+    let (from, to) = (v(-2.0, -2.0, 1.0e6), v(6.0, 6.0, 1.0e6));
+    let expected = (2.0 - 1.0 / 2.0f64.sqrt()) / 8.0;
+    let hit = sweep_sphere(from, to, 1.0, &post, STILL).unwrap();
+    assert!((hit - expected).abs() < 1.0e-15, "{hit}");
+}

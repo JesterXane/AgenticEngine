@@ -140,6 +140,15 @@ Tests, `tests/cast.rs` (run 2026-11-12, natively and on WebAssembly in Node: 14 
 - no change across five cell sizes on 500 worlds × 20 moves;
 - 2,000 long casts across a 60 by 40 tile map and 200 boxes equal brute force.
 
+**`Solids::cast_sphere(from, to, radius, mask)`** (added 2026-11-12, for the sphere projectile): the same cast for a sphere, each candidate tested with `sweep_sphere`, the grid walk padded by `radius` on the plane. `cast_box` stays, unchanged, for M13's sight rays (which are flat boxes). Both share one walk.
+- **Height spans and radius zero:** a sphere of radius 0 is `cast` bit for bit, so a level ray at a wall's bottom `z0` is blocked and at its top `z1` passes over.
+- **With a radius,** a sphere is blocked while any of it reaches into the span: moving level, while its centre is strictly within `radius` of `[z0, z1]`. At either end of the span it is blocked (half of it is in the wall); exactly a radius below `z0` or above `z1` it only touches and passes; nearer than that it meets the wall's rounded edge, a little later than its centre reaching the wall's face would.
+
+Mine, not asked:
+- A box that reaches to infinity (the outside of a map, a solid of every height) has no rounded edges or corners at infinity; `sweep_sphere` skips them.
+
+Tests, also in `tests/cast.rs` (written before `cast_sphere`, when the file failed to compile without it; run 2026-11-12, natively and on WebAssembly in Node: all 20 tests of the file passed): radius zero at both ends of a span; a radius at both ends, a radius clear and a little nearer, with exact times; the head-on hit, the wall's end and top where the cube's corner catches sooner, and the top corner of its end, which catches a cube and not a sphere; a fast sphere through a one-unit wall in a 400-unit cast; equal to brute force bit for bit on 10,000 seeded cases (and to `cast` at radius zero); no change across five cell sizes on 300 worlds × 20 moves. `tests/sweep.rs` gains a sphere against a half-space and an endless post.
+
 ### Step 4: hurt cards, zones and the order of hits (M9-Q1 C, M9-Q7 C, M9-Q10 A and C)
 
 - **`Zone { name, min, max, multiplier, priority }`**: a named box on a target's card, in (across, up) units from the card's anchor, with the damage multiplier the game reads and a priority.
