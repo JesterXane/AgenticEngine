@@ -11,6 +11,8 @@ publish.workspace = true
 engine-core = { path = "../core" }
 engine-behavior = { path = "../behavior" }
 engine-ecs = { path = "../ecs" }
+# Flipbook frames are shown through extraction's `Drawn` (Q1).
+engine-extract = { path = "../extract" }
 engine-physics = { path = "../physics" }
 # For the first-person view helper; without runtime text, as engine-extract has it.
 engine-render = { path = "../render", default-features = false }

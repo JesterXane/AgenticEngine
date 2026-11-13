@@ -2918,6 +2918,7 @@ dependencies = [
  "engine-behavior",
  "engine-core",
  "engine-ecs",
+ "engine-extract",
  "engine-physics",
  "engine-render",
  "wasm-bindgen-test",

@@ -15,6 +15,7 @@ mod bodies;
 mod brains;
 mod clock;
 mod eye;
+mod flipbooks;
 mod keys;
 mod shots;
 mod steering;
@@ -34,6 +35,7 @@ pub use eye::{
     Eye, EyeHeight, Facing, ShownView, Viewer, direction_views, eye_follows_body, view,
     viewer_forward,
 };
+pub use flipbooks::{Animated, Clips, ScaledDt, advance_clock, animate, show_frames};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
 pub use shots::{
     CardForward, CardGrid, HurtShapes, Hurtbox, ProjectileKinds, Shot, ShotLimits, cards,
