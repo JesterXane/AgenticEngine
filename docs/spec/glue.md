@@ -2,6 +2,63 @@
 
 Track G's module types as ECS components, resources and systems. Design and questions: `docs/design/g-ecs-glue.md` (Q1 to Q9).
 
+## As built: every choice of the builder's own, in one place
+
+Steps 1 to 14 of the design are built. Each choice below is the builder's ("Mine, not asked"), none decided by the owner, and each is open to change. They are listed again, with their reasons, in each step's section further down.
+
+**Design gaps filled** (where the design left something out that the code needed):
+1. **`ScaledDt` and `advance_clock`** (step 10). The design had players advance by "the `ScaledClock` if present, else `FixedDt`". A plain system can't ask whether a resource exists, and the clock gives a step's length only from `advance`. So the step's scaled seconds are a resource: `advance_clock` fills it from the clock, or a game without hit-stops sets it to its fixed step.
+2. **`AlertBefore`** (step 3): the alert at the step's start, noted by `sense` and read by `settle`. Without it, an animal alarmed by a hit between steps would call when the hunt replay's doesn't.
+3. **`Hurtbox::half_depth`** (step 5): the card's thickness, which `HurtCard::facing` needs.
+4. **`CardForward`** (step 5): the way cards face. `viewer_forward` (step 8) sets it from the viewer; a game whose cards face elsewhere sets it itself.
+5. **`CardGrid`** (step 5): the grid of card footprints, made by the game with its bounds and cell.
+6. **`ShotLimits { linger_steps, max_flight }` and `Shot::stopped_for`** (step 5): the design's "stopped longer than a setting, or flown longer than one".
+7. **`AimSettings::cover_mask`** (step 9): the layers that hide a target from the eye.
+8. **`AimHeight`** (step 9): the height `aim_from_bodies` puts a mark's point at.
+9. **`avoid_seconds`** in the kind table (step 3): the hunt replay passed a constant 1.
+10. **`DiceSeed`** (step 4): the seed `dice` rolls with. `dice` came in step 4 rather than step 6, since wander needs it.
+11. **`Body::middle()`** (step 3): `pos + remainder + size / 2`, where an animal senses from and is sensed at.
+
+**What is saved** (step 13):
+
+12. **More wrappers are saved than the design listed.** The design listed `Body`, `Velocity`, `Shot`, `Hurtbox`, `Assist`, `Eye`, `Steering`, `Wandering`, `Key`, `Kind` and `Lifetime`. Also saved: `Group`, `EyeHeight`, `Facing`, `Viewer`, `AimMark`, `AimHeight` and `Sensed`, the other plain ones.
+13. **`Drive` is opaque, not saved:** it is plain, but `think` rewrites it every step. So are `Moved`, `AlertBefore` and `ShownView`.
+14. **Mirror types:** the plain wrappers are saved through glue-local mirror types with fixed stable ids (`engine_glue::<Name>`). A `Key` inside a value is saved as its number.
+15. **After a load,** a game re-adds the per-step components and rebuilds `Showing` from the saved bodies and vehicles. `world_from_slot` inserts `Keys` if the save had none.
+
+**How things behave:**
+
+16. **`Group` and `Kind` share one number space** (after step 4): an animal without a `Group` calls in its `Kind`'s group, so `Group(0)` and an ungrouped kind-0 animal share a call gap.
+17. **`Depth` holds an `Option`** (step 12), so a game can clear a node's Z. Removing the component leaves the last Z, since extraction doesn't track removals. Runs count depth changes in `Extracted::depths`.
+18. **Optional components:**
+    - a body without `Moved` still moves, and one without `Velocity` doesn't (step 2);
+    - a body without a `Key` isn't in the crowd (step 2);
+    - `Wandering` is optional, and `wander` and `hold_still` both set add both, wander first (step 4).
+19. **Alarm by sight** reads a neighbour's own width and its kind's stature, through `Keys`. The hunt passed the watcher's own, which is the same there. Neighbours are found on the animal's own layers (step 4).
+20. **The aiming eye** is the `Viewer` with an `Assist`; a viewer without one looks by the sources' summed input (step 9). One `Viewer` at a time: two panic (step 8).
+21. **Cards and frames:**
+    - a card's middle leaves out the body's remainder, as both plain replays do (step 5);
+    - `show_frames` keeps the sprite's tint (white if it isn't a sprite yet) and replaces `Drawn` by a command, only when the sprite changed (step 10).
+22. **Lifetimes:** `Lifetime(n)` lives through `n` steps, one at least, so `Lifetime(0)` goes on the first step (step 11).
+23. **Refusals panic, naming what was wrong** (steps 1, 3, 5, 6, 8, 12):
+    - a key another entity holds;
+    - a `Key` without `Keys`;
+    - a kind, shape or projectile kind past its table;
+    - two viewers;
+    - a `Depth` that isn't finite.
+
+    `step_now` panics past `u32::MAX` steps.
+24. **Keys** (step 1): an explicit key may be given again once its holder is gone; only the counter never reuses a key.
+
+**Names and shapes:**
+
+25. `Keys::next_key`, `entity`, `len` and `is_empty`; the `STEP_NOW` constant; `WindPlace::now`; `viewer_forward`; `aim_from_bodies`; `bend_at_fire`'s arguments; `SlotError`; and the mirror types' field names.
+26. `view` takes `&mut World`, where the design wrote `&World`, since a query needs it.
+27. `Intent`'s hash is a flag, then the action, since `Option` has no `StateHash`. `Intent<A>`'s `Component` is written by hand, so the derive doesn't reflect the game's type.
+28. **Generic systems:** a generic system such as `animate::<F, E>` is named with its type parameters, so a game names it with `.named("animate")` to order against it (step 10).
+29. **A schedule checks its resources when it is built,** so a game inserts `StepNow::default()`, `WindNow` and `ScaledDt` before building (steps 1, 3, 10).
+30. **engine-extract's tests also run on WebAssembly** now, with the workspace's existing `wasm-bindgen-test` (step 12).
+
 ## Decided
 
 **Decided** (Nov 13): `DECISIONS.md`, 2026-11-13, "Track G, the ECS glue crate", each answer the design's recommendation:
@@ -275,6 +332,28 @@ Mine, not asked:
 - The mirror types' field names, and the `SlotError` names.
 - `world_from_slot` inserts `Keys` if the save had none.
 
+## The boundary test (step 14, `tests/boundary.rs`)
+
+The design's boundary test: "a second game of another genre … could use the module unchanged, with only its settings passed in" (`docs/design/game-modules-plan.md`, "The boundary"; the glue design, section 4). No crate code changed for it.
+
+- **The scene:** a side-view castle corridor whose y points down. A floor of tiles, and a curtain that hides and stops nobody. Two guards stand on one watch (`Group(3)`); one faces the curtain and one faces away. A player walks toward them from behind the curtain and stops past it.
+- **The glue parts it uses:**
+    - `Key`, `Kind` and `Group`;
+    - `crowd` and `move_bodies` on that plane;
+    - `sense` (sight past the curtain, hearing), `settle`, `send_calls`, `Trees` and `dice`;
+    - `steer` from `Drive` (following the player's shown place), then `show` and `flip`;
+    - `animate` and `show_frames` through extraction;
+    - a `Lifetime` on the "!" over a guard who gives chase.
+- **The test's own parts:** gravity, the script, and what alarm makes a guard do.
+- **What it checks:**
+    - The curtain hides the player until he passes it, though he is in range long before.
+    - The guard facing the curtain is alarmed and calls. The one facing away learns of it only from the call, a step later, and is alarmed by it.
+    - The watch gives one call in its gap.
+    - Both guards chase toward the player and run (the run clip shows), standing on the floor all along. Each "!" goes after 30 steps.
+    - The run is the same every time, and on 1 and 4 threads with the deterministic flag on.
+
+Nothing in the crate names hunts, animals, weapons or harvest. The test needed no glue change.
+
 ## Not built yet
 
 - Design steps 14 and 15 (`docs/design/g-ecs-glue.md`, section 11): the boundary test, and the closing documents. Later, when the game first needs each: M12 paths, M6 rigs, M3 voices, engine-fx wrappers, and the rest of Q6 (draw order, sort root, the opaque mark, flash, rig nodes).
@@ -298,5 +377,6 @@ Mine, not asked:
 - `tests/lifetimes.rs` (step 11): a lifetime hashes as its `u32`; entities with lifetimes 0 to 4 live their steps and go, their keys unfiled, and one without stays.
 - `engine/extract/tests/depth.rs` (step 12): a new node gets its depth and one without has none; a changed depth sets the node's Z and a still one costs nothing; a depth added later reaches the node; a depth that isn't finite is refused (native only).
 - `tests/saves.rs` (step 13): every saved wrapper reads back from its value; a world with every saved wrapper saves and loads equal by key, its opaque components left out; the reflection lint finds no unmarked glue component, and the opaque ones are listed as meant; a world without the types registered, or a slot with no world, is refused. A flock of 30 is saved after 300 of 600 steps through `Slots` and the in-memory backend, with a game key beside it; it is loaded into a fresh world and carries on to the same hashes as a run never saved, with lifetimes running out (so keys go and rows move) on the way. A hunt-sized world fits a slot within the web budget, its size reported.
+- `tests/boundary.rs` (step 14): a side-view guard post runs on the glue unchanged (the curtain hides, the call carries, one call a watch, the chase, the run clip, the "!"s go); it is the same every run and on 1 and 4 threads.
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both. After step 7: `tests/hunt_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 8: `tests/eye.rs` natively 7 passed, on WebAssembly 6 passed (the refusal is native only); every earlier file still passes on both. After step 9: `tests/aim.rs` natively 5 passed, on WebAssembly 5 passed; `tests/aim_assist_replay.rs` natively 1 passed, on WebAssembly 1 passed; every earlier file still passes on both. After step 10: `tests/flipbooks.rs` natively 5 passed, on WebAssembly 5 passed; every earlier file still passes on both. After step 11: `tests/lifetimes.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 12: `engine/extract/tests/depth.rs` natively 4 passed, on WebAssembly 3 passed; `engine/extract/tests/extract.rs` natively 2 passed, on WebAssembly 2 passed (its first Wasm run); `examples/sample-game/tests/drawn.rs` natively 7 passed, on WebAssembly 7 passed. After step 9: `tests/aim.rs` natively 5 passed, on WebAssembly 5 passed; `tests/aim_assist_replay.rs` natively 1 passed, on WebAssembly 1 passed; every earlier file still passes on both. After step 10: `tests/flipbooks.rs` natively 5 passed, on WebAssembly 5 passed; every earlier file still passes on both. After step 11: `tests/lifetimes.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 12: `engine/extract/tests/depth.rs` natively 4 passed, on WebAssembly 3 passed; `engine/extract/tests/extract.rs` natively 2 passed, on WebAssembly 2 passed (its first Wasm run); `examples/sample-game/tests/drawn.rs` natively 7 passed, on WebAssembly 7 passed. After step 13: `tests/saves.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 6: `tests/brains.rs` natively 4 passed, on WebAssembly 3 passed (the refusal is native only); every earlier file still passes on both. After step 7: `tests/hunt_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 8: `tests/eye.rs` natively 7 passed, on WebAssembly 6 passed (the refusal is native only); every earlier file still passes on both. After step 9: `tests/aim.rs` natively 5 passed, on WebAssembly 5 passed; `tests/aim_assist_replay.rs` natively 1 passed, on WebAssembly 1 passed; every earlier file still passes on both. After step 10: `tests/flipbooks.rs` natively 5 passed, on WebAssembly 5 passed; every earlier file still passes on both. After step 11: `tests/lifetimes.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 12: `engine/extract/tests/depth.rs` natively 4 passed, on WebAssembly 3 passed; `engine/extract/tests/extract.rs` natively 2 passed, on WebAssembly 2 passed (its first Wasm run); `examples/sample-game/tests/drawn.rs` natively 7 passed, on WebAssembly 7 passed. After step 9: `tests/aim.rs` natively 5 passed, on WebAssembly 5 passed; `tests/aim_assist_replay.rs` natively 1 passed, on WebAssembly 1 passed; every earlier file still passes on both. After step 10: `tests/flipbooks.rs` natively 5 passed, on WebAssembly 5 passed; every earlier file still passes on both. After step 11: `tests/lifetimes.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both. After step 12: `engine/extract/tests/depth.rs` natively 4 passed, on WebAssembly 3 passed; `engine/extract/tests/extract.rs` natively 2 passed, on WebAssembly 2 passed (its first Wasm run); `examples/sample-game/tests/drawn.rs` natively 7 passed, on WebAssembly 7 passed. After step 13: `tests/saves.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After step 14: `tests/boundary.rs` natively 2 passed, on WebAssembly 2 passed (it needed no crate change, so it passed on its first run rather than failing first); every earlier file still passes on both.
