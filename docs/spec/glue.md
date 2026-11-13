@@ -116,9 +116,35 @@ Mine, not asked:
 - `DiceSeed` and its name; `Wandering` is optional (`wander` without one adds nothing); `wander` and `hold_still` both set add both, wander first.
 - `dice` comes in this step, not step 6, since wander needs it.
 
+## M9 projectiles (step 5, `src/shots.rs`)
+
+- **`Shot { kind, flight: Projectile<Key>, stopped_for }`:** a component; `kind` is a row of `ProjectileKinds`. Its hash is the kind, the flight and `stopped_for`. Not reflected yet (step 13). The projectile is a sphere (`DECISIONS.md`, 2026-11-12, "Track G, choices revisited in the M9, M3 and M13 demos", M9 item 6); the glue only calls `Projectile::step`.
+- **`Hurtbox { card, shape, layer, pose, half_depth }`:** a component, marked opaque. `shape` is a row of `HurtShapes`; `pose` is the clip frame the game sets.
+- **`ProjectileKinds(Vec<ProjectileKind>)`** and **`HurtShapes(Vec<HurtShape>)`:** the game's settings tables. Not saved.
+- **`cards`** (`Phase::Physics`, after `move_bodies`): each `Hurtbox` with a `Body` gets `HurtCard::facing` the `CardForward`. The card runs from the middle of its box's whole units at the step's start (`Moved::before`) to the middle now, on the ground, as both plain replays place cards.
+- **`fly_shots`** (`Phase::Physics`, after `cards`):
+    - It rebuilds the `CardGrid` from every hurtbox's footprint.
+    - Every shot that hasn't stopped flies a step in `WindNow` past the scenery, against the hurtboxes the grid finds near its chord.
+    - The hits are sent as `ProjectileHit<Key>` messages, sorted by shot key, and then in the order each shot met them (a stable sort).
+- **`spent_shots`** (`Phase::Physics`, after the game's hit reactions): counts a stopped shot's steps. It despawns a shot once it has been stopped for more than `ShotLimits::linger_steps`, or has flown more than `ShotLimits::max_flight` seconds.
+- **`launch(commands, keys, kinds, kind, origin, velocity, wind) -> Key`:** spawns a `Shot` with a new key. When to fire is the game's.
+
+Mine, not asked:
+- **`Hurtbox::half_depth`:** the design's `Hurtbox` has no card thickness, which `HurtCard::facing` needs.
+- **`CardForward(Vec2)`:** the design says cards face the viewer (M5), which isn't built yet (step 8), so the game sets the forward. Named apart from M5's `Facing`.
+- **`CardGrid(ActorGrid<Key>)`:** the design's "ActorGrid of card footprints". The game makes it with its bounds and cell.
+- **`ShotLimits { linger_steps, max_flight }`** and **`Shot::stopped_for`:** the design's "stopped for longer than a setting, or flown longer than one". With `linger_steps` 0 a shot goes on the step it stops, as both plain replays do.
+- A card's middle leaves out the body's remainder, as both plain replays' cards do.
+- Shapes and kinds past their tables panic, naming them.
+
+**The projectile parity replay** (`tests/projectile_replay.rs`): the M9 hunt of `engine/physics/tests/projectile_replay.rs` through the glue.
+- Animals carry `Key`, `Body`, `Velocity`, `Moved` and `Hurtbox`. Their wandering, bounces, fright and poses are the test's own systems, as are the hits' effects and the firing.
+- Shots share the key space, so the test keeps a key-to-launch-number map for its log and hash, as the design said. Keys are handed out in launch order, so hits sorted by key come in launch order.
+- It matches the plain golden at all 11 checkpoints.
+
 ## Not built yet
 
-- Design steps 5 to 15 (`docs/design/g-ecs-glue.md`, section 11).
+- Design steps 6 to 15 (`docs/design/g-ecs-glue.md`, section 11).
 
 ## Tests
 
@@ -128,5 +154,7 @@ Mine, not asked:
 - `tests/kitchen_replay.rs` (step 2): the kitchen through the glue matches the plain replay's golden (copied from `engine/physics/tests/replay.rs`), and is the same every run.
 - `tests/awareness.rs` (step 3): `wind` equals `WindSettings::at` for 1,000 steps; `Shown` hashes as the hunt replay's; `Aware`, `Heard`, `Showing` and `Calls` hash as the module types keyed by `u32`; `Aware` spawns and reads back; `settle` and `send_calls` equal the module calls the hunt makes, on 40 animals of three kinds (one silent) with random stimuli for 600 steps; a call is heard on the next step only; an alert already showing at the step's start gives no call; two flocks of one kind with their own `Group`s keep their own call gaps, without groups the kind is the group, and a grouped and an ungrouped animal call apart; `Group` hashes as its `u16`; `flip` hands over both buffers; a kind picks its row, and one past the table is refused (native only).
 - `tests/steering.rs` (step 4): a small hunt (a calling flock of 20, a silent herd of 10 behind a lead animal, a hedge, trees, a swinging wind, a hunter walking a loop) run through the glue equals the hunt replay's `animal_step` loop after every one of 900 steps: every body, vehicle, wander state and meter, and the noise, shown and call buffers. The run is checked to cover sight, wariness, alarm and calls. The same holds for 300 steps with rows reordered by despawns. Also: the wrappers hash as the module types; `dice` puts the key where the slot was; `sense` notes the alert as the step began; `steer` works without a `Wandering`.
+- `tests/shots.rs` (step 5): `cards` faces the card forward from the step's start to its end; `fly_shots` equals `Projectile::step` against every target, with hits sorted by shot key, on 6 seeded ranges of 40 shots of two kinds stored in the reverse of key order, for 40 steps; `spent_shots` removes after lingering stopped and after the longest flight; `launch` spawns with a new key and `Projectile::launch`'s flight; a shot's hash.
+- `tests/projectile_replay.rs` (step 5): the projectile hunt through the glue matches the plain replay's golden (copied from `engine/physics/tests/projectile_replay.rs`), and hits animals and scenery.
 
-Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed.
+Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passed (the two refusals are native only). After step 2: `tests/bodies.rs` natively 7 passed, on WebAssembly 7 passed; `tests/kitchen_replay.rs` natively 2 passed, on WebAssembly 2 passed. After step 3: `tests/awareness.rs` natively 10 passed, on WebAssembly 9 passed (the refusal is native only); every earlier file still passes on both. After step 4: `tests/steering.rs` natively 6 passed, on WebAssembly 6 passed; every earlier file still passes on both. After `Group`: `tests/awareness.rs` natively 14 passed, on WebAssembly 13 passed. After step 5: `tests/shots.rs` natively 5 passed, on WebAssembly 5 passed; `tests/projectile_replay.rs` natively 2 passed, on WebAssembly 2 passed; every earlier file still passes on both.
