@@ -740,7 +740,7 @@ Tests: `tests/heat.rs` (9), `tests/panel.rs` (8), `tests/overlay.rs` (10), throu
 
 ## Dialogue spike (`engine-minds-nn`, `tokenizer` and `dialogue`, Phase 0 step 16)
 
-**Decided** Nov 11 (`DECISIONS.md`, "Living Minds dialogue spike, step 16"). The spec's biggest risk is whether a 20M-parameter model trained from scratch can write usable lines, so Phase 0 trains one on a first corpus and reports training speed, line latency and sample lines. **So far: the tokenizer, the model's shape and the training loop, the last tested only on the CPU with a model of a few thousand weights.** **Since Nov 13** the corpus is fetched and written as tokens, and the 20M baseline has trained for three minutes through wgpu as a timing (below). The spike's own run and the report are not done; training waits on CUDA 12.x being installed (burn-cuda 0.22.1's README: "Requires CUDA 12.x to be installed and on the `PATH`") and on the owner's approval of a book list.
+**Decided** Nov 11 (`DECISIONS.md`, "Living Minds dialogue spike, step 16"). The spec's biggest risk is whether a 20M-parameter model trained from scratch can write usable lines, so Phase 0 trains one on a first corpus and reports training speed, line latency and sample lines. **Done Nov 13:** the corpus is fetched and written as tokens, the 20M baseline has trained on it through CUDA, and the report is below under "The spike's run and its report". In short: it trains at about 46,900 tokens a second, a line of 24 tokens takes 59 ms on the CPU, and the lines it writes have the corpus's voice but do not keep to a prompt or hold their sense, so they are not usable as an NPC's speech (my judgment; the gate is the owner's).
 
 **The tokenizer** (`tokenizer.rs`) is plain Rust, with no Burn in it.
 - **Tokens:** 0 to 255 are the bytes, so any text can be written; 256 (`END`) ends a text; 257 up to 8,191 are learned, each joining two earlier tokens; 8,192 to 8,447 are world entities, one each. 8,448 in all.
@@ -760,7 +760,7 @@ Tests: `tests/heat.rs` (9), `tests/panel.rs` (8), `tests/overlay.rs` (10), throu
 - **`TrainSettings`:** the learning rate, the steps it warms up over, AdamW's weight decay, and the most a step's whole gradient may measure. The defaults are the spike's: 3e-4, 500 steps, 0.01 and 1.
 - **`save(folder)` and `Trainer::load(folder, settings, &device)`:** a checkpoint is the weights, the optimiser's memory and a state file with the step count and the shape. A run stopped and started again takes the same next step, which a test checks.
 - **`model()`** is the model as it is now, for writing lines.
-- **Tested only small, on the CPU:** an untrained model's loss is about a guess among 8,448 tokens (9.04); 40 steps on a text of three repeating letters lower it by more than 2; after 60 steps the model writes the letters back in order. Nothing has trained on a GPU or on real text.
+- **Tested only small, on the CPU:** an untrained model's loss is about a guess among 8,448 tokens (9.04); 40 steps on a text of three repeating letters lower it by more than 2; after 60 steps the model writes the letters back in order. The 20M baseline's run on real text is under "The spike's run and its report".
 
 **The corpus** (`corpus.rs`, and `corpus/dialogue-spike.json`; `DECISIONS.md`, "Living Minds dialogue corpus").
 - **The manifest** is a JSON file in git that names every source text, as the spec's D2 asks: its Project Gutenberg number, title, author, what was seen of its spelling, notes, and its size and SHA-256. `Manifest::parse` reports every problem at once, and `to_json` writes a book to a line.
@@ -795,7 +795,105 @@ Tests: `tests/heat.rs` (9), `tests/panel.rs` (8), `tests/overlay.rs` (10), throu
 - **`dialogue-spike train --held-back <part>`:** 0.02 unless a run says, which is the last 376,668 of the corpus's 18,833,400 tokens: the end of the manifest's last books, the smaller plays.
 - **Tests:** the split; no step in 300 reaches the held-back part, and with nothing held back the same steps reach the corpus's end; a run logs the measurement at each checkpoint and it falls as the model learns; a run that holds nothing back measures nothing; a part too short, or over a half, is refused. They would not build before the code existed. One threshold of mine was wrong on its first run (eight steps lower the loss by 0.6, not 1); the test now runs 24 steps.
 
-**The spike's run** (the owner's choice, Nov 13): two hours through CUDA, 2% held back, the one background run allowed on Nov 11. **Not done yet:** the run and its report (training speed, held-back loss, sample lines). The line's latency is measured: see "Benchmarks".
+**The spike's run and its report** (Nov 13; the owner's choices: two hours through CUDA, 2% held back, the one background run allowed on Nov 11).
+
+- **What ran:** `dialogue-spike train corpus.tokens spike-run --device cuda` on the RTX 5070 Ti: the 20M baseline, 64 windows of 64 tokens a step, seed 1, the last 376,668 tokens held back.
+- **It ran in two parts.** Claude Code's low-memory guard stopped the first after about 345 seconds, and the owner had me start it again from the checkpoint at step 3,500.
+- **The machine slept for 34 minutes during the second part,** so the two hours on the clock were about 86 minutes of training. Windows's System log has it asleep from 15:07:24 ("Sleep Reason: System Idle") to 15:41:20, and the run's log has one gap of 2,039 seconds between steps 42,950 and 43,000. Training time is 326 s to step 3,500 and about 4,840 s after it.
+- **Where it ended: step 58,925,** 241 million tokens, 13.1 passes over the 18,456,732 tokens it trains on. Two hours awake would have been about 18 passes at this speed. It is not topped up: whether to is the owner's to say, and the held-back loss below says more of the same would not help.
+- **Training speed: about 46,900 tokens a second** over the second part (227,020,800 tokens in about 4,840 s awake), so a pass is about 6.6 minutes. The log reads 48,000 to 49,000 before the sleep and 42,000 to 44,400 for the last quarter hour; why it fell was not looked into. The three-minute timing above gave 44,400.
+- **A line's latency** is in "Benchmarks": 59 ms on the CPU and 126 ms through wgpu for a line of 24 tokens. It was not timed through CUDA.
+
+**Loss.** The training loss is one step's batch, read from the log; the held-back loss is the same 8 batches of the held-back text each time.
+
+| Step | Passes | Training loss | Held-back loss |
+|---|---|---|---|
+| 500 | 0.1 | 4.680 | 3.445 |
+| 3,500 | 0.8 | 3.483 | 2.708 |
+| 10,000 | 2.2 | 3.086 | 2.558 |
+| 20,000 | 4.4 | 2.844 | 2.514 |
+| 30,000 | 6.7 | 2.702 | **2.497, the lowest** |
+| 40,000 | 8.9 | 2.642 | 2.515 |
+| 50,000 | 11.1 | 2.550 | 2.536 |
+| 58,925 (the end) | 13.1 | 2.466 | 2.573 |
+
+- **The model stopped getting better on text it had not seen somewhere between steps 15,000 and 30,000** (3 to 7 passes). The held-back loss fell to 2.51 by step 14,500 and stayed between 2.497 and 2.530 until step 38,500, moving by about 0.02 from one checkpoint to the next, so its lowest point at step 30,000 is not sharply placed.
+- **From step 39,000 it was memorising:** the held-back loss rose to 2.573 while the training loss kept falling.
+- **The saved checkpoint is the last one,** 0.08 worse on the held-back text than the best. A run keeps only its newest checkpoint, so lines from step 30,000 can't be written without training again.
+- **The held-back loss is below the training loss until near the end.** They are different text: a training batch is cut from the whole corpus, and the held-back part is the end of the last plays. My guess is that the plays are easier to predict; not checked.
+
+**Sample lines** from the checkpoint at step 58,925: 40 tokens each at temperature 0.8, seed 1, through CUDA. The prompts are mine, made for the showcase's village. All 60 lines written (twelve prompt and temperature pairs, five lines each) are in `spike-samples.txt` in the corpus folder; these seven are the ones I picked as typical, not as the best.
+
+After `Good morrow,`:
+```
+Good morrow, sir.
+
+PALAMON.
+Say, what’s the matter?
+
+ARCITE.
+All that I speak of in the year.
+```
+After `What news from the market?`:
+```
+What news from the market?
+
+ANGELO.
+None, my lord,
+And I will make my next acquaintance watch.
+
+DUKE.
+Get you hence
+```
+After `I saw a wolf by the mill, and`, twice:
+```
+I saw a wolf by the mill, and so with much content to myself, and so
+to the office, where I did several business, and so home to supper and to
+bed.
+
+4th. Up
+```
+```
+I saw a wolf by the mill, and so we found it not.
+
+IACHIMO.
+I could wish it had been but a bashful bread,
+To have it hung about my neck
+```
+After `The miller said,`:
+```
+The miller said, that he would keep his own cave, and keep his
+cattle in a field of blue; and the mason that he left them with
+fearful lamentations on
+```
+With no prompt:
+```
+Produced by Strand Separatists, and placed them in the masque of a masque of
+the masque.  The references to the initi
+```
+After `Good morrow,` at temperature 0.5:
+```
+Good morrow, sir.
+
+POMPEY.
+Good morrow, sir.
+
+ESCALUS.
+Good morrow, sir.
+
+POM
+```
+
+**What the lines show** (seen in the 60 lines; the reading is mine):
+- **The corpus's voice and spelling are learned.** Most words are real ones, spelled as the period spelled them, and a clause reads as English: "None, my lord", "and so home to supper and to bed". A few words are made up ("jister", "Crubberd").
+- **A line does not keep to its prompt.** Of the fifteen lines prompted with the wolf at the mill, one names a wolf again ("it was set like a wolf as a bowling-green stone in a clout") and none the mill; most go to a diary's office and supper or to a voyage. The miller says something about a king, a cave or a napkin.
+- **Sense does not hold from one clause to the next:** "a bashful bread, / To have it hung about my neck".
+- **The model writes the corpus's pages, not a villager's speech.** Play scripts with speaker names and stage directions, a diary's dated entries, voyages, verse numbers, sidenotes and the transcribers' credits all come out, with the books' own names: Falstaff, Lear, Timon, Palamon.
+- **A prompt that ends in a space can get blank space back:** all five lines after `Good morrow, ` are nothing but spaces, and after `What news from the market? ` each of the five opens with a run of spaces, with a stage direction after it in four. After `I saw a wolf by the mill, and ` words do follow. Why was not looked into.
+- **At temperature 0.5 it repeats itself** ("Good morrow, sir." three times running; "No, no, no, no.").
+
+**My judgment of the spike's question, for the owner's gate:** these lines are not usable as an NPC's speech. The model learned how the corpus reads in under an hour and a half, and the held-back loss stopped improving at under seven passes, so more training on this corpus would not change that. What limits it is what it was trained on: 18.8 million tokens of whole books, with nothing in them that ties a line to a speaker, a mood or a subject. What to do about that is a design question and is not decided here.
+
 
 
 **My judgment, not asked:**
