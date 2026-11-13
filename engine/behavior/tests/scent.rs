@@ -199,6 +199,7 @@ fn smelling_raises_awareness_over_time_and_leaves_a_memory_of_the_place() {
     let settings = AwarenessSettings {
         wary: 0.25,
         alarmed: 0.75,
+        hysteresis: AwarenessSettings::DEFAULT_HYSTERESIS,
         decay: 0.0,
         hold_steps: 0,
         memory_slots: 2,

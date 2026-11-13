@@ -20,10 +20,12 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 const DT: f64 = 0.25;
 
+/// No hysteresis, so these tests read the thresholds alone; the band has tests of its own.
 fn settings() -> AwarenessSettings {
     AwarenessSettings {
         wary: 0.25,
         alarmed: 0.75,
+        hysteresis: 0.0,
         decay: 0.5,
         hold_steps: 2,
         memory_slots: 2,
@@ -227,6 +229,147 @@ fn with_no_decay_awareness_never_falls() {
     assert_eq!(a.alert(&s), Alert::Alarmed);
 }
 
+// Hysteresis on the thresholds (DECISIONS.md, 2026-11-13, "Track G, M13's choices revisited in
+// its demo, and three choices built Nov 12", item 2): an animal leaves a state only once its
+// level falls `hysteresis` below that state's threshold; entering is unchanged.
+
+/// A band of an eighth, and a decay of a thirty-second a step with no hold, all exact in
+/// binary, so the levels below are exact.
+fn banded() -> AwarenessSettings {
+    AwarenessSettings {
+        hysteresis: 0.125,
+        decay: 0.125,
+        hold_steps: 0,
+        ..settings()
+    }
+}
+
+/// The states a meter goes through while its level hovers just under `threshold`: it is
+/// raised to the threshold, then on odd steps falls a thirty-second below it and on even steps
+/// is raised back, for 40 steps. Also the steps its alarm was noted on.
+fn hover(s: &AwarenessSettings, threshold: f64) -> (Vec<Alert>, Vec<Option<u32>>) {
+    let mut a = Meter::new();
+    a.sense(threshold, 0);
+    let mut states = Vec::new();
+    let mut since = Vec::new();
+    for step in 0..40 {
+        if step > 0 && step % 2 == 0 {
+            a.sense(0.03125, step);
+        }
+        a.settle(DT, step, s);
+        let want = if step % 2 == 1 {
+            threshold - 0.03125
+        } else {
+            threshold
+        };
+        assert_eq!(a.level(), want, "step {step}");
+        states.push(a.alert(s));
+        since.push(a.alarmed_since());
+    }
+    (states, since)
+}
+
+#[test]
+fn a_level_hovering_at_a_threshold_no_longer_flickers() {
+    // With the band, an animal that reached alarmed stays alarmed, and its alarm keeps the
+    // step it began on.
+    let (states, since) = hover(&banded(), 0.75);
+    assert_eq!(states, vec![Alert::Alarmed; 40]);
+    assert_eq!(since, vec![Some(0); 40]);
+    // The same at wary.
+    let (states, since) = hover(&banded(), 0.25);
+    assert_eq!(states, vec![Alert::Wary; 40]);
+    assert_eq!(since, vec![None; 40]);
+    // Without it, the state flickers every step and every return is a new alarm.
+    let plain = AwarenessSettings {
+        hysteresis: 0.0,
+        ..banded()
+    };
+    let (states, since) = hover(&plain, 0.75);
+    for (step, (state, since)) in states.iter().zip(&since).enumerate() {
+        let step = step as u32;
+        if step % 2 == 1 {
+            assert_eq!((*state, *since), (Alert::Wary, None), "step {step}");
+        } else {
+            assert_eq!(
+                (*state, *since),
+                (Alert::Alarmed, Some(step)),
+                "step {step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn leaving_a_state_needs_the_level_to_fall_the_band_below_its_threshold() {
+    let s = banded();
+    let mut a = Meter::new();
+    a.sense(1.0, 0);
+    a.settle(DT, 0, &s);
+    assert_eq!((a.level(), a.alert(&s)), (1.0, Alert::Alarmed));
+    // A thirty-second a step: alarmed down to 0.625 (an eighth below 0.75) inclusive, wary
+    // from there down to 0.125 (an eighth below 0.25) inclusive, then calm.
+    for step in 1..=32 {
+        a.settle(DT, step, &s);
+        let level = 1.0 - 0.03125 * step as f64;
+        assert_eq!(a.level(), level, "step {step}");
+        let want = if level >= 0.625 {
+            Alert::Alarmed
+        } else if level >= 0.125 {
+            Alert::Wary
+        } else {
+            Alert::Calm
+        };
+        assert_eq!(a.alert(&s), want, "step {step}");
+        // The alarm lasts as long as the state, and ends on the settle that leaves it.
+        let since = if want == Alert::Alarmed {
+            Some(0)
+        } else {
+            None
+        };
+        assert_eq!(a.alarmed_since(), since, "step {step}");
+    }
+    // Entering is unchanged: a calm animal is wary at the wary threshold, not before, and the
+    // band gives no head start back into alarmed.
+    let mut b = Meter::new();
+    b.sense(0.21875, 0);
+    b.settle(DT, 0, &s);
+    assert_eq!(b.alert(&s), Alert::Calm);
+    b.sense(0.03125, 0);
+    assert_eq!(b.alert(&s), Alert::Wary);
+    b.settle(DT, 0, &s);
+    b.sense(0.5, 0);
+    b.settle(DT, 0, &s);
+    assert_eq!((b.level(), b.alert(&s)), (0.75, Alert::Alarmed));
+    let mut c = Meter::new();
+    c.sense(0.71875, 0);
+    c.settle(DT, 0, &s);
+    c.settle(DT, 0, &s);
+    assert_eq!((c.alert(&s), c.alarmed_since()), (Alert::Wary, None));
+    // Between settles the state goes up with the level, read live, as before.
+    let mut d = Meter::new();
+    d.sense(0.8, 0);
+    assert_eq!(d.alert(&s), Alert::Alarmed);
+}
+
+#[test]
+fn the_band_has_a_default() {
+    let s = AwarenessSettings {
+        hysteresis: AwarenessSettings::DEFAULT_HYSTERESIS,
+        ..settings()
+    };
+    assert!(s.hysteresis > 0.0 && s.hysteresis < s.wary);
+    // A band that isn't above 0 is no band.
+    for hysteresis in [0.0, -0.5, f64::NAN] {
+        let s = AwarenessSettings {
+            hysteresis,
+            ..banded()
+        };
+        let (states, _) = hover(&s, 0.75);
+        assert_eq!(states[1], Alert::Wary, "band {hysteresis}");
+    }
+}
+
 #[test]
 fn a_source_sensed_again_updates_its_one_memory() {
     let s = settings();
@@ -323,7 +466,7 @@ fn the_latest_memory_and_its_freshness() {
 }
 
 #[test]
-fn the_state_hash_covers_the_level_the_hold_the_alarm_and_the_memory() {
+fn the_state_hash_covers_the_level_the_hold_the_state_the_alarm_and_the_memory() {
     let s = settings();
     let base = || {
         let mut a = Meter::new();
@@ -347,6 +490,14 @@ fn the_state_hash_covers_the_level_the_hold_the_alarm_and_the_memory() {
     unnoted.sense(1.0, 3);
     let mut noted = unnoted.clone();
     noted.settle(DT, 3, &s);
+    // The same level, hold and memory, one found wary by a settle and one not yet: the state
+    // the band holds is part of the hash.
+    let mut wary = base();
+    wary.settle(DT, 3, &s);
+    assert_eq!(
+        (wary.level(), wary.memories()),
+        (base().level(), base().memories())
+    );
     let hashes = [
         state_hash(&base()),
         state_hash(&level),
@@ -356,6 +507,7 @@ fn the_state_hash_covers_the_level_the_hold_the_alarm_and_the_memory() {
         state_hash(&fresh),
         state_hash(&unnoted),
         state_hash(&noted),
+        state_hash(&wary),
     ];
     for i in 0..hashes.len() {
         for j in 0..i {
