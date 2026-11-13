@@ -6,7 +6,8 @@
 //! and most flights have no gravity, so positions and times are exact and can be compared with
 //! `assert_eq!`.
 //!
-//! Written before the code; not run yet.
+//! Written before the code and first run on 2026-11-12. `a_projectile_is_a_sphere_against_walls_and_cards`
+//! was written for the sphere (2026-11-12) before the projectile became one.
 
 use engine_core::rng::Pcg32;
 use engine_core::state_hash::{StateHash, StateHasher, state_hash};
@@ -211,6 +212,63 @@ fn a_wall_stops_the_projectile_where_its_path_meets_it() {
         );
     }
     assert!(!p.stopped);
+}
+
+#[test]
+fn a_projectile_is_a_sphere_against_walls_and_cards() {
+    // Since 2026-11-12 (`DECISIONS.md`, "Track G, choices revisited in the M9, M3 and M13
+    // demos", M9 item 6) a projectile is a sphere of radius `half`.
+    let kind = ProjectileKind {
+        half: 1.0,
+        ..bolt()
+    };
+    // A wall from y = 20 to 22, x up to 50, 10 high. A ball of radius 1 passing 0.75 beyond
+    // its end and 0.75 over its top is 1.06 from its corner edge: it flies on (a cube of half
+    // size 1 would have been stopped).
+    let low_wall = SolidBox {
+        aabb: Aabb::new(IVec2::new(-50, 20), IVec2::new(100, 2)),
+        layer: WALLS,
+        height: Some(HeightSpan::new(0, 10)),
+    };
+    let solids = Solids::new(vec![low_wall], None, 16);
+    let fly = |at: Vec3| {
+        let mut p: Projectile<u32> = Projectile::launch(&kind, at, v(0.0, 320.0, 0.0), NO_WIND);
+        let mut hits = Vec::new();
+        for _ in 0..10 {
+            hits.extend(p.step(ME, &kind, DT, NO_WIND, &solids, NO_TARGETS));
+        }
+        hits
+    };
+    assert!(fly(v(50.75, 0.0, 10.75)).is_empty());
+    // 0.5 beyond and 0.5 over it is 0.71 from the edge: stopped once its centre is within
+    // sqrt(1 - 0.5) = 0.71 of the wall's near face along y.
+    let hits = fly(v(50.5, 0.0, 10.5));
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].stopped);
+    let y = 20.0 - 0.5f64.sqrt();
+    assert!(
+        (hits[0].point - v(50.5, y, 10.5)).length() < 1.0e-9,
+        "{hits:?}"
+    );
+
+    // A fast ball doesn't tunnel through a thin card: 1,000 units a step against a card 0.02
+    // thick, with neither end of the step near it.
+    let small = ProjectileKind {
+        half: 0.05,
+        ..bolt()
+    };
+    let shape = body();
+    let thin = target(DEER, 499.99, 500.01, &shape);
+    let mut p = launch(&small);
+    let fast = v(0.0, 64_000.0, 0.0);
+    p = Projectile {
+        trajectory: Trajectory::new(v(0.0, -300.0, 1.0), fast, Vec3::ZERO),
+        ..p
+    };
+    let hits = p.step(ME, &small, DT, NO_WIND, &nothing(), [thin]);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].what, Struck::Target { key: DEER, zone: 0 });
+    assert!((hits[0].point.y - 499.94).abs() < 1.0e-9, "{hits:?}");
 }
 
 #[test]

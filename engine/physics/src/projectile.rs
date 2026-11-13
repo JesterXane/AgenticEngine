@@ -26,7 +26,9 @@ pub struct ProjectileKind {
     pub gravity: Vec3,
     /// Linear drag `mu`, per second; zero for none, and then wind does nothing to it.
     pub drag: f64,
-    /// Its half size: it is a cube. Zero is a point.
+    /// Its radius: it is a sphere (`DECISIONS.md`, 2026-11-12, "Track G, choices revisited in
+    /// the M9, M3 and M13 demos", M9 item 6), tested against cards and solids alike. The field
+    /// kept its name from when it was a cube's half size, the same number. Zero is a point.
     pub half: f64,
     /// How many targets it passes through before one stops it.
     pub pierce: u32,
