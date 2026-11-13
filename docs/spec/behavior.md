@@ -2,7 +2,7 @@
 
 Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, M12 pathfinding in its `path` module, and M13 perception and flocking, which is being built (its section below says how far). Design questions and sources: `docs/design/g-collision-behavior-paths.md` (M11-Q1 to Q10, M12-Q1 to Q10) and `docs/design/g-projectiles-perception.md` (M13-Q1 to Q14, sources [P1] to [P24]).
 
-**Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding". The modules are written test-first. Their tests haven't run yet: track G tests wait until 3b-GI is code complete.
+**Decided** (Nov 9): `DECISIONS.md`, "Track G, M8 collision, M11 behavior and M12 pathfinding". The modules are written test-first. Their tests first ran on 2026-11-13 (each section's Tests line says what ran).
 
 ## Behavior trees (M11)
 
@@ -40,7 +40,7 @@ Layer 7 of the architecture in `SPEC.md`. Track G: M11 behavior, M12 pathfinding
 - **The running bonus** multiplies, so a vetoed option stays vetoed.
 - Steps are the brain's own tick count.
 
-Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, `trace.rs`, and `replay.rs` (60 animals, 600 steps; its golden is not recorded yet).
+Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, `trace.rs`, and `replay.rs` (60 animals, 600 steps). `replay.rs`'s golden was recorded at the ECS Phase 6 gate (Nov 10), natively and on Wasm, and the code it runs hasn't changed since. The other files first ran on 2026-11-13 (`DECISIONS.md`, 2026-11-13, "Track G, the game's build plan and what comes before its step 1", item 2), natively and on WebAssembly in Node: `build.rs` 10, `tick.rs` 15, `utility.rs` 9, `random.rs` 5, `decorators.rs` 9 and `trace.rs` 3, all passed.
 
 ## Pathfinding (`path`, M12)
 
@@ -65,7 +65,7 @@ Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, 
 - Smoothing ignores cell costs, so it may cut across costlier cells.
 - The change log is never trimmed.
 
-Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; two queues agree; a path golden is not recorded yet), `smooth.rs`, `stamps.rs`, `follow.rs`, and `path_replay.rs` (31 walkers and a door shut at step 300, 900 steps; its golden is not recorded yet).
+Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; two queues agree; a fixed grid's path golden, `0x684def3547cf0b0b`, recorded natively on 2026-11-13 and matching on Wasm, its cost also checked against Dijkstra), `smooth.rs`, `stamps.rs`, `follow.rs`, and `path_replay.rs` (31 walkers and a door shut at step 300, 900 steps; its golden was recorded at the ECS Phase 6 gate, Nov 10). They first ran on 2026-11-13 (same row as above), natively and on WebAssembly in Node: `path_grid.rs` 8, `astar.rs` 8 (once its golden was recorded), `smooth.rs` 6, `stamps.rs` 7 and `follow.rs` 7 (after the follower fix above), all passed; `path_replay.rs` 3 passed with its golden unchanged.
 
 ## Perception and flocking (`sense`, M13)
 

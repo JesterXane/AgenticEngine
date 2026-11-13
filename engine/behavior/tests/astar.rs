@@ -190,8 +190,10 @@ fn a_fixed_grid_finds_its_golden_path() {
     );
     let path = astar(&g, start, goal, CAP).expect("the corridor is clear");
     check_path(&g, &path, start, goal);
-    // GOLDEN: record on first run (native, then check the wasm build reaches the same value).
-    const GOLDEN: u64 = 0;
+    assert_eq!(Some(path.cost), dijkstra(&g, start, goal));
+    // Recorded natively on its first run, 2026-11-13; the WebAssembly build matches. The path
+    // runs along the row-1 corridor to column 46, then down it (75 cells, cost 740).
+    const GOLDEN: u64 = 0x684def3547cf0b0b;
     assert_eq!(
         state_hash(&path),
         GOLDEN,
