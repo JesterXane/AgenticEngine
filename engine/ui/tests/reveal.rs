@@ -132,3 +132,31 @@ fn the_same_line_reveals_the_same_way_every_time() {
     let b = Reveal::new(line, RevealStyle::default(), 3.0);
     assert_eq!(a.syllables(), b.syllables());
 }
+
+// ---- Paced to a recording (DECISIONS.md, 2026-11-13, "3d part D redesigned") ----
+
+#[test]
+fn a_fitted_line_ends_as_its_recording_does_and_keeps_its_pauses() {
+    let text = "Welcome, traveller! Mind the fire.";
+    let natural = Reveal::new(text, RevealStyle::default(), 0.0);
+    let fitted = Reveal::fitted(text, RevealStyle::default(), 2.0, 3.5);
+    assert!(
+        (fitted.ends_at() - 5.5).abs() < 1e-9,
+        "the last letter at the end"
+    );
+    // Every letter keeps its share of the line: times scale by one factor.
+    let k = 3.5 / natural.ends_at();
+    for (a, b) in natural.syllables().iter().zip(fitted.syllables()) {
+        assert!((b.at - (2.0 + a.at * k)).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_line_with_nothing_to_stretch_shows_whole() {
+    let one = Reveal::fitted("A", RevealStyle::default(), 1.0, 2.0);
+    assert!(one.done(1.0));
+    let no_time = Reveal::fitted("Hello there.", RevealStyle::default(), 1.0, 0.0);
+    assert!(no_time.done(1.0));
+    let nan = Reveal::fitted("Hello there.", RevealStyle::default(), 1.0, f64::NAN);
+    assert!(nan.done(1.0));
+}

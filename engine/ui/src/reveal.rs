@@ -117,6 +117,29 @@ fn pause_after(c: char, style: &RevealStyle) -> f64 {
 }
 
 impl Reveal {
+    /// `text` revealed from `start` so that its last char appears `seconds` later: `style`'s
+    /// letter rate and pauses all stretched by one factor, so a line paced to its recording keeps
+    /// its pauses where the speaker breathes (`DECISIONS.md`, 2026-11-13, "3d part D redesigned:
+    /// natural voiced lines", point 2). A line of one char, or `seconds` that isn't finite and
+    /// above 0, shows whole at `start`.
+    pub fn fitted(text: &str, style: RevealStyle, start: f64, seconds: f64) -> Reveal {
+        let natural = Reveal::new(text, style, 0.0).ends_at();
+        if !(seconds.is_finite() && seconds > 0.0 && natural > 0.0) {
+            let whole = RevealStyle {
+                letters_per_second: f64::INFINITY,
+                ..style
+            };
+            return Reveal::new(text, whole, start);
+        }
+        let k = seconds / natural;
+        let stretched = RevealStyle {
+            letters_per_second: style.letters_per_second / k,
+            comma_pause: style.comma_pause * k,
+            stop_pause: style.stop_pause * k,
+        };
+        Reveal::new(text, stretched, start)
+    }
+
     /// `text` revealed from `start` seconds with `style`. A rate that isn't finite and above 0
     /// shows the whole line at `start`.
     pub fn new(text: &str, style: RevealStyle, start: f64) -> Reveal {
