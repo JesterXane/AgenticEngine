@@ -1,0 +1,4 @@
+# The sample game's dialogue: one line per text line, `id | speaker | audio | text`
+# (engine_ui::lines; DECISIONS.md, 2026-11-12, "3d step 7, the line table's format and budget").
+# The audio field names the voice that speaks it: the sign's sampled syllables (3d step 9).
+sign.welcome | Sign | sign-voice | Welcome, traveller! Gather every spark, mind the beasts, and the door will open.

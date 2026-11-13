@@ -4,6 +4,7 @@
 //! Losing focus during play pauses it, as Meat Grinder does.
 
 use crate::audio::{self, Music, MusicEvent, Sfx};
+use crate::talk::{Syllables, Talk};
 use crate::{Action, Sc, Sim, Sound, VIEW, bind};
 use engine_audio::{Clock, Gain, Report, Sender};
 use engine_host::{AudioInfo, AudioSetup, Config, Game, Graphics, GraphicsConfig};
@@ -33,6 +34,9 @@ pub struct SampleGame {
     /// Whether the director has been told play began; a scene that began before the audio
     /// started is told when the music is ready.
     told_start: bool,
+    /// The talking sign (3d step 10c), and its syllables while they load.
+    talk: Talk,
+    syllables: Option<Syllables>,
 }
 
 impl SampleGame {
@@ -60,6 +64,27 @@ impl SampleGame {
                 taken: [0, 0],
             },
             told_start: false,
+            talk: Talk::new(),
+            syllables: None,
+        }
+    }
+
+    /// The talking sign's step: its syllables loading, then the line revealed and spoken.
+    fn step_talk(&mut self) {
+        if let (Some(loading), Some((sender, _))) = (&mut self.syllables, &mut self.audio)
+            && let Some(speaker) = loading.pump(sender)
+        {
+            self.talk.set_speaker(speaker);
+            self.syllables = None;
+            self.say("audio: the sign's voice is loaded".into());
+        }
+        let dt = 1.0 / f64::from(self.config().rate_hz);
+        let sender = self.audio.as_mut().map(|(sender, _)| sender);
+        let was = self.talk.talking();
+        self.talk.step(&mut self.sim, self.steps as u64, dt, sender);
+        if self.talk.talking() != was {
+            let said = if was { "stops" } else { "starts" };
+            self.say(format!("sign {said} talking"));
         }
     }
 
@@ -196,6 +221,11 @@ impl Game for SampleGame {
             Ok(music) => self.music = Some(music),
             Err(e) => self.say(format!("audio: no music ({e})")),
         }
+        let voice_bus = layout.bus("voice").map_err(|e| format!("{e:?}"));
+        match voice_bus.and_then(|bus| Syllables::new(rate, 0, bus)) {
+            Ok(syllables) => self.syllables = Some(syllables),
+            Err(e) => self.say(format!("audio: the sign has no voice ({e})")),
+        }
     }
 
     fn audio_report(&mut self, report: &Report) {
@@ -253,6 +283,7 @@ impl Game for SampleGame {
             self.say(format!("scene {scene:?}"));
         }
         self.step_music(cues);
+        self.step_talk();
     }
 
     fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}

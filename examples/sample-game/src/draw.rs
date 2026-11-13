@@ -42,6 +42,11 @@ pub const EXIT: TextureId = TextureId(2);
 pub const PLAYER_MESH: MeshId = MeshId(1);
 pub const ENEMY_MESH: MeshId = MeshId(2);
 pub const SPARK_MESH: MeshId = MeshId(3);
+/// The talking sign and its dialogue box (3d step 10c, [`crate::talk`]).
+pub const SIGN_MESH: MeshId = MeshId(4);
+pub const PANEL_MESH: MeshId = MeshId(5);
+pub const SIGN_SIZE: (f64, f64) = (16.0, 20.0);
+pub const PANEL_SIZE: (f64, f64) = (VIEW.0 - 16.0, 44.0);
 pub const FONT: FontId = FontId(0);
 /// `SCORE_TEXT + n` reads "sparks n"; `LIVES_TEXT + n` reads "lives n".
 pub const SCORE_TEXT: u32 = 100;
@@ -326,6 +331,39 @@ fn spark_shape() -> Shape {
     }
 }
 
+/// A wooden sign on a post.
+fn sign_shape() -> Shape {
+    let (w, h) = (SIGN_SIZE.0 as f32, SIGN_SIZE.1 as f32);
+    let wood = srgb(150, 100, 56);
+    let dark = srgb(84, 52, 26);
+    let post = Path::rect(w / 2.0 - 1.5, 8.0, 3.0, h - 8.0);
+    let board = Path::rounded_rect(0.0, 0.0, w, 10.0, 2.0);
+    let mut lines = Path::rect(3.0, 3.0, w - 6.0, 1.0);
+    lines.extend(&Path::rect(3.0, 6.0, w - 8.0, 1.0));
+    Shape {
+        parts: vec![
+            Part::fill(post, Paint::Solid(dark)),
+            Part::fill(board.clone(), Paint::Solid(wood)),
+            Part::stroke(board, Stroke::new(1.0), Paint::Solid(dark)),
+            Part::fill(lines, Paint::Solid(dark)),
+        ],
+        pen: None,
+    }
+}
+
+/// The dialogue box: dark and half see-through, with a light edge.
+fn panel_shape() -> Shape {
+    let (w, h) = (PANEL_SIZE.0 as f32, PANEL_SIZE.1 as f32);
+    let panel = Path::rounded_rect(0.0, 0.0, w, h, 4.0);
+    Shape {
+        parts: vec![
+            Part::fill(panel.clone(), Paint::Solid(Color::srgb8(16, 18, 34, 215))),
+            Part::stroke(panel, Stroke::new(1.0), Paint::Solid(srgb(220, 210, 170))),
+        ],
+        pen: None,
+    }
+}
+
 /// The game's HUD or banner text: white with a thin outline.
 fn label(string: &str, size: f32, anchor: (f32, f32)) -> TextSpec {
     let mut spec = TextSpec::new(FONT, string, size);
@@ -347,6 +385,8 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     renderer.add_shape(gpu, PLAYER_MESH, player_shape())?;
     renderer.add_shape(gpu, ENEMY_MESH, enemy_shape())?;
     renderer.add_shape(gpu, SPARK_MESH, spark_shape())?;
+    renderer.add_shape(gpu, SIGN_MESH, sign_shape())?;
+    renderer.add_shape(gpu, PANEL_MESH, panel_shape())?;
     let page = Image::decode_png(PAGE)?;
     renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[page])?;
     for n in 0..=MOST {
@@ -366,5 +406,6 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     ] {
         renderer.set_text(TextId(id), label(words, 24.0, (0.5, 0.5)))?;
     }
+    crate::talk::load_texts(renderer)?;
     Ok(())
 }

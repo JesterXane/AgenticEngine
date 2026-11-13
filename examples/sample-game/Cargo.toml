@@ -26,6 +26,10 @@ engine-extract = { path = "../../engine/extract" }
 engine-core = { path = "../../engine/core" }
 # Sound, music and the voiced sign (3d step 10).
 engine-audio = { path = "../../engine/audio" }
+# The sign's syllables: its masters read and sliced by their cut lists at load (3d step 10c).
+engine-audio-decode = { path = "../../engine/audio-decode" }
+# The sign's line: the line table and the text reveal (3d steps 5 and 7).
+engine-ui = { path = "../../engine/ui" }
 engine-host = { path = "../../engine/host" }
 engine-platform = { path = "../../engine/platform" }
 # Drawing (Phase 3a step 8); MSDF text only, so no runtime text in the web build.

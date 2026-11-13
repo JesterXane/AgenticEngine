@@ -6704,6 +6704,7 @@ name = "sample-game"
 version = "0.1.0"
 dependencies = [
  "engine-audio",
+ "engine-audio-decode",
  "engine-core",
  "engine-ecs",
  "engine-extract",
@@ -6711,6 +6712,7 @@ dependencies = [
  "engine-platform",
  "engine-render",
  "engine-testkit",
+ "engine-ui",
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",

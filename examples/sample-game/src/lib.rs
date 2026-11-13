@@ -15,6 +15,7 @@ pub mod characters;
 pub mod draw;
 pub mod host;
 pub mod music;
+pub mod talk;
 
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
 use engine_core::events::{Events, Outbox};
@@ -910,6 +911,14 @@ impl Sim {
     pub fn render(&self) -> &draw::Render {
         self.world
             .resource::<draw::Render>()
+            .expect("the render nodes")
+    }
+
+    /// The render nodes, to add the host's own (the talking sign and its dialogue box, 3d
+    /// step 10c). The step's sync leaves nodes it didn't make alone.
+    pub fn render_mut(&mut self) -> &mut draw::Render {
+        self.world
+            .resource_mut::<draw::Render>()
             .expect("the render nodes")
     }
 
