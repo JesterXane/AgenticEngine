@@ -1,4 +1,9 @@
 # Generated variants wait here for the owner's pick, and are never committed (as in
 # harvest-1621's art folder; AgenticEngine DECISIONS.md, 2026-11-10, "Art folder paths and the
 # model machine").
-/variants/
+/variants/*
+# The one exception: the voice bake-off's provenance logs, which hold the owner's blind scores
+# (DECISIONS.md, 2026-11-13, "3d part D, the voice model chosen"). Its sounds stay uncommitted.
+!/variants/sign-welcome-*/
+/variants/sign-welcome-*/*
+!/variants/sign-welcome-*/*.prov.toml
