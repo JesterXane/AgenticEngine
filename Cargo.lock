@@ -2912,6 +2912,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-glue"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "engine-ecs",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-host"
 version = "0.1.0"
 dependencies = [

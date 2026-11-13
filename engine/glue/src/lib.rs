@@ -1,0 +1,16 @@
+//! The glue crate: track G's module types as ECS components, resources and systems.
+//!
+//! Decided Nov 13 (`DECISIONS.md`, 2026-11-13, "Track G, the ECS glue crate"; design in
+//! `docs/design/g-ecs-glue.md`): one crate, `engine-glue`, holding wrapper components around the
+//! module crates' own types, plus systems for the steps every game does the same way. Game
+//! decisions stay in the game. The module crates stay free of the ECS (`DECISIONS.md`,
+//! 2026-11-10, "Track G resumes after the ECS merge"). Entities carry a saved [`Key`], and
+//! anything gathered across entities is sorted by it. Details: `docs/spec/glue.md`.
+
+#![forbid(unsafe_code)]
+
+mod clock;
+mod keys;
+
+pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
+pub use keys::{Key, Keys, Kind, rebuild_keys};
