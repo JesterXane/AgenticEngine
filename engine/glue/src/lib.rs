@@ -17,6 +17,7 @@ mod clock;
 mod eye;
 mod flipbooks;
 mod keys;
+mod lifetimes;
 mod shots;
 mod steering;
 
@@ -37,6 +38,7 @@ pub use eye::{
 };
 pub use flipbooks::{Animated, Clips, ScaledDt, advance_clock, animate, show_frames};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
+pub use lifetimes::{Lifetime, lifetimes};
 pub use shots::{
     CardForward, CardGrid, HurtShapes, Hurtbox, ProjectileKinds, Shot, ShotLimits, cards,
     fly_shots, launch, spent_shots,
