@@ -287,7 +287,9 @@ fn think(
             if chasing && before != Some(Act::Chase) {
                 record.chased_on.get_or_insert(now.0);
                 animated.0.play(&clips.0, ClipId(1), Transition::CUT);
-                let over = body.0.pos + IVec2::new(0, -12);
+                // Its bottom middle just over the guard's head.
+                let (x, _) = feet(&body.0);
+                let over = (x, body.0.pos.y as f64 - 2.0);
                 commands.spawn((
                     Bang,
                     Lifetime(30),
@@ -296,7 +298,7 @@ fn think(
                         2,
                         Visual::Sprite(image(9).sprite(Color::WHITE)),
                     ),
-                    Placed(Transform::at(over.x as f64, over.y as f64)),
+                    Placed(Transform::at(over.0, over.1)),
                 ));
             }
         },
@@ -320,10 +322,20 @@ fn gravity(mut guards: Query<&mut Velocity, With<Watchman>>) {
     guards.for_each(|v| v.0.y = GRAVITY_FALL);
 }
 
-/// PostPhysics: bodies are drawn where they stand.
+/// The bottom middle of a body's box, where its sprite is anchored (y is down).
+fn feet(actor: &Actor) -> (f64, f64) {
+    (
+        actor.pos.x as f64 + actor.size.x as f64 * 0.5,
+        (actor.pos.y + actor.size.y) as f64,
+    )
+}
+
+/// PostPhysics: each body is drawn standing where it stands: its sprite's anchor (bottom middle) on
+/// its box's bottom middle.
 fn place(mut drawn: Query<(&Body, &mut Placed)>) {
     drawn.for_each(|(body, placed)| {
-        placed.0 = Transform::at(body.0.pos.x as f64, body.0.pos.y as f64);
+        let (x, y) = feet(&body.0);
+        placed.0 = Transform::at(x, y);
     });
 }
 
@@ -405,7 +417,8 @@ fn world(config: WorldConfig) -> (World, Phases, [Entity; 2]) {
                 Visual::Sprite(player.image(&table).sprite(Color::WHITE)),
             ),
         );
-        world.insert(e, Placed(Transform::at(x as f64, (FLOOR - 24) as f64)));
+        let (fx, fy) = feet(&actor);
+        world.insert(e, Placed(Transform::at(fx, fy)));
         guards[i] = e;
     }
     world.spawn((
@@ -430,7 +443,10 @@ fn world(config: WorldConfig) -> (World, Phases, [Entity; 2]) {
             1,
             Visual::Sprite(image(5).sprite(Color::WHITE)),
         ),
-        Placed(Transform::at(60.0, (FLOOR - 24) as f64)),
+        Placed({
+            let (x, y) = feet(&player_at(0));
+            Transform::at(x, y)
+        }),
     ));
 
     let mut phases = Phases::new();
@@ -513,6 +529,18 @@ fn run(config: WorldConfig) -> Story {
                 world.get::<Body>(e).unwrap().0.pos.y,
                 FLOOR - 24,
                 "step {n}"
+            );
+        }
+        // Sprites are anchored at their bottom middle, so each figure is drawn from its body's.
+        let mut placed = Vec::new();
+        QueryState::<(&Body, &Placed)>::new(&mut world).for_each(&mut world, |(body, at)| {
+            placed.push((feet(&body.0), at.0.translation))
+        });
+        assert_eq!(placed.len(), 3, "step {n}");
+        for (feet, at) in placed {
+            assert_eq!(
+                at, feet,
+                "step {n}: a sprite drawn off its body's bottom middle"
             );
         }
         for noise in world.resource::<Heard>().unwrap().0.iter() {
