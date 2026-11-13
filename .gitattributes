@@ -38,3 +38,9 @@ examples/minds-village/art/masters/**/*.png binary
 # The showcase's packed region pictures, written by minds-village-pack and checked against the
 # masters by a test.
 examples/minds-village/assets/regions/*.png binary
+# Example games' art masters (pictures and sounds the owner keeps on contact sheets) are kept in
+# Git LFS, as the Nov 4 decision on masters says (DECISIONS.md, 2026-11-13, "Masters in Git LFS
+# in the engine too"); harvest-1621 does the same.
+examples/*/art/masters/**/*.png filter=lfs diff=lfs merge=lfs -text
+examples/*/art/masters/**/*.flac filter=lfs diff=lfs merge=lfs -text
+examples/*/art/masters/**/*.wav filter=lfs diff=lfs merge=lfs -text
