@@ -1,6 +1,7 @@
 //! The wanderer: the bar test's hero as a cut-out bone rig (`docs/design/bar-test.md`, step 3;
 //! `DECISIONS.md`, 2026-11-13 and 14, "The wanderer's rig parts", "The part cutter fits M15 as
-//! derived masters", "The wanderer's hood in the rig", "The wanderer's other fills in the rig").
+//! derived masters", "The wanderer's hood in the rig", "The wanderer's other fills in the rig",
+//! "Sheets skip takes painted from a superseded input; the near hand gets its fill").
 //!
 //! Its nine parts were cut from the owner's chosen take (`art/rigs/wanderer.rig.toml`, cut by
 //! `cargo xtask asset-parts`) and their hidden regions painted and kept on sheets. Each part's
@@ -124,7 +125,7 @@ pub const PARTS: [Part; 9] = [
         pivot: (455.0, 545.0),
         crop: (394, 516, 91, 91),
         scale: 8,
-        picture: art!("masters/character/wanderer-near-hand-1.png"),
+        picture: art!("masters/character/bt-wanderer-near-hand-fill-1.png"),
         mask: art!("rigs/wanderer-near-hand.mask.png"),
     },
     Part {
@@ -139,8 +140,7 @@ pub const PARTS: [Part; 9] = [
 ];
 
 /// Draw order, back to front: the boots behind the body (the cloak's hem covers their painted
-/// tops), the near hand in front of the lantern (its fingers over the handle; its unfilled hole,
-/// where the handle passed, shows the lantern behind).
+/// tops), the near hand in front of the lantern (its fingers over the handle).
 pub const DRAW: [&str; 9] = [
     "cape",
     "far-boot",
