@@ -212,6 +212,15 @@ mod native {
         atlas.add(BLOB, blob());
         renderer.load_atlas(&gpu, &atlas)?;
         renderer.set_groups(groups())?;
+        if args.iter().any(|a| a == "compile") {
+            let t = Instant::now();
+            renderer.compile_pipelines(&gpu);
+            println!(
+                "compile_pipelines: {:.1} ms, {} pipelines",
+                t.elapsed().as_secs_f64() * 1e3,
+                renderer.pipeline_count()
+            );
+        }
         let target = Target::new(&gpu, SIZE);
         let viewport = (SIZE.0 as f64, SIZE.1 as f64);
         let mut scene = base();
@@ -255,6 +264,7 @@ mod native {
                 );
             }
         }
+        println!("pipelines frames made: {}", renderer.frame_pipelines());
         Ok(())
     }
 }
