@@ -30,3 +30,13 @@ Each step ends in something the owner can look at; picks happen on contact sheet
 9. **The comparison page:** the vignette's stills beside the owner's reference frames, local only; the demo document; the owner's verdict closes Phase 3.
 
 Design questions inside each step are asked as they come up.
+
+## The part cutter (step 3; Nov 13)
+
+`DECISIONS.md`, "The wanderer's rig parts" and "The part cutter fits M15 as derived masters".
+
+- **A rig file**, `art/rigs/<id>.rig.toml`, names the master it cuts (path and SHA-256) and lists the parts front to back. Each part has an outline (a polygon in the master's pixels), a pivot, its parent, and optionally an extension outline: the area it covers when it moves that the picture never showed (a boot's top under the cloak's hem).
+- **`cargo xtask asset-parts <art> <rig id>`** cuts each part: its pixels are those inside its outline, opaque in the master, and not taken by a part in front of it. Its **hidden region** is the rest of its outline the master shows opaque (covered by a part in front), plus its extension outline.
+- **Each cut part becomes a derived master**, `masters/<class>/<rig>-<part>.png`: the part's pixels opaque on a flat grey ground, its hidden region transparent (ComfyUI's `LoadImage` reads transparency as the area to paint), traced by a `cut` event in its log naming the master, its SHA-256, the rig and the outline. The masters check accepts a derived master when its source is a valid master and its bytes match the event; it needs no keep of its own.
+- **Inpainting:** one recipe a part on an inpainting template (klein base: the reference's transparent area masked for the sampler, the rest kept), its reference the derived master; the owner keeps the best fill on a sheet.
+- **The part's shape** at load: the kept fill, cut back to the part's silhouette (its pixels plus its hidden region), from a mask the cutter writes beside the rig file.
