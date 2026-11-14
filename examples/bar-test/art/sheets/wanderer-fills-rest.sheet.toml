@@ -1,0 +1,7 @@
+# The five rows of `wanderer-fills` the owner had not scored when its round was finished (only the
+# hood was): the same takes, on a sheet of their own, since a finished sheet shows only its tally.
+format = 1
+id = "wanderer-fills-rest"
+title = "Bar test: the wanderer's parts, filled (body, cape, boots, near hand)"
+per_recipe = 8
+recipes = ["bt-wanderer-body-fill", "bt-wanderer-cape-fill", "bt-wanderer-near-boot-fill", "bt-wanderer-far-boot-fill", "bt-wanderer-near-hand-fill"]
