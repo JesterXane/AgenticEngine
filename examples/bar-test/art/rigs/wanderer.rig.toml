@@ -1,0 +1,65 @@
+# The wanderer's rig parts (DECISIONS.md, 2026-11-13, "The wanderer's rig parts"; the cutter is
+# `cargo xtask asset-parts`, docs/design/bar-test.md, "The part cutter"). Outlines and pivots are
+# in the master's pixels (1024 square), drawn by the builder over the owner's chosen take; parts
+# are listed front to back.
+format = 1
+id = "wanderer"
+master = "masters/character/bt-wanderer-2.png"
+master_sha256 = "6acfd8711f67d9d911182ab60779ff2a150751ffca13676731cf1e27d55a52e1"
+class = "character"
+
+[[part]]
+id = "lantern"
+parent = "near-hand"
+pivot = [443, 586]
+outline = [[416, 600], [418, 586], [466, 585], [471, 595], [472, 615], [476, 625], [478, 640], [474, 655], [476, 700], [480, 735], [484, 745], [482, 752], [412, 752], [410, 745], [414, 735], [418, 700], [420, 655], [416, 640], [418, 625], [418, 615]]
+exclude = [[423, 592], [465, 592], [465, 615], [423, 615]]
+
+[[part]]
+id = "near-hand"
+parent = "body"
+pivot = [455, 545]
+outline = [[412, 540], [420, 532], [450, 535], [466, 545], [469, 570], [462, 585], [440, 591], [415, 590], [410, 570]]
+
+[[part]]
+id = "far-hand"
+parent = "body"
+pivot = [628, 545]
+outline = [[622, 571], [645, 550], [662, 535], [668, 530], [680, 538], [686, 555], [688, 575], [684, 592], [672, 606], [650, 609], [638, 604], [624, 586]]
+
+[[part]]
+id = "face"
+parent = "hood"
+pivot = [572, 270]
+outline = [[606, 138], [645, 138], [645, 272], [585, 274], [560, 272], [549, 266], [546, 245], [548, 222], [555, 195], [568, 172], [588, 152]]
+
+[[part]]
+id = "hood"
+parent = "body"
+pivot = [548, 300]
+outline = [[385, 65], [650, 65], [650, 300], [400, 300]]
+
+[[part]]
+id = "near-boot"
+parent = "body"
+pivot = [485, 815]
+outline = [[430, 821], [499, 821], [500, 915], [530, 945], [552, 965], [557, 975], [548, 986], [470, 989], [436, 983], [431, 960], [429, 880]]
+extend = [[432, 770], [498, 770], [498, 821], [432, 821]]
+
+[[part]]
+id = "far-boot"
+parent = "body"
+pivot = [560, 815]
+outline = [[519, 821], [578, 821], [579, 880], [600, 898], [640, 905], [655, 915], [659, 935], [645, 943], [530, 943], [525, 920], [521, 860]]
+extend = [[521, 770], [578, 770], [578, 821], [521, 821]]
+
+[[part]]
+id = "body"
+pivot = [520, 560]
+outline = [[390, 290], [620, 290], [680, 560], [660, 830], [345, 830], [330, 640], [400, 520]]
+
+[[part]]
+id = "cape"
+parent = "body"
+pivot = [430, 320]
+outline = [[200, 330], [430, 300], [430, 560], [300, 700], [200, 670]]

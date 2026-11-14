@@ -1,0 +1,24 @@
+format = 1
+asset = "wanderer-lantern"
+recipe_hash = "4d9dd69b4d553f8e"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-14"
+master = "wanderer-lantern-1.png"
+sha256 = "2a81a48e208c7a73322ac3cbd8a727a71c223accb6d1a0e457a5726c3050832a"
+from = "masters/character/bt-wanderer-2.png"
+from_sha256 = "6acfd8711f67d9d911182ab60779ff2a150751ffca13676731cf1e27d55a52e1"
+rig = "wanderer"
+part = "lantern"
+outline = [[416, 600], [418, 586], [466, 585], [471, 595], [472, 615], [476, 625], [478, 640], [474, 655], [476, 700], [480, 735], [484, 745], [482, 752], [412, 752], [410, 745], [414, 735], [418, 700], [420, 655], [416, 640], [418, 625], [418, 615]]
+extend = []

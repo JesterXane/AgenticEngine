@@ -1,0 +1,24 @@
+format = 1
+asset = "wanderer-face"
+recipe_hash = "4d9dd69b4d553f8e"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-14"
+master = "wanderer-face-1.png"
+sha256 = "9ddd6c9997aeb9df01366ee695d2a8de28a19568e6df666ceb8e91861c684544"
+from = "masters/character/bt-wanderer-2.png"
+from_sha256 = "6acfd8711f67d9d911182ab60779ff2a150751ffca13676731cf1e27d55a52e1"
+rig = "wanderer"
+part = "face"
+outline = [[606, 138], [645, 138], [645, 272], [585, 274], [560, 272], [549, 266], [546, 245], [548, 222], [555, 195], [568, 172], [588, 152]]
+extend = []

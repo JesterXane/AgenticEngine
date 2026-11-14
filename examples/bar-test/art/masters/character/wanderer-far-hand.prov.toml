@@ -1,0 +1,24 @@
+format = 1
+asset = "wanderer-far-hand"
+recipe_hash = "4d9dd69b4d553f8e"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-14"
+master = "wanderer-far-hand-1.png"
+sha256 = "abe38a722775f9794b6b0d5bb4cc08fa6fe9b367ca7937fba29ac1c6236d6f34"
+from = "masters/character/bt-wanderer-2.png"
+from_sha256 = "6acfd8711f67d9d911182ab60779ff2a150751ffca13676731cf1e27d55a52e1"
+rig = "wanderer"
+part = "far-hand"
+outline = [[622, 571], [645, 550], [662, 535], [668, 530], [680, 538], [686, 555], [688, 575], [684, 592], [672, 606], [650, 609], [638, 604], [624, 586]]
+extend = []

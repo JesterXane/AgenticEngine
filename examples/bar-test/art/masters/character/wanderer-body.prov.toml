@@ -1,0 +1,24 @@
+format = 1
+asset = "wanderer-body"
+recipe_hash = "4d9dd69b4d553f8e"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-14"
+master = "wanderer-body-1.png"
+sha256 = "1a13a4986a8890f05ff3e3a8d6eeeebf273e715b6acbc559d72229473c094a3f"
+from = "masters/character/bt-wanderer-2.png"
+from_sha256 = "6acfd8711f67d9d911182ab60779ff2a150751ffca13676731cf1e27d55a52e1"
+rig = "wanderer"
+part = "body"
+outline = [[390, 290], [620, 290], [680, 560], [660, 830], [345, 830], [330, 640], [400, 520]]
+extend = []
