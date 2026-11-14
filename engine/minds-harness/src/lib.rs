@@ -7,8 +7,9 @@
 //! - **Runs are compared as distributions, never one by one:** no run of a shipped build can be
 //!   played again (the spec's R2), so the harness plays many and measures the spread.
 //!
-//! So far: the [`runner`], which plays a batch of runs. The design is the Living Minds spec,
-//! <https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr>, "Evaluation". Details:
-//! `docs/spec/minds-harness.md`.
+//! So far: the [`runner`], which plays a batch of runs, and the [`world`] a run plays. The design
+//! is the Living Minds spec, <https://claude.ai/artifact/W8QSgYd3GyWzWKi18WDSZr>, "Evaluation".
+//! Details: `docs/spec/minds-harness.md`.
 
 pub mod runner;
+pub mod world;

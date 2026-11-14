@@ -9,7 +9,9 @@ publish.workspace = true
 # Decided Nov 13 (`DECISIONS.md`, "Living Minds Phase 1 step 1"): a library beside `engine-minds`,
 # headless and without Burn, so later phases and a game can use it.
 [dependencies]
-# The entropy a run starts from.
+# The worlds it plays and their schedules.
+engine-ecs = { path = "../ecs" }
+# The entropy a run starts from, and a world built from a game's documents.
 engine-minds = { path = "../minds" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
