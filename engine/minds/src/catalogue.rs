@@ -5,7 +5,7 @@
 //! - **A catalogue is a document.** The engine ships one and a game may load its own in the same
 //!   format.
 //! - **Each trait is placed on personality dimensions,** and each dimension says what it does to
-//!   the 26 rates ([`Rate`]). A trait's multipliers are worked out from the two.
+//!   the 27 rates ([`Rate`]). A trait's multipliers are worked out from the two.
 //! - **Balance in strength:** every trait is scaled to the same overall size of effect, so only
 //!   the proportions of a placement matter.
 //! - **The strength is a setting** a game can change: how far a trait's strongest multipliers
@@ -26,7 +26,8 @@
 //!
 //! How multipliers are worked out, for one trait:
 //! 1. For each rate, add up placement × effect over the trait's dimensions.
-//! 2. Scale the 26 sums so their root mean square is 1.
+//! 2. Scale the sums so that the first 26 have a root mean square of 1. The 27th, `gullible`,
+//!    is scaled with them and doesn't count toward that size.
 //! 3. A rate at 2 or more is multiplied by the strength, one at −2 or less divided by it, and in
 //!    between it is the strength to the power of half the sum.
 //!
@@ -48,6 +49,12 @@ use crate::temperament::{RATES, Rate, Temper, Temperament, TraitId, set_temperam
 
 /// The scaled sum at which a rate is moved by the whole strength.
 const FULL_AT: f64 = 2.0;
+
+/// How many rates are balanced against each other: the twenty-six of Nov 12. A trait is scaled
+/// so that these have a root mean square of 1. [`Rate::Gullible`], the twenty-seventh, is scaled
+/// by the same size without counting toward it (decided Nov 14, `DECISIONS.md`, "organic
+/// events, build 8"), so adding it changed no multiplier there was.
+const BALANCED: usize = 26;
 
 /// One trait of a catalogue.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,7 +78,7 @@ impl Trait {
         &self.group
     }
 
-    /// Its 26 multipliers at the catalogue's strength.
+    /// Its 27 multipliers at the catalogue's strength.
     pub fn temper(&self) -> &Temper {
         &self.temper
     }
@@ -178,7 +185,7 @@ impl Catalogue {
                     for (index, (rate, weight)) in does.iter().enumerate() {
                         let at = join(&path, rate);
                         let Some(known) = Rate::named(rate) else {
-                            report.error(at, "isn't one of the 26 rates a trait may multiply");
+                            report.error(at, "isn't one of the 27 rates a trait may multiply");
                             continue;
                         };
                         if does[..index].iter().any(|(earlier, _)| earlier == rate) {
@@ -257,7 +264,8 @@ impl Catalogue {
                         *sum += grade as f64 * weight;
                     }
                 }
-                let mean_square = sums.iter().map(|sum| sum * sum).sum::<f64>() / RATES as f64;
+                let mean_square =
+                    sums[..BALANCED].iter().map(|sum| sum * sum).sum::<f64>() / BALANCED as f64;
                 if mean_square <= 0.0 {
                     report.error(
                         &path,

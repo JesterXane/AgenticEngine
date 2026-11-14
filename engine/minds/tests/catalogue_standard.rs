@@ -113,7 +113,7 @@ fn every_word_has_a_group_and_two_groups_are_not_drawn() {
 fn every_trait_moves_something_and_none_past_the_strength() {
     let catalogue = Catalogue::standard();
     assert_eq!(catalogue.strength(), 2.0);
-    let mut moved = [false; 26];
+    let mut moved = [false; Rate::ALL.len()];
     for at in 0..catalogue.len() {
         let held = catalogue.get(TraitId(at as u16)).unwrap();
         let mut most = 1.0f32;

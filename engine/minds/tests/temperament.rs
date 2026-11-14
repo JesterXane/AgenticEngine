@@ -120,13 +120,14 @@ fn left(multiplier: f32) -> f32 {
 /// The twenty-six things a trait may multiply, as the owner ticked them, each with a name of
 /// its own for the catalogue.
 #[test]
-fn there_are_twenty_six_rates_each_with_its_own_name() {
-    assert_eq!(RATES, 26);
-    assert_eq!(Rate::ALL.len(), 26);
+fn there_are_twenty_six_rates_and_gullible_each_with_its_own_name() {
+    // The owner's twenty-six of Nov 12, and gullible, added Nov 14.
+    assert_eq!(RATES, 27);
+    assert_eq!(Rate::ALL.len(), 27);
     let mut names: Vec<&str> = Rate::ALL.iter().map(|rate| rate.name()).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 26, "each name once");
+    assert_eq!(names.len(), 27, "each name once");
     for (index, rate) in Rate::ALL.iter().enumerate() {
         assert_eq!(rate.index(), index, "{}", rate.name());
         assert_eq!(Rate::named(rate.name()), Some(*rate));
@@ -162,6 +163,7 @@ fn there_are_twenty_six_rates_each_with_its_own_name() {
             "road_caution",
             "satisfaction",
             "action_mood",
+            "gullible",
         ]
     );
 }
@@ -313,8 +315,9 @@ fn a_temperament_is_refused_when_a_part_cannot_be_settled() {
     assert!(!set_temperament(&mut world, gone, temperament));
 }
 
-/// 108 bytes: the trait's number and its twenty-six multipliers.
+/// 112 bytes: the trait's number and its twenty-seven multipliers (108 with twenty-six, until
+/// gullible was added Nov 14).
 #[test]
-fn a_temperament_is_108_bytes() {
-    assert_eq!(std::mem::size_of::<Temperament>(), 108);
+fn a_temperament_is_112_bytes() {
+    assert_eq!(std::mem::size_of::<Temperament>(), 112);
 }

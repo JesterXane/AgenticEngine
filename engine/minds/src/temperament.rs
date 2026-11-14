@@ -23,7 +23,7 @@ use engine_ecs::world::World;
 use crate::pace::{Pace, give, multiplier};
 
 /// How many rates and strengths a trait multiplies.
-pub const RATES: usize = 26;
+pub const RATES: usize = 27;
 
 /// One thing a trait may multiply, in the order the list was shown to the owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -80,6 +80,10 @@ pub enum Rate {
     Satisfaction,
     /// How much an action changes its moods.
     ActionMood,
+    /// How readily it takes a first opinion of someone from words alone (decided Nov 14,
+    /// `DECISIONS.md`, "organic events, build 8"). The twenty-seventh, added after the list was
+    /// shown, and outside the balance the catalogue keeps among the other twenty-six.
+    Gullible,
 }
 
 impl Rate {
@@ -111,6 +115,7 @@ impl Rate {
         Rate::RoadCaution,
         Rate::Satisfaction,
         Rate::ActionMood,
+        Rate::Gullible,
     ];
 
     /// Its place in [`Rate::ALL`].
@@ -147,6 +152,7 @@ impl Rate {
             Rate::RoadCaution => "road_caution",
             Rate::Satisfaction => "satisfaction",
             Rate::ActionMood => "action_mood",
+            Rate::Gullible => "gullible",
         }
     }
 
@@ -156,7 +162,7 @@ impl Rate {
     }
 }
 
-/// A trait's twenty-six multipliers. Each is 0 or more; 1 changes nothing.
+/// A trait's twenty-seven multipliers. Each is 0 or more; 1 changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Temper {
     values: [f32; RATES],
@@ -203,7 +209,7 @@ impl Temper {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TraitId(pub u16);
 
-/// An NPC's temperament: which trait it has, and that trait's multipliers. A component, 108
+/// An NPC's temperament: which trait it has, and that trait's multipliers. A component, 112
 /// bytes.
 ///
 /// Give it to an NPC with [`set_temperament`], not by spawning or inserting it: its fade
