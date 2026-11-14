@@ -180,6 +180,7 @@ fn talkative() -> GossipSettings {
         noise: 0.2,
         share_chance: 1.0,
         calming: 1.0,
+        rumour: None,
     }
 }
 

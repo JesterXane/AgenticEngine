@@ -77,6 +77,7 @@ fn plain() -> GossipSettings {
         noise: 0.0,
         share_chance: 0.0,
         calming: 1.0,
+        rumour: None,
     }
 }
 
@@ -641,6 +642,7 @@ fn everything_stays_in_range_under_the_loudest_gossip() {
         noise: 1.0,
         share_chance: 1.0,
         calming: 1.0,
+        rumour: None,
     };
     let mut a = Npc::new(them[0], &mut entropy);
     let mut b = Npc::new(them[1], &mut entropy);
@@ -745,6 +747,7 @@ fn talkative() -> GossipSettings {
         noise: 0.2,
         share_chance: 1.0,
         calming: 1.0,
+        rumour: None,
     }
 }
 
@@ -919,6 +922,7 @@ fn a_village_of_loud_gossips_stays_in_range() {
         noise: 1.0,
         share_chance: 1.0,
         calming: 1.0,
+        rumour: None,
     };
     let (mut world, mut schedule) = village(loud, 9);
     let npcs: Vec<Entity> = (0..10).map(|_| villager(&mut world, MARKET)).collect();
@@ -1230,6 +1234,7 @@ fn in_a_village_the_witness_stays_afraid_and_the_fear_does_not_thin() {
         noise: 0.0,
         share_chance: 1.0,
         calming: 0.2,
+        rumour: None,
     };
     let (mut world, mut schedule) = village(talkative, 5);
     let witness = villager(&mut world, MARKET);

@@ -22,7 +22,9 @@
 //!   strong, and nobody ends more afraid than the one who told them.
 //! - **Regard for others:** for each third NPC both already hold a relationship with, the
 //!   listener's trust, affection and fear move toward the speaker's the same way. Gossip never
-//!   opens a relationship slot, so it never evicts one.
+//!   opens a relationship slot, so it never evicts one, unless the document has a `rumour`
+//!   section (Nov 14): then word is bent by what the listener already thinks ([`leaning`]),
+//!   and a gullible listener takes a first opinion of someone it has none of.
 //!
 //! Every draw comes from the NPC it happens to: the starter's stream for the clock and the
 //! partner, the listener's for what it hears.
@@ -37,7 +39,7 @@ use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
-use crate::data::{DataError, Report, number};
+use crate::data::{DataError, Report, join, member, number};
 use crate::entropy::{Entropy, NpcRng, NpcStream};
 use crate::episodes::Episodes;
 use crate::feelings::GameTime;
@@ -63,6 +65,18 @@ use crate::temperament::{self, Rate, Temperament};
 /// ```
 ///
 /// Every value is required: there are no engine defaults.
+///
+/// One section is optional (decided Nov 14, `DECISIONS.md`, "organic events, build 8"): how
+/// rumour goes.
+///
+/// ```json
+/// "rumour": { "bend": 1, "slant": 1, "retold": 0.7 }
+/// ```
+///
+/// With it, what a listener takes of a speaker's regard for a third is scaled by how the word
+/// fits what the listener already thinks of them ([`leaning`], at strength `bend`), and a
+/// gullible listener takes a first opinion of someone it has none of. `slant` and `retold` are
+/// for news of what someone did. Each of the three is required in the section.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GossipSettings {
     /// Chats an NPC starts per game hour, 0 or more.
@@ -81,12 +95,71 @@ pub struct GossipSettings {
     /// How much of the weight a speaker who feels better about a place moves a listener by. 0 to
     /// 1: at 1 reassurance passes as fast as alarm, at 0 nobody is talked down.
     pub calming: f32,
+    /// How rumour goes, if the document says.
+    pub rumour: Option<Rumour>,
+}
+
+/// The gossip document's `rumour` section.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rumour {
+    /// How strongly word of someone is taken by how it fits what the hearer already thinks of
+    /// them. 0 or more; at 0 nothing is bent.
+    pub bend: f32,
+    /// How strongly news of what someone did is told by what the teller thinks of them. 0 or
+    /// more.
+    pub slant: f32,
+    /// How strong a tale is when retold, as a share of the teller's own memory of it. 0 to 1.
+    pub retold: f32,
+}
+
+/// How much of a word about someone is taken, by how it fits the regard already held for them:
+/// good word by 1 + `strength` × (affection − fear), bad word by 1 + `strength` × (fear −
+/// affection), and never below 0. So bad word of a friend is taken less and of someone feared
+/// more, and good word the other way round; of someone nothing is thought of, as it is said.
+pub fn leaning(regard: Regard, good: bool, strength: f32) -> f32 {
+    let fits = if good {
+        regard.affection - regard.fear
+    } else {
+        regard.fear - regard.affection
+    };
+    (1.0 + strength * fits).max(0.0)
+}
+
+/// How well a regard speaks of someone, for telling good word from bad: trust and affection,
+/// less fear.
+fn standing(regard: Regard) -> f32 {
+    regard.trust + regard.affection - regard.fear
+}
+
+/// Reads the `rumour` section, reporting every problem in it.
+fn read_rumour(report: &mut Report, value: &Json) -> Option<Rumour> {
+    let written = report.object("rumour", value)?;
+    report.keys("rumour", written, &["bend", "slant", "retold"]);
+    let mut part = |key: &str, most: f64, wanted: &str| {
+        let value = report.required("rumour", written, key)?;
+        let read = number(value).filter(|read| (0.0..=most).contains(read));
+        if read.is_none() {
+            report.error(
+                join("rumour", key),
+                format!("has to be {wanted}, and is {}", value.to_text()),
+            );
+        }
+        read.map(|read| read as f32)
+    };
+    let bend = part("bend", f64::MAX, "a number, 0 or more");
+    let slant = part("slant", f64::MAX, "a number, 0 or more");
+    let retold = part("retold", 1.0, "a number from 0 to 1");
+    Some(Rumour {
+        bend: bend?,
+        slant: slant?,
+        retold: retold?,
+    })
 }
 
 impl GossipSettings {
     /// Reads the `gossip` document, or returns every problem in it.
     pub fn parse(text: &str) -> Result<GossipSettings, Vec<DataError>> {
-        const KEYS: [&str; 7] = [
+        const KEYS: [&str; 8] = [
             "chats_per_hour",
             "stranger_affection",
             "stranger_trust",
@@ -94,6 +167,7 @@ impl GossipSettings {
             "noise",
             "share_chance",
             "calming",
+            "rumour",
         ];
         let mut report = Report::new("gossip");
         let mut settings = GossipSettings {
@@ -104,6 +178,7 @@ impl GossipSettings {
             noise: 0.0,
             share_chance: 0.0,
             calming: 0.0,
+            rumour: None,
         };
         if let Some(Json::Object(members)) = report.document(text) {
             report.keys("", &members, &KEYS);
@@ -133,6 +208,9 @@ impl GossipSettings {
             unit("noise", &mut settings.noise);
             unit("share_chance", &mut settings.share_chance);
             unit("calming", &mut settings.calming);
+            if let Some(value) = member(&members, "rumour") {
+                settings.rumour = read_rumour(&mut report, value);
+            }
         }
         report.finish(settings)
     }
@@ -222,6 +300,9 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
         of(Rate::HoldingOn),
         of(Rate::Swayed),
     );
+    // How much of a first opinion it takes from words alone: nothing at ordinary or below,
+    // all of it at twice as gullible.
+    let gullible = (of(Rate::Gullible) - 1.0).clamp(0.0, 1.0);
 
     // Knowledge: each entity the speaker knows and the listener doesn't, at the share chance.
     if share_chance > 0.0 {
@@ -295,7 +376,14 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
             continue;
         }
         let u = signed(rng);
-        let sway = (weight * swayed).min(1.0);
+        let mut sway = weight * swayed;
+        // Where rumour bends, word is taken by how it fits what is already thought.
+        if let Some(rumour) = settings.rumour {
+            let good = standing(said) > standing(felt);
+            sway *= leaning(felt, good, rumour.bend);
+        }
+        // However well the word fits, a listener doesn't pass the speaker.
+        let sway = sway.min(1.0);
         let toward = |felt: f32, said: f32| blend(felt, said, sway, noise, u);
         mine.set(
             other,
@@ -303,6 +391,34 @@ pub fn hear(listener: &mut Mind<'_>, speaker: &Heard, chat: &Chat<'_>, rng: &mut
                 trust: toward(felt.trust, said.trust),
                 affection: toward(felt.affection, said.affection),
                 fear: toward(felt.fear, said.fear),
+            },
+        );
+    }
+
+    // A first opinion: where rumour goes, a gullible listener takes one of each third NPC the
+    // speaker has a regard for and it has none of, by how gullible it is. Nobody else draws.
+    if settings.rumour.is_none() || gullible <= 0.0 {
+        return;
+    }
+    let strangers: Vec<(Entity, Regard)> = theirs
+        .iter()
+        .filter(|&(other, said)| {
+            other != speaker.entity
+                && other != listener.entity
+                && said != Regard::default()
+                && mine.toward(other).is_none()
+        })
+        .collect();
+    let sway = (weight * swayed * gullible).min(1.0);
+    for (other, said) in strangers {
+        let u = signed(rng);
+        let toward = |said: f32| blend(0.0, said, sway, noise, u);
+        mine.set(
+            other,
+            Regard {
+                trust: toward(said.trust),
+                affection: toward(said.affection),
+                fear: toward(said.fear),
             },
         );
     }
