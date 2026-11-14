@@ -382,13 +382,44 @@ pub struct Fading {
 /// `fright` is what a frightening event is multiplied by when the mood is at its full 1, and
 /// `comfort` the same for a pleasant one; each is 0 or more, and 1, which changes nothing, if
 /// left out. Between no mood and full mood the multiplier runs evenly from 1.
+///
+/// A mood may also say how it catches between minds that are together (decided Nov 14,
+/// `DECISIONS.md`, "organic events, build 6"):
+///
+/// ```json
+/// { "name": "afraid", "half_life_seconds": 120, "catches": { "half_seconds": 120, "liking": 2 } }
+/// ```
+///
+/// `half_seconds`, above 0, is how long a mind takes to close half the gap to what those with
+/// it feel. `liking`, 0 or more and 0 if left out, is how much more someone liked counts: each
+/// other mind counts 1 + `liking` × the affection for it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeelingsSchema {
     drives: Vec<Fading>,
     moods: Vec<Fading>,
     /// What each mood does to events, mood for mood with `moods`.
     mood_events: Vec<MoodOnEvents>,
+    /// How each mood catches, mood for mood with `moods`.
+    mood_catches: Vec<MoodCatch>,
     traits: Vec<String>,
+}
+
+/// How a mood catches between minds that are together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoodCatch {
+    /// How fast a mind closes the gap to what those with it feel: the formula's own rate, so
+    /// half the gap closes every ln 2 / rate seconds. 0 for a mood that doesn't catch.
+    pub rate_per_second: f64,
+    /// How much more someone liked counts: each other mind counts 1 + this × the affection.
+    pub liking: f32,
+}
+
+impl MoodCatch {
+    /// A mood that doesn't catch.
+    pub const NONE: MoodCatch = MoodCatch {
+        rate_per_second: 0.0,
+        liking: 0.0,
+    };
 }
 
 /// What a mood at its full 1 multiplies a witnessed event by.
@@ -416,6 +447,7 @@ impl FeelingsSchema {
             drives: Vec::new(),
             moods: Vec::new(),
             mood_events: Vec::new(),
+            mood_catches: Vec::new(),
             traits: Vec::new(),
         };
         if let Some(Json::Object(members)) = report.document(text) {
@@ -429,14 +461,16 @@ impl FeelingsSchema {
                 &mut taken,
                 None,
             );
+            let mut says = Vec::new();
             schema.moods = read_fading(
                 &mut report,
                 &members,
                 "moods",
                 MAX_MOODS,
                 &mut taken,
-                Some(&mut schema.mood_events),
+                Some(&mut says),
             );
+            (schema.mood_events, schema.mood_catches) = says.into_iter().unzip();
             if let Some(items) = report.array("", &members, "traits") {
                 too_many(&mut report, "traits", items.len(), MAX_TRAITS);
                 for (index, item) in items.iter().enumerate() {
@@ -489,6 +523,22 @@ impl FeelingsSchema {
             .unwrap_or(MoodOnEvents::NONE)
     }
 
+    /// How a mood catches between minds that are together. Not at all, for a mood that doesn't
+    /// say and for one there isn't.
+    pub fn mood_catch(&self, mood: usize) -> MoodCatch {
+        self.mood_catches
+            .get(mood)
+            .copied()
+            .unwrap_or(MoodCatch::NONE)
+    }
+
+    /// Whether any mood catches.
+    pub fn moods_catch(&self) -> bool {
+        self.mood_catches
+            .iter()
+            .any(|catching| catching.rate_per_second > 0.0)
+    }
+
     /// Whether any mood does anything to events.
     pub fn moods_shape_events(&self) -> bool {
         self.mood_events.iter().any(|on| *on != MoodOnEvents::NONE)
@@ -517,15 +567,15 @@ fn too_many(report: &mut Report, path: &str, count: usize, most: usize) {
     }
 }
 
-/// Reads a list of fading values. `events`, given for moods, takes what each says it does to
-/// events, entry for entry with the list returned.
+/// Reads a list of fading values. `says`, given for moods, takes what each says it does to
+/// events and how it catches, entry for entry with the list returned.
 fn read_fading(
     report: &mut Report,
     members: &[(String, Json)],
     key: &str,
     most: usize,
     taken: &mut Vec<(String, String)>,
-    mut events: Option<&mut Vec<MoodOnEvents>>,
+    mut says: Option<&mut Vec<(MoodOnEvents, MoodCatch)>>,
 ) -> Vec<Fading> {
     let mut list = Vec::new();
     let Some(items) = report.array("", members, key) else {
@@ -537,8 +587,14 @@ fn read_fading(
         let Some(entry) = report.object(&path, item) else {
             continue;
         };
-        let known: &[&str] = if events.is_some() {
-            &["name", "half_life_seconds", "rate_per_second", "events"]
+        let known: &[&str] = if says.is_some() {
+            &[
+                "name",
+                "half_life_seconds",
+                "rate_per_second",
+                "events",
+                "catches",
+            ]
         } else {
             &["name", "half_life_seconds", "rate_per_second"]
         };
@@ -547,17 +603,23 @@ fn read_fading(
             .required(&path, entry, "name")
             .and_then(|value| report.name(join(&path, "name"), value, taken));
         let rate = read_rate(report, &path, entry);
-        let on_events = match (&events, member(entry, "events")) {
+        let on_events = match (&says, member(entry, "events")) {
             (Some(_), Some(value)) => read_mood_on_events(report, &join(&path, "events"), value),
             _ => Some(MoodOnEvents::NONE),
         };
-        if let (Some(name), Some(rate_per_second), Some(on_events)) = (name, rate, on_events) {
+        let catching = match (&says, member(entry, "catches")) {
+            (Some(_), Some(value)) => read_mood_catch(report, &join(&path, "catches"), value),
+            _ => Some(MoodCatch::NONE),
+        };
+        if let (Some(name), Some(rate_per_second), Some(on_events), Some(catching)) =
+            (name, rate, on_events, catching)
+        {
             list.push(Fading {
                 name,
                 rate_per_second,
             });
-            if let Some(events) = events.as_deref_mut() {
-                events.push(on_events);
+            if let Some(says) = says.as_deref_mut() {
+                says.push((on_events, catching));
             }
         }
     }
@@ -585,6 +647,41 @@ fn read_mood_on_events(report: &mut Report, path: &str, value: &Json) -> Option<
     Some(MoodOnEvents {
         fright: fright?,
         comfort: comfort?,
+    })
+}
+
+/// Reads how a mood catches, reporting every problem in it.
+fn read_mood_catch(report: &mut Report, path: &str, value: &Json) -> Option<MoodCatch> {
+    let entry = report.object(path, value)?;
+    report.keys(path, entry, &["half_seconds", "liking"]);
+    let rate = report
+        .required(path, entry, "half_seconds")
+        .and_then(|value| {
+            let seconds = number(value).filter(|seconds| *seconds > 0.0 && seconds.is_finite());
+            if seconds.is_none() {
+                report.error(
+                    join(path, "half_seconds"),
+                    format!("has to be a number above 0, and is {}", value.to_text()),
+                );
+            }
+            seconds.map(|seconds| std::f64::consts::LN_2 / seconds)
+        });
+    let liking = match member(entry, "liking") {
+        None => Some(0.0),
+        Some(value) => {
+            let liking = number(value).filter(|liking| *liking >= 0.0 && liking.is_finite());
+            if liking.is_none() {
+                report.error(
+                    join(path, "liking"),
+                    format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                );
+            }
+            liking.map(|liking| liking as f32)
+        }
+    };
+    Some(MoodCatch {
+        rate_per_second: rate?,
+        liking: liking?,
     })
 }
 

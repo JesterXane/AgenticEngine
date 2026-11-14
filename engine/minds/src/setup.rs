@@ -21,6 +21,7 @@ use engine_ecs::world::{Threads, World, WorldConfig};
 use crate::Part;
 use crate::affordances::Affordances;
 use crate::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
+use crate::catching::{MoodsCaught, catch_moods};
 use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
 use crate::decisions::{DecisionSettings, Intent, act, decide, finish_on_time, land_acts, onlook};
@@ -294,6 +295,7 @@ impl Loaded {
         world.insert_resource(self.episodes);
         world.insert_resource(self.events.clone());
         world.insert_resource(Census::default());
+        world.insert_resource(MoodsCaught::default());
         world.insert_resource(TierTable::default());
         world.insert_resource(GossipTally::default());
         world.insert_resource(VillageFeelings::default());
@@ -404,11 +406,12 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 18] = [
+pub const SYSTEMS: [&str; 19] = [
     "advance_entropy",
     "tally_traits",
     "finish_on_time",
     "settle_feelings",
+    "catch_moods",
     "take_census",
     "show_minds",
     "tier",
@@ -444,7 +447,13 @@ pub fn add_systems(schedule: &mut Schedule) {
             .after("finish_on_time")
             .tick_rates(mind_rates()),
     );
-    schedule.add(take_census.in_set(SENSES_SET).after("settle_feelings"));
+    // Moods catch between those awake together, once each has faded up to now.
+    schedule.add(
+        catch_moods
+            .in_set(Part::Feelings.set_name())
+            .after("settle_feelings"),
+    );
+    schedule.add(take_census.in_set(SENSES_SET).after("catch_moods"));
     // What each mind shows of itself, for villagers who act on what they see of each other.
     schedule.add(show_minds.in_set(SENSES_SET).after("take_census"));
     schedule.add(tier.in_set(SENSES_SET).after("show_minds"));

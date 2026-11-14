@@ -16,6 +16,7 @@
 
 pub mod affordances;
 pub mod catalogue;
+pub mod catching;
 pub mod chance;
 mod choice;
 pub mod data;
