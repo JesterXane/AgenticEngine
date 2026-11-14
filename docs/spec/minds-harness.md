@@ -4,7 +4,7 @@ Living Minds Phase 1. The design is the Living Minds spec, [Living Minds: Neural
 
 **What it is for.** A shipped build has no run seed (the spec's R2), so no test can compare one run with another. The harness plays many headless runs of one world and measures the spread: how far apart runs drift over game time, and whether they collapse into a few outcomes. Later phases use it as their measure.
 
-**Tests run so far** (the owner's standing go-ahead of Nov 13 covers this crate's tests and programs, natively and in the foreground): `cargo test -p engine-minds-harness`, 22 passing (step 1's 14 and step 2a's 8). Not run on WebAssembly; the crate was checked to build for it. Step 2a's world builder is in `engine-minds` and its test runs are logged in `docs/spec/minds.md`.
+**Tests run so far** (the owner's standing go-ahead of Nov 13 covers this crate's tests and programs, natively and in the foreground): `cargo test -p engine-minds-harness`, 25 passing (step 1's 14, step 2a's 8 and step 2b's 3). Not run on WebAssembly; the crate was checked to build for it. Step 2a's world builder is in `engine-minds` and its test runs are logged in `docs/spec/minds.md`.
 
 ## The crate (Phase 1 step 1)
 
@@ -64,7 +64,26 @@ The 1/60 s row ran 1.85 game hours, not six. At the chosen step and day a game-y
 
 **Tests** (`tests/world.rs`, 8): the default clock; the village starts with its fifty villagers at time 0; six steps are a game second, in the world's `GameTime` too; a day plays every step of it; five game minutes change the villagers and someone talks; a seed decides how a village plays; a clock with no day or no steps is refused; a batch of four villages plays through the runner, no two alike, the same on one thread and three. They use a clock whose day is a game minute, to stay quick. They did not build before the module existed.
 
+## What happens in the village (Phase 1 step 2b on)
+
+**World events by chance** (the owner's answers, Nov 13; `DECISIONS.md`, "Living Minds Phase 1 step 2b"). The part is engine-minds' (`docs/spec/minds.md`, "World events by chance"); a `MindsWorld` adds its system to its schedule, so the events document's chance events happen in every harness world.
+
+The showcase village's events document now has four kinds, each about 12 times a game-year (a mean gap of 109,500 game seconds):
+
+| Kind | Place feeling | Mood | Salience | Also | Where |
+|---|---|---|---|---|---|
+| `wolf_attack` | −0.9 | afraid +0.9 | 0.9 | makes the wolf known; wakes sleepers | tagged wild or river: mill, ford, wood |
+| `fire` | −0.6 | afraid +0.6 | 0.7 | wakes sleepers | smithy, mill |
+| `fair` | +0.6 | cheerful +0.6 | 0.6 | | tagged trade: market |
+| `good_harvest` | +0.4 | cheerful +0.4 | 0.4 | | farm, orchard |
+
+The wolf attack's effects are the showcase's own; the other three kinds' numbers were my proposal, which the owner took. The showcase itself never fires them.
+
+**Tests** (3 more in `tests/world.rs`): the village's four kinds and where each may happen; each comes to 12 a game-year at the default clock, by `chance_within`; with the gaps cut to half a game minute, every kind happens within five game minutes of a harness village.
+
+**Not measured yet:** a whole game-year of the village with its events. Step 9's command does that.
+
 ## Open
 
-- **Step 2, the harness's world** (the owner's answers, Nov 13; `DECISIONS.md`, "Living Minds Phase 1 step 2"): the harness builds a world from a game's documents, first the showcase village's, with the code that does it moved into engine-minds; and four things happen in it over game-years: world events by chance, organic events between NPCs, mood changing how events land, and a festival on the calendar. **Built (2a):** `engine_minds::setup` builds a world and its schedule from the eleven documents, the showcase uses it, and the harness plays it with a clock (see "The world a run plays"). **Not built:** the four happenings, 2b to 2e. Each has design questions still to ask. My split: 2a the world from documents and a game-day; 2b events by chance; 2c mood; 2d organic events; 2e the festival.
+- **Step 2, the harness's world** (the owner's answers, Nov 13; `DECISIONS.md`, "Living Minds Phase 1 step 2"): the harness builds a world from a game's documents, first the showcase village's, with the code that does it moved into engine-minds; and four things happen in it over game-years: world events by chance, organic events between NPCs, mood changing how events land, and a festival on the calendar. **Built (2a):** `engine_minds::setup` builds a world and its schedule from the eleven documents, the showcase uses it, and the harness plays it with a clock (see "The world a run plays"). **Built (2b):** world events by chance (see "What happens in the village"). **Not built:** 2c mood and how events land, 2d organic events between NPCs, 2e the festival. Each has design questions still to ask. My split: 2a the world from documents and a game-day; 2b events by chance; 2c mood; 2d organic events; 2e the festival.
 - **Whether the harness runs on the web** (step 11), and how the long run is left unattended (step 10).

@@ -64,6 +64,19 @@ impl Witnessing {
     }
 }
 
+/// How a kind of event happens by chance, as the events document says it. The places and the
+/// subject are names here; [`ChanceEvents::resolve`](crate::chance::ChanceEvents::resolve) reads
+/// them against the geography and the world's entities.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chance {
+    /// The mean game time between two of them, in seconds. Above 0.
+    pub every_seconds: f64,
+    /// Where it may happen: regions by name, or by tag. At least one.
+    pub places: Vec<String>,
+    /// Who or what it is about, by the name the start document gives it.
+    pub about: Option<String>,
+}
+
 /// One kind of event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventKind {
@@ -71,6 +84,9 @@ pub struct EventKind {
     pub name: String,
     /// What witnessing it does.
     pub effects: Witnessing,
+    /// How it happens by chance, if it does. A game that wants chance events adds
+    /// [`chance_events`](crate::chance::chance_events) to its schedule.
+    pub chance: Option<Chance>,
 }
 
 /// The events document. A resource.
@@ -83,6 +99,17 @@ pub struct EventKind {
 ///
 /// Only `name` is required: what a kind leaves out has no effect. `place_feeling` and each mood
 /// change are from −1 to 1.
+///
+/// A kind may also happen by chance (decided Nov 13, `DECISIONS.md`, "Living Minds Phase 1 step
+/// 2b"):
+///
+/// ```json
+/// { "name": "wolf_attack", "place_feeling": -0.8,
+///   "chance": { "every_seconds": 109500, "where": ["wild", "river"], "about": "wolf" } }
+/// ```
+///
+/// `every_seconds` is the mean game time between two of them and `where` lists regions by name
+/// or by tag; both are required. `about` names an entity of the start document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventKinds {
     kinds: Vec<EventKind>,
@@ -156,6 +183,7 @@ fn read_kind(
             "makes_known",
             "wakes",
             "salience",
+            "chance",
         ],
     );
     let name = report
@@ -213,6 +241,10 @@ fn read_kind(
             salience.map(|salience| salience as f32)
         }
     };
+    let chance = match member(entry, "chance") {
+        None => Some(None),
+        Some(value) => read_chance(report, &join(path, "chance"), value).map(Some),
+    };
     Some(EventKind {
         name: name?,
         effects: Witnessing {
@@ -222,6 +254,68 @@ fn read_kind(
             wakes: wakes?,
             salience: salience?,
         },
+        chance: chance?,
+    })
+}
+
+/// Reads a kind's `chance`, reporting every problem in it.
+fn read_chance(report: &mut Report, path: &str, value: &Json) -> Option<Chance> {
+    let entry = report.object(path, value)?;
+    report.keys(path, entry, &["every_seconds", "where", "about"]);
+    let every_seconds = report
+        .required(path, entry, "every_seconds")
+        .and_then(|value| {
+            let every = number(value).filter(|every| *every > 0.0 && every.is_finite());
+            if every.is_none() {
+                report.error(
+                    join(path, "every_seconds"),
+                    format!("has to be a number above 0, and is {}", value.to_text()),
+                );
+            }
+            every
+        });
+    let places = report.array(path, entry, "where").and_then(|items| {
+        let at = join(path, "where");
+        if items.is_empty() {
+            report.error(at, "has to list at least one region or tag");
+            return None;
+        }
+        let mut places = Vec::new();
+        let mut all = true;
+        for (index, item) in items.iter().enumerate() {
+            match item.as_str().filter(|place| !place.is_empty()) {
+                Some(place) => places.push(place.to_owned()),
+                None => {
+                    all = false;
+                    report.error(
+                        format!("{at}[{index}]"),
+                        format!(
+                            "has to be a region's name or a tag, and is {}",
+                            item.to_text()
+                        ),
+                    );
+                }
+            }
+        }
+        all.then_some(places)
+    });
+    let about = match member(entry, "about") {
+        None => Some(None),
+        Some(value) => {
+            let name = value.as_str().filter(|name| !name.is_empty());
+            if name.is_none() {
+                report.error(
+                    join(path, "about"),
+                    format!("has to be an entity's name, and is {}", value.to_text()),
+                );
+            }
+            name.map(|name| Some(name.to_owned()))
+        }
+    };
+    Some(Chance {
+        every_seconds: every_seconds?,
+        places: places?,
+        about: about?,
     })
 }
 

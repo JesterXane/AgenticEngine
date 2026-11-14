@@ -1,6 +1,14 @@
 {
   "events": [
     { "name": "wolf_attack", "place_feeling": -0.9, "moods": { "afraid": 0.9 },
-      "makes_known": true, "wakes": true, "salience": 0.9 }
+      "makes_known": true, "wakes": true, "salience": 0.9,
+      "chance": { "every_seconds": 109500, "where": ["wild", "river"], "about": "wolf" } },
+    { "name": "fire", "place_feeling": -0.6, "moods": { "afraid": 0.6 },
+      "wakes": true, "salience": 0.7,
+      "chance": { "every_seconds": 109500, "where": ["smithy", "mill"] } },
+    { "name": "fair", "place_feeling": 0.6, "moods": { "cheerful": 0.6 }, "salience": 0.6,
+      "chance": { "every_seconds": 109500, "where": ["trade"] } },
+    { "name": "good_harvest", "place_feeling": 0.4, "moods": { "cheerful": 0.4 }, "salience": 0.4,
+      "chance": { "every_seconds": 109500, "where": ["farm", "orchard"] } }
   ]
 }

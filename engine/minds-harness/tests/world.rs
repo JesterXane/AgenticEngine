@@ -2,6 +2,7 @@
 //! game's documents with its schedule and a clock; the first documents are the Phase 0
 //! showcase's village (`DECISIONS.md`, "Living Minds Phase 1 step 2" and "step 2a").
 
+use engine_minds::chance::{ChanceEvents, chance_within};
 use engine_minds::entropy::FixedEntropy;
 use engine_minds::feelings::{Drives, GameTime};
 use engine_minds::gossip::GossipTally;
@@ -14,13 +15,20 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// The showcase village's documents, read where the showcase keeps them.
 fn village() -> Loaded {
+    village_with_events(include_str!(
+        "../../../examples/minds-village/data/events.json"
+    ))
+}
+
+/// The showcase village with another events document.
+fn village_with_events(events: &str) -> Loaded {
     let documents = Documents {
         world: include_str!("../../../examples/minds-village/data/world.json"),
         geography: include_str!("../../../examples/minds-village/data/geography.json"),
         feelings: include_str!("../../../examples/minds-village/data/feelings.json"),
         personalities: include_str!("../../../examples/minds-village/data/personalities.json"),
         affordances: include_str!("../../../examples/minds-village/data/affordances.json"),
-        events: include_str!("../../../examples/minds-village/data/events.json"),
+        events,
         gossip: include_str!("../../../examples/minds-village/data/gossip.json"),
         decisions: include_str!("../../../examples/minds-village/data/decisions.json"),
         tiers: include_str!("../../../examples/minds-village/data/tiers.json"),
@@ -167,4 +175,68 @@ fn a_batch_of_villages_plays_through_the_runner() {
     // And threads change nothing.
     #[cfg(not(target_arch = "wasm32"))]
     assert_eq!(batch(3), one);
+}
+
+#[test]
+fn the_village_has_four_kinds_of_chance_event() {
+    // The owner's choices (Nov 13): two frightening and two pleasant, where each may happen.
+    let loaded = village();
+    let region = |name: &str| loaded.geography.region(name).unwrap();
+    let places = |kind: &str| {
+        let id = loaded.events.kind(kind).unwrap();
+        let mut names: Vec<&str> = loaded
+            .chance
+            .kinds()
+            .iter()
+            .find(|chance| chance.kind == id)
+            .unwrap_or_else(|| panic!("{kind} never happens by chance"))
+            .regions
+            .iter()
+            .map(|&id| loaded.geography.regions()[usize::from(id.0)].name.as_str())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(loaded.chance.kinds().len(), 4);
+    assert_eq!(places("wolf_attack"), ["ford", "mill", "wood"]);
+    assert_eq!(places("fire"), ["mill", "smithy"]);
+    assert_eq!(places("fair"), ["market"]);
+    assert_eq!(places("good_harvest"), ["farm", "orchard"]);
+    assert_eq!(loaded.chance.kinds()[0].about, loaded.numbers.named("wolf"));
+    assert!(region("market").0 < 9);
+}
+
+#[test]
+fn each_kind_happens_about_twelve_times_a_game_year() {
+    let loaded = village();
+    let clock = Clock::default();
+    let steps_a_year = 365.0 * clock.steps_a_day() as f64;
+    let step = 1.0 / f64::from(clock.steps_a_second);
+    for kind in loaded.chance.kinds() {
+        let a_year = steps_a_year * chance_within(step, kind.every_seconds);
+        assert!((a_year - 12.0).abs() < 0.001, "{a_year} a year");
+    }
+}
+
+#[test]
+fn chance_events_happen_in_a_harness_village() {
+    // The village's own events come about once a game-month, far too seldom for a test, so
+    // these come every half minute.
+    let events =
+        include_str!("../../../examples/minds-village/data/events.json").replace("109500", "30");
+    let loaded = village_with_events(&events);
+    let mut world = MindsWorld::new(&loaded, FixedEntropy::new(8), MINUTE).unwrap();
+    for _ in 0..5 {
+        world.play_day();
+    }
+    let chance = world.world().resource::<ChanceEvents>().unwrap();
+    // Four kinds, each about ten times in five game minutes.
+    assert!(chance.total() > 15, "{} chance events", chance.total());
+    for kind in loaded.chance.kinds() {
+        assert!(
+            chance.happened(kind.kind) > 0,
+            "{:?} never happened",
+            kind.kind
+        );
+    }
 }

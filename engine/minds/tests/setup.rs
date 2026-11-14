@@ -7,6 +7,7 @@ use engine_ecs::schedule::{ResMut, Schedule};
 use engine_ecs::world::World;
 use engine_minds::affordances::Affordances;
 use engine_minds::catalogue::{Catalogue, TraitTally};
+use engine_minds::chance::ChanceEvents;
 use engine_minds::data::FeelingsSchema;
 use engine_minds::decisions::{DecisionSettings, Intent};
 use engine_minds::entropy::{Entropy, EntropyError, EntropySource, FixedEntropy, NpcStream};
@@ -21,7 +22,7 @@ use engine_minds::places::{PlaceFeelings, Whereabouts};
 use engine_minds::relationships::Relationships;
 use engine_minds::senses::{Census, Kind, Percepts};
 use engine_minds::setup::{
-    Built, Documents, Loaded, SYSTEMS, SetupError, WorldSettings, add_systems,
+    Built, Documents, Loaded, SYSTEMS, SetupError, WorldSettings, add_chance_events, add_systems,
 };
 use engine_minds::temperament::Temperament;
 use engine_minds::tiers::{MindTier, TierSettings, TierTable};
@@ -72,7 +73,8 @@ fn hamlet() -> Documents<'static> {
         ] }"#,
         events: r#"{ "events": [
             { "name": "wolf_attack", "place_feeling": -0.9, "moods": { "afraid": 0.9 },
-              "makes_known": true, "wakes": true, "salience": 0.9 }
+              "makes_known": true, "wakes": true, "salience": 0.9,
+              "chance": { "every_seconds": 5, "where": ["mill"], "about": "wolf" } }
         ] }"#,
         gossip: r#"{ "chats_per_hour": 120, "stranger_affection": 0.3, "stranger_trust": 0.3,
             "strength": 0.7, "noise": 0.05, "share_chance": 0.6, "calming": 0.2 }"#,
@@ -449,4 +451,61 @@ fn the_systems_are_listed_in_the_order_they_run() {
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);
     schedule.build(&mut world).unwrap();
+}
+
+#[test]
+fn chance_events_are_found_with_the_documents() {
+    let loaded = loaded();
+    assert_eq!(loaded.chance.kinds().len(), 1);
+    let wolf = &loaded.chance.kinds()[0];
+    assert_eq!(wolf.kind, loaded.events.kind("wolf_attack").unwrap());
+    assert_eq!(wolf.regions, [loaded.geography.region("mill").unwrap()]);
+    assert_eq!(wolf.about, loaded.numbers.named("wolf"));
+    // A place nobody can find is a problem in the events document.
+    let mut documents = hamlet();
+    let events = documents.events.replace(r#"["mill"]"#, r#"["swamp"]"#);
+    documents.events = &events;
+    let errors = Loaded::parse(&documents).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].document, "events");
+    assert!(errors[0].message.contains("swamp"));
+}
+
+#[test]
+fn chance_events_happen_only_if_the_game_adds_them() {
+    let total = |with_chance: bool| {
+        let Built { mut world, .. } = built(3);
+        let mut schedule = Schedule::new();
+        add_systems(&mut schedule);
+        if with_chance {
+            add_chance_events(&mut schedule);
+        }
+        schedule
+            .build(&mut world)
+            .unwrap_or_else(|problems| panic!("{problems:?}"));
+        run(&mut world, &mut schedule, 3600);
+        world.resource::<ChanceEvents>().unwrap().total()
+    };
+    assert_eq!(total(false), 0, "a wolf came with nobody asking for chance");
+    // One every five seconds for a minute.
+    assert!(total(true) > 3, "no wolf came in a game minute");
+}
+
+#[test]
+fn a_chance_event_is_witnessed() {
+    let Built { mut world, minds } = built(3);
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    add_chance_events(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    run(&mut world, &mut schedule, 3600);
+    // Whoever was at the mill when a wolf came remembers it.
+    let remembering = minds
+        .iter()
+        .filter(|mind| !world.get::<Episodes>(mind.entity).unwrap().is_empty())
+        .count();
+    assert!(
+        remembering > 0,
+        "wolves came to the mill and nobody remembers"
+    );
 }

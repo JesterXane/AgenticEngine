@@ -21,6 +21,7 @@ use engine_ecs::world::{Threads, World, WorldConfig};
 use crate::Part;
 use crate::affordances::Affordances;
 use crate::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
+use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
 use crate::decisions::{DecisionSettings, Intent, act, decide, finish_on_time};
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
@@ -70,6 +71,8 @@ pub struct Loaded {
     pub episodes: EpisodeSettings,
     pub start: StartState,
     pub numbers: EntityNumbers,
+    /// The event kinds that happen by chance, with their places and subjects found.
+    pub chance: ChanceEvents,
 }
 
 /// What a world is built with besides the documents.
@@ -227,10 +230,18 @@ impl Loaded {
         else {
             return Err(errors);
         };
-        if !errors.is_empty() {
-            return Err(errors);
-        }
+        // Where and about whom each chance event is rests on the geography and the start.
         let numbers = EntityNumbers::new(&geography, &world, &start);
+        let chance = match ChanceEvents::resolve(&events, &geography, &numbers) {
+            Ok(chance) => Some(chance),
+            Err(problems) => {
+                errors.extend(problems);
+                None
+            }
+        };
+        let Some(chance) = chance.filter(|_| errors.is_empty()) else {
+            return Err(errors);
+        };
         Ok(Loaded {
             world,
             geography,
@@ -244,6 +255,7 @@ impl Loaded {
             episodes,
             start,
             numbers,
+            chance,
         })
     }
 
@@ -364,6 +376,14 @@ impl Loaded {
         for mind in &minds {
             give_temperament(&mut world, mind.entity);
         }
+        // Chance events draw from a stream of their own, taken after every mind's, so they move
+        // no NPC's draws. They happen only if the game adds `chance_events` to its schedule.
+        let mut chance = self.chance.clone();
+        if !chance.is_empty() {
+            let entropy = world.resource_mut::<Entropy>().expect("inserted above");
+            chance.draw_from(entropy.new_stream());
+        }
+        world.insert_resource(chance);
         Ok(Built { world, minds })
     }
 }
@@ -452,5 +472,16 @@ pub fn add_systems(schedule: &mut Schedule) {
         survey_place_feelings
             .in_set(INSPECTOR_SET)
             .after("forget_the_despawned"),
+    );
+}
+
+/// Adds [`chance_events`] to a schedule that [`add_systems`] has filled, just before events are
+/// witnessed. A game calls it only if it wants the events document's chance events to happen.
+pub fn add_chance_events(schedule: &mut Schedule) {
+    schedule.add(
+        chance_events
+            .in_set(SENSES_SET)
+            .after("tier")
+            .before("witness"),
     );
 }

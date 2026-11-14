@@ -11,7 +11,9 @@ use engine_ecs::schedule::Schedule;
 use engine_ecs::world::World;
 use engine_minds::entropy::EntropySource;
 use engine_minds::feelings::GameTime;
-use engine_minds::setup::{Built, Loaded, Mind, SetupError, WorldSettings, add_systems};
+use engine_minds::setup::{
+    Built, Loaded, Mind, SetupError, WorldSettings, add_chance_events, add_systems,
+};
 
 use crate::runner::Playthrough;
 
@@ -76,7 +78,8 @@ pub struct MindsWorld {
 }
 
 impl MindsWorld {
-    /// A world built from `loaded` at game time 0, with `entropy` as its entropy. It is built
+    /// A world built from `loaded` at game time 0, with `entropy` as its entropy, in which the
+    /// events document's chance events happen. It is built
     /// with the default [`WorldSettings`], on one thread: a batch's threads each play whole
     /// runs.
     pub fn new(
@@ -95,6 +98,8 @@ impl MindsWorld {
             .map_err(WorldError::Setup)?;
         let mut schedule = Schedule::new();
         add_systems(&mut schedule);
+        // The events document's chance events happen in a harness world (decided Nov 13).
+        add_chance_events(&mut schedule);
         schedule
             .build(&mut world)
             .map_err(|problems| WorldError::Schedule(format!("{problems:?}")))?;

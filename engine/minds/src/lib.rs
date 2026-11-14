@@ -16,6 +16,7 @@
 
 pub mod affordances;
 pub mod catalogue;
+pub mod chance;
 mod choice;
 pub mod data;
 pub mod decisions;
