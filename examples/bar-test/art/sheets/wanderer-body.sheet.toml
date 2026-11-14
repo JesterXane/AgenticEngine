@@ -1,0 +1,8 @@
+# The body's fill again, from its corrected cut (the outline notched over the boots): the owner
+# keeps the one that goes in the rig. Takes painted from the first cut aren't offered
+# (DECISIONS.md, 2026-11-14, "Sheets skip takes painted from a superseded input").
+format = 1
+id = "wanderer-body"
+title = "Bar test: the wanderer's body, filled from its corrected cut"
+per_recipe = 8
+recipes = ["bt-wanderer-body-fill"]

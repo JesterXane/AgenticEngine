@@ -397,7 +397,41 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                         .and_then(|(_, log)| log.as_ref())
                         .and_then(|log| verdict_of(log, tile, &bible_hash))
                 };
-                let waiting = sheet::waiting(&parsed, &variants, &history.seen);
+                // A take painted from a reference the recipe no longer names isn't offered: it
+                // was made from a superseded input (`DECISIONS.md`, 2026-11-14, "Sheets skip
+                // takes painted from a superseded input").
+                let current = |recipe: &str, variant: u32| -> bool {
+                    let Some(named) = loaded
+                        .recipes
+                        .iter()
+                        .find(|(_, r)| r.id == recipe)
+                        .and_then(|(_, r)| r.model())
+                        .and_then(|m| m.reference.as_deref())
+                    else {
+                        return true;
+                    };
+                    let made_from = logs
+                        .iter()
+                        .find(|(id, _)| *id == recipe)
+                        .and_then(|(_, log)| log.as_ref())
+                        .and_then(|log| {
+                            log.events.iter().find(|e| {
+                                e.kind == "generated"
+                                    && e.integer("variant") == Some(i64::from(variant))
+                            })
+                        })
+                        .map(|e| e.text("reference"));
+                    // A take with no generated event to read is offered as before.
+                    made_from.is_none_or(|r| r == Some(named))
+                };
+                let fresh: Vec<(String, Vec<(u32, String)>)> = variants
+                    .iter()
+                    .map(|(id, list)| {
+                        let kept = list.iter().filter(|(n, _)| current(id, *n)).cloned();
+                        (id.clone(), kept.collect())
+                    })
+                    .collect();
+                let waiting = sheet::waiting(&parsed, &fresh, &history.seen);
                 let tiles = sheet::failed_last(&parsed, waiting, |tile| {
                     verdict(tile).is_some_and(|v| v.outcome == CriticOutcome::Fail)
                 });
