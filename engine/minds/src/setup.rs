@@ -25,7 +25,7 @@ use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
 use crate::decisions::{DecisionSettings, Intent, act, decide, finish_on_time, land_acts, onlook};
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
-use crate::episodes::{EpisodeSettings, Episodes, remember};
+use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, witness};
 use crate::feelings::{GameTime, newborn, settle_feelings};
 use crate::geography::Geography;
@@ -404,7 +404,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 17] = [
+pub const SYSTEMS: [&str; 18] = [
     "advance_entropy",
     "tally_traits",
     "finish_on_time",
@@ -419,6 +419,7 @@ pub const SYSTEMS: [&str; 17] = [
     "act",
     "land_acts",
     "onlook",
+    "remember_acts",
     "decide",
     "forget_the_despawned",
     "survey_place_feelings",
@@ -470,10 +471,16 @@ pub fn add_systems(schedule: &mut Schedule) {
     schedule.add(land_acts.in_set(decisions).after("act"));
     // And on those who were there to see them.
     schedule.add(onlook.in_set(decisions).after("land_acts"));
+    // And are remembered by the two, before either chooses again.
+    schedule.add(
+        remember_acts
+            .in_set(Part::Episodes.set_name())
+            .after("onlook"),
+    );
     schedule.add(
         decide
             .in_set(decisions)
-            .after("onlook")
+            .after("remember_acts")
             .tick_rates(mind_rates()),
     );
     schedule.add(

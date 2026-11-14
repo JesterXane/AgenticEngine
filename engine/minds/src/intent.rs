@@ -228,7 +228,12 @@ pub fn decide(
                 Some(episodes) if reads_memories => episodes.as_of(now),
                 _ => Vec::new(),
             };
+            let anyone: Vec<_> = recalled
+                .iter()
+                .filter_map(|held| held.what.map(|what| (what, held.intensity)))
+                .collect();
             let know = |percept: &Percept| Knowledge {
+                anyone: anyone.clone(),
                 shown: sight(percept.entity),
                 memories: match percept.number {
                     Some(number) => recalled
@@ -421,6 +426,10 @@ pub struct Seen {
     pub what: Option<EventKindId>,
     /// The doer's world number, which a witness's memory names.
     pub about: Option<EntityNumber>,
+    /// A second event kind, whose memory names the one it was done to, if any.
+    pub what_to: Option<EventKindId>,
+    /// The world number of the one it was done to.
+    pub about_to: Option<EntityNumber>,
     /// The change to a witness's regard for the doer, with what is excused already taken off.
     pub regard: Regard,
     /// How much more a witness takes it for being fond of the one it was done to.
@@ -558,6 +567,8 @@ pub fn land_acts(
                         region: *place,
                         what: sight.kind.as_ref().and_then(|named| named.kind),
                         about: *doer_number,
+                        what_to: sight.kind_to.as_ref().and_then(|named| named.kind),
+                        about_to: *target_number,
                         regard: Regard {
                             trust: sight.regard.trust * kept,
                             affection: sight.regard.affection * kept,
@@ -626,6 +637,14 @@ pub fn onlook(
         if let Some(kind) = sight.what {
             let mut event = Happened::of_kind(kind, sight.region).apart_from(sight.by, sight.to);
             if let Some(about) = sight.about {
+                event = event.about(about);
+            }
+            happened.send(event);
+        }
+        // And who it was done to, as a memory of its own.
+        if let Some(kind) = sight.what_to {
+            let mut event = Happened::of_kind(kind, sight.region).apart_from(sight.by, sight.to);
+            if let Some(about) = sight.about_to {
                 event = event.about(about);
             }
             happened.send(event);

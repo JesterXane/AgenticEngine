@@ -132,6 +132,8 @@ pub struct Knowledge {
     pub shown: Option<Shown>,
     /// The doer's memories about the target: each one's kind and how strong it now is.
     pub memories: Vec<(EventKindId, f32)>,
+    /// All the doer's memories, whoever each is about: each one's kind and strength now.
+    pub anyone: Vec<(EventKindId, f32)>,
 }
 
 /// [`score_seeing`], with what the doer remembers of the target added: for each kind of memory
@@ -151,6 +153,19 @@ pub fn score_knowing(
         };
         let strength: f32 = known
             .memories
+            .iter()
+            .filter(|(what, _)| *what == kind)
+            .map(|(_, strength)| strength)
+            .sum();
+        score += pull * strength;
+    }
+    // And the same for memories of anyone at all.
+    for (named, pull) in &affordance.appeal_any_memories {
+        let Some(kind) = named.kind else {
+            continue;
+        };
+        let strength: f32 = known
+            .anyone
             .iter()
             .filter(|(what, _)| *what == kind)
             .map(|(_, strength)| strength)

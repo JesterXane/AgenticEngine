@@ -12,7 +12,7 @@ use engine_minds::affordances::{AffordanceId, Affordances};
 use engine_minds::data::{DataError, FeelingsSchema, KindId, WorldSchema};
 use engine_minds::decisions::{DecisionSettings, Intent, act, decide, finish_on_time, land_acts};
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy};
-use engine_minds::episodes::{Episode, EpisodeSettings, Episodes, remember};
+use engine_minds::episodes::{Episode, EpisodeSettings, Episodes, remember, remember_acts};
 use engine_minds::events::{EventKindId, EventKinds};
 use engine_minds::feelings::{Drives, GameTime, Moods, SettledAt};
 use engine_minds::geography::{Geography, RegionId};
@@ -291,7 +291,12 @@ fn world(acts: &str) -> (World, Schedule) {
     schedule.add(perceive.in_set(SENSES_SET).after("remember"));
     schedule.add(act.in_set(decisions).after("perceive"));
     schedule.add(land_acts.in_set(decisions).after("act"));
-    schedule.add(decide.in_set(decisions).after("land_acts"));
+    schedule.add(
+        remember_acts
+            .in_set(Part::Episodes.set_name())
+            .after("land_acts"),
+    );
+    schedule.add(decide.in_set(decisions).after("remember_acts"));
     schedule
         .build(&mut world)
         .unwrap_or_else(|problems| panic!("{problems:?}"));

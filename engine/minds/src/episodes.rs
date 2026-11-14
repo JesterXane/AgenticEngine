@@ -434,10 +434,6 @@ type Rememberer<'a> = (
 /// [`GameTime`], [`EventKinds`], [`Geography`], [`EpisodeSettings`] and [`Census`] resources. An
 /// NPC needs [`Whereabouts`] and [`Episodes`]; folding in uses [`PlaceFeelings`] and
 /// [`Relationships`] if it has them.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a system's parameters say what it touches, and the ECS allows eight"
-)]
 pub fn remember(
     time: Res<GameTime>,
     kinds: Res<EventKinds>,
@@ -445,7 +441,6 @@ pub fn remember(
     settings: Res<EpisodeSettings>,
     census: Res<Census>,
     mut happened: MessageReader<Happened>,
-    mut lived: MessageReader<Lived>,
     mut npcs: Query<Rememberer<'_>>,
 ) {
     let now = time.seconds;
@@ -469,7 +464,35 @@ pub fn remember(
             ))
         })
         .collect();
-    // What single NPCs lived through: each with the episode it makes.
+    offer(
+        &events,
+        &[],
+        now,
+        geography.at(now),
+        &settings,
+        &census,
+        &mut npcs,
+    );
+}
+
+/// Lays down what single NPCs lived through: each side of an act between two, as
+/// [`land_acts`](crate::decisions::land_acts) sent it (decided Nov 14, `DECISIONS.md`, "organic
+/// events, build 3"). The memory goes to the one NPC named, wherever it is and asleep or not,
+/// and from there is offered and folded in as [`remember`] does an event's.
+///
+/// A game adds it to a step phase, in the episodes set, after `land_acts` and before `decide`,
+/// and **without tick rates**, so a doer remembers what it just did before it chooses again.
+/// It needs the resources [`remember`] does.
+pub fn remember_acts(
+    time: Res<GameTime>,
+    kinds: Res<EventKinds>,
+    geography: Res<Geography>,
+    settings: Res<EpisodeSettings>,
+    census: Res<Census>,
+    mut lived: MessageReader<Lived>,
+    mut npcs: Query<Rememberer<'_>>,
+) {
+    let now = time.seconds;
     let lived: Vec<(Entity, Episode)> = lived
         .read()
         .filter_map(|lived| {
@@ -487,10 +510,31 @@ pub fn remember(
             ))
         })
         .collect();
+    offer(
+        &[],
+        &lived,
+        now,
+        geography.at(now),
+        &settings,
+        &census,
+        &mut npcs,
+    );
+}
+
+/// Offers events to everyone they reach, and what single NPCs lived to each of those, folding
+/// in whatever is pushed out.
+fn offer(
+    events: &[(Episode, bool, [Option<Entity>; 2])],
+    lived: &[(Entity, Episode)],
+    now: f64,
+    at: PlaceTime,
+    settings: &EpisodeSettings,
+    census: &Census,
+    npcs: &mut Query<Rememberer<'_>>,
+) {
     if (events.is_empty() && lived.is_empty()) || now.is_nan() {
         return;
     }
-    let at = geography.at(now);
     npcs.for_each(
         |(npc, whereabouts, episodes, mut places, mut relationships, temperament, asleep)| {
             // How much of a pushed-out memory settles into feeling, for this NPC.

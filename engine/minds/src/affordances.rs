@@ -46,6 +46,9 @@ pub struct Sight {
     /// The event kind a witness takes its mood, its feeling about the place and its memory
     /// from. The memory names the doer.
     pub kind: Option<Named>,
+    /// A second event kind, whose memory names the one it was done to: `as_to` in the
+    /// document (decided Nov 14, `DECISIONS.md`, "organic events, build 5").
+    pub kind_to: Option<Named>,
     /// The change to a witness's regard for the doer.
     pub regard: Regard,
     /// How much more a witness takes it for being fond of the one it was done to: the change
@@ -117,6 +120,9 @@ pub struct Affordance {
     /// The pull of each kind of memory the doer holds about the target, multiplied by how
     /// strong the memory now is: `appeal.memories` in the document.
     pub appeal_memories: Vec<(Named, f32)>,
+    /// The pull of each kind of memory the doer holds about anyone at all, multiplied by how
+    /// strong it now is: `appeal.any_memories` in the document.
+    pub appeal_any_memories: Vec<(Named, f32)>,
     /// What pulls an NPC toward doing it, beyond what it does for unmet drives.
     pub appeal: Appeal,
 }
@@ -407,6 +413,17 @@ impl Affordances {
             if let Some(named) = affordance.seen.as_mut().and_then(|seen| seen.kind.as_mut()) {
                 find(named, format!("{path}.seen.as"));
             }
+            if let Some(named) = affordance
+                .seen
+                .as_mut()
+                .and_then(|seen| seen.kind_to.as_mut())
+            {
+                find(named, format!("{path}.seen.as_to"));
+            }
+            for (named, _) in &mut affordance.appeal_any_memories {
+                let at = format!("{path}.appeal.any_memories.{}", named.name);
+                find(named, at);
+            }
             for (named, _) in &mut affordance.appeal_memories {
                 let at = format!("{path}.appeal.memories.{}", named.name);
                 find(named, at);
@@ -439,9 +456,9 @@ impl Affordances {
 
     /// Whether any affordance's appeal reads the doer's memories of the one it is done to.
     pub fn reads_memories(&self) -> bool {
-        self.list
-            .iter()
-            .any(|affordance| !affordance.appeal_memories.is_empty())
+        self.list.iter().any(|affordance| {
+            !affordance.appeal_memories.is_empty() || !affordance.appeal_any_memories.is_empty()
+        })
     }
 
     pub fn offered_by(&self, kind: KindId) -> impl Iterator<Item = (AffordanceId, &Affordance)> {
@@ -567,7 +584,8 @@ fn read_affordance(
         Some(value) => read_sight(report, &join(path, "seen"), value, feelings).map(Some),
     };
     let appeal = read_appeal(report, path, entry, feelings);
-    let appeal_memories = read_appeal_memories(report, path, entry);
+    let appeal_memories = read_appeal_memories(report, path, entry, "memories");
+    let appeal_any_memories = read_appeal_memories(report, path, entry, "any_memories");
     let (to_them_drives, to_them_moods) = to_them?;
     let (regard_mine, regard_theirs) = regard?;
     let (remember_mine, remember_theirs) = remember?;
@@ -586,23 +604,26 @@ fn read_affordance(
         eases: eases?,
         seen: seen?,
         appeal_memories: appeal_memories?,
+        appeal_any_memories: appeal_any_memories?,
         appeal: appeal?,
     })
 }
 
-/// The `memories` part of an affordance's `appeal`: an event kind's name to a pull, any number.
+/// The `memories` or `any_memories` part of an affordance's `appeal`: an event kind's name to
+/// a pull, any number.
 fn read_appeal_memories(
     report: &mut Report,
     path: &str,
     entry: &[(String, Json)],
+    part: &str,
 ) -> Option<Vec<(Named, f32)>> {
     let Some(appeal) = member(entry, "appeal").and_then(Json::as_object) else {
         return Some(Vec::new());
     };
-    let Some(value) = member(appeal, "memories") else {
+    let Some(value) = member(appeal, part) else {
         return Some(Vec::new());
     };
-    let at = join(&join(path, "appeal"), "memories");
+    let at = join(&join(path, "appeal"), part);
     let written = report.object(&at, value)?;
     let mut pulls = Vec::new();
     let mut all = true;
@@ -669,10 +690,18 @@ fn read_sight(
     feelings: &FeelingsSchema,
 ) -> Option<Sight> {
     let written = report.object(path, value)?;
-    report.keys(path, written, &["as", "regard", "sides", "excused_by"]);
+    report.keys(
+        path,
+        written,
+        &["as", "as_to", "regard", "sides", "excused_by"],
+    );
     let kind = match member(written, "as") {
         None => Some(None),
         Some(value) => read_kind_name(report, &join(path, "as"), value).map(Some),
+    };
+    let kind_to = match member(written, "as_to") {
+        None => Some(None),
+        Some(value) => read_kind_name(report, &join(path, "as_to"), value).map(Some),
     };
     let regard = match member(written, "regard") {
         None => Some(Regard::default()),
@@ -698,6 +727,7 @@ fn read_sight(
     let (excused_needs, excused_moods, excused_most) = excused?;
     Some(Sight {
         kind: kind?,
+        kind_to: kind_to?,
         regard: regard?,
         sides: sides?,
         excused_needs,
@@ -949,6 +979,7 @@ fn read_appeal(
             "their_needs",
             "needs",
             "memories",
+            "any_memories",
             "they_exceed",
         ],
     );

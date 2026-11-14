@@ -15,7 +15,7 @@ use engine_minds::decisions::{
     DecisionSettings, Intent, act, decide, finish_on_time, land_acts, onlook,
 };
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy};
-use engine_minds::episodes::{Episode, EpisodeSettings, Episodes, remember};
+use engine_minds::episodes::{Episode, EpisodeSettings, Episodes, remember, remember_acts};
 use engine_minds::events::{EventKindId, EventKinds, Happened, witness};
 use engine_minds::feelings::{Drives, GameTime, Moods, SettledAt};
 use engine_minds::geography::{Geography, RegionId};
@@ -296,12 +296,14 @@ fn world(acts: &str, onlooking: bool) -> (World, Schedule) {
     schedule.add(perceive.in_set(SENSES_SET).after("remember"));
     schedule.add(act.in_set(decisions).after("perceive"));
     schedule.add(land_acts.in_set(decisions).after("act"));
+    let episodes = Part::Episodes.set_name();
     if onlooking {
         schedule.add(onlook.in_set(decisions).after("land_acts"));
-        schedule.add(decide.in_set(decisions).after("onlook"));
+        schedule.add(remember_acts.in_set(episodes).after("onlook"));
     } else {
-        schedule.add(decide.in_set(decisions).after("land_acts"));
+        schedule.add(remember_acts.in_set(episodes).after("land_acts"));
     }
+    schedule.add(decide.in_set(decisions).after("remember_acts"));
     schedule
         .build(&mut world)
         .unwrap_or_else(|problems| panic!("{problems:?}"));
