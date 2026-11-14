@@ -53,6 +53,12 @@ pub struct Appeal {
     pub affection: f32,
     /// The pull of the doer's fear of the target.
     pub fear: f32,
+    /// The pull of each mood the doer sees in the target, multiplied by how strongly the target
+    /// feels it (decided Nov 13: anyone in the same region can tell another's moods).
+    pub their_moods: [f32; MAX_MOODS],
+    /// The pull of each need the doer sees unmet in the target, multiplied by how unmet it is:
+    /// 1 less the drive's level.
+    pub their_needs: [f32; MAX_DRIVES],
 }
 
 impl Affordance {
@@ -179,6 +185,16 @@ impl Affordances {
     }
 
     /// What entities of a kind offer, in the document's order.
+    /// Whether any affordance's appeal reads the one it is done to, so a chooser needs to know
+    /// what others show.
+    pub fn reads_others(&self) -> bool {
+        self.list.iter().any(|affordance| {
+            let appeal = &affordance.appeal;
+            appeal.their_moods.iter().any(|&pull| pull != 0.0)
+                || appeal.their_needs.iter().any(|&pull| pull != 0.0)
+        })
+    }
+
     pub fn offered_by(&self, kind: KindId) -> impl Iterator<Item = (AffordanceId, &Affordance)> {
         self.with_ids()
             .filter(move |(_, affordance)| affordance.offered_by == kind)
@@ -302,7 +318,16 @@ fn read_appeal(
     report.keys(
         &appeal_path,
         written,
-        &["base", "moods", "traits", "trust", "affection", "fear"],
+        &[
+            "base",
+            "moods",
+            "traits",
+            "trust",
+            "affection",
+            "fear",
+            "their_moods",
+            "their_needs",
+        ],
     );
     let mut weight = |key: &str| match member(written, key) {
         None => Some(0.0),
@@ -341,6 +366,24 @@ fn read_appeal(
         &feelings.trait_names(),
         None,
     );
+    let their_moods = read_named(
+        report,
+        &appeal_path,
+        written,
+        "their_moods",
+        "mood",
+        &feelings.mood_names(),
+        None,
+    );
+    let their_needs = read_named(
+        report,
+        &appeal_path,
+        written,
+        "their_needs",
+        "drive",
+        &feelings.drive_names(),
+        None,
+    );
     Some(Appeal {
         base: base?,
         moods: moods?,
@@ -348,5 +391,7 @@ fn read_appeal(
         trust: trust?,
         affection: affection?,
         fear: fear?,
+        their_moods: their_moods?,
+        their_needs: their_needs?,
     })
 }

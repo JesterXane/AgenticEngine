@@ -14,7 +14,7 @@ use crate::entropy::NpcRng;
 use crate::feelings::{Drives, Moods, Traits};
 use crate::geography::RegionId;
 use crate::relationships::Relationships;
-use crate::senses::Percepts;
+use crate::senses::{Percepts, Shown};
 
 /// The most candidates from what an NPC perceives that are kept: the spec's policy scores up to
 /// this many affordance-target pairs.
@@ -47,6 +47,22 @@ pub fn score(
     target: Option<Entity>,
     settings: &DecisionSettings,
 ) -> f32 {
+    score_seeing(affordance, doer, target, None, settings)
+}
+
+/// [`score`], with what the doer sees of the target added:
+///
+/// - the appeal of each of the target's moods × how strongly the target feels it;
+/// - the appeal of each of the target's needs × how unmet it is.
+///
+/// A target that isn't seen, or shows nothing, adds nothing.
+pub fn score_seeing(
+    affordance: &Affordance,
+    doer: &Doer<'_>,
+    target: Option<Entity>,
+    shown: Option<&Shown>,
+    settings: &DecisionSettings,
+) -> f32 {
     let appeal = &affordance.appeal;
     let mut score = appeal.base;
     if let Some(drives) = doer.drives {
@@ -71,6 +87,15 @@ pub fn score(
         score += appeal.trust * regard.trust
             + appeal.affection * regard.affection
             + appeal.fear * regard.fear;
+    }
+    if let Some(shown) = shown {
+        score += weighted(&appeal.their_moods, &shown.moods);
+        score += appeal
+            .their_needs
+            .iter()
+            .zip(&shown.drives)
+            .map(|(pull, level)| pull * (1.0 - level))
+            .sum::<f32>();
     }
     score
 }
@@ -121,6 +146,17 @@ pub fn nearby(
     doer: &Doer<'_>,
     settings: &DecisionSettings,
 ) -> Vec<Candidate> {
+    nearby_seeing(percepts, affordances, doer, settings, &|_| None)
+}
+
+/// [`nearby`], scoring each candidate with what `sight` says its target shows.
+pub fn nearby_seeing(
+    percepts: &Percepts,
+    affordances: &Affordances,
+    doer: &Doer<'_>,
+    settings: &DecisionSettings,
+    sight: &dyn Fn(Entity) -> Option<Shown>,
+) -> Vec<Candidate> {
     let mut candidates: Vec<Candidate> = Vec::new();
     for percept in percepts.iter() {
         let Some(kind) = percept.kind else {
@@ -132,7 +168,13 @@ pub fn nearby(
                     affordance: id,
                     target: percept.entity,
                 },
-                score: score(affordance, doer, Some(percept.entity), settings),
+                score: score_seeing(
+                    affordance,
+                    doer,
+                    Some(percept.entity),
+                    sight(percept.entity).as_ref(),
+                    settings,
+                ),
             });
         }
     }

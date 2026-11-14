@@ -19,7 +19,8 @@ use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
-use crate::data::KindId;
+use crate::data::{KindId, MAX_DRIVES, MAX_MOODS};
+use crate::feelings::{Drives, Moods};
 use crate::geography::RegionId;
 use crate::gossip::ChattedAt;
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
@@ -182,9 +183,33 @@ impl Present {
 /// It exists because of band rates. A system given tick rates visits only the chunks due that
 /// step, so it can't find the NPCs of another band by visiting. It reads them here, and reaches
 /// one by direct lookup, which rates don't block.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Census {
     present: Vec<Present>,
+    /// What each mind counted shows of itself, in the order counted.
+    showing: Vec<(Entity, Shown)>,
+}
+
+/// What anyone in the same region can tell of a mind (decided Nov 13, `DECISIONS.md`, "organic
+/// events between NPCs: the approach"): its moods and how well its needs are met. Traits and
+/// regard are not shown.
+///
+/// It is the mind's state as last settled, so a mind that has not been ticked for a while shows
+/// what it felt then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    /// How strongly it feels each mood, in the feelings document's order.
+    pub moods: [f32; MAX_MOODS],
+    /// How satisfied each drive is: 1 is fully met.
+    pub drives: [f32; MAX_DRIVES],
+}
+
+impl Shown {
+    /// Calm, and in want of nothing: what a part a mind lacks shows as.
+    pub const NOTHING: Shown = Shown {
+        moods: [0.0; MAX_MOODS],
+        drives: [1.0; MAX_DRIVES],
+    };
 }
 
 impl Census {
@@ -198,6 +223,20 @@ impl Census {
         self.present
             .iter()
             .filter(move |present| present.region == region)
+    }
+
+    /// What an entity shows of itself: its moods and how well its needs are met. Nothing for
+    /// one with neither moods nor drives, or that isn't counted.
+    pub fn shown(&self, entity: Entity) -> Option<&Shown> {
+        self.showing
+            .iter()
+            .find(|(shower, _)| *shower == entity)
+            .map(|(_, shown)| shown)
+    }
+
+    /// Every mind counted that shows something, with what it shows, in the order counted.
+    pub fn showing(&self) -> &[(Entity, Shown)] {
+        &self.showing
     }
 
     /// The entity that stands for a number, if one does.
@@ -239,6 +278,39 @@ pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
             });
         },
     );
+}
+
+/// Everything placed in the world that has moods or drives. Naming `Asleep` reaches sleepers.
+type Shower<'a> = (
+    Entity,
+    &'a Whereabouts,
+    Option<&'a Moods>,
+    Option<&'a Drives>,
+    Has<Asleep>,
+);
+
+/// Fills the [`Census`] with what each mind shows of itself: its moods and how well its needs
+/// are met, as last settled. [`decide`](crate::decisions::decide) reads it for the affordances
+/// whose appeal reads the one they are done to.
+///
+/// A game that wants villagers to see each other's state adds it to a step phase as
+/// `show_minds.in_set(SENSES_SET).after("take_census")`, after whatever settles feelings and
+/// before the systems that read the census, and **without tick rates**. Without it nobody shows
+/// anything, and such appeals pull nothing.
+pub fn show_minds(mut census: ResMut<Census>, mut minds: Query<Shower<'_>>) {
+    let census = &mut *census;
+    census.showing.clear();
+    minds.for_each(|(entity, _, moods, drives, _)| {
+        if moods.is_some() || drives.is_some() {
+            census.showing.push((
+                entity,
+                Shown {
+                    moods: moods.map_or(Shown::NOTHING.moods, |moods| *moods.values()),
+                    drives: drives.map_or(Shown::NOTHING.drives, |drives| *drives.values()),
+                },
+            ));
+        }
+    });
 }
 
 /// An NPC that perceives.

@@ -34,7 +34,7 @@ use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
 use crate::known::{EntityNumbers, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::forget_the_despawned;
-use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, take_census};
+use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, take_census};
 use crate::start::StartState;
 use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
 use crate::trace::ChoiceTrace;
@@ -399,12 +399,13 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 14] = [
+pub const SYSTEMS: [&str; 15] = [
     "advance_entropy",
     "tally_traits",
     "finish_on_time",
     "settle_feelings",
     "take_census",
+    "show_minds",
     "tier",
     "witness",
     "remember",
@@ -436,7 +437,9 @@ pub fn add_systems(schedule: &mut Schedule) {
             .tick_rates(mind_rates()),
     );
     schedule.add(take_census.in_set(SENSES_SET).after("settle_feelings"));
-    schedule.add(tier.in_set(SENSES_SET).after("take_census"));
+    // What each mind shows of itself, for villagers who act on what they see of each other.
+    schedule.add(show_minds.in_set(SENSES_SET).after("take_census"));
+    schedule.add(tier.in_set(SENSES_SET).after("show_minds"));
     schedule.add(witness.in_set(SENSES_SET).after("tier"));
     schedule.add(remember.in_set(Part::Episodes.set_name()).after("witness"));
     schedule.add(

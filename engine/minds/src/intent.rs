@@ -20,7 +20,7 @@ use engine_ecs::schedule::Res;
 use engine_ecs::signal::Asleep;
 
 use crate::affordances::{AffordanceId, Affordances};
-use crate::choice::{Choice, Doer, chances, choose, idle, nearby};
+use crate::choice::{Choice, Doer, chances, choose, idle, nearby_seeing};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
@@ -31,7 +31,7 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Relationships;
 use crate::routes::{Surroundings, Traveller, journeys};
-use crate::senses::{Census, Percepts};
+use crate::senses::{Census, Percepts, Shown};
 use crate::temperament::{self, Rate, Temperament};
 use crate::trace::ChoiceTrace;
 
@@ -172,6 +172,20 @@ pub fn decide(
         affordances: &affordances,
         time: geography.at(now),
     };
+    // What each mind shows, by entity, for the affordances whose appeal reads the one they are
+    // done to. Left empty, and never searched, when none does.
+    let mut showing: Vec<(Entity, Shown)> = if affordances.reads_others() {
+        census.showing().to_vec()
+    } else {
+        Vec::new()
+    };
+    showing.sort_unstable_by_key(|(entity, _)| *entity);
+    let sight = |entity: Entity| {
+        showing
+            .binary_search_by_key(&entity, |(shower, _)| *shower)
+            .ok()
+            .map(|at| showing[at].1)
+    };
 
     npcs.for_each(
         |((intent, stream, whereabouts, percepts, trace), feelings, others)| {
@@ -190,7 +204,13 @@ pub fn decide(
             };
             let here = whereabouts.0;
             let mut candidates = vec![idle(&settings)];
-            candidates.extend(nearby(percepts, &affordances, &doer, &settings));
+            candidates.extend(nearby_seeing(
+                percepts,
+                &affordances,
+                &doer,
+                &settings,
+                &sight,
+            ));
             if let Some(known) = known {
                 let traveller = Traveller {
                     here,

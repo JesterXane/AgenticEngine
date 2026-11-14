@@ -12,7 +12,7 @@ use crate::temperament::{Rate, Temperament};
 
 pub use crate::choice::{
     Action, Candidate, Choice, Doer, MAX_CANDIDATES, chances, choose, idle, intent_chances, nearby,
-    score, target_chances,
+    nearby_seeing, score, score_seeing, target_chances,
 };
 pub use crate::intent::{Doing, Intent, Outcome, act, decide, finish_on_time};
 
