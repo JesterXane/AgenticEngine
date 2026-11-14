@@ -1454,3 +1454,111 @@ bible_hash = "6b00ff1dae543cc1"
 outcome = "pass"
 figure = 0.2845995701801969
 backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 1
+tile = 0
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-14"
+variant = 1
+sheet = "wanderer-fills"
+master = "bt-wanderer-hood-fill-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 2
+tile = 1
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-14"
+variant = 2
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 3
+tile = 2
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-14"
+variant = 3
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 4
+tile = 3
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-14"
+variant = 4
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 5
+tile = 4
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-14"
+variant = 5
+sheet = "wanderer-fills"
+master = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 6
+tile = 5
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-14"
+variant = 6
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 0
+tile = 6
+sheet = "wanderer-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 7
+tile = 7
+sheet = "wanderer-fills"
