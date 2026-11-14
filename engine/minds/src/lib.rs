@@ -15,6 +15,7 @@
 //! Details: `docs/spec/minds.md`.
 
 pub mod affordances;
+pub mod beliefs;
 pub mod catalogue;
 pub mod catching;
 pub mod chance;

@@ -18,6 +18,8 @@ use std::fmt;
 
 use engine_core::json::{self, Json};
 
+use crate::beliefs::BeliefRates;
+
 /// The most drives the mind block has room for.
 pub const MAX_DRIVES: usize = 8;
 /// The most moods the mind block has room for.
@@ -402,6 +404,8 @@ pub struct FeelingsSchema {
     /// How each mood catches, mood for mood with `moods`.
     mood_catches: Vec<MoodCatch>,
     traits: Vec<String>,
+    /// The rate a belief of someone in sight closes on what is seen, if minds hold beliefs.
+    belief_linger: Option<f64>,
 }
 
 /// How a mood catches between minds that are together.
@@ -449,9 +453,13 @@ impl FeelingsSchema {
             mood_events: Vec::new(),
             mood_catches: Vec::new(),
             traits: Vec::new(),
+            belief_linger: None,
         };
         if let Some(Json::Object(members)) = report.document(text) {
-            report.keys("", &members, &["drives", "moods", "traits"]);
+            report.keys("", &members, &["drives", "moods", "traits", "beliefs"]);
+            if let Some(value) = member(&members, "beliefs") {
+                schema.belief_linger = read_beliefs(&mut report, value);
+            }
             let mut taken = Vec::new();
             schema.drives = read_fading(
                 &mut report,
@@ -521,6 +529,26 @@ impl FeelingsSchema {
             .get(mood)
             .copied()
             .unwrap_or(MoodOnEvents::NONE)
+    }
+
+    /// How beliefs change with time, if the document says minds hold beliefs of each other
+    /// (decided Nov 14, `DECISIONS.md`, "organic events, build 9"): its `beliefs` section,
+    ///
+    /// ```json
+    /// "beliefs": { "linger_half_seconds": 30 }
+    /// ```
+    ///
+    /// with each mood's own rate for how a believed mood fades.
+    pub fn belief_rates(&self) -> Option<BeliefRates> {
+        let linger = self.belief_linger?;
+        let mut moods = [0.0; MAX_MOODS];
+        for (rate, mood) in moods.iter_mut().zip(&self.moods) {
+            *rate = mood.rate_per_second as f32;
+        }
+        Some(BeliefRates {
+            moods,
+            linger: linger as f32,
+        })
     }
 
     /// How a mood catches between minds that are together. Not at all, for a mood that doesn't
@@ -648,6 +676,21 @@ fn read_mood_on_events(report: &mut Report, path: &str, value: &Json) -> Option<
         fright: fright?,
         comfort: comfort?,
     })
+}
+
+/// Reads the `beliefs` section: how long a first impression lingers, as a rate.
+fn read_beliefs(report: &mut Report, value: &Json) -> Option<f64> {
+    let written = report.object("beliefs", value)?;
+    report.keys("beliefs", written, &["linger_half_seconds"]);
+    let value = report.required("beliefs", written, "linger_half_seconds")?;
+    let seconds = number(value).filter(|seconds| *seconds > 0.0 && seconds.is_finite());
+    if seconds.is_none() {
+        report.error(
+            "beliefs.linger_half_seconds",
+            format!("has to be a number above 0, and is {}", value.to_text()),
+        );
+    }
+    seconds.map(|seconds| std::f64::consts::LN_2 / seconds)
 }
 
 /// Reads how a mood catches, reporting every problem in it.
