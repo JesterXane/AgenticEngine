@@ -9,8 +9,8 @@
 
 use crate::color::Color;
 use crate::particles::{
-    Burst, Collide, Emitter, FireLights, Response, Ribbon, RibbonKind, RibbonTexture, Spawn,
-    Trigger, Window,
+    Burst, Collide, Emitter, FireLights, ParticleArt, Response, Ribbon, RibbonKind, RibbonTexture,
+    Spawn, Trigger, Window,
 };
 use crate::scene::{Flash, NodeId, Pass, Scene, ScreenFlash, Visual};
 use crate::trail::Trail;
@@ -510,6 +510,10 @@ pub struct Puff {
     /// Small glowing sparkles flung out as it billows (0 for none), and their colour.
     pub sparkles: u32,
     pub sparkle: Color,
+    /// What its cloud's blobs draw: soft round dots ([`ParticleArt::Dot`], the default), or a
+    /// sprite (a hard-edged or outlined blob, tinted by their colours). The pop and sparkles stay
+    /// dots.
+    pub art: ParticleArt,
 }
 
 impl Default for Puff {
@@ -518,11 +522,12 @@ impl Default for Puff {
             seed: 0x9cff_0000,
             size: 60.0,
             light: Color::linear(1.0, 0.99, 0.95, 1.0),
-            shade: Color::linear(0.91, 0.83, 0.68, 1.0),
+            shade: Color::linear(0.95, 0.91, 0.82, 1.0),
             blobs: 16,
             pop: true,
             sparkles: 6,
             sparkle: Color::linear(1.0, 0.95, 0.7, 1.0),
+            art: ParticleArt::Dot,
         }
     }
 }
@@ -597,6 +602,7 @@ pub fn puff(scene: &mut Scene, place: Place, now: f64, s: &Puff) -> Spectacle {
             drag: 6.0,
             size: (full * 0.25, full),
             color: (color, color),
+            art: s.art,
             window: once_now,
             ..Emitter::new(seed, count as f64 / PUFF_WINDOW, 0.12)
         };

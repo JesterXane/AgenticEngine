@@ -3,8 +3,8 @@
 //! owner's rule: no tests run until the owner says so).
 
 use engine_render::color::Color;
-use engine_render::particles::{Emitter, Particle, particle_in, plan};
-use engine_render::scene::{Scene, Visual};
+use engine_render::particles::{Emitter, Particle, ParticleArt, particle_in, plan};
+use engine_render::scene::{Rect, Scene, TextureId, Visual};
 use engine_render::spectacle::{Kick, Place, Puff, puff};
 
 #[cfg(target_arch = "wasm32")]
@@ -240,4 +240,47 @@ fn without_its_pop_and_sparkles_it_adds_fewer_nodes() {
     assert_eq!(bare.nodes.len(), 9);
     // And the pop's flash and ring, and the sparkles.
     assert_eq!(full.nodes.len(), 12);
+}
+
+#[test]
+fn its_blobs_draw_the_art_given_and_are_soft_dots_by_default() {
+    let (scene, _) = add(&Puff::default());
+    for c in chains(&scene) {
+        assert_eq!(c[0].art, ParticleArt::Dot, "soft dots by default");
+    }
+    let blob = ParticleArt::Sprite {
+        texture: TextureId(7),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 64.0,
+        },
+    };
+    let (scene, _) = add(&Puff {
+        art: blob,
+        ..Puff::default()
+    });
+    let all = chains(&scene);
+    let blobs: Vec<_> = all.iter().filter(|c| c.len() == 4).collect();
+    assert_eq!(blobs.len(), 2);
+    for c in &blobs {
+        for stage in c.iter() {
+            assert_eq!(stage.art, blob, "every stage of every blob draws it");
+        }
+    }
+    // A blob's swell is drawn too, as a chain of one: leave it out.
+    let swells: Vec<_> = blobs.iter().map(|c| c[3]).collect();
+    let others: Vec<_> = all
+        .iter()
+        .filter(|c| c.len() == 1 && !swells.contains(&c[0]))
+        .collect();
+    assert_eq!(
+        others.len(),
+        3,
+        "the pop's flash and ring, and the sparkles"
+    );
+    for c in others {
+        assert_eq!(c[0].art, ParticleArt::Dot, "the pop and sparkles stay dots");
+    }
 }
