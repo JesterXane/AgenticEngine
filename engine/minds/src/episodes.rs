@@ -300,6 +300,18 @@ impl Episodes {
             .fold(0.0, f32::max)
     }
 
+    /// Forgets every episode of one kind about one named entity. Returns whether there was any.
+    pub fn forget_about(&mut self, who: EntityNumber, what: EventKindId) -> bool {
+        let mut forgot = false;
+        for slot in &mut self.slots {
+            if slot.used && slot.who == who.0 && slot.what == what.0 {
+                *slot = Slot::EMPTY;
+                forgot = true;
+            }
+        }
+        forgot
+    }
+
     /// Offers an episode at game time `now`:
     /// 1. If one with the same what, where and who is held, it is renewed: its intensity becomes
     ///    the higher of what it has faded to and the new one's, and its time `now`.
@@ -386,9 +398,26 @@ pub fn fold(
     }
 }
 
+/// Something one NPC lived through and is to remember, as nobody else there does: its side of an
+/// act between two (decided Nov 14, `DECISIONS.md`, "organic events, build 3").
+/// [`land_acts`](crate::decisions::land_acts) sends it and [`remember`] lays the memory down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lived {
+    /// Who remembers it.
+    pub by: Entity,
+    /// What it is remembered as: an event kind, whose salience is the memory's strength and
+    /// whose place feeling how it felt.
+    pub what: EventKindId,
+    /// Where it happened.
+    pub place: RegionId,
+    /// Whom it was with.
+    pub who: Option<EntityNumber>,
+}
+
 /// An NPC as an event can be remembered by it. Naming `Asleep` is what lets an event that wakes
 /// reach a sleeper.
 type Rememberer<'a> = (
+    Entity,
     &'a Whereabouts,
     &'a mut Episodes,
     Option<&'a mut PlaceFeelings>,
@@ -405,6 +434,10 @@ type Rememberer<'a> = (
 /// [`GameTime`], [`EventKinds`], [`Geography`], [`EpisodeSettings`] and [`Census`] resources. An
 /// NPC needs [`Whereabouts`] and [`Episodes`]; folding in uses [`PlaceFeelings`] and
 /// [`Relationships`] if it has them.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system's parameters say what it touches, and the ECS allows eight"
+)]
 pub fn remember(
     time: Res<GameTime>,
     kinds: Res<EventKinds>,
@@ -412,6 +445,7 @@ pub fn remember(
     settings: Res<EpisodeSettings>,
     census: Res<Census>,
     mut happened: MessageReader<Happened>,
+    mut lived: MessageReader<Lived>,
     mut npcs: Query<Rememberer<'_>>,
 ) {
     let now = time.seconds;
@@ -433,12 +467,30 @@ pub fn remember(
             ))
         })
         .collect();
-    if events.is_empty() || now.is_nan() {
+    // What single NPCs lived through: each with the episode it makes.
+    let lived: Vec<(Entity, Episode)> = lived
+        .read()
+        .filter_map(|lived| {
+            let effects = kinds.get(lived.what)?.effects;
+            (effects.salience > 0.0).then_some((
+                lived.by,
+                Episode {
+                    what: Some(lived.what),
+                    place: lived.place,
+                    who: lived.who,
+                    felt: effects.place_feeling,
+                    intensity: effects.salience,
+                    when: now,
+                },
+            ))
+        })
+        .collect();
+    if (events.is_empty() && lived.is_empty()) || now.is_nan() {
         return;
     }
     let at = geography.at(now);
     npcs.for_each(
-        |(whereabouts, episodes, mut places, mut relationships, temperament, asleep)| {
+        |(npc, whereabouts, episodes, mut places, mut relationships, temperament, asleep)| {
             // How much of a pushed-out memory settles into feeling, for this NPC.
             let residue = temperament::of(temperament, Rate::Residue);
             let folding = EpisodeSettings {
@@ -446,10 +498,16 @@ pub fn remember(
                 ..*settings
             };
             let vividness = temperament::of(temperament, Rate::Vividness);
-            for &(episode, wakes) in &events {
-                if episode.place != whereabouts.0 || (asleep && !wakes) {
-                    continue;
-                }
+            // What happened in its region, to everyone there, and then what it alone lived.
+            let seen = events
+                .iter()
+                .filter(|(episode, wakes)| episode.place == whereabouts.0 && (!asleep || *wakes))
+                .map(|&(episode, _)| episode);
+            let own = lived
+                .iter()
+                .filter(|(by, _)| *by == npc)
+                .map(|&(_, episode)| episode);
+            for episode in seen.chain(own) {
                 // The memory is of the event as it landed on this NPC: how it felt to it, and
                 // as vivid as it makes memories.
                 let episode = Episode {

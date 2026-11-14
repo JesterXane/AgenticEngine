@@ -25,9 +25,10 @@ use crate::choice::{Choice, Doer, chances, choose, idle, nearby_seeing};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
+use crate::episodes::{Episodes, Lived};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
 use crate::geography::{Geography, RegionId};
-use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
+use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
@@ -382,6 +383,7 @@ type Landed<'a> = (
     // The pace its feelings fade at, and its temperament.
     (Option<&'a Pace>, Option<&'a Temperament>),
     Option<&'a mut Relationships>,
+    Option<&'a mut Episodes>,
     Has<Asleep>,
 );
 
@@ -395,6 +397,10 @@ type Landed<'a> = (
 /// Each is settled to the present first, and its temperament scales what it takes as it scales
 /// its own actions. If either has gone elsewhere, or has no place, the act comes to nothing.
 ///
+/// What each remembers of it (`remember`) is sent on as [`Lived`] for
+/// [`remember`](crate::episodes::remember) to lay down, naming the other by its number; and the
+/// memories it clears (`eases`) are forgotten by both, of each other.
+///
 /// A game adds it to a step phase, in the decisions set, after [`act`] and before [`decide`],
 /// and **without tick rates**: it has to reach whoever an act was done to. It needs the
 /// [`GameTime`], [`Affordances`] and [`FeelingsSchema`] resources.
@@ -403,26 +409,58 @@ pub fn land_acts(
     affordances: Res<Affordances>,
     schema: Res<FeelingsSchema>,
     mut acted: MessageReader<Acted>,
-    places: Query<(Entity, &Whereabouts)>,
+    mut lived: MessageWriter<Lived>,
+    places: Query<(Entity, &Whereabouts, Option<&WorldNumber>)>,
     mut npcs: Query<Landed<'_>>,
 ) {
     let now = time.seconds;
-    let landing: Vec<Acted> = acted
+    // Each act whose two are still together, with where, and each one's number if it has one.
+    let landing: Vec<(Acted, RegionId, [Option<EntityNumber>; 2])> = acted
         .read()
-        .copied()
-        .filter(|act| match (places.get(act.doer), places.get(act.target)) {
-            (Some((_, doer)), Some((_, target))) => doer.0 == target.0,
-            _ => false,
+        .filter_map(|act| match (places.get(act.doer), places.get(act.target)) {
+            (Some((_, doer, doer_number)), Some((_, target, target_number)))
+                if doer.0 == target.0 =>
+            {
+                Some((
+                    *act,
+                    doer.0,
+                    [
+                        doer_number.map(|number| number.0),
+                        target_number.map(|number| number.0),
+                    ],
+                ))
+            }
+            _ => None,
         })
         .collect();
     if landing.is_empty() || now.is_nan() {
         return;
     }
+    // What each of the two is to remember of it.
+    for (act, place, [doer_number, target_number]) in &landing {
+        let Some(affordance) = affordances.get(act.affordance) else {
+            continue;
+        };
+        let sides = [
+            (&affordance.remember_mine, act.doer, *target_number),
+            (&affordance.remember_theirs, act.target, *doer_number),
+        ];
+        for (named, by, who) in sides {
+            if let Some(what) = named.as_ref().and_then(|named| named.kind) {
+                lived.send(Lived {
+                    by,
+                    what,
+                    place: *place,
+                    who,
+                });
+            }
+        }
+    }
     npcs.for_each(
-        |(entity, settled, drives, moods, (pace, temperament), relationships, _)| {
-            let (mut settled, mut drives, mut moods, mut relationships) =
-                (settled, drives, moods, relationships);
-            for act in &landing {
+        |(entity, settled, drives, moods, (pace, temperament), relationships, episodes, _)| {
+            let (mut settled, mut drives, mut moods, mut relationships, mut episodes) =
+                (settled, drives, moods, relationships, episodes);
+            for (act, _, [doer_number, target_number]) in &landing {
                 let (is_doer, is_target) = (act.doer == entity, act.target == entity);
                 if !is_doer && !is_target {
                     continue;
@@ -442,6 +480,15 @@ pub fn land_acts(
                 }
                 let satisfaction = temperament::of(temperament, Rate::Satisfaction);
                 let action_mood = temperament::of(temperament, Rate::ActionMood);
+                // Each forgets what the act clears of the other.
+                let other = if is_doer { target_number } else { doer_number };
+                if let (Some(episodes), Some(other)) = (episodes.as_deref_mut(), other) {
+                    for eased in &affordance.eases {
+                        if let Some(kind) = eased.kind {
+                            episodes.forget_about(*other, kind);
+                        }
+                    }
+                }
                 if is_doer {
                     affordance.apply_to(
                         drives.as_deref_mut(),

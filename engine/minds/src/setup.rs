@@ -230,6 +230,11 @@ impl Loaded {
         else {
             return Err(errors);
         };
+        // What an act is remembered as, and what it clears, are event kinds.
+        let mut affordances = affordances;
+        if let Err(problems) = affordances.link(&events) {
+            errors.extend(problems);
+        }
         // Where and about whom each chance event is rests on the geography and the start.
         let numbers = EntityNumbers::new(&geography, &world, &start);
         let chance = match ChanceEvents::resolve(&events, &geography, &numbers) {

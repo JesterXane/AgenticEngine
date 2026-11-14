@@ -13,12 +13,23 @@ use crate::data::{
     DataError, FeelingsSchema, KindId, MAX_DRIVES, MAX_MOODS, MAX_TRAITS, Report, WorldSchema,
     join, member, number, read_named,
 };
+use crate::events::{EventKindId, EventKinds};
 use crate::feelings::{Drives, Moods};
 use crate::relationships::Regard;
 
 /// An affordance's id: its place in the affordances document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AffordanceId(pub u16);
+
+/// An event kind an affordance names. [`Affordances::parse`] reads the name, and
+/// [`Affordances::link`] finds the kind in the events document; until then `kind` is nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// The name the affordances document gives.
+    pub name: String,
+    /// The event kind of that name, once linked.
+    pub kind: Option<EventKindId>,
+}
 
 /// Something an NPC can do with an entity of one kind.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +53,14 @@ pub struct Affordance {
     pub regard_mine: Regard,
     /// The change to how the one it is done to regards the doer.
     pub regard_theirs: Regard,
+    /// What the doer remembers it as: an event kind, whose salience is how strong the memory
+    /// is and whose place feeling how it felt (decided Nov 14, `DECISIONS.md`, "organic events,
+    /// build 3"). The memory names the one it was done to.
+    pub remember_mine: Option<Named>,
+    /// What the one it is done to remembers it as. The memory names the doer.
+    pub remember_theirs: Option<Named>,
+    /// The memories of each other, by event kind, that it clears from both of the two.
+    pub eases: Vec<Named>,
     /// What pulls an NPC toward doing it, beyond what it does for unmet drives.
     pub appeal: Appeal,
 }
@@ -128,6 +147,9 @@ impl Affordance {
             || self.to_them_moods.iter().any(|&change| change != 0.0)
             || self.regard_mine != Regard::default()
             || self.regard_theirs != Regard::default()
+            || self.remember_mine.is_some()
+            || self.remember_theirs.is_some()
+            || !self.eases.is_empty()
     }
 }
 
@@ -246,6 +268,41 @@ impl Affordances {
     }
 
     /// What entities of a kind offer, in the document's order.
+    /// Finds every event kind the affordances name, in `remember` and `eases`, or returns every
+    /// name the events document doesn't have. A game calls it once the events document is read;
+    /// [`Loaded::parse`](crate::setup::Loaded::parse) does. Until then an act lays down no
+    /// memory and clears none.
+    pub fn link(&mut self, kinds: &EventKinds) -> Result<(), Vec<DataError>> {
+        let mut errors = Vec::new();
+        for (index, affordance) in self.list.iter_mut().enumerate() {
+            let path = format!("affordances[{index}]");
+            let mut find = |named: &mut Named, at: String| {
+                named.kind = kinds.kind(&named.name);
+                if named.kind.is_none() {
+                    errors.push(DataError {
+                        document: "affordances",
+                        path: at,
+                        message: format!("no event kind is named `{}`", named.name),
+                    });
+                }
+            };
+            if let Some(named) = &mut affordance.remember_mine {
+                find(named, format!("{path}.remember.mine"));
+            }
+            if let Some(named) = &mut affordance.remember_theirs {
+                find(named, format!("{path}.remember.theirs"));
+            }
+            for (eased, named) in affordance.eases.iter_mut().enumerate() {
+                find(named, format!("{path}.eases[{eased}]"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
     /// Whether any affordance's appeal reads the one it is done to, so a chooser needs to know
     /// what others show.
     pub fn reads_others(&self) -> bool {
@@ -299,6 +356,8 @@ fn read_affordance(
             "moods",
             "to_them",
             "regard",
+            "remember",
+            "eases",
             "appeal",
         ],
     );
@@ -363,9 +422,18 @@ fn read_affordance(
         None => Some((Regard::default(), Regard::default())),
         Some(value) => read_regard(report, &join(path, "regard"), value),
     };
+    let remember = match member(entry, "remember") {
+        None => Some((None, None)),
+        Some(value) => read_remember(report, &join(path, "remember"), value),
+    };
+    let eases = match member(entry, "eases") {
+        None => Some(Vec::new()),
+        Some(value) => read_eases(report, &join(path, "eases"), value),
+    };
     let appeal = read_appeal(report, path, entry, feelings);
     let (to_them_drives, to_them_moods) = to_them?;
     let (regard_mine, regard_theirs) = regard?;
+    let (remember_mine, remember_theirs) = remember?;
     Some(Affordance {
         action: action?.to_string(),
         offered_by: offered_by?,
@@ -376,8 +444,60 @@ fn read_affordance(
         to_them_moods,
         regard_mine,
         regard_theirs,
+        remember_mine,
+        remember_theirs,
+        eases: eases?,
         appeal: appeal?,
     })
+}
+
+/// An event kind's name, not yet linked: a string that isn't empty.
+fn read_kind_name(report: &mut Report, path: &str, value: &Json) -> Option<Named> {
+    let name = value.as_str().filter(|name| !name.is_empty());
+    if name.is_none() {
+        report.error(
+            path,
+            format!("has to be an event kind's name, and is {}", value.to_text()),
+        );
+    }
+    name.map(|name| Named {
+        name: name.to_owned(),
+        kind: None,
+    })
+}
+
+/// An affordance's `remember` section: `mine`, what the doer remembers it as, and `theirs`, what
+/// the one it is done to does. Each is an event kind's name.
+fn read_remember(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+) -> Option<(Option<Named>, Option<Named>)> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["mine", "theirs"]);
+    let mut side = |key: &str| match member(written, key) {
+        None => Some(None),
+        Some(value) => read_kind_name(report, &join(path, key), value).map(Some),
+    };
+    let (mine, theirs) = (side("mine"), side("theirs"));
+    Some((mine?, theirs?))
+}
+
+/// An affordance's `eases` list: the event kinds whose memories it clears.
+fn read_eases(report: &mut Report, path: &str, value: &Json) -> Option<Vec<Named>> {
+    let Some(items) = value.as_array() else {
+        report.error(path, format!("has to be an array, and is {}", value.kind()));
+        return None;
+    };
+    let mut eased = Vec::new();
+    let mut all = true;
+    for (index, item) in items.iter().enumerate() {
+        match read_kind_name(report, &format!("{path}[{index}]"), item) {
+            Some(named) => eased.push(named),
+            None => all = false,
+        }
+    }
+    all.then_some(eased)
 }
 
 /// An affordance's `to_them` section: the changes to the drives and moods of the one it is done

@@ -511,3 +511,33 @@ fn a_chance_event_is_witnessed() {
         "wolves came to the mill and nobody remembers"
     );
 }
+
+#[test]
+fn acts_are_linked_to_the_event_kinds_they_name() {
+    // The hamlet's talk, remembered by the one talked to as the events document's one kind.
+    let talk = r#""drives": { "company": 0.4 } }"#;
+    let mut documents = hamlet();
+    assert!(documents.affordances.contains(talk));
+    let remembered = documents.affordances.replace(
+        talk,
+        r#""drives": { "company": 0.4 }, "remember": { "theirs": "wolf_attack" } }"#,
+    );
+    documents.affordances = &remembered;
+    let loaded = Loaded::parse(&documents).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let linked = loaded
+        .affordances
+        .get(engine_minds::affordances::AffordanceId(3))
+        .unwrap();
+    assert_eq!(linked.action, "talk");
+    assert_eq!(
+        linked.remember_theirs.as_ref().unwrap().kind,
+        loaded.events.kind("wolf_attack")
+    );
+    // A memory no event kind has is a problem in the affordances document.
+    let unknown = remembered.replace("wolf_attack", "small_talk");
+    documents.affordances = &unknown;
+    let errors = Loaded::parse(&documents).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].document, "affordances");
+    assert!(errors[0].message.contains("small_talk"), "{:?}", errors[0]);
+}
