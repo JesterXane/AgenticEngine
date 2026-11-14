@@ -1,8 +1,9 @@
 //! Throwaway: real renders of the cartoon puff preset (`DECISIONS.md`, 2026-11-13, "Track G, a
 //! cartoon puff preset in the particles") at six moments, beside harvest-1621's softened
 //! explosion (its settings as of Nov 13) at the same moments, over a mid-brown ground and a
-//! sky-blue sky, on the machine's GPU. Writes each frame and a contact sheet (puff above,
-//! explosion below).
+//! sky-blue sky, on the machine's GPU, and once more with an outlined blob sprite drawn in code as
+//! its blob art. Writes each frame and a contact sheet (soft puff, outlined puff, explosion,
+//! top to bottom).
 //!
 //! `cargo run -p engine-render --example puff_frames --release -- <out dir>`
 
@@ -12,7 +13,7 @@ mod native {
     use engine_render::color::Color;
     use engine_render::gpu::{Gpu, Target, read_rgba};
     use engine_render::image::Image;
-    use engine_render::particles::{Emitter, Spawn, Window};
+    use engine_render::particles::{Emitter, ParticleArt, Spawn, Window};
     use engine_render::renderer::Renderer;
     use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
     use engine_render::spectacle::{Explosion, Place, Puff, explosion, puff};
@@ -22,6 +23,8 @@ mod native {
 
     const SIZE: (u32, u32) = (400, 300);
     const WHITE: TextureId = TextureId(931);
+    const BLOB: TextureId = TextureId(932);
+    const BLOB_SIZE: u32 = 64;
     const TIMES: [f64; 6] = [0.0, 0.05, 0.1, 0.25, 0.5, 0.8];
     const NOW: f64 = 1.0;
     /// Where it goes off, and the ground's top.
@@ -71,7 +74,54 @@ mod native {
         }
     }
 
-    fn scene(cartoon: bool, time: f64) -> Scene {
+    /// Each row of the sheet.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Look {
+        Soft,
+        Outlined,
+        Explosion,
+    }
+
+    /// An outlined cartoon blob drawn in code: a white disc (tinted by the puff's colours) with
+    /// a dark warm-grey rim, its edges antialiased by 4 × 4 samples a pixel. Straight sRGB.
+    fn blob() -> Result<Image, String> {
+        let n = BLOB_SIZE as usize;
+        let c = n as f64 / 2.0;
+        let (outer, inner) = (c - 1.0, c - 1.0 - n as f64 * 0.07);
+        let mut rgba = vec![0u8; 4 * n * n];
+        for y in 0..n {
+            for x in 0..n {
+                let (mut fill, mut rim) = (0.0, 0.0);
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let dx = x as f64 + (sx as f64 + 0.5) / 4.0 - c;
+                        let dy = y as f64 + (sy as f64 + 0.5) / 4.0 - c;
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if d < inner {
+                            fill += 1.0 / 16.0;
+                        } else if d < outer {
+                            rim += 1.0 / 16.0;
+                        }
+                    }
+                }
+                let a = fill + rim;
+                if a > 0.0 {
+                    // Straight colour: the samples' mix of white and the rim's grey.
+                    let v = |rim_v: f64| ((fill * 255.0 + rim * rim_v) / a).round() as u8;
+                    let i = 4 * (y * n + x);
+                    rgba[i..i + 4].copy_from_slice(&[
+                        v(70.0),
+                        v(58.0),
+                        v(52.0),
+                        (a * 255.0).round() as u8,
+                    ]);
+                }
+            }
+        }
+        Image::new((BLOB_SIZE, BLOB_SIZE), rgba)
+    }
+
+    fn scene(look: Look, time: f64) -> Scene {
         let mut scene = Scene::default();
         scene.teleport_view(View::new((SIZE.0 as f64 / 2.0, SIZE.1 as f64 / 2.0), 1.0));
         scene.add(
@@ -93,13 +143,27 @@ mod native {
             Transform::at(-20.0, GROUND),
         );
         let place = Place::world(AT, 0);
-        if cartoon {
+        if look != Look::Explosion {
+            let art = if look == Look::Outlined {
+                ParticleArt::Sprite {
+                    texture: BLOB,
+                    source: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: BLOB_SIZE as f64,
+                        height: BLOB_SIZE as f64,
+                    },
+                }
+            } else {
+                ParticleArt::Dot
+            };
             puff(
                 &mut scene,
                 place,
                 NOW,
                 &Puff {
                     size: PUFF_SIZE,
+                    art,
                     ..Puff::default()
                 },
             );
@@ -142,16 +206,22 @@ mod native {
         let mut renderer = Renderer::with_samples(&gpu, 4)?;
         let mut atlas = AtlasBuilder::new(2);
         atlas.add(WHITE, Image::new((4, 4), vec![255; 64])?);
+        atlas.add(BLOB, blob()?);
         renderer.load_atlas(&gpu, &atlas)?;
         let target = Target::new(&gpu, SIZE);
         let viewport = (SIZE.0 as f64, SIZE.1 as f64);
         let sky = Color::srgb8(135, 196, 235, 255);
         let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
         let cols = TIMES.len();
-        let mut sheet = vec![0u8; 4 * w * cols * h * 2];
-        for (row, (cartoon, name)) in [(true, "puff"), (false, "explosion")].iter().enumerate() {
+        let rows = [
+            (Look::Soft, "puff"),
+            (Look::Outlined, "puff-outlined"),
+            (Look::Explosion, "explosion"),
+        ];
+        let mut sheet = vec![0u8; 4 * w * cols * h * rows.len()];
+        for (row, (look, name)) in rows.iter().enumerate() {
             for (col, t) in TIMES.iter().enumerate() {
-                let scene = scene(*cartoon, NOW + t);
+                let scene = scene(*look, NOW + t);
                 let frame = scene.frame(1.0, viewport);
                 renderer.render(&gpu, &frame, viewport, &target, sky);
                 let rgba = block_on(read_rgba(&gpu, &target))?;
@@ -167,7 +237,8 @@ mod native {
             }
         }
         let path = out.join("sheet.png");
-        let png = Image::new((SIZE.0 * cols as u32, SIZE.1 * 2), sheet)?.encode_png()?;
+        let png =
+            Image::new((SIZE.0 * cols as u32, SIZE.1 * rows.len() as u32), sheet)?.encode_png()?;
         std::fs::write(&path, png).map_err(|e| e.to_string())?;
         println!("{}", path.display());
         Ok(())
