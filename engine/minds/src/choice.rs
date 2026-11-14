@@ -253,6 +253,10 @@ pub fn nearby_knowing(
         let mut known = None;
         for (id, affordance) in affordances.offered_by(kind) {
             let known = known.get_or_insert_with(|| know(&percept));
+            // An act that requires a memory of them is no choice without one.
+            if !affordance.possible(known) {
+                continue;
+            }
             candidates.push(Candidate {
                 choice: Choice::Do {
                     affordance: id,
@@ -282,6 +286,10 @@ pub fn nearby_seeing(
             continue;
         };
         for (id, affordance) in affordances.offered_by(kind) {
+            // Nothing is remembered here, so an act that requires a memory is no choice.
+            if !affordance.requires.is_empty() {
+                continue;
+            }
             candidates.push(Candidate {
                 choice: Choice::Do {
                     affordance: id,

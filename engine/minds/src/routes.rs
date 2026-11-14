@@ -154,6 +154,10 @@ fn hope(
         let target = entity_of(number);
         let believed = traveller.believed.and_then(|believed| believed(number));
         for (_, affordance) in surroundings.affordances.offered_by(kind) {
+            // An act that requires a memory of them is weighed only for someone in sight.
+            if !affordance.requires.is_empty() {
+                continue;
+            }
             best = best.max(score_seeing(
                 affordance,
                 doer,

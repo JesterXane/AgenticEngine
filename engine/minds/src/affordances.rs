@@ -9,6 +9,7 @@
 
 use engine_core::json::Json;
 
+use crate::choice::Knowledge;
 use crate::data::{
     DataError, FeelingsSchema, KindId, MAX_DRIVES, MAX_MOODS, MAX_TRAITS, Report, WorldSchema,
     join, member, number, read_named,
@@ -205,6 +206,10 @@ pub struct Affordance {
     pub remember_theirs: Option<Named>,
     /// The memories of each other, by event kind, that it clears from both of the two.
     pub eases: Vec<Named>,
+    /// The memories of the one it is done to, by event kind, one of which the doer has to hold
+    /// for the act to be possible at all: `requires.memories` in the document (decided Nov 14,
+    /// `DECISIONS.md`, "organic events, build 10"). Empty for an act that requires nothing.
+    pub requires: Vec<Named>,
     /// How it is seen by those who are there and not in it, if it is.
     pub seen: Option<Sight>,
     /// How seeing others do it draws a villager to do it too, if it does.
@@ -404,6 +409,23 @@ impl Envy {
     }
 }
 
+impl Affordance {
+    /// Whether a doer who knows this of the one it would be done to can do it at all: always,
+    /// for an act that requires nothing, and otherwise only while it holds one of the memories
+    /// the act requires, of that one, not faded to nothing.
+    pub fn possible(&self, known: &Knowledge) -> bool {
+        self.requires.is_empty()
+            || self.requires.iter().any(|named| {
+                named.kind.is_some_and(|kind| {
+                    known
+                        .memories
+                        .iter()
+                        .any(|&(what, strength)| what == kind && strength > 0.0)
+                })
+            })
+    }
+}
+
 impl Affordances {
     /// Reads the `affordances` document against the world's kinds and the game's drives and
     /// moods, or returns every problem in it.
@@ -512,6 +534,9 @@ impl Affordances {
             for (eased, named) in affordance.eases.iter_mut().enumerate() {
                 find(named, format!("{path}.eases[{eased}]"));
             }
+            for (required, named) in affordance.requires.iter_mut().enumerate() {
+                find(named, format!("{path}.requires.memories[{required}]"));
+            }
             if let Some(named) = affordance.seen.as_mut().and_then(|seen| seen.kind.as_mut()) {
                 find(named, format!("{path}.seen.as"));
             }
@@ -566,7 +591,9 @@ impl Affordances {
     /// Whether any affordance's appeal reads the doer's memories of the one it is done to.
     pub fn reads_memories(&self) -> bool {
         self.list.iter().any(|affordance| {
-            !affordance.appeal_memories.is_empty() || !affordance.appeal_any_memories.is_empty()
+            !affordance.appeal_memories.is_empty()
+                || !affordance.appeal_any_memories.is_empty()
+                || !affordance.requires.is_empty()
         })
     }
 
@@ -615,6 +642,7 @@ fn read_affordance(
             "regard",
             "remember",
             "eases",
+            "requires",
             "seen",
             "joining",
             "appeal",
@@ -685,6 +713,10 @@ fn read_affordance(
         None => Some((None, None)),
         Some(value) => read_remember(report, &join(path, "remember"), value),
     };
+    let requires = match member(entry, "requires") {
+        None => Some(Vec::new()),
+        Some(value) => read_requires(report, &join(path, "requires"), value),
+    };
     let eases = match member(entry, "eases") {
         None => Some(Vec::new()),
         Some(value) => read_eases(report, &join(path, "eases"), value),
@@ -722,6 +754,7 @@ fn read_affordance(
         remember_mine,
         remember_theirs,
         eases: eases?,
+        requires: requires?,
         seen: seen?,
         joining: joining?,
         // `Affordances::parse` finds it, once it has the affordances before this one.
@@ -984,6 +1017,17 @@ fn read_remember(
     };
     let (mine, theirs) = (side("mine"), side("theirs"));
     Some((mine?, theirs?))
+}
+
+/// An affordance's `requires` section: `memories`, the event kinds one of whose memories the
+/// doer has to hold of the one it is done to.
+fn read_requires(report: &mut Report, path: &str, value: &Json) -> Option<Vec<Named>> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["memories"]);
+    match member(written, "memories") {
+        None => Some(Vec::new()),
+        Some(value) => read_eases(report, &join(path, "memories"), value),
+    }
 }
 
 /// An affordance's `eases` list: the event kinds whose memories it clears.
