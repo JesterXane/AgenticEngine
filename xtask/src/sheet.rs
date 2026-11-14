@@ -397,7 +397,7 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                         .and_then(|(_, log)| log.as_ref())
                         .and_then(|log| verdict_of(log, tile, &bible_hash))
                 };
-                let waiting = sheet::unseen(sheet::tiles(&parsed, &variants), &history.seen);
+                let waiting = sheet::waiting(&parsed, &variants, &history.seen);
                 let tiles = sheet::failed_last(&parsed, waiting, |tile| {
                     verdict(tile).is_some_and(|v| v.outcome == CriticOutcome::Fail)
                 });

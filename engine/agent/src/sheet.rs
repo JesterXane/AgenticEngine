@@ -141,6 +141,26 @@ pub struct Tile {
 /// is the same every time and says nothing about which recipe a tile came from. Any other sheet
 /// keeps the recipes in the sheet's order, each by variant number.
 pub fn tiles(sheet: &Sheet, variants: &[(String, Vec<(u32, String)>)]) -> Vec<Tile> {
+    chosen(sheet, variants, &[])
+}
+
+/// The tiles waiting to be scored: each recipe's lowest-numbered variants not yet shown on this
+/// sheet (each given in `seen` as its recipe and number), at most `per_recipe` of them, in the
+/// order [`tiles`] gives. So a finished sheet whose recipes gained variants shows the new ones,
+/// however many it showed before.
+pub fn waiting(
+    sheet: &Sheet,
+    variants: &[(String, Vec<(u32, String)>)],
+    seen: &[(String, u32)],
+) -> Vec<Tile> {
+    chosen(sheet, variants, seen)
+}
+
+fn chosen(
+    sheet: &Sheet,
+    variants: &[(String, Vec<(u32, String)>)],
+    seen: &[(String, u32)],
+) -> Vec<Tile> {
     let mut out = Vec::new();
     for recipe in &sheet.recipes {
         let Some((_, found)) = variants.iter().find(|(id, _)| id == recipe) else {
@@ -150,6 +170,7 @@ pub fn tiles(sheet: &Sheet, variants: &[(String, Vec<(u32, String)>)]) -> Vec<Ti
         let mut found = found.clone();
         found.sort_by(|a, b| (a.0, a.1.len(), &a.1).cmp(&(b.0, b.1.len(), &b.1)));
         found.dedup_by_key(|(number, _)| *number);
+        found.retain(|(number, _)| !seen.iter().any(|(r, n)| r == recipe && n == number));
         let keep = sheet.per_recipe.map_or(found.len(), |n| n as usize);
         for (variant, file) in found.into_iter().take(keep) {
             out.push(Tile {
