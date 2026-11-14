@@ -61,9 +61,12 @@ impl Actor {
     }
 }
 
-/// Every kind of event, with the one actor it belongs to.
-const KINDS: [(&str, Actor); 8] = [
+/// Every kind of event, with the one actor it belongs to. `cut` traces a derived master: a part
+/// cut from a kept master along an outline (`DECISIONS.md`, 2026-11-13, "The part cutter fits M15
+/// as derived masters").
+const KINDS: [(&str, Actor); 9] = [
     ("generated", Actor::Tool),
+    ("cut", Actor::Tool),
     ("shown", Actor::Tool),
     ("critic", Actor::Agent),
     ("selected", Actor::Owner),

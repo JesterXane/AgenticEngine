@@ -309,6 +309,32 @@ fn kept_master(
         problems.push(format!("{}: {problem}", path.display()));
         None
     };
+    // A derived master: a part cut from a kept master (`DECISIONS.md`, 2026-11-13, "The part
+    // cutter fits M15 as derived masters"). Valid when a `cut` event names this file with these
+    // bytes, and the master it was cut from is still there with the bytes the event recorded;
+    // that master is checked as a master in its own right.
+    if let Some(cut) = log
+        .events
+        .iter()
+        .rev()
+        .find(|e| e.kind == "cut" && e.text("master") == Some(&*name))
+    {
+        let hash = hex_digest(bytes);
+        if cut.text("sha256") != Some(hash.as_str()) {
+            return fault(format!(
+                "this isn't the part that was cut (the cut recorded {}, this file is {hash})",
+                cut.text("sha256").unwrap_or("nothing")
+            ));
+        }
+        let from = cut.text("from").unwrap_or_default();
+        let source = std::fs::read(art.root.join(from)).map(|b| hex_digest(&b));
+        if source.as_deref().ok() != cut.text("from_sha256") {
+            return fault(format!(
+                "it was cut from {from}, which is missing or no longer the file it was cut from"
+            ));
+        }
+        return Some(hash);
+    }
     let Some(keep) = log
         .events
         .iter()
