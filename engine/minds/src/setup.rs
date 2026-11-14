@@ -23,7 +23,7 @@ use crate::affordances::Affordances;
 use crate::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
 use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
-use crate::decisions::{DecisionSettings, Intent, act, decide, finish_on_time};
+use crate::decisions::{DecisionSettings, Intent, act, decide, finish_on_time, land_acts};
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
 use crate::episodes::{EpisodeSettings, Episodes, remember};
 use crate::events::{EventKinds, witness};
@@ -399,7 +399,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 15] = [
+pub const SYSTEMS: [&str; 16] = [
     "advance_entropy",
     "tally_traits",
     "finish_on_time",
@@ -412,6 +412,7 @@ pub const SYSTEMS: [&str; 15] = [
     "perceive",
     "socialize",
     "act",
+    "land_acts",
     "decide",
     "forget_the_despawned",
     "survey_place_feelings",
@@ -459,10 +460,12 @@ pub fn add_systems(schedule: &mut Schedule) {
             .after("socialize")
             .tick_rates(mind_rates()),
     );
+    // Acts done to another villager land on both, whatever band either is in.
+    schedule.add(land_acts.in_set(decisions).after("act"));
     schedule.add(
         decide
             .in_set(decisions)
-            .after("act")
+            .after("land_acts")
             .tick_rates(mind_rates()),
     );
     schedule.add(

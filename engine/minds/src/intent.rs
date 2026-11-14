@@ -15,11 +15,12 @@
 
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
+use engine_ecs::message::{MessageReader, MessageWriter};
 use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::Res;
 use engine_ecs::signal::Asleep;
 
-use crate::affordances::{AffordanceId, Affordances};
+use crate::affordances::{Affordance, AffordanceId, Affordances};
 use crate::choice::{Choice, Doer, chances, choose, idle, nearby_seeing};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
@@ -29,7 +30,7 @@ use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
-use crate::relationships::Relationships;
+use crate::relationships::{Regard, Relationships};
 use crate::routes::{Surroundings, Traveller, journeys};
 use crate::senses::{Census, Percepts, Shown};
 use crate::temperament::{self, Rate, Temperament};
@@ -263,8 +264,21 @@ pub fn decide(
     );
 }
 
+/// An act that reaches the one it was done to has finished: [`act`] sends this, and
+/// [`land_acts`] lands the act on both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Acted {
+    /// Who did it.
+    pub doer: Entity,
+    /// Whom it was done to.
+    pub target: Entity,
+    /// What was done.
+    pub affordance: AffordanceId,
+}
+
 /// An NPC as [`act`] changes it.
 type Actor<'a> = (
+    Entity,
     &'a mut Intent,
     Option<&'a mut SettledAt>,
     Option<&'a mut Drives>,
@@ -280,11 +294,16 @@ type Actor<'a> = (
 /// A game adds it to a step phase, in the decisions set, before [`decide`]. It needs the
 /// [`GameTime`], [`Affordances`] and [`FeelingsSchema`] resources. Because it writes drives and
 /// moods, a schedule that also holds `settle_feelings` needs an order between the two.
+///
+/// An act that reaches the one it is done to ([`Affordance::reaches_other`]) is not applied
+/// here: it is sent on as [`Acted`] for [`land_acts`], which can tell whether the two are still
+/// together. Without `land_acts` in the schedule such an act changes nobody.
 pub fn act(
     time: Res<GameTime>,
     affordances: Res<Affordances>,
     schema: Res<FeelingsSchema>,
     alive: Query<(Entity, Has<Asleep>)>,
+    mut acted: MessageWriter<Acted>,
     mut npcs: Query<Actor<'_>>,
 ) {
     let now = time.seconds;
@@ -292,7 +311,7 @@ pub fn act(
         return;
     }
     npcs.for_each(
-        |(intent, settled, drives, moods, (pace, temperament))| match intent.doing {
+        |(entity, intent, settled, drives, moods, (pace, temperament))| match intent.doing {
             Doing::Undecided => {}
             Doing::Idle { until } => {
                 if now >= until {
@@ -310,6 +329,18 @@ pub fn act(
                     None => {}
                     Some(Outcome::Failed) => intent.start(Doing::Undecided),
                     Some(Outcome::Done) => {
+                        if affordances
+                            .get(affordance)
+                            .is_some_and(Affordance::reaches_other)
+                        {
+                            acted.send(Acted {
+                                doer: entity,
+                                target,
+                                affordance,
+                            });
+                            intent.start(Doing::Undecided);
+                            return;
+                        }
                         let (mut drives, mut moods) = (drives, moods);
                         if let Some(settled) = settled {
                             settle_to(
@@ -336,6 +367,106 @@ pub fn act(
             Doing::Going { .. } => {
                 if intent.outcome.is_some() {
                     intent.start(Doing::Undecided);
+                }
+            }
+        },
+    );
+}
+
+/// An NPC as an act lands on it. Naming `Asleep` reaches sleepers.
+type Landed<'a> = (
+    Entity,
+    Option<&'a mut SettledAt>,
+    Option<&'a mut Drives>,
+    Option<&'a mut Moods>,
+    // The pace its feelings fade at, and its temperament.
+    (Option<&'a Pace>, Option<&'a Temperament>),
+    Option<&'a mut Relationships>,
+    Has<Asleep>,
+);
+
+/// Lands every act that finished and reaches the one it was done to (decided Nov 14,
+/// `DECISIONS.md`, "organic events, build 2"), **only if the two are still in the same region**:
+///
+/// - the doer takes the affordance's own effects, and its regard for the other changes by
+///   `regard.mine`;
+/// - the other takes `to_them`, and its regard for the doer changes by `regard.theirs`.
+///
+/// Each is settled to the present first, and its temperament scales what it takes as it scales
+/// its own actions. If either has gone elsewhere, or has no place, the act comes to nothing.
+///
+/// A game adds it to a step phase, in the decisions set, after [`act`] and before [`decide`],
+/// and **without tick rates**: it has to reach whoever an act was done to. It needs the
+/// [`GameTime`], [`Affordances`] and [`FeelingsSchema`] resources.
+pub fn land_acts(
+    time: Res<GameTime>,
+    affordances: Res<Affordances>,
+    schema: Res<FeelingsSchema>,
+    mut acted: MessageReader<Acted>,
+    places: Query<(Entity, &Whereabouts)>,
+    mut npcs: Query<Landed<'_>>,
+) {
+    let now = time.seconds;
+    let landing: Vec<Acted> = acted
+        .read()
+        .copied()
+        .filter(|act| match (places.get(act.doer), places.get(act.target)) {
+            (Some((_, doer)), Some((_, target))) => doer.0 == target.0,
+            _ => false,
+        })
+        .collect();
+    if landing.is_empty() || now.is_nan() {
+        return;
+    }
+    npcs.for_each(
+        |(entity, settled, drives, moods, (pace, temperament), relationships, _)| {
+            let (mut settled, mut drives, mut moods, mut relationships) =
+                (settled, drives, moods, relationships);
+            for act in &landing {
+                let (is_doer, is_target) = (act.doer == entity, act.target == entity);
+                if !is_doer && !is_target {
+                    continue;
+                }
+                let Some(affordance) = affordances.get(act.affordance) else {
+                    continue;
+                };
+                if let Some(settled) = settled.as_deref_mut() {
+                    settle_to(
+                        now,
+                        &schema,
+                        pace.copied().unwrap_or_default(),
+                        settled,
+                        drives.as_deref_mut(),
+                        moods.as_deref_mut(),
+                    );
+                }
+                let satisfaction = temperament::of(temperament, Rate::Satisfaction);
+                let action_mood = temperament::of(temperament, Rate::ActionMood);
+                if is_doer {
+                    affordance.apply_to(
+                        drives.as_deref_mut(),
+                        moods.as_deref_mut(),
+                        satisfaction,
+                        action_mood,
+                    );
+                    if affordance.regard_mine != Regard::default()
+                        && let Some(relationships) = relationships.as_deref_mut()
+                    {
+                        relationships.adjust(act.target, affordance.regard_mine);
+                    }
+                }
+                if is_target {
+                    affordance.apply_to_them(
+                        drives.as_deref_mut(),
+                        moods.as_deref_mut(),
+                        satisfaction,
+                        action_mood,
+                    );
+                    if affordance.regard_theirs != Regard::default()
+                        && let Some(relationships) = relationships.as_deref_mut()
+                    {
+                        relationships.adjust(act.doer, affordance.regard_theirs);
+                    }
                 }
             }
         },

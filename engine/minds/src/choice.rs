@@ -73,6 +73,13 @@ pub fn score_seeing(
             .map(|(change, level)| change * (1.0 - level))
             .sum();
         score += settings.need * need;
+        // Being out of sorts: each unmet need pulls by the appeal's own weight for it.
+        score += appeal
+            .needs
+            .iter()
+            .zip(drives.values())
+            .map(|(pull, level)| pull * (1.0 - level))
+            .sum::<f32>();
     }
     if let Some(moods) = doer.moods {
         score += weighted(&appeal.moods, moods.values());

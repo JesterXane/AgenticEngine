@@ -14,6 +14,7 @@ use crate::data::{
     join, member, number, read_named,
 };
 use crate::feelings::{Drives, Moods};
+use crate::relationships::Regard;
 
 /// An affordance's id: its place in the affordances document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -32,6 +33,15 @@ pub struct Affordance {
     pub drives: [f32; MAX_DRIVES],
     /// The change to each of the doer's moods when it is done.
     pub moods: [f32; MAX_MOODS],
+    /// The change to each drive of the one it is done to (decided Nov 14, `DECISIONS.md`,
+    /// "organic events, build 2").
+    pub to_them_drives: [f32; MAX_DRIVES],
+    /// The change to each mood of the one it is done to.
+    pub to_them_moods: [f32; MAX_MOODS],
+    /// The change to how the doer regards the one it is done to.
+    pub regard_mine: Regard,
+    /// The change to how the one it is done to regards the doer.
+    pub regard_theirs: Regard,
     /// What pulls an NPC toward doing it, beyond what it does for unmet drives.
     pub appeal: Appeal,
 }
@@ -59,6 +69,9 @@ pub struct Appeal {
     /// The pull of each need the doer sees unmet in the target, multiplied by how unmet it is:
     /// 1 less the drive's level.
     pub their_needs: [f32; MAX_DRIVES],
+    /// The pull of each of the doer's own needs, multiplied by how unmet it is, whatever the
+    /// affordance does for that need: being out of sorts.
+    pub needs: [f32; MAX_DRIVES],
 }
 
 impl Affordance {
@@ -79,20 +92,68 @@ impl Affordance {
         satisfaction: f32,
         action_mood: f32,
     ) {
-        if let Some(drives) = drives {
-            for (index, &change) in self.drives.iter().enumerate() {
-                if change > 0.0 {
-                    drives.add(index, change * satisfaction);
-                } else if change != 0.0 {
-                    drives.add(index, change);
-                }
+        change(
+            &self.drives,
+            &self.moods,
+            drives,
+            moods,
+            satisfaction,
+            action_mood,
+        );
+    }
+
+    /// Applies what it does to the one it is done to, scaled by that NPC's temperament as its
+    /// own actions are.
+    pub fn apply_to_them(
+        &self,
+        drives: Option<&mut Drives>,
+        moods: Option<&mut Moods>,
+        satisfaction: f32,
+        action_mood: f32,
+    ) {
+        change(
+            &self.to_them_drives,
+            &self.to_them_moods,
+            drives,
+            moods,
+            satisfaction,
+            action_mood,
+        );
+    }
+
+    /// Whether it changes the one it is done to, or how either of the two regards the other.
+    /// Such an act is landed by [`land_acts`](crate::decisions::land_acts), not by `act`.
+    pub fn reaches_other(&self) -> bool {
+        self.to_them_drives.iter().any(|&change| change != 0.0)
+            || self.to_them_moods.iter().any(|&change| change != 0.0)
+            || self.regard_mine != Regard::default()
+            || self.regard_theirs != Regard::default()
+    }
+}
+
+/// Adds drive and mood changes to an NPC: what restores a drive is multiplied by `satisfaction`
+/// (what it costs a drive is not), and every change to a mood by `action_mood`.
+fn change(
+    drive_changes: &[f32; MAX_DRIVES],
+    mood_changes: &[f32; MAX_MOODS],
+    drives: Option<&mut Drives>,
+    moods: Option<&mut Moods>,
+    satisfaction: f32,
+    action_mood: f32,
+) {
+    if let Some(drives) = drives {
+        for (index, &change) in drive_changes.iter().enumerate() {
+            if change > 0.0 {
+                drives.add(index, change * satisfaction);
+            } else if change != 0.0 {
+                drives.add(index, change);
             }
         }
-        if let Some(moods) = moods {
-            for (index, &change) in self.moods.iter().enumerate() {
-                if change != 0.0 {
-                    moods.add(index, change * action_mood);
-                }
+    }
+    if let Some(moods) = moods {
+        for (index, &change) in mood_changes.iter().enumerate() {
+            if change != 0.0 {
+                moods.add(index, change * action_mood);
             }
         }
     }
@@ -236,6 +297,8 @@ fn read_affordance(
             "seconds",
             "drives",
             "moods",
+            "to_them",
+            "regard",
             "appeal",
         ],
     );
@@ -292,14 +355,101 @@ fn read_affordance(
         &feelings.mood_names(),
         unit,
     );
+    let to_them = match member(entry, "to_them") {
+        None => Some(([0.0; MAX_DRIVES], [0.0; MAX_MOODS])),
+        Some(value) => read_to_them(report, &join(path, "to_them"), value, feelings),
+    };
+    let regard = match member(entry, "regard") {
+        None => Some((Regard::default(), Regard::default())),
+        Some(value) => read_regard(report, &join(path, "regard"), value),
+    };
     let appeal = read_appeal(report, path, entry, feelings);
+    let (to_them_drives, to_them_moods) = to_them?;
+    let (regard_mine, regard_theirs) = regard?;
     Some(Affordance {
         action: action?.to_string(),
         offered_by: offered_by?,
         seconds: seconds?,
         drives: drives?,
         moods: moods?,
+        to_them_drives,
+        to_them_moods,
+        regard_mine,
+        regard_theirs,
         appeal: appeal?,
+    })
+}
+
+/// An affordance's `to_them` section: the changes to the drives and moods of the one it is done
+/// to, each from -1 to 1.
+fn read_to_them(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<([f32; MAX_DRIVES], [f32; MAX_MOODS])> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["drives", "moods"]);
+    let unit = Some((-1.0, 1.0));
+    let drives = read_named(
+        report,
+        path,
+        written,
+        "drives",
+        "drive",
+        &feelings.drive_names(),
+        unit,
+    );
+    let moods = read_named(
+        report,
+        path,
+        written,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        unit,
+    );
+    Some((drives?, moods?))
+}
+
+/// An affordance's `regard` section: `mine`, the change to how the doer regards the other, and
+/// `theirs`, the change to how the other regards the doer.
+fn read_regard(report: &mut Report, path: &str, value: &Json) -> Option<(Regard, Regard)> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["mine", "theirs"]);
+    let mut side = |key: &str| match member(written, key) {
+        None => Some(Regard::default()),
+        Some(value) => read_regard_change(report, &join(path, key), value),
+    };
+    let (mine, theirs) = (side("mine"), side("theirs"));
+    Some((mine?, theirs?))
+}
+
+/// One side of a `regard` section: changes to trust, affection and fear, each from -1 to 1.
+fn read_regard_change(report: &mut Report, path: &str, value: &Json) -> Option<Regard> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["trust", "affection", "fear"]);
+    let mut part = |key: &str| match member(written, key) {
+        None => Some(0.0),
+        Some(value) => {
+            let change = number(value).filter(|change| (-1.0..=1.0).contains(change));
+            if change.is_none() {
+                report.error(
+                    join(path, key),
+                    format!(
+                        "has to be a number from -1 to 1, and is {}",
+                        value.to_text()
+                    ),
+                );
+            }
+            change.map(|change| change as f32)
+        }
+    };
+    let (trust, affection, fear) = (part("trust"), part("affection"), part("fear"));
+    Some(Regard {
+        trust: trust?,
+        affection: affection?,
+        fear: fear?,
     })
 }
 
@@ -327,6 +477,7 @@ fn read_appeal(
             "fear",
             "their_moods",
             "their_needs",
+            "needs",
         ],
     );
     let mut weight = |key: &str| match member(written, key) {
@@ -384,6 +535,15 @@ fn read_appeal(
         &feelings.drive_names(),
         None,
     );
+    let needs = read_named(
+        report,
+        &appeal_path,
+        written,
+        "needs",
+        "drive",
+        &feelings.drive_names(),
+        None,
+    );
     Some(Appeal {
         base: base?,
         moods: moods?,
@@ -393,5 +553,6 @@ fn read_appeal(
         fear: fear?,
         their_moods: their_moods?,
         their_needs: their_needs?,
+        needs: needs?,
     })
 }
