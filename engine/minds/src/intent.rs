@@ -128,7 +128,8 @@ type Decider<'a> = (
     ),
     (
         Option<&'a Drives>,
-        Option<&'a Moods>,
+        // Changed only by envy, when the affordances document has it.
+        Option<&'a mut Moods>,
         Option<&'a Traits>,
         Option<&'a Temperament>,
     ),
@@ -197,8 +198,20 @@ pub fn decide(
             if intent.doing != Doing::Undecided {
                 return;
             }
-            let (drives, moods, traits, temperament) = feelings;
+            let (drives, mut moods, traits, temperament) = feelings;
             let (relationships, places, known, episodes) = others;
+            // Looking round before choosing: cheer is lost to the one seen most better off.
+            if let (Some(envy), Some(moods)) = (affordances.envy(), moods.as_deref_mut()) {
+                let gap = percepts
+                    .iter()
+                    .filter_map(|percept| sight(percept.entity))
+                    .map(|shown| envy.gap(drives, Some(&*moods), &shown))
+                    .fold(0.0, f32::max);
+                if gap > 0.0 {
+                    moods.add(envy.mood, -envy.cost * gap);
+                }
+            }
+            let moods = moods.as_deref();
             // The document's settings as this NPC's trait has them.
             let settings = settings.tempered(temperament);
             let doer = Doer {

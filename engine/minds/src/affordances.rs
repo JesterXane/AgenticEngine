@@ -16,6 +16,7 @@ use crate::data::{
 use crate::events::{EventKindId, EventKinds};
 use crate::feelings::{Drives, Moods};
 use crate::relationships::Regard;
+use crate::senses::Shown;
 
 /// An affordance's id: its place in the affordances document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -203,6 +204,49 @@ fn change(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Affordances {
     list: Vec<Affordance>,
+    envy: Option<Envy>,
+}
+
+/// What seeing someone better off costs an NPC, each time it chooses what to do (decided Nov
+/// 14, `DECISIONS.md`, "organic events, build 3: envy's cost"). The affordances document's
+/// optional `envy` section:
+///
+/// ```json
+/// "envy": { "mood": "cheerful", "cost": 0.05,
+///           "drives": { "fed": 1, "rested": 1 }, "moods": { "cheerful": 1 } }
+/// ```
+///
+/// The NPC loses `cost` × its gap to the one it sees most better off from the mood named.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Envy {
+    /// The mood that is lost, by its place in the feelings document.
+    pub mood: usize,
+    /// How much of it is lost for a gap of 1. 0 or more.
+    pub cost: f32,
+    /// What counts toward the gap, and how much: each drive the other has better met.
+    pub drives: [f32; MAX_DRIVES],
+    /// And each mood the other feels more strongly.
+    pub moods: [f32; MAX_MOODS],
+}
+
+impl Envy {
+    /// How much better off `theirs` is than an NPC with these drives and moods: for each drive
+    /// and mood listed, its weight × how far the other's level is above the NPC's own, where it
+    /// is. A part the NPC lacks has nothing to compare.
+    pub fn gap(&self, drives: Option<&Drives>, moods: Option<&Moods>, theirs: &Shown) -> f32 {
+        let above = |weights: &[f32], theirs: &[f32], mine: &[f32]| -> f32 {
+            weights
+                .iter()
+                .zip(theirs.iter().zip(mine))
+                .map(|(weight, (theirs, mine))| weight * (theirs - mine).max(0.0))
+                .sum()
+        };
+        drives.map_or(0.0, |drives| {
+            above(&self.drives, &theirs.drives, drives.values())
+        }) + moods.map_or(0.0, |moods| {
+            above(&self.moods, &theirs.moods, moods.values())
+        })
+    }
 }
 
 impl Affordances {
@@ -215,8 +259,12 @@ impl Affordances {
     ) -> Result<Affordances, Vec<DataError>> {
         let mut report = Report::new("affordances");
         let mut list = Vec::new();
+        let mut envy = None;
         if let Some(Json::Object(members)) = report.document(text) {
-            report.keys("", &members, &["affordances"]);
+            report.keys("", &members, &["affordances", "envy"]);
+            if let Some(value) = member(&members, "envy") {
+                envy = read_envy(&mut report, value, feelings);
+            }
             if let Some(items) = report.array("", &members, "affordances") {
                 if items.len() > usize::from(u16::MAX) {
                     report.error(
@@ -255,7 +303,7 @@ impl Affordances {
                 }
             }
         }
-        report.finish(Affordances { list })
+        report.finish(Affordances { list, envy })
     }
 
     /// Every affordance, in the document's order.
@@ -315,16 +363,22 @@ impl Affordances {
         }
     }
 
-    /// Whether any affordance's appeal reads the one it is done to, so a chooser needs to know
-    /// what others show.
+    /// What seeing someone better off costs an NPC, if the document says.
+    pub fn envy(&self) -> Option<&Envy> {
+        self.envy.as_ref()
+    }
+
+    /// Whether any affordance's appeal reads the one it is done to, or the document has envy,
+    /// so a chooser needs to know what others show.
     pub fn reads_others(&self) -> bool {
-        self.list.iter().any(|affordance| {
-            let appeal = &affordance.appeal;
-            appeal.their_moods.iter().any(|&pull| pull != 0.0)
-                || appeal.their_needs.iter().any(|&pull| pull != 0.0)
-                || appeal.they_exceed_drives.iter().any(|&pull| pull != 0.0)
-                || appeal.they_exceed_moods.iter().any(|&pull| pull != 0.0)
-        })
+        self.envy.is_some()
+            || self.list.iter().any(|affordance| {
+                let appeal = &affordance.appeal;
+                appeal.their_moods.iter().any(|&pull| pull != 0.0)
+                    || appeal.their_needs.iter().any(|&pull| pull != 0.0)
+                    || appeal.they_exceed_drives.iter().any(|&pull| pull != 0.0)
+                    || appeal.they_exceed_moods.iter().any(|&pull| pull != 0.0)
+            })
     }
 
     /// Whether any affordance's appeal reads the doer's memories of the one it is done to.
@@ -543,6 +597,57 @@ fn read_they_exceed(
         None,
     );
     Some((drives?, moods?))
+}
+
+/// The document's `envy` section.
+fn read_envy(report: &mut Report, value: &Json, feelings: &FeelingsSchema) -> Option<Envy> {
+    let path = "envy";
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["mood", "cost", "drives", "moods"]);
+    let mood = report.required(path, written, "mood").and_then(|value| {
+        let mood = value.as_str().and_then(|name| feelings.mood(name));
+        if mood.is_none() {
+            report.error(
+                join(path, "mood"),
+                format!("{} isn't a mood in the feelings document", value.to_text()),
+            );
+        }
+        mood
+    });
+    let cost = report.required(path, written, "cost").and_then(|value| {
+        let cost = number(value).filter(|cost| *cost >= 0.0 && cost.is_finite());
+        if cost.is_none() {
+            report.error(
+                join(path, "cost"),
+                format!("has to be a number, 0 or more, and is {}", value.to_text()),
+            );
+        }
+        cost.map(|cost| cost as f32)
+    });
+    let drives = read_named(
+        report,
+        path,
+        written,
+        "drives",
+        "drive",
+        &feelings.drive_names(),
+        None,
+    );
+    let moods = read_named(
+        report,
+        path,
+        written,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        None,
+    );
+    Some(Envy {
+        mood: mood?,
+        cost: cost?,
+        drives: drives?,
+        moods: moods?,
+    })
 }
 
 /// An event kind's name, not yet linked: a string that isn't empty.
