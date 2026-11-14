@@ -492,3 +492,179 @@ pub fn magic(scene: &mut Scene, place: Place, s: &Magic) -> Spectacle {
         ends: None,
     }
 }
+
+/// A cartoon puff's settings (`DECISIONS.md`, 2026-11-13, "Track G, a cartoon puff preset in the
+/// particles").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Puff {
+    pub seed: u32,
+    /// How wide its cloud is at its fullest, roughly, in world units.
+    pub size: f64,
+    /// Its front blobs' and pop's colour, and its back blobs' (linear).
+    pub light: Color,
+    pub shade: Color,
+    /// How many blobs its cloud has, at least 2: half behind (rounded up), the rest in front.
+    pub blobs: u32,
+    /// A pop as it goes off: a quick swelling flash and a ring of dots flung out.
+    pub pop: bool,
+    /// Small glowing sparkles flung out as it billows (0 for none), and their colour.
+    pub sparkles: u32,
+    pub sparkle: Color,
+}
+
+impl Default for Puff {
+    fn default() -> Self {
+        Puff {
+            seed: 0x9cff_0000,
+            size: 60.0,
+            light: Color::linear(1.0, 0.99, 0.95, 1.0),
+            shade: Color::linear(0.91, 0.83, 0.68, 1.0),
+            blobs: 16,
+            pop: true,
+            sparkles: 6,
+            sparkle: Color::linear(1.0, 0.95, 0.7, 1.0),
+        }
+    }
+}
+
+/// How long a one-shot part of a puff spends being born: a power of two, so `rate × window`
+/// slots is exact.
+const PUFF_WINDOW: f64 = 1.0 / 64.0;
+
+/// A cartoon puff at `place` going off at scene time `now`, for a hit that turns something into
+/// a cloud: a pop (a quick swelling flash and a ring of dots), then a cluster of round soft blobs
+/// that billow out and up, swell past their size and settle back (a little bounce), hold, then
+/// shrink away; small sparkles if asked. Over in under a second; no kicks. Each blob is four
+/// stages (swell, settle, hold, shrink), each the death burst of the one before, carrying on its
+/// motion.
+pub fn puff(scene: &mut Scene, place: Place, now: f64, s: &Puff) -> Spectacle {
+    let size = s.size.max(1.0);
+    let seed = |k: u32| s.seed.wrapping_add(k);
+    let once_now = once(now, PUFF_WINDOW);
+    let gone = Color::linear(0.0, 0.0, 0.0, 0.0);
+    let longest = |e: &Emitter| e.life * (1.0 + e.life_spread);
+    let mut emitters: Vec<(Emitter, Option<usize>)> = Vec::new();
+    let mut ends = now;
+    if s.pop {
+        // A soft disc swelling fast and fading: the pop's flash, behind the cloud.
+        let flash = Emitter {
+            size: (size * 0.3, size * 1.1),
+            color: (s.light, gone),
+            window: once_now,
+            ..Emitter::new(seed(0), 1.0 / PUFF_WINDOW, 0.12)
+        };
+        // A ring of dots flung out to the cloud's edge, stopped by drag.
+        let ring = Emitter {
+            velocity: (size * 6.0, 0.0),
+            spread: PI,
+            drag: 12.0,
+            size: (size * 0.12, size * 0.03),
+            color: (s.light, gone),
+            window: once_now,
+            ..Emitter::new(seed(1), 16.0 / PUFF_WINDOW, 0.25)
+        };
+        ends = ends.max(now + PUFF_WINDOW + longest(&flash).max(longest(&ring)));
+        emitters.push((flash, None));
+        emitters.push((ring, None));
+    }
+    let blobs = s.blobs.max(2);
+    let back = blobs.div_ceil(2);
+    // Each layer: its colour, blobs, seed, launch speed, spread and fullest size. The back
+    // billows every way; the front, drawn over it, mostly up, so the shade shows below and
+    // around.
+    let layers = [
+        (s.shade, back, seed(2), size * 1.3, PI, size * 0.62),
+        (s.light, blobs - back, seed(6), size * 1.6, 1.3, size * 0.5),
+    ];
+    // Each later stage carries on where the one before died, moving as it was.
+    let carry = Some(Burst {
+        trigger: Trigger::Death,
+        count: 1,
+        inherit_velocity: 1.0,
+        inherit_color: false,
+    });
+    for (color, count, seed, speed, spread, full) in layers {
+        // The swell: out and up from a small cluster, slowed by drag, rising.
+        let swell = Emitter {
+            spawn: Spawn::Box {
+                size: (size * 0.3, size * 0.2),
+            },
+            life_spread: 0.3,
+            velocity: (0.0, -speed),
+            spread,
+            speed_spread: 0.5,
+            gravity: (0.0, -size * 0.6),
+            drag: 6.0,
+            size: (full * 0.25, full),
+            color: (color, color),
+            window: once_now,
+            ..Emitter::new(seed, count as f64 / PUFF_WINDOW, 0.12)
+        };
+        // The bounce back.
+        let settle = Emitter {
+            spawn: Spawn::Point,
+            life_spread: 0.0,
+            velocity: (0.0, 0.0),
+            spread: 0.0,
+            speed_spread: 0.0,
+            size: (full, full * 0.82),
+            burst: carry,
+            window: None,
+            seed: seed.wrapping_add(1),
+            life: 0.1,
+            ..swell
+        };
+        let hold = Emitter {
+            size: (full * 0.82, full * 0.72),
+            seed: seed.wrapping_add(2),
+            life: 0.28,
+            ..settle
+        };
+        let shrink = Emitter {
+            life_spread: 0.3,
+            size: (full * 0.72, 0.0),
+            // Fading to a quarter as it goes (premultiplied, so every component).
+            color: (
+                color,
+                color.multiply(Color {
+                    r: 0.25,
+                    g: 0.25,
+                    b: 0.25,
+                    a: 0.25,
+                }),
+            ),
+            seed: seed.wrapping_add(3),
+            life: 0.3,
+            ..settle
+        };
+        ends = ends
+            .max(now + PUFF_WINDOW + longest(&swell) + settle.life + hold.life + longest(&shrink));
+        let at = emitters.len();
+        emitters.push((swell, None));
+        emitters.push((settle, Some(at)));
+        emitters.push((hold, Some(at + 1)));
+        emitters.push((shrink, Some(at + 2)));
+    }
+    if s.sparkles > 0 {
+        let start = now + 0.06;
+        let sparkles = Emitter {
+            velocity: (size * 4.0, 0.0),
+            spread: PI,
+            speed_spread: 0.4,
+            drag: 5.0,
+            life_spread: 0.3,
+            size: (size * 0.1, 0.0),
+            color: (s.sparkle, gone),
+            glow: true,
+            window: once(start, PUFF_WINDOW),
+            ..Emitter::new(seed(10), s.sparkles as f64 / PUFF_WINDOW, 0.45)
+        };
+        ends = ends.max(start + PUFF_WINDOW + longest(&sparkles));
+        emitters.push((sparkles, None));
+    }
+    Spectacle {
+        nodes: build(scene, place, &emitters),
+        kick: Kick::NONE,
+        ends: Some(ends),
+    }
+}
