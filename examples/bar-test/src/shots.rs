@@ -1,0 +1,162 @@
+//! The wanderer's rig on this machine's GPU, for review (`docs/design/bar-test.md`, step 3):
+//! `cargo run -p bar-test --bin bar-test-shots --release [<folder>]` writes `wanderer-clips.png`,
+//! a sheet of poses at 4x MSAA on the forest's night-sky colour, one row a clip: the rest pose
+//! and idle at 0, 0.6, 1.2 and 1.8 s; the walk at eight even steps through its 0.8 s; the jump at
+//! 0, 0.1, 0.2, 0.3 and 0.45 s; the land at 0, 0.08, 0.16, 0.28 and 0.4 s. Each tile is also
+//! written alone (`wanderer-<clip>-<n>.png`).
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> std::process::ExitCode {
+    match native::run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("bar-test-shots: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+    use bar_test::wanderer::{self, IDLE, JUMP, LAND, WALK};
+    use engine_core::animation::ClipId;
+    use engine_render::color::Color;
+    use engine_render::gpu::{Gpu, Target, read_rgba};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_render::rig::{add_rig, add_slots};
+    use engine_render::scene::{Pass, Scene, View};
+    use engine_render::transform::Transform;
+    use engine_render::wgpu;
+    use std::future::Future;
+
+    /// A tile's pose: the rest pose, or a clip at a time.
+    type Tile = Option<(ClipId, f64)>;
+
+    /// One tile: wide enough for the cape and a stride, tall enough for the jump's stretch.
+    const TILE: (f64, f64) = (300.0, 380.0);
+    /// The rig's scale in the tiles: the wanderer about 330 tall.
+    const SCALE: f64 = 0.36;
+    /// The bible's night-sky colour, #040b17.
+    fn sky() -> Color {
+        Color::srgb8(4, 11, 23, 255)
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+                return value;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    fn device() -> Result<Gpu, String> {
+        let mut last = String::from("no backends to try");
+        for backends in engine_host::hdr_output::native_backends(cfg!(windows)) {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                ..Default::default()
+            }));
+            match adapter {
+                Ok(adapter) => return block_on(Gpu::new(adapter)),
+                Err(e) => last = format!("no GPU adapter on {backends:?}: {e}"),
+            }
+        }
+        Err(last)
+    }
+
+    pub fn run() -> Result<(), String> {
+        let folder = std::env::args()
+            .nth(1)
+            .unwrap_or_else(|| "target/bar-test-shots".into());
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let gpu = device()?;
+        println!("rendering on {}", gpu.adapter.get_info().name);
+        let mut renderer = Renderer::with_samples(&gpu, 4)?;
+        renderer.set_hdr(&gpu, false)?;
+        wanderer::load(&gpu, &mut renderer)?;
+
+        let skeleton = wanderer::skeleton();
+        let slots = wanderer::slots();
+        engine_core::slots::check_slots(&skeleton, &slots)?;
+        let clips = wanderer::bone_clips();
+        for clip in &clips {
+            clip.check(&skeleton)?;
+        }
+        let mut scene = Scene::new();
+        let mut at = Transform::at(TILE.0 * 0.5, TILE.1 - 24.0);
+        at.scale = (SCALE, SCALE);
+        let rig = add_rig(&mut scene, Pass::World, None, 1, at, &skeleton);
+        add_slots(&mut scene, &rig, &slots, &[&wanderer::skin()]);
+        scene.teleport_view(View::new((TILE.0 * 0.5, TILE.1 * 0.5), 1.0));
+
+        let rest = skeleton.setup_pose();
+        let rows: Vec<(&str, Vec<Tile>)> = vec![
+            (
+                "idle",
+                [None]
+                    .into_iter()
+                    .chain([0.0, 0.6, 1.2, 1.8].map(|t| Some((IDLE, t))))
+                    .collect(),
+            ),
+            (
+                "walk",
+                (0..8).map(|i| Some((WALK, f64::from(i) * 0.1))).collect(),
+            ),
+            (
+                "jump",
+                [0.0, 0.1, 0.2, 0.3, 0.45].map(|t| Some((JUMP, t))).to_vec(),
+            ),
+            (
+                "land",
+                [0.0, 0.08, 0.16, 0.28, 0.4]
+                    .map(|t| Some((LAND, t)))
+                    .to_vec(),
+            ),
+        ];
+        let size = (TILE.0 as u32, TILE.1 as u32);
+        let columns = rows.iter().map(|(_, r)| r.len()).max().unwrap_or(1) as u32;
+        let sheet_size = (size.0 * columns, size.1 * rows.len() as u32);
+        let mut sheet = vec![0u8; (sheet_size.0 * sheet_size.1 * 4) as usize];
+        for (row, (name, tiles)) in rows.iter().enumerate() {
+            for (column, tile) in tiles.iter().enumerate() {
+                let pose = match tile {
+                    None => rest.clone(),
+                    Some((clip, time)) => wanderer::pose_at(&skeleton, &clips, *clip, *time),
+                };
+                for (node, local) in rig.bones.iter().zip(&pose.local) {
+                    scene.teleport(*node, *local);
+                }
+                let target = Target::new(&gpu, size);
+                let frame = scene.frame(1.0, TILE);
+                renderer.render(&gpu, &frame, TILE, &target, sky());
+                let rgba = block_on(read_rgba(&gpu, &target))?;
+                let path = format!("{folder}/wanderer-{name}-{column}.png");
+                std::fs::write(&path, Image::new(size, rgba.clone())?.encode_png()?)
+                    .map_err(|e| e.to_string())?;
+                for y in 0..size.1 {
+                    let from = (y * size.0 * 4) as usize;
+                    let to = (((row as u32 * size.1 + y) * sheet_size.0 + column as u32 * size.0)
+                        * 4) as usize;
+                    sheet[to..to + (size.0 * 4) as usize]
+                        .copy_from_slice(&rgba[from..from + (size.0 * 4) as usize]);
+                }
+            }
+        }
+        let path = format!("{folder}/wanderer-clips.png");
+        std::fs::write(&path, Image::new(sheet_size, sheet)?.encode_png()?)
+            .map_err(|e| e.to_string())?;
+        println!("{path}");
+        Ok(())
+    }
+}

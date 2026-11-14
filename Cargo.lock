@@ -484,6 +484,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bar-test"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-core",
+ "engine-host",
+ "engine-render",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
