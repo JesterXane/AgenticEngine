@@ -21,6 +21,7 @@ use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
 use crate::affordances::{Affordance, AffordanceId, Affordances};
+use crate::beliefs::Beliefs;
 use crate::choice::{Choice, Doer, Knowledge, chances, choose, idle, nearby_knowing};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
@@ -148,6 +149,8 @@ type Decider<'a> = (
         Option<&'a KnownEntities>,
         // What it remembers, for the affordances whose appeal reads memories of the other.
         Option<&'a Episodes>,
+        // What it believes of the others, which it acts on in place of what they show.
+        Option<&'a Beliefs>,
     ),
 );
 
@@ -196,6 +199,7 @@ pub fn decide(
     showing.sort_unstable_by_key(|(entity, _)| *entity);
     let reads_memories = affordances.reads_memories();
     let reads_doings = affordances.reads_doings();
+    let belief_rates = census.belief_rates();
     let sight = |entity: Entity| {
         showing
             .binary_search_by_key(&entity, |(shower, _)| *shower)
@@ -209,12 +213,26 @@ pub fn decide(
                 return;
             }
             let (drives, mut moods, traits, temperament) = feelings;
-            let (relationships, places, known, episodes) = others;
+            let (relationships, places, known, episodes, beliefs) = others;
+            // How it takes someone in sight to be: as it believes, if it holds beliefs and has
+            // one of them, and otherwise as they show. First impressions linger.
+            let seen_as = |percept: &Percept| -> Option<Shown> {
+                let shows = sight(percept.entity);
+                let Some((beliefs, number)) = beliefs.zip(percept.number) else {
+                    return shows;
+                };
+                match shows {
+                    Some(shows) => beliefs
+                        .of_seen(number, &shows, now, &belief_rates)
+                        .or(Some(shows)),
+                    None => None,
+                }
+            };
             // Looking round before choosing: cheer is lost to the one seen most better off.
             if let (Some(envy), Some(moods)) = (affordances.envy(), moods.as_deref_mut()) {
                 let gap = percepts
                     .iter()
-                    .filter_map(|percept| sight(percept.entity))
+                    .filter_map(|percept| seen_as(&percept))
                     .map(|shown| envy.gap(drives, Some(&*moods), &shown))
                     .fold(0.0, f32::max);
                 if gap > 0.0 {
@@ -253,7 +271,7 @@ pub fn decide(
             let know = |percept: &Percept| Knowledge {
                 shares: shares.clone(),
                 anyone: anyone.clone(),
-                shown: sight(percept.entity),
+                shown: seen_as(percept),
                 memories: match percept.number {
                     Some(number) => recalled
                         .iter()
@@ -271,10 +289,15 @@ pub fn decide(
                 &know,
             ));
             if let Some(known) = known {
+                // What it believes of someone it would travel to, if it holds beliefs.
+                let believed = |number: EntityNumber| {
+                    beliefs.and_then(|beliefs| beliefs.of(number, now, &belief_rates))
+                };
                 let traveller = Traveller {
                     here,
                     known,
                     places,
+                    believed: beliefs.is_some().then_some(&believed),
                 };
                 let mut ways = journeys(&traveller, &doer, &surroundings, &entity_of, &settings);
                 // Setting off is joined as an act is: every way out of here gains the pull of

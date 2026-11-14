@@ -19,10 +19,14 @@
 
 use engine_core::math::exp;
 use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::query::Query;
+use engine_ecs::schedule::{Res, ResMut};
 
-use crate::data::{MAX_DRIVES, MAX_MOODS};
+use crate::data::{FeelingsSchema, MAX_DRIVES, MAX_MOODS};
+use crate::feelings::GameTime;
 use crate::known::EntityNumber;
-use crate::senses::Shown;
+use crate::senses::{Census, Percepts, Shown};
 
 /// How many people a mind holds a belief of.
 pub const BELIEFS: usize = 16;
@@ -353,4 +357,45 @@ impl Beliefs {
             },
         }
     }
+}
+
+/// Has every awake mind that holds beliefs look at those in sight: everyone it perceives that
+/// has a number and shows something ([`Beliefs::see`]). It also leaves the rates a belief is
+/// read with in the [`Census`], where [`decide`](crate::decisions::decide) finds them.
+///
+/// A game adds it to a step phase as `believe.in_set(SENSES_SET).after("perceive")`, after
+/// `show_minds`. It may be given tick rates: a belief counts time in sight by the clock, not by
+/// looks. It needs the [`GameTime`], [`FeelingsSchema`] and [`Census`] resources, and does
+/// nothing where the feelings document has no `beliefs` section.
+pub fn believe(
+    time: Res<GameTime>,
+    schema: Res<FeelingsSchema>,
+    mut census: ResMut<Census>,
+    mut minds: Query<(&Percepts, &mut Beliefs)>,
+) {
+    let Some(rates) = schema.belief_rates() else {
+        census.set_belief_rates(BeliefRates::STILL);
+        return;
+    };
+    census.set_belief_rates(rates);
+    let now = time.seconds;
+    if now.is_nan() {
+        return;
+    }
+    // What each mind shows, by entity.
+    let mut showing: Vec<(Entity, Shown)> = census.showing().to_vec();
+    showing.sort_unstable_by_key(|(entity, _)| *entity);
+    let mut sights: Vec<(EntityNumber, Shown)> = Vec::new();
+    minds.for_each(|(percepts, beliefs)| {
+        sights.clear();
+        for percept in percepts.iter() {
+            let Some(number) = percept.number else {
+                continue;
+            };
+            if let Ok(at) = showing.binary_search_by_key(&percept.entity, |(shower, _)| *shower) {
+                sights.push((number, showing[at].1));
+            }
+        }
+        beliefs.see(&sights, now, &rates);
+    });
 }

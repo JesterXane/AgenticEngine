@@ -278,6 +278,7 @@ impl Mind {
             here: HOME,
             known: &self.known,
             places: Some(&self.places),
+            believed: None,
         };
         let doer = Doer {
             drives: Some(&self.drives),
@@ -435,6 +436,7 @@ fn the_place_and_travel_weights_scale_their_terms() {
         here: HOME,
         known: &mind.known,
         places: Some(&mind.places),
+        believed: None,
     };
     let doer = Doer {
         drives: Some(&mind.drives),

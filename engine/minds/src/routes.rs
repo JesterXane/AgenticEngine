@@ -16,11 +16,12 @@ use engine_behavior::path::{Graph, astar};
 use engine_ecs::entity::Entity;
 
 use crate::affordances::Affordances;
-use crate::choice::{Candidate, Choice, Doer, score};
+use crate::choice::{Candidate, Choice, Doer, score_seeing};
 use crate::decisions::DecisionSettings;
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::places::{PlaceFeelings, PlaceTime};
+use crate::senses::Shown;
 
 /// A* works in whole numbers, so a route's cost is counted in thousandths.
 const COST_UNITS: f64 = 1000.0;
@@ -126,6 +127,10 @@ pub struct Traveller<'a> {
     pub known: &'a KnownEntities,
     /// How it feels about places, if it has the place feelings part.
     pub places: Option<&'a PlaceFeelings>,
+    /// How it believes someone it knows of to be, if it holds beliefs (decided Nov 14,
+    /// `DECISIONS.md`, "organic events, build 9"): what an act done to them at the journey's
+    /// end is hoped to be worth is read from this.
+    pub believed: Option<&'a dyn Fn(EntityNumber) -> Option<Shown>>,
 }
 
 /// The best score the NPC would get in `region` now, among the affordances offered by named
@@ -147,8 +152,15 @@ fn hope(
             continue;
         };
         let target = entity_of(number);
+        let believed = traveller.believed.and_then(|believed| believed(number));
         for (_, affordance) in surroundings.affordances.offered_by(kind) {
-            best = best.max(score(affordance, doer, target, settings));
+            best = best.max(score_seeing(
+                affordance,
+                doer,
+                target,
+                believed.as_ref(),
+                settings,
+            ));
         }
     }
     best

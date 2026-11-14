@@ -20,6 +20,7 @@ use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
 use crate::affordances::AffordanceId;
+use crate::beliefs::BeliefRates;
 use crate::data::{KindId, MAX_DRIVES, MAX_MOODS};
 use crate::feelings::{Drives, Moods};
 use crate::geography::RegionId;
@@ -191,6 +192,9 @@ pub struct Census {
     showing: Vec<(Entity, Shown)>,
     /// What the minds awake in each region are doing, for the regions that have any.
     doings: Vec<Doings>,
+    /// How beliefs change with time, as the game's feelings document has it. Nothing fades and
+    /// nothing is put right until [`believe`](crate::beliefs::believe) has run.
+    belief_rates: BeliefRates,
 }
 
 /// What the minds awake in one region are doing (decided Nov 14, `DECISIONS.md`, "organic
@@ -286,6 +290,16 @@ impl Census {
     pub fn share_leaving(&self, region: RegionId) -> f32 {
         self.doings(region)
             .map_or(0.0, |doings| share_of_others(doings.leaving, doings.minds))
+    }
+
+    /// How beliefs change with time: what a mind's beliefs are read with.
+    pub fn belief_rates(&self) -> BeliefRates {
+        self.belief_rates
+    }
+
+    /// Sets how beliefs change with time.
+    pub(crate) fn set_belief_rates(&mut self, rates: BeliefRates) {
+        self.belief_rates = rates;
     }
 
     /// Replaces what the minds in each region are doing.
