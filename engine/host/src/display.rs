@@ -219,6 +219,9 @@ impl Display {
             gpu: &self.gpu,
             renderer: &mut self.renderer,
         });
+        // Every shader compiles now, at load, not on the frame that first draws it
+        // (`DECISIONS.md`, "Track G, the first-hit stall: shaders compile at game load").
+        self.renderer.compile_pipelines(&self.gpu);
     }
 
     /// True once the device is lost ([`Gpu::is_lost`]); the host then builds a new display.

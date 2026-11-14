@@ -5375,22 +5375,6 @@ const SIX_LIGHT_KINDS: [Kind; 4] = [
     Kind::SixLightRays,
 ];
 
-/// Whether a pipeline kind draws particles (the item, motion, count and GI variants).
-fn is_particle_kind(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Particles | Kind::VelParticles | Kind::CountParticles | Kind::GiParticles(_)
-    )
-}
-
-/// Whether a frame's batches draw any particles.
-fn draws_particles(batches: &Batches) -> bool {
-    batches
-        .draws
-        .iter()
-        .any(|d| matches!(d.source, Source::Particles(_)))
-}
-
 /// A texture's coverage mask is at most this many texels a side.
 const MASK_SIDE: u32 = 64;
 
@@ -6828,11 +6812,15 @@ pub struct Renderer {
     overdraw_target: Option<Offscreen>,
     /// The last rendered frame's passes and target memory.
     frame_cost: Option<FrameCost>,
-    /// Whether the frame being rendered draws particles: their pipelines are built only for a
-    /// frame that does, not up front, for load time and so a renderer needs no particle shader
-    /// until one is drawn (`DECISIONS.md`, "Track G, the modules' test runs: WARP and the Wasm
-    /// runner", and "3d step 9, making the syllables", point 3).
-    particles_this_frame: bool,
+    /// Whether [`Renderer::compile_pipelines`] has run: from then on a change of HDR or HDR
+    /// output compiles everything for the new formats at once too (`DECISIONS.md`, "Track G,
+    /// the first-hit stall: shaders compile at game load").
+    compile_all: bool,
+    /// GI was set after [`Renderer::compile_pipelines`]: the next frame compiles first.
+    compile_pending: bool,
+    /// Whether a frame is being drawn, and how many pipelines frames have had to make.
+    in_frame: bool,
+    frame_pipelines: usize,
 }
 
 /// How many frames the overlay averages.
@@ -7438,7 +7426,10 @@ impl Renderer {
             gi_debug: None,
             overdraw_target: None,
             frame_cost: None,
-            particles_this_frame: false,
+            compile_all: false,
+            compile_pending: false,
+            in_frame: false,
+            frame_pipelines: 0,
         };
         for kind in ITEM_KINDS {
             renderer.pipeline(gpu, kind, TARGET_FORMAT, samples);
@@ -7486,6 +7477,9 @@ impl Renderer {
             return Err("HDR output needs HDR rendering: turn HDR output off first".into());
         }
         self.hdr = on;
+        if self.compile_all {
+            self.compile_pipelines(gpu);
+        }
         Ok(())
     }
 
@@ -7508,6 +7502,9 @@ impl Renderer {
             }
         }
         self.hdr_output = levels;
+        if self.compile_all {
+            self.compile_pipelines(gpu);
+        }
         Ok(())
     }
 
@@ -7546,10 +7543,6 @@ impl Renderer {
         samples: u32,
         depth: Option<DepthMode>,
     ) {
-        // Particle pipelines wait for a frame that draws particles.
-        if is_particle_kind(kind) && !self.particles_this_frame {
-            return;
-        }
         let made = match depth {
             None => self.pipelines.contains_key(&(kind, format, samples)),
             Some(mode) => self
@@ -8673,6 +8666,9 @@ impl Renderer {
         } else {
             create_pipeline(gpu, desc)
         };
+        if self.in_frame {
+            self.frame_pipelines += 1;
+        }
         match depth {
             None => {
                 self.pipelines.insert((key, format, samples), pipeline);
@@ -8681,6 +8677,198 @@ impl Renderer {
                 self.depth_pipelines
                     .insert((key, format, samples, mode), pipeline);
             }
+        }
+    }
+
+    /// Compiles every pipeline a frame can use with this renderer's samples, HDR and HDR output
+    /// on this device, so no frame compiles a shader (`DECISIONS.md`, "Track G, the first-hit
+    /// stall: shaders compile at game load"): the host calls it once the game has loaded, and from
+    /// then on [`Renderer::set_hdr`] and [`Renderer::set_hdr_output`] compile for their new
+    /// formats at once too, and [`Renderer::set_gi`] on the next frame, before it draws. It
+    /// mirrors what [`Renderer::render`] asks for, with every feature on; GI's only with GI set
+    /// (its cascades alone take about 18 s in FXC), and not the debug views (the overdraw view
+    /// and GI's). A renderer that never calls it makes each pipeline on first use.
+    pub fn compile_pipelines(&mut self, gpu: &Gpu) {
+        self.compile_all = true;
+        self.compile_pending = false;
+        let caps = gpu.capabilities();
+        let wasm = cfg!(target_arch = "wasm32");
+        let gi = self.gi_supported && self.gi.is_some();
+        let (hdr, samples) = (self.hdr, self.samples);
+        let group_format = if hdr { HDR_GROUP_FORMAT } else { TARGET_FORMAT };
+        let light_format = if hdr {
+            HDR_GROUP_FORMAT
+        } else {
+            LIGHT_FORMAT_8BIT
+        };
+        let scene_format = if hdr { HDR_SCENE_FORMAT } else { TARGET_FORMAT };
+        let output_format = self.output_format();
+        // Motion blur's kinds wherever it's supported, so turning it on later compiles nothing.
+        let moving = self.motion_blur;
+        let halos = !wasm && caps.half_float_targets;
+        let distorts = hdr && self.distortion;
+        // Straight into the output (and the screen pass), and the composites into it.
+        for kind in ITEM_KINDS {
+            self.pipeline(gpu, kind, output_format, samples);
+        }
+        self.pipeline(gpu, Kind::Over, output_format, samples);
+        self.pipeline(gpu, Kind::Final, output_format, samples);
+        // Each layer group's: full-scale groups have the renderer's samples, others one.
+        let mut group_samples = vec![samples];
+        if samples != 1 {
+            group_samples.push(1);
+        }
+        for &s in &group_samples {
+            let mut kinds = ITEM_KINDS.to_vec();
+            let mut depth_kinds = vec![Kind::Sprites, Kind::Meshes];
+            if moving {
+                kinds.extend(VELOCITY_KINDS);
+                depth_kinds.extend([Kind::VelSprites, Kind::VelMeshes]);
+            }
+            if halos {
+                kinds.push(Kind::Halos);
+                if moving {
+                    kinds.push(Kind::VelHalos);
+                }
+            }
+            if gi {
+                let mut dir = vec![Kind::DirSprites, Kind::HeightDirSprites];
+                if moving {
+                    dir.extend([Kind::VelDirSprites, Kind::VelHeightDirSprites]);
+                }
+                kinds.extend(&dir);
+                depth_kinds.extend(dir);
+            }
+            for kind in kinds {
+                self.pipeline(gpu, kind, group_format, s);
+            }
+            for kind in depth_kinds {
+                for mode in [DepthMode::Test, DepthMode::Write] {
+                    self.pipeline_depth(gpu, kind, group_format, s, Some(mode));
+                }
+            }
+        }
+        self.pipeline(gpu, Kind::Blur, group_format, 1);
+        if halos {
+            for kind in [
+                Kind::HaloMaskSprites,
+                Kind::HaloMaskMeshes,
+                Kind::HaloSeed,
+                Kind::HaloJump,
+            ] {
+                self.pipeline(gpu, kind, HALO_FORMAT, 1);
+            }
+        }
+        if moving {
+            for kind in [Kind::MotionTiles, Kind::MotionNeighbors] {
+                self.pipeline(gpu, kind, OFFSET_FORMAT, 1);
+            }
+            self.pipeline(gpu, Kind::MotionBlur, group_format, 1);
+        }
+        for kind in LIGHT_KINDS.into_iter().chain(SIX_LIGHT_KINDS) {
+            self.pipeline(gpu, kind, light_format, 1);
+        }
+        if distorts {
+            for kind in [Kind::DistortProcedural, Kind::DistortTexture, Kind::Ripples] {
+                self.pipeline(gpu, kind, OFFSET_FORMAT, 1);
+            }
+        }
+        // Distortion and water's resampling, and water's mirror.
+        self.pipeline(gpu, Kind::Distort, scene_format, 1);
+        self.pipeline(gpu, Kind::Mirror, scene_format, 1);
+        // Light shafts.
+        for kind in ITEM_KINDS.into_iter().chain([Kind::Over]) {
+            self.pipeline(gpu, kind, SHAFT_MASK_FORMAT, 1);
+        }
+        for kind in [Kind::ShaftDisc, Kind::ShaftBlur] {
+            self.pipeline(gpu, kind, group_format, 1);
+        }
+        self.pipeline(gpu, Kind::ShaftAdd, scene_format, 1);
+        // The finish, and bloom.
+        self.pipeline(gpu, Kind::Over, scene_format, 1);
+        if hdr {
+            for kind in [
+                Kind::OverBloom,
+                Kind::BloomFirst,
+                Kind::BloomDown,
+                Kind::BloomUp,
+            ] {
+                self.pipeline(gpu, kind, HDR_SCENE_FORMAT, 1);
+            }
+        }
+        if gi {
+            self.gi_pipelines(gpu, light_format);
+        }
+        // The projective ground wherever sprites draw.
+        self.ground_pipelines(gpu);
+    }
+
+    /// GI's own pipelines, for [`Renderer::compile_pipelines`]: its inject kinds, distance field,
+    /// cascades and their variants, and its reads into a group's light.
+    fn gi_pipelines(&mut self, gpu: &Gpu, light_format: wgpu::TextureFormat) {
+        let caps = gpu.capabilities();
+        let half = wgpu::TextureFormat::Rgba16Float;
+        let gi_emission = if caps.half_float_targets {
+            half
+        } else {
+            GI_8BIT_FORMAT
+        };
+        let mut targets = if caps.independent_blend {
+            vec![(GiTarget::All, gi_emission)]
+        } else {
+            vec![
+                (GiTarget::Emission, gi_emission),
+                (GiTarget::Albedo, GI_8BIT_FORMAT),
+                (GiTarget::Transmittance, GI_8BIT_FORMAT),
+            ]
+        };
+        // Height-aware domains' kinds only where a domain is set to march heights.
+        let march = self.gi.as_ref().is_some_and(|g| {
+            g.domains
+                .iter()
+                .any(|d| d.heights.built() != crate::gi::GiHeights::Flat)
+        });
+        if march {
+            targets.push((GiTarget::Heights, GI_HEIGHTS_FORMAT));
+        }
+        for (t, format) in targets {
+            for kind in [
+                Kind::GiSprites(t),
+                Kind::GiMeshes(t),
+                Kind::GiText(t),
+                Kind::GiRays(t),
+                Kind::GiParticles(t),
+            ] {
+                self.pipeline(gpu, kind, format, 1);
+            }
+        }
+        for kind in [Kind::Distort, Kind::GiMirror, Kind::GiMarks] {
+            self.pipeline(gpu, kind, gi_emission, 1);
+        }
+        let seeds = self.gi_seed_format;
+        self.pipeline(gpu, Kind::GiSeed, seeds, 1);
+        self.pipeline(gpu, Kind::GiJump, seeds, 1);
+        self.pipeline(gpu, Kind::GiDistance, wgpu::TextureFormat::R16Float, 1);
+        for kind in [
+            Kind::GiCascade,
+            Kind::GiCascadeTinted,
+            Kind::GiCascadeLights,
+            Kind::GiIntegrate,
+            Kind::GiSurface,
+            Kind::GiDepthLights,
+            Kind::GiCopy,
+        ] {
+            self.pipeline(gpu, kind, half, 1);
+        }
+        if march {
+            for kind in [Kind::GiCascadeHeights, Kind::GiCascadeLightsHeights] {
+                self.pipeline(gpu, kind, half, 1);
+            }
+        }
+        self.pipeline(gpu, Kind::GiCopy, GI_THROUGH_FORMAT, 1);
+        self.pipeline(gpu, Kind::GiRead, light_format, 1);
+        if !cfg!(target_arch = "wasm32") {
+            self.pipeline(gpu, Kind::GiLitRays, light_format, 1);
         }
     }
 
@@ -9587,6 +9775,7 @@ impl Renderer {
             // It steers by GPU time. Where there are no timers it stays where it started.
             self.gpu_timer.set_enabled(true);
         }
+        self.compile_pending = self.compile_all && gi.is_some();
         self.gi = gi;
         Ok(())
     }
@@ -9950,9 +10139,17 @@ impl Renderer {
         self.meshes.len()
     }
 
-    /// How many render pipelines are made (each is made on first use).
+    /// How many render pipelines are made, depth pass variants included (each on first use, or
+    /// all by [`Renderer::compile_pipelines`]).
     pub fn pipeline_count(&self) -> usize {
-        self.pipelines.len()
+        self.pipelines.len() + self.depth_pipelines.len()
+    }
+
+    /// How many pipelines frames ([`Renderer::render`] and [`Renderer::prewarm`]) have had to
+    /// make: none after [`Renderer::compile_pipelines`] (`DECISIONS.md`, "Track G, the first-hit
+    /// stall: shaders compile at game load").
+    pub fn frame_pipelines(&self) -> usize {
+        self.frame_pipelines
     }
 
     /// Makes every pipeline and target `frame` needs at `size`, by drawing it once into a
@@ -10121,6 +10318,24 @@ impl Renderer {
     /// Clears `target` to `clear` (linear, premultiplied) and draws `frame` over it. `viewport`
     /// is the logical size the frame was made for; it is stretched over the whole target.
     pub fn render(
+        &mut self,
+        gpu: &Gpu,
+        frame: &Frame,
+        viewport: (f64, f64),
+        target: &Target,
+        clear: Color,
+    ) -> Stats {
+        if self.compile_pending {
+            self.compile_pipelines(gpu);
+        }
+        self.in_frame = true;
+        let stats = self.render_marked(gpu, frame, viewport, target, clear);
+        self.in_frame = false;
+        stats
+    }
+
+    /// [`Renderer::render`], its pipelines counted as a frame's.
+    fn render_marked(
         &mut self,
         gpu: &Gpu,
         frame: &Frame,
@@ -10351,7 +10566,6 @@ impl Renderer {
                 add(&[&frame.screen]);
             }
         }
-        self.particles_this_frame = draws_particles(&batches);
         self.push_overlay(&mut batches, viewport, target.size);
         if let Some(last) = runs.last_mut() {
             if self.gi_auto.is_some()
@@ -13584,7 +13798,6 @@ impl Renderer {
             let added = batch_passes_at(&passes, device_scale, region, mesh_known, text);
             batches.append(added);
         }
-        self.particles_this_frame = draws_particles(&batches);
         self.push_overlay(&mut batches, viewport, target.size);
         self.upload_meshes(gpu, &batches, frame.time);
         let rows = self.ramps.capacity as f32;
