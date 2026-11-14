@@ -72,7 +72,7 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "07-the-long-way-round",
-        caption: "Six game minutes after the attack. The note under the map counts arrivals before the wolf and since: about as many now go by the ford, the long way round, as come to the mill, where nobody went by the ford before. In the last two of these minutes few come to the mill at all.",
+        caption: "Six game minutes after the attack. The note under the map counts arrivals before the wolf and since: nobody went by the ford, the long way round, before the wolf, and seventeen have since, against forty-six at the mill. In the last two of these minutes about as many go by the ford as come to the mill, five against seven, where some thirty came to the mill every two minutes before; nobody stands at the mill.",
         acts: &[Act::Press(Control::Close)],
         steps: 1_800,
     },

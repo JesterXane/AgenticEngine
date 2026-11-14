@@ -111,6 +111,7 @@ fn the_script_plays_the_showcases_story() {
     assert_eq!(showcase.village().attacks(), 0);
     assert_eq!(afraid(&showcase), 0);
     assert!(showcase.village().arrivals(mill) > 30, "a busy mill");
+    let before_the_wolf = showcase.village().arrivals(mill);
     assert_eq!(
         showcase.village().arrivals(ford),
         0,
@@ -286,11 +287,33 @@ fn the_script_plays_the_showcases_story() {
     assert_eq!(showcase.opened(), None);
     let by_mill = showcase.village().arrivals(mill) - mill_then;
     let by_ford = showcase.village().arrivals(ford) - ford_then;
-    // Before the attack about fifteen a minute arrived at the mill and nobody at the ford.
-    assert!(
-        by_mill * 3 <= 30 && by_ford >= 3,
-        "{by_ford} by the ford, {by_mill} by the mill, in two game minutes"
+    // The seventh caption's counts. Since the wolf: forty-six at the mill, seventeen by the
+    // ford. In the last two game minutes: seven and five, where some thirty came to the mill
+    // every two minutes before the wolf.
+    assert_eq!(
+        (
+            showcase.village().arrivals(mill) - before_the_wolf,
+            showcase.village().arrivals(ford)
+        ),
+        (46, 17),
+        "at the mill and by the ford since the wolf"
     );
+    assert_eq!(
+        (by_mill, by_ford),
+        (7, 5),
+        "at the mill and by the ford in the last two game minutes"
+    );
+    assert!(
+        (28..=36).contains(&(before_the_wolf / 2)),
+        "{before_the_wolf} in the four minutes before the wolf"
+    );
+    let at_the_mill = showcase
+        .village()
+        .villagers()
+        .iter()
+        .filter(|villager| showcase.village().place(villager.entity).region == mill)
+        .count();
+    assert_eq!(at_the_mill, 0, "nobody stands at the mill");
     assert_eq!(afraid(&showcase), 50);
     // The second caption: the wash is lighter there than in the fifth and seventh stills.
     let wash_at_six_minutes = showcase.village().village_feeling(mill).unwrap();
