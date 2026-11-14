@@ -11,10 +11,11 @@ use engine_ecs::entity::Entity;
 use crate::affordances::{Affordance, AffordanceId, Affordances};
 use crate::decisions::DecisionSettings;
 use crate::entropy::NpcRng;
+use crate::events::EventKindId;
 use crate::feelings::{Drives, Moods, Traits};
 use crate::geography::RegionId;
 use crate::relationships::Relationships;
-use crate::senses::{Percepts, Shown};
+use crate::senses::{Percept, Percepts, Shown};
 
 /// The most candidates from what an NPC perceives that are kept: the spec's policy scores up to
 /// this many affordance-target pairs.
@@ -103,6 +104,58 @@ pub fn score_seeing(
             .zip(&shown.drives)
             .map(|(pull, level)| pull * (1.0 - level))
             .sum::<f32>();
+        // Envy: how far the other's level is above the doer's own, and never below.
+        if let Some(drives) = doer.drives {
+            score += exceeding(&appeal.they_exceed_drives, &shown.drives, drives.values());
+        }
+        if let Some(moods) = doer.moods {
+            score += exceeding(&appeal.they_exceed_moods, &shown.moods, moods.values());
+        }
+    }
+    score
+}
+
+/// Σ pull × how far `theirs` is above `mine`, where it is.
+fn exceeding(pulls: &[f32], theirs: &[f32], mine: &[f32]) -> f32 {
+    pulls
+        .iter()
+        .zip(theirs.iter().zip(mine))
+        .map(|(pull, (theirs, mine))| pull * (theirs - mine).max(0.0))
+        .sum()
+}
+
+/// What a doer knows of a target beyond its regard for it: what it sees of it, and what it
+/// remembers of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Knowledge {
+    /// What the target shows, if the doer can see it.
+    pub shown: Option<Shown>,
+    /// The doer's memories about the target: each one's kind and how strong it now is.
+    pub memories: Vec<(EventKindId, f32)>,
+}
+
+/// [`score_seeing`], with what the doer remembers of the target added: for each kind of memory
+/// the affordance's appeal names, its pull × the strength now of every memory of that kind
+/// about the target.
+pub fn score_knowing(
+    affordance: &Affordance,
+    doer: &Doer<'_>,
+    target: Option<Entity>,
+    known: &Knowledge,
+    settings: &DecisionSettings,
+) -> f32 {
+    let mut score = score_seeing(affordance, doer, target, known.shown.as_ref(), settings);
+    for (named, pull) in &affordance.appeal_memories {
+        let Some(kind) = named.kind else {
+            continue;
+        };
+        let strength: f32 = known
+            .memories
+            .iter()
+            .filter(|(what, _)| *what == kind)
+            .map(|(_, strength)| strength)
+            .sum();
+        score += pull * strength;
     }
     score
 }
@@ -154,6 +207,38 @@ pub fn nearby(
     settings: &DecisionSettings,
 ) -> Vec<Candidate> {
     nearby_seeing(percepts, affordances, doer, settings, &|_| None)
+}
+
+/// [`nearby`], scoring each candidate with what `know` says the doer sees and remembers of its
+/// target.
+pub fn nearby_knowing(
+    percepts: &Percepts,
+    affordances: &Affordances,
+    doer: &Doer<'_>,
+    settings: &DecisionSettings,
+    know: &dyn Fn(&Percept) -> Knowledge,
+) -> Vec<Candidate> {
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for percept in percepts.iter() {
+        let Some(kind) = percept.kind else {
+            continue;
+        };
+        let mut known = None;
+        for (id, affordance) in affordances.offered_by(kind) {
+            let known = known.get_or_insert_with(|| know(&percept));
+            candidates.push(Candidate {
+                choice: Choice::Do {
+                    affordance: id,
+                    target: percept.entity,
+                },
+                score: score_knowing(affordance, doer, Some(percept.entity), known, settings),
+            });
+        }
+    }
+    // A stable sort keeps the order they were found in among equal scores.
+    candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+    candidates.truncate(MAX_CANDIDATES);
+    candidates
 }
 
 /// [`nearby`], scoring each candidate with what `sight` says its target shows.

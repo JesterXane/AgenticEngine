@@ -61,6 +61,9 @@ pub struct Affordance {
     pub remember_theirs: Option<Named>,
     /// The memories of each other, by event kind, that it clears from both of the two.
     pub eases: Vec<Named>,
+    /// The pull of each kind of memory the doer holds about the target, multiplied by how
+    /// strong the memory now is: `appeal.memories` in the document.
+    pub appeal_memories: Vec<(Named, f32)>,
     /// What pulls an NPC toward doing it, beyond what it does for unmet drives.
     pub appeal: Appeal,
 }
@@ -91,6 +94,11 @@ pub struct Appeal {
     /// The pull of each of the doer's own needs, multiplied by how unmet it is, whatever the
     /// affordance does for that need: being out of sorts.
     pub needs: [f32; MAX_DRIVES],
+    /// The pull of each drive the doer sees better met in the target than in itself, multiplied
+    /// by how far the target's level is above its own: envy.
+    pub they_exceed_drives: [f32; MAX_DRIVES],
+    /// The same for each mood the target feels more strongly than the doer.
+    pub they_exceed_moods: [f32; MAX_MOODS],
 }
 
 impl Affordance {
@@ -295,6 +303,10 @@ impl Affordances {
             for (eased, named) in affordance.eases.iter_mut().enumerate() {
                 find(named, format!("{path}.eases[{eased}]"));
             }
+            for (named, _) in &mut affordance.appeal_memories {
+                let at = format!("{path}.appeal.memories.{}", named.name);
+                find(named, at);
+            }
         }
         if errors.is_empty() {
             Ok(())
@@ -310,7 +322,16 @@ impl Affordances {
             let appeal = &affordance.appeal;
             appeal.their_moods.iter().any(|&pull| pull != 0.0)
                 || appeal.their_needs.iter().any(|&pull| pull != 0.0)
+                || appeal.they_exceed_drives.iter().any(|&pull| pull != 0.0)
+                || appeal.they_exceed_moods.iter().any(|&pull| pull != 0.0)
         })
+    }
+
+    /// Whether any affordance's appeal reads the doer's memories of the one it is done to.
+    pub fn reads_memories(&self) -> bool {
+        self.list
+            .iter()
+            .any(|affordance| !affordance.appeal_memories.is_empty())
     }
 
     pub fn offered_by(&self, kind: KindId) -> impl Iterator<Item = (AffordanceId, &Affordance)> {
@@ -431,6 +452,7 @@ fn read_affordance(
         Some(value) => read_eases(report, &join(path, "eases"), value),
     };
     let appeal = read_appeal(report, path, entry, feelings);
+    let appeal_memories = read_appeal_memories(report, path, entry);
     let (to_them_drives, to_them_moods) = to_them?;
     let (regard_mine, regard_theirs) = regard?;
     let (remember_mine, remember_theirs) = remember?;
@@ -447,8 +469,80 @@ fn read_affordance(
         remember_mine,
         remember_theirs,
         eases: eases?,
+        appeal_memories: appeal_memories?,
         appeal: appeal?,
     })
+}
+
+/// The `memories` part of an affordance's `appeal`: an event kind's name to a pull, any number.
+fn read_appeal_memories(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+) -> Option<Vec<(Named, f32)>> {
+    let Some(appeal) = member(entry, "appeal").and_then(Json::as_object) else {
+        return Some(Vec::new());
+    };
+    let Some(value) = member(appeal, "memories") else {
+        return Some(Vec::new());
+    };
+    let at = join(&join(path, "appeal"), "memories");
+    let written = report.object(&at, value)?;
+    let mut pulls = Vec::new();
+    let mut all = true;
+    for (name, value) in written {
+        let pull = number(value);
+        if name.is_empty() {
+            report.error(format!("{at}."), "is an empty name");
+            all = false;
+        } else if pull.is_none() {
+            report.error(
+                join(&at, name),
+                format!("has to be a number, and is {}", value.to_text()),
+            );
+            all = false;
+        }
+        if let (false, Some(pull)) = (name.is_empty(), pull) {
+            pulls.push((
+                Named {
+                    name: name.clone(),
+                    kind: None,
+                },
+                pull as f32,
+            ));
+        }
+    }
+    all.then_some(pulls)
+}
+
+/// The `they_exceed` part of an `appeal`: pulls by drive and by mood.
+fn read_they_exceed(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<([f32; MAX_DRIVES], [f32; MAX_MOODS])> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["drives", "moods"]);
+    let drives = read_named(
+        report,
+        path,
+        written,
+        "drives",
+        "drive",
+        &feelings.drive_names(),
+        None,
+    );
+    let moods = read_named(
+        report,
+        path,
+        written,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        None,
+    );
+    Some((drives?, moods?))
 }
 
 /// An event kind's name, not yet linked: a string that isn't empty.
@@ -598,6 +692,8 @@ fn read_appeal(
             "their_moods",
             "their_needs",
             "needs",
+            "memories",
+            "they_exceed",
         ],
     );
     let mut weight = |key: &str| match member(written, key) {
@@ -664,6 +760,13 @@ fn read_appeal(
         &feelings.drive_names(),
         None,
     );
+    let they_exceed = match member(written, "they_exceed") {
+        None => Some(([0.0; MAX_DRIVES], [0.0; MAX_MOODS])),
+        Some(value) => {
+            read_they_exceed(report, &join(&appeal_path, "they_exceed"), value, feelings)
+        }
+    };
+    let (they_exceed_drives, they_exceed_moods) = they_exceed?;
     Some(Appeal {
         base: base?,
         moods: moods?,
@@ -674,5 +777,7 @@ fn read_appeal(
         their_moods: their_moods?,
         their_needs: their_needs?,
         needs: needs?,
+        they_exceed_drives,
+        they_exceed_moods,
     })
 }

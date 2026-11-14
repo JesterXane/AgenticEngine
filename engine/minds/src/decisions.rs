@@ -11,8 +11,9 @@ use crate::data::{DataError, Report, read_number};
 use crate::temperament::{Rate, Temperament};
 
 pub use crate::choice::{
-    Action, Candidate, Choice, Doer, MAX_CANDIDATES, chances, choose, idle, intent_chances, nearby,
-    nearby_seeing, score, score_seeing, target_chances,
+    Action, Candidate, Choice, Doer, Knowledge, MAX_CANDIDATES, chances, choose, idle,
+    intent_chances, nearby, nearby_knowing, nearby_seeing, score, score_knowing, score_seeing,
+    target_chances,
 };
 pub use crate::intent::{Acted, Doing, Intent, Outcome, act, decide, finish_on_time, land_acts};
 

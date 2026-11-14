@@ -21,7 +21,7 @@ use engine_ecs::schedule::Res;
 use engine_ecs::signal::Asleep;
 
 use crate::affordances::{Affordance, AffordanceId, Affordances};
-use crate::choice::{Choice, Doer, chances, choose, idle, nearby_seeing};
+use crate::choice::{Choice, Doer, Knowledge, chances, choose, idle, nearby_knowing};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
@@ -33,7 +33,7 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::routes::{Surroundings, Traveller, journeys};
-use crate::senses::{Census, Percepts, Shown};
+use crate::senses::{Census, Percept, Percepts, Shown};
 use crate::temperament::{self, Rate, Temperament};
 use crate::trace::ChoiceTrace;
 
@@ -136,6 +136,8 @@ type Decider<'a> = (
         Option<&'a Relationships>,
         Option<&'a PlaceFeelings>,
         Option<&'a KnownEntities>,
+        // What it remembers, for the affordances whose appeal reads memories of the other.
+        Option<&'a Episodes>,
     ),
 );
 
@@ -182,6 +184,7 @@ pub fn decide(
         Vec::new()
     };
     showing.sort_unstable_by_key(|(entity, _)| *entity);
+    let reads_memories = affordances.reads_memories();
     let sight = |entity: Entity| {
         showing
             .binary_search_by_key(&entity, |(shower, _)| *shower)
@@ -195,7 +198,7 @@ pub fn decide(
                 return;
             }
             let (drives, moods, traits, temperament) = feelings;
-            let (relationships, places, known) = others;
+            let (relationships, places, known, episodes) = others;
             // The document's settings as this NPC's trait has them.
             let settings = settings.tempered(temperament);
             let doer = Doer {
@@ -206,12 +209,28 @@ pub fn decide(
             };
             let here = whereabouts.0;
             let mut candidates = vec![idle(&settings)];
-            candidates.extend(nearby_seeing(
+            // What it remembers, each memory at its strength now, if any appeal reads memories.
+            let recalled = match episodes {
+                Some(episodes) if reads_memories => episodes.as_of(now),
+                _ => Vec::new(),
+            };
+            let know = |percept: &Percept| Knowledge {
+                shown: sight(percept.entity),
+                memories: match percept.number {
+                    Some(number) => recalled
+                        .iter()
+                        .filter(|held| held.who == Some(number))
+                        .filter_map(|held| held.what.map(|what| (what, held.intensity)))
+                        .collect(),
+                    None => Vec::new(),
+                },
+            };
+            candidates.extend(nearby_knowing(
                 percepts,
                 &affordances,
                 &doer,
                 &settings,
-                &sight,
+                &know,
             ));
             if let Some(known) = known {
                 let traveller = Traveller {
