@@ -14,7 +14,7 @@ seed = 3302
 [model]
 workflow = "templates/flux2-klein-base-4b-inpaint-full.api.json"
 workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
-reference = "45834654911f1ae73d3754b270a540687de8767d91d9bec977004af8b40ec971"
+reference = "401b57893768326eb39b280f54d3f0c27c30ca24efb252ba25b26493b351615c"
 prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light with warm lantern glow, matching the surrounding painting exactly, seamless, on a plain flat grey background, a deep blue and moss green cloak, its painted folds continuing, plain cloth with soft warm light on it, the cloth continuing up to the neck"
 negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, lantern, lamp, flame, light source, hand, fingers, arm, face, white"
 width = 384
