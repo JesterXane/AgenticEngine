@@ -6,8 +6,10 @@
     { "name": "company", "half_life_seconds": 150 }
   ],
   "moods": [
-    { "name": "afraid", "half_life_seconds": 120 },
-    { "name": "cheerful", "half_life_seconds": 240 }
+    { "name": "afraid", "half_life_seconds": 120,
+      "events": { "fright": 1.5, "comfort": 0.5 } },
+    { "name": "cheerful", "half_life_seconds": 240,
+      "events": { "fright": 0.5, "comfort": 1.5 } }
   ],
   "traits": ["bold", "sociable"]
 }

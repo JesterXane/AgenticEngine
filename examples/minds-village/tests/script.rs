@@ -57,13 +57,18 @@ fn felt(showcase: &Showcase, name: &str) -> f32 {
         .map_or(0.0, |episode| episode.felt)
 }
 
-/// How afraid a villager's mood is now.
-fn afraid_mood(showcase: &Showcase, name: &str) -> f32 {
+/// How strongly a villager feels one of its moods now.
+fn mood(showcase: &Showcase, name: &str, which: &str) -> f32 {
     let view = inspect(showcase.village().world(), named(showcase, name)).unwrap();
     view.moods
         .iter()
-        .find(|(mood, _)| mood == "afraid")
+        .find(|(mood, _)| mood == which)
         .map_or(0.0, |&(_, level)| level)
+}
+
+/// How afraid a villager's mood is now.
+fn afraid_mood(showcase: &Showcase, name: &str) -> f32 {
+    mood(showcase, name, "afraid")
 }
 
 /// How intense a villager's memory of the wolf is now.
@@ -110,6 +115,17 @@ fn the_script_plays_the_showcases_story() {
         showcase.village().arrivals(ford),
         0,
         "and nobody by the ford"
+    );
+
+    // The third caption: she was about half cheerful when the wolf came, and he more so.
+    let (her_cheer, his_cheer) = (
+        mood(&showcase, "dorothy", "cheerful"),
+        mood(&showcase, "thomas", "cheerful"),
+    );
+    assert!((her_cheer - 0.5).abs() < 0.05, "{her_cheer}");
+    assert!(
+        his_cheer > her_cheer + 0.2,
+        "{his_cheer} against {her_cheer}"
     );
 
     // 2, the wolf.
@@ -159,14 +175,26 @@ fn the_script_plays_the_showcases_story() {
         Some("fearless")
     );
     assert!((multiplier(&showcase, "dorothy", Rate::Fright) - 0.5).abs() < 0.01);
+    // Half of 0.9 for her trait, and a little less for her cheer (the owner's choice, Nov 13:
+    // a witness's mood changes how an event lands).
     let dorothy = mill_feeling(&showcase, "dorothy");
     assert!(
-        (-0.6..=-0.4).contains(&dorothy),
-        "about half of 0.9: {dorothy}"
+        (-0.45..=-0.35).contains(&dorothy),
+        "a little less than half of 0.9: {dorothy}"
     );
     assert!(memory(&showcase, "dorothy") > 0.5, "she saw it");
+    // Her memory keeps the event's own strength, halved by her trait alone.
     let recorded = felt(&showcase, "dorothy");
     assert!((recorded + 0.45).abs() < 0.01, "half of 0.9: {recorded}");
+    assert!(
+        dorothy > recorded,
+        "{dorothy} against her memory's {recorded}"
+    );
+    let her_mood = afraid_mood(&showcase, "dorothy");
+    assert!(
+        (her_mood - 0.65).abs() < 0.01,
+        "the caption's 0.65: {her_mood}"
+    );
 
     play_to(&mut showcase, 3);
     assert_eq!(showcase.opened(), Some("thomas"));
@@ -177,20 +205,22 @@ fn the_script_plays_the_showcases_story() {
     assert!((multiplier(&showcase, "thomas", Rate::Fright) - 2.0).abs() < 0.01);
     let thomas = mill_feeling(&showcase, "thomas");
     assert!(thomas < -0.95, "as afraid as can be: {thomas}");
-    // The third caption: she fears the mill about half as much as he does, and her mood is
-    // about as high as his.
+    // The third caption: she fears the mill less than half as much as he does, and her mood is
+    // higher than his all the same, since he was the more cheerful and neither trait changes
+    // how far a mood swings.
     assert!(
-        (0.4..=0.6).contains(&(dorothy / thomas)),
+        (0.3..0.5).contains(&(dorothy / thomas)),
         "{dorothy} against {thomas}"
     );
-    let (her_mood, his_mood) = (
-        afraid_mood(&showcase, "dorothy"),
-        afraid_mood(&showcase, "thomas"),
-    );
+    let his_mood = afraid_mood(&showcase, "thomas");
     assert!(
-        her_mood > 0.7 && (her_mood - his_mood).abs() < 0.05,
-        "{her_mood} against {his_mood}"
+        (his_mood - 0.53).abs() < 0.01,
+        "the caption's 0.53: {his_mood}"
     );
+    assert!(her_mood > his_mood + 0.05, "{her_mood} against {his_mood}");
+    for name in ["dorothy", "thomas"] {
+        assert!((multiplier(&showcase, name, Rate::MoodSwing) - 1.0).abs() < 0.01);
+    }
     // And the map tells the two apart: Dorothy's figure is clearly paler than Thomas's.
     let (pale, red) = (dot_color(-dorothy), dot_color(-thomas));
     assert!(pale.g > red.g + 0.3, "{pale:?} against {red:?}");

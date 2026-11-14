@@ -4,7 +4,9 @@
 //! the fear fades under fast-forward.
 
 use engine_minds::catalogue::Catalogue;
+use engine_minds::data::FeelingsSchema;
 use engine_minds::episodes::Episodes;
+use engine_minds::feelings::Moods;
 use engine_minds::pace::Pace;
 use engine_minds::places::PlaceFeelings;
 use engine_minds::temperament::{Rate, Temperament};
@@ -123,21 +125,35 @@ fn a_wolf_attack_frightens_those_at_the_mill() {
     village.step();
 
     // The attack lowers the feeling about the mill by 0.9, times what each witness's own
-    // personality trait does to fright: a fearless villager takes half of it, a fearful one all
-    // there is to take.
+    // personality trait does to fright (a fearless villager takes half of it, a fearful one all
+    // there is to take), times what its mood does (the owner's choice, Nov 13): nobody was
+    // afraid yet, and the cheerful take less. The wolf leaves cheer as it was, so it is read
+    // after the step.
+    let schema = village.world().resource::<FeelingsSchema>().unwrap();
+    let cheerful = schema.mood("cheerful").unwrap();
+    assert_eq!(schema.mood("afraid"), Some(0));
+    assert_eq!(cheerful, 1);
+    let mut dulled = 0;
     for &witness in &there {
         let fright = village
             .world()
             .get::<Temperament>(witness)
             .unwrap()
             .get(Rate::Fright);
-        let expected = (-0.9 * fright).max(-1.0);
+        let cheer = village.world().get::<Moods>(witness).unwrap().get(cheerful);
+        let mood = schema.event_scale(&[0.0, cheer], true);
+        assert!((mood - (1.0 - 0.5 * cheer)).abs() < 1e-6, "{mood}");
+        if mood < 0.95 {
+            dulled += 1;
+        }
+        let expected = (-0.9 * fright * mood).max(-1.0);
         assert!(
             (village.feeling(witness, mill) - expected).abs() < 0.001,
             "{} against {expected}",
             village.feeling(witness, mill)
         );
     }
+    assert!(dulled > 0, "nobody at the mill was cheerful");
     assert_eq!(
         afraid_of_the_mill(&village),
         there.len(),

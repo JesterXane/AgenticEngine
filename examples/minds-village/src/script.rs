@@ -44,7 +44,7 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "03-a-fearless-witness",
-        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: her memory records the attack as half as frightening as the event is (the panel's \"felt -0.45\"; the event carries 0.9, which the panel doesn't show), she fears the mill about half as much as Thomas in the next still, and her figure is paler than his. Her mood, afraid, is about as high as his: a trait can't tell one of a game's moods from another.",
+        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: her memory records the attack as half as frightening as the event is (the panel's \"felt -0.45\"; the event carries 0.9, which the panel doesn't show). Her mood when it came counts as well: cheer dulls a fright, and she was about half cheerful, so she fears the mill a little less than that half, and less than half as much as Thomas in the next still; her figure is paler than his. Her mood, afraid, is higher than his all the same, about 0.65 against 0.53: he was the more cheerful of the two when the wolf came, and neither trait changes how far a mood swings.",
         acts: &[Act::Open("dorothy")],
         steps: 2,
     },

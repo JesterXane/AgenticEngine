@@ -428,6 +428,9 @@ pub fn witness(
     }
     let now = time.seconds;
     let at = geography.at(now);
+    // Whether any mood scales events at all. Where none does, nothing below differs from an
+    // event landing as it is.
+    let shaped = schema.moods_shape_events();
     npcs.for_each(
         |(
             entity,
@@ -453,11 +456,31 @@ pub fn witness(
                         roused = true;
                     }
                 }
+                // How the witness's moods, as they are when the event lands, scale it: a fright
+                // by what each mood does to frights, a comfort by what each does to comforts.
+                // An event that changes no place feeling is neither, and lands as it is.
+                let mut scale = 1.0;
+                if shaped
+                    && effects.place_feeling != 0.0
+                    && let Some(moods) = moods.as_deref_mut()
+                {
+                    if let Some(settled) = settled.as_deref_mut() {
+                        settle_to(
+                            now,
+                            &schema,
+                            pace.copied().unwrap_or_default(),
+                            settled,
+                            drives.as_deref_mut(),
+                            Some(&mut *moods),
+                        );
+                    }
+                    scale = schema.event_scale(moods.values(), effects.place_feeling < 0.0);
+                }
                 if effects.place_feeling != 0.0
                     && let Some(places) = places.as_deref_mut()
                 {
                     // A fearless NPC takes less fright, an easily pleased one more comfort.
-                    let change = temperament::felt(temperament, effects.place_feeling);
+                    let change = temperament::felt(temperament, effects.place_feeling) * scale;
                     places.feel(event.region, change, at);
                 }
                 if effects.moods.iter().any(|&change| change != 0.0)
@@ -476,7 +499,7 @@ pub fn witness(
                     let swing = temperament::of(temperament, Rate::MoodSwing);
                     for (index, &change) in effects.moods.iter().enumerate() {
                         if change != 0.0 {
-                            moods.add(index, change * swing);
+                            moods.add(index, change * swing * scale);
                         }
                     }
                 }

@@ -371,11 +371,41 @@ pub struct Fading {
 ///
 /// A rate is given as `half_life_seconds` or as `rate_per_second`, never both. No two of the
 /// names may match, across all three lists, since later documents use a name alone.
+///
+/// A mood may also say what it does to the events its NPC witnesses (decided Nov 13,
+/// `DECISIONS.md`, "Living Minds Phase 1 step 2c"):
+///
+/// ```json
+/// { "name": "afraid", "half_life_seconds": 120, "events": { "fright": 1.5, "comfort": 0.5 } }
+/// ```
+///
+/// `fright` is what a frightening event is multiplied by when the mood is at its full 1, and
+/// `comfort` the same for a pleasant one; each is 0 or more, and 1, which changes nothing, if
+/// left out. Between no mood and full mood the multiplier runs evenly from 1.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeelingsSchema {
     drives: Vec<Fading>,
     moods: Vec<Fading>,
+    /// What each mood does to events, mood for mood with `moods`.
+    mood_events: Vec<MoodOnEvents>,
     traits: Vec<String>,
+}
+
+/// What a mood at its full 1 multiplies a witnessed event by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoodOnEvents {
+    /// For a frightening event: one that lowers the feeling about its place.
+    pub fright: f32,
+    /// For a pleasant event: one that raises it.
+    pub comfort: f32,
+}
+
+impl MoodOnEvents {
+    /// A mood that changes nothing about an event.
+    pub const NONE: MoodOnEvents = MoodOnEvents {
+        fright: 1.0,
+        comfort: 1.0,
+    };
 }
 
 impl FeelingsSchema {
@@ -385,13 +415,28 @@ impl FeelingsSchema {
         let mut schema = FeelingsSchema {
             drives: Vec::new(),
             moods: Vec::new(),
+            mood_events: Vec::new(),
             traits: Vec::new(),
         };
         if let Some(Json::Object(members)) = report.document(text) {
             report.keys("", &members, &["drives", "moods", "traits"]);
             let mut taken = Vec::new();
-            schema.drives = read_fading(&mut report, &members, "drives", MAX_DRIVES, &mut taken);
-            schema.moods = read_fading(&mut report, &members, "moods", MAX_MOODS, &mut taken);
+            schema.drives = read_fading(
+                &mut report,
+                &members,
+                "drives",
+                MAX_DRIVES,
+                &mut taken,
+                None,
+            );
+            schema.moods = read_fading(
+                &mut report,
+                &members,
+                "moods",
+                MAX_MOODS,
+                &mut taken,
+                Some(&mut schema.mood_events),
+            );
             if let Some(items) = report.array("", &members, "traits") {
                 too_many(&mut report, "traits", items.len(), MAX_TRAITS);
                 for (index, item) in items.iter().enumerate() {
@@ -434,6 +479,33 @@ impl FeelingsSchema {
     pub fn trait_index(&self, name: &str) -> Option<usize> {
         self.traits.iter().position(|known| known == name)
     }
+
+    /// What a mood does to the events its NPC witnesses. Nothing, for a mood that doesn't say
+    /// and for one there isn't.
+    pub fn mood_on_events(&self, mood: usize) -> MoodOnEvents {
+        self.mood_events
+            .get(mood)
+            .copied()
+            .unwrap_or(MoodOnEvents::NONE)
+    }
+
+    /// Whether any mood does anything to events.
+    pub fn moods_shape_events(&self) -> bool {
+        self.mood_events.iter().any(|on| *on != MoodOnEvents::NONE)
+    }
+
+    /// What an NPC in these moods multiplies a witnessed event by: for each mood, evenly from 1
+    /// at no mood to the mood's own multiplier at full mood, all multiplied together. `moods` is
+    /// in the document's order, and a mood past 0 or 1 counts as that end.
+    pub fn event_scale(&self, moods: &[f32], frightening: bool) -> f32 {
+        self.mood_events
+            .iter()
+            .zip(moods)
+            .fold(1.0, |scale, (on, &level)| {
+                let full = if frightening { on.fright } else { on.comfort };
+                scale * (1.0 + level.clamp(0.0, 1.0) * (full - 1.0))
+            })
+    }
 }
 
 fn too_many(report: &mut Report, path: &str, count: usize, most: usize) {
@@ -445,12 +517,15 @@ fn too_many(report: &mut Report, path: &str, count: usize, most: usize) {
     }
 }
 
+/// Reads a list of fading values. `events`, given for moods, takes what each says it does to
+/// events, entry for entry with the list returned.
 fn read_fading(
     report: &mut Report,
     members: &[(String, Json)],
     key: &str,
     most: usize,
     taken: &mut Vec<(String, String)>,
+    mut events: Option<&mut Vec<MoodOnEvents>>,
 ) -> Vec<Fading> {
     let mut list = Vec::new();
     let Some(items) = report.array("", members, key) else {
@@ -462,23 +537,55 @@ fn read_fading(
         let Some(entry) = report.object(&path, item) else {
             continue;
         };
-        report.keys(
-            &path,
-            entry,
-            &["name", "half_life_seconds", "rate_per_second"],
-        );
+        let known: &[&str] = if events.is_some() {
+            &["name", "half_life_seconds", "rate_per_second", "events"]
+        } else {
+            &["name", "half_life_seconds", "rate_per_second"]
+        };
+        report.keys(&path, entry, known);
         let name = report
             .required(&path, entry, "name")
             .and_then(|value| report.name(join(&path, "name"), value, taken));
         let rate = read_rate(report, &path, entry);
-        if let (Some(name), Some(rate_per_second)) = (name, rate) {
+        let on_events = match (&events, member(entry, "events")) {
+            (Some(_), Some(value)) => read_mood_on_events(report, &join(&path, "events"), value),
+            _ => Some(MoodOnEvents::NONE),
+        };
+        if let (Some(name), Some(rate_per_second), Some(on_events)) = (name, rate, on_events) {
             list.push(Fading {
                 name,
                 rate_per_second,
             });
+            if let Some(events) = events.as_deref_mut() {
+                events.push(on_events);
+            }
         }
     }
     list
+}
+
+/// Reads what a mood does to events, reporting every problem in it.
+fn read_mood_on_events(report: &mut Report, path: &str, value: &Json) -> Option<MoodOnEvents> {
+    let entry = report.object(path, value)?;
+    report.keys(path, entry, &["fright", "comfort"]);
+    let mut side = |key: &str| match member(entry, key) {
+        None => Some(1.0),
+        Some(value) => {
+            let by = number(value).filter(|by| *by >= 0.0 && by.is_finite());
+            if by.is_none() {
+                report.error(
+                    join(path, key),
+                    format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                );
+            }
+            by.map(|by| by as f32)
+        }
+    };
+    let (fright, comfort) = (side("fright"), side("comfort"));
+    Some(MoodOnEvents {
+        fright: fright?,
+        comfort: comfort?,
+    })
 }
 
 /// A rate, from a half-life or as the formula's own rate. Exactly one has to be given.
