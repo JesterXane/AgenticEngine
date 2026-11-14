@@ -1562,3 +1562,407 @@ date = "2026-11-14"
 variant = 7
 tile = 7
 sheet = "wanderer-fills"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 0
+file = "v000.png"
+sha256 = "f6bd2a140f4c9ce60ba88f331b95721641918bfda3ab8438c5d830222223ef09"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9220553669861556
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 0
+file = "v000.png"
+sha256 = "f6bd2a140f4c9ce60ba88f331b95721641918bfda3ab8438c5d830222223ef09"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 1
+file = "v001.png"
+sha256 = "1dad273a64dfa94112f92fcb0b2b37e166ec951e61312128c4a84c0b4795bea0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9219957763912524
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 1
+file = "v001.png"
+sha256 = "1dad273a64dfa94112f92fcb0b2b37e166ec951e61312128c4a84c0b4795bea0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 2
+file = "v002.png"
+sha256 = "3e0e9da396c15bf33a64abbc9672db63998ed8b6a3608d6ff7e2349289b22715"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9429994404776193
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 2
+file = "v002.png"
+sha256 = "3e0e9da396c15bf33a64abbc9672db63998ed8b6a3608d6ff7e2349289b22715"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 3
+file = "v003.png"
+sha256 = "73c374a13ed748650f8fdef74ae3496189820b15e91f8fc26a983a574cf5a919"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9255220852752225
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 3
+file = "v003.png"
+sha256 = "73c374a13ed748650f8fdef74ae3496189820b15e91f8fc26a983a574cf5a919"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 4
+file = "v004.png"
+sha256 = "fee41e874257956176b0ad9308e82640e542f7a7d3b97e6018249efa1402b138"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9362658609270528
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 4
+file = "v004.png"
+sha256 = "fee41e874257956176b0ad9308e82640e542f7a7d3b97e6018249efa1402b138"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 5
+file = "v005.png"
+sha256 = "5dec7253122ad6c4836bfccd07fb945580aded57238078f40a84ec452d2afce0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9237858169914912
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "wanderer-hood-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 5
+file = "v005.png"
+sha256 = "5dec7253122ad6c4836bfccd07fb945580aded57238078f40a84ec452d2afce0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 6
+file = "v006.png"
+sha256 = "210893a8a0ad9a7c26786d9bbad720418ebd78e81eb4468782b9df1ef3848ec3"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9381208389871822
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 6
+file = "v006.png"
+sha256 = "210893a8a0ad9a7c26786d9bbad720418ebd78e81eb4468782b9df1ef3848ec3"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 7
+file = "v007.png"
+sha256 = "b38338246ae5b63ef679aeb5c16313a559bc6950b42981621e4d12992ad26af9"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9301373972230113
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 7
+file = "v007.png"
+sha256 = "b38338246ae5b63ef679aeb5c16313a559bc6950b42981621e4d12992ad26af9"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 8
+file = "v008.png"
+sha256 = "f817bec2970807a0bc137eabf0a71761d3e2b91346b1d9042bdc755c7c312c34"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9233127023112606
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 8
+file = "v008.png"
+sha256 = "f817bec2970807a0bc137eabf0a71761d3e2b91346b1d9042bdc755c7c312c34"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 9
+file = "v009.png"
+sha256 = "da5d975c49a9b12cba7137c00ee94ac42725b95dd95201b4bc5a8e6d096900a6"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9339048456795914
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 9
+file = "v009.png"
+sha256 = "da5d975c49a9b12cba7137c00ee94ac42725b95dd95201b4bc5a8e6d096900a6"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 10
+file = "v010.png"
+sha256 = "cb11c21c483e11cec7c1fd689dac06463066b3c8641afe449224dacde20c7442"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.942197360988127
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 10
+file = "v010.png"
+sha256 = "cb11c21c483e11cec7c1fd689dac06463066b3c8641afe449224dacde20c7442"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 11
+file = "v011.png"
+sha256 = "4231ebc658855471d9235b10eff9e7368b34fda9bd9c276061583f5c863e55e3"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9077280389129658
+masters_hash = "af6a5a9e7fa7d66c"
+nearest = "bt-wanderer-hood-fill-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 11
+file = "v011.png"
+sha256 = "4231ebc658855471d9235b10eff9e7368b34fda9bd9c276061583f5c863e55e3"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8008784773060029
+cast_hash = "41c6fcaf08988713"
+nearest = "wanderer-near-hand-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 10
+tile = 0
+sheet = "wanderer-fills"
+round = 2
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-14"
+variant = 10
+sheet = "wanderer-fills"
+master = "bt-wanderer-hood-fill-3.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 8
+tile = 1
+sheet = "wanderer-fills"
+round = 2
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 9
+tile = 2
+sheet = "wanderer-fills"
+round = 2
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-14"
+variant = 11
+tile = 3
+sheet = "wanderer-fills"
+round = 2
