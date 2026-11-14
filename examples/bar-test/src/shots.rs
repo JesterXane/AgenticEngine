@@ -3,7 +3,8 @@
 //! a sheet of poses at 4x MSAA on the forest's night-sky colour, one row a clip: the rest pose
 //! and idle at 0, 0.6, 1.2 and 1.8 s; the walk at eight even steps through its 0.8 s; the jump at
 //! 0, 0.1, 0.2, 0.3 and 0.45 s; the land at 0, 0.08, 0.16, 0.28 and 0.4 s. Each tile is also
-//! written alone (`wanderer-<clip>-<n>.png`).
+//! written alone (`wanderer-<clip>-<n>.png`), and the motion at 30 frames a second in `frames/`
+//! (`idle-`, `walk-` and `jump-<n>.png`, the jump running into its land).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -36,8 +37,8 @@ mod native {
     /// A tile's pose: the rest pose, or a clip at a time.
     type Tile = Option<(ClipId, f64)>;
 
-    /// One tile: wide enough for the cape and a stride, tall enough for the jump's stretch.
-    const TILE: (f64, f64) = (300.0, 380.0);
+    /// One tile: wide enough for the cape and a stride, tall enough for the jump's rise.
+    const TILE: (f64, f64) = (300.0, 440.0);
     /// The rig's scale in the tiles: the wanderer about 330 tall.
     const SCALE: f64 = 0.36;
     /// The bible's night-sky colour, #040b17.
@@ -157,6 +158,64 @@ mod native {
         std::fs::write(&path, Image::new(sheet_size, sheet)?.encode_png()?)
             .map_err(|e| e.to_string())?;
         println!("{path}");
+
+        // The motion, at 30 frames a second: the idle once round, the walk twice round, and a
+        // jump (the root raised on a simple arc while airborne, for reading only: the arc is
+        // gameplay's) into its land and back to rest.
+        let frames = format!("{folder}/frames");
+        std::fs::create_dir_all(&frames).map_err(|e| e.to_string())?;
+        let fps = 30.0;
+        let count = |seconds: f64| (seconds * fps).round() as u32;
+        let (jump_len, air_hold, land_len, rest_hold) = (0.45, 0.25, 0.4, 0.3);
+        let takeoff = 0.15;
+        let airborne = jump_len - takeoff + air_hold;
+        let rise = 60.0;
+        let sequences: [(&str, u32); 3] = [
+            ("idle", count(2.4)),
+            ("walk", count(1.6)),
+            ("jump", count(jump_len + air_hold + land_len + rest_hold)),
+        ];
+        for (name, n) in sequences {
+            for i in 0..n {
+                let t = f64::from(i) / fps;
+                let (pose, lift) = match name {
+                    "idle" => (wanderer::pose_at(&skeleton, &clips, IDLE, t), 0.0),
+                    "walk" => (wanderer::pose_at(&skeleton, &clips, WALK, t % 0.8), 0.0),
+                    _ => {
+                        let air = t - takeoff;
+                        let lift = if (0.0..airborne).contains(&air) {
+                            let u = air / airborne;
+                            4.0 * rise * u * (1.0 - u)
+                        } else {
+                            0.0
+                        };
+                        let pose = if t < jump_len + air_hold {
+                            wanderer::pose_at(&skeleton, &clips, JUMP, t.min(jump_len))
+                        } else if t < jump_len + air_hold + land_len {
+                            wanderer::pose_at(&skeleton, &clips, LAND, t - jump_len - air_hold)
+                        } else {
+                            rest.clone()
+                        };
+                        (pose, lift)
+                    }
+                };
+                for (node, local) in rig.bones.iter().zip(&pose.local) {
+                    scene.teleport(*node, *local);
+                }
+                let mut root = at;
+                root.translation.1 -= lift;
+                scene.teleport(rig.root, root);
+                let target = Target::new(&gpu, size);
+                let frame = scene.frame(1.0, TILE);
+                renderer.render(&gpu, &frame, TILE, &target, sky());
+                let rgba = block_on(read_rgba(&gpu, &target))?;
+                let path = format!("{frames}/{name}-{i:03}.png");
+                std::fs::write(&path, Image::new(size, rgba)?.encode_png()?)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        scene.teleport(rig.root, at);
+        println!("{frames}");
         Ok(())
     }
 }
