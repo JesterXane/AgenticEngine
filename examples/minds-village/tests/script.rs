@@ -6,7 +6,7 @@ use engine_ecs::entity::Entity;
 use engine_minds::inspect::inspect;
 use engine_minds::pace::Pace;
 use engine_minds::temperament::{Rate, Temperament};
-use minds_village::script::{Act, STAGES, play_to};
+use minds_village::script::{Act, STAGES, perform, play_to};
 use minds_village::show::{Control, Showcase, dot_color};
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
@@ -129,8 +129,23 @@ fn the_script_plays_the_showcases_story() {
         "{his_cheer} against {her_cheer}"
     );
 
-    // 2, the wolf.
-    play_to(&mut showcase, 1);
+    // 2, the wolf: the stage's own acts and steps, stopping after the first step to read what
+    // the wolf alone did to Dorothy. The third caption: her trait halves the event's 0.9 and
+    // her cheer takes a quarter off again, to -0.34.
+    assert_eq!(STAGES[1].steps, 45);
+    for &act in STAGES[1].acts {
+        perform(&mut showcase, act);
+    }
+    showcase.step_alone();
+    let dorothy_at_once = mill_feeling(&showcase, "dorothy");
+    assert!(
+        (dorothy_at_once + 0.45 * (1.0 - 0.5 * her_cheer)).abs() < 0.005,
+        "{dorothy_at_once} with her cheer at {her_cheer}"
+    );
+    assert!((dorothy_at_once + 0.34).abs() < 0.005, "{dorothy_at_once}");
+    for _ in 1..STAGES[1].steps {
+        showcase.step_alone();
+    }
     assert_eq!(showcase.village().attacks(), 1);
     let saw_it = afraid(&showcase);
     assert!(saw_it >= 5, "{saw_it} saw it");
@@ -190,6 +205,15 @@ fn the_script_plays_the_showcases_story() {
     assert!(
         dorothy > recorded,
         "{dorothy} against her memory's {recorded}"
+    );
+    // And talk has raised it since the wolf, to the panel's -0.41.
+    assert!(
+        (dorothy + 0.41).abs() < 0.005,
+        "the caption's -0.41: {dorothy}"
+    );
+    assert!(
+        dorothy < dorothy_at_once - 0.05,
+        "{dorothy} six seconds on, {dorothy_at_once} at once"
     );
     let her_mood = afraid_mood(&showcase, "dorothy");
     assert!(
@@ -339,6 +363,11 @@ fn the_script_plays_the_showcases_story() {
     }
     play_to(&mut showcase, 8);
     assert_eq!(showcase.opened(), Some("tabitha"));
+    // The eighth and ninth captions' numbers, as the panels print them.
+    assert!((memory(&showcase, "joan") - 0.30).abs() < 0.005);
+    assert!((memory(&showcase, "tabitha") - 0.10).abs() < 0.005);
+    assert!((felt(&showcase, "joan") + 0.90).abs() < 0.005);
+    assert!((felt(&showcase, "tabitha") + 1.00).abs() < 0.005);
     let (ill, well) = (memory(&showcase, "joan"), memory(&showcase, "tabitha"));
     assert!(ill > 0.2, "joan's memory is still strong: {ill}");
     assert!(

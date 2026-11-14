@@ -38,13 +38,13 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "02-the-wolf",
-        caption: "Six game seconds after a wolf attack at the mill. The thirteen villagers who saw it are reddened, the more the more they fear the mill; four of them were leaving as it came, and are drawn on the roads out or in the next place. The mill's wash is at its lightest here, lighter than in the fifth and seventh stills: it is the whole village's mean feeling, and thirteen of fifty fear the mill so far. The figures at the mill that are not reddened were not there when the wolf came.",
+        caption: "Six game seconds after a wolf attack at the mill. The thirteen villagers who saw it are reddened, the more the more they fear the mill; four of them were leaving as it came, and are drawn on the roads out or in the next place. The mill's wash is lighter here than in the fifth and seventh stills: it is the whole village's mean feeling, and thirteen of fifty fear the mill so far. The figures at the mill that are not reddened were not there when the wolf came.",
         acts: &[Act::Press(Control::Wolf)],
         steps: 45,
     },
     Stage {
         name: "03-a-fearless-witness",
-        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: her memory records the attack as half as frightening as the event is (the panel's \"felt -0.45\"; the event carries 0.9, which the panel doesn't show). Her mood when it came counts as well: cheer dulls a fright, and she was about half cheerful, so she fears the mill a little less than that half, and less than half as much as Thomas in the next still; her figure is paler than his. Her mood, afraid, is higher than his all the same, about 0.65 against 0.53: he was the more cheerful of the two when the wolf came, and neither trait changes how far a mood swings.",
+        caption: "Dorothy saw the wolf. The trait she drew is fearless, which halves what a frightening event does to her feeling about its place: her memory records the attack as half as frightening as the event is (the panel's \"felt -0.45\"; the event carries 0.9, which the panel doesn't show). Her mood when it came counts as well: cheer dulls a fright, and she was about half cheerful, which took a quarter off again, to -0.34. In the six seconds since, talk with someone more frightened has raised her fear to the panel's -0.41, still less than half of Thomas's in the next still, and her figure is paler than his. Her mood, afraid, is higher than his all the same, about 0.65 against 0.53: he was the more cheerful of the two when the wolf came, and neither trait changes how far a mood swings. With a villager open, the wash shows that villager's own feeling about each place, not the village's.",
         acts: &[Act::Open("dorothy")],
         steps: 2,
     },
@@ -78,13 +78,13 @@ pub const STAGES: [Stage; 10] = [
     },
     Stage {
         name: "08-an-ill-witness-an-hour-on",
-        caption: "A game hour of fast-forward later. Joan saw the wolf and was made ill with the button six game seconds after, so everything of hers fades at half pace: her memory of the wolf is about three times as strong as Tabitha's in the next still. Her fear of the mill has faded with the village's, since talk levels it.",
+        caption: "A game hour of fast-forward later. Joan saw the wolf and was made ill with the button six game seconds after, so everything of hers fades at half pace: her memory of the wolf is about three times as strong as Tabitha's in the next still (the panels' intensity, 0.30 against 0.10). Her fear of the mill has faded with the village's, since talk levels it.",
         acts: &[Act::Press(Control::Speed), Act::Open("joan")],
         steps: 1_800,
     },
     Stage {
         name: "09-a-well-witness-an-hour-on",
-        caption: "Four game seconds later: Tabitha, who saw the same attack and stayed well. Her trait treats memories much as Joan's does, and her memory of the wolf has faded to about a third of Joan's.",
+        caption: "Four game seconds later: Tabitha, who saw the same attack and stayed well. Her trait keeps and fades memories much as Joan's does, though it made the attack more frightening to her (the panels' felt, -1.00 against -0.90), and her memory of the wolf has faded to about a third of Joan's.",
         acts: &[Act::Open("tabitha")],
         steps: 2,
     },
