@@ -20,12 +20,14 @@
 use engine_core::math::exp;
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
-use engine_ecs::query::Query;
+use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::{Res, ResMut};
+use engine_ecs::signal::Asleep;
 
 use crate::data::{FeelingsSchema, MAX_DRIVES, MAX_MOODS};
 use crate::feelings::GameTime;
-use crate::known::EntityNumber;
+use crate::gossip::GossipTally;
+use crate::known::{EntityNumber, KnownEntities, WorldNumber};
 use crate::senses::{Census, Percepts, Shown};
 
 /// How many people a mind holds a belief of.
@@ -398,4 +400,53 @@ pub fn believe(
         }
         beliefs.see(&sights, now, &rates);
     });
+}
+
+/// A mind as beliefs are told: what it believes, what it knows of, and its number. Naming
+/// `Asleep` lets a direct lookup reach a sleeping partner.
+type Believer<'a> = (
+    &'a mut Beliefs,
+    Option<&'a KnownEntities>,
+    Option<&'a WorldNumber>,
+    Has<Asleep>,
+);
+
+/// Has the two in each of the step's chats tell each other how others were when last seen or
+/// heard of (decided Nov 14, `DECISIONS.md`, "organic events, build 9"). One way, a teller to
+/// a hearer, from what each believed before either spoke: every belief the teller holds of
+/// someone the hearer knows of, or already holds a belief of, and who isn't the hearer, is
+/// heard ([`Beliefs::hear`]), so the newer sighting wins and a tale stays as old as the
+/// sighting it came from. Nothing is drawn, and trust plays no part.
+///
+/// A game adds it to a step phase, in the gossip set, after `socialize` and before
+/// `tell_news`, which takes the note of who chatted, and **without tick rates**. It needs the
+/// [`GossipTally`] resource. A mind without the [`Beliefs`] part neither tells nor is told. A
+/// sleeping partner tells and is told, as in the rest of a chat.
+pub fn share_beliefs(tally: Res<GossipTally>, mut minds: Query<Believer<'_>>) {
+    for &(starter, partner) in tally.met() {
+        let held = |minds: &mut Query<Believer<'_>>, who: Entity| {
+            minds.get_mut(who).map(|(beliefs, ..)| beliefs.clone())
+        };
+        let (Some(started), Some(joined)) = (held(&mut minds, starter), held(&mut minds, partner))
+        else {
+            continue;
+        };
+        for (told, hearer) in [(&started, partner), (&joined, starter)] {
+            let Some((beliefs, known, number, _)) = minds.get_mut(hearer) else {
+                continue;
+            };
+            let own = number.map(|number| number.0);
+            for belief in told.iter() {
+                let who = belief.who();
+                if Some(who) == own {
+                    continue;
+                }
+                let knows_of =
+                    beliefs.about(who).is_some() || known.is_some_and(|known| known.knows(who));
+                if knows_of {
+                    beliefs.hear(belief);
+                }
+            }
+        }
+    }
 }

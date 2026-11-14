@@ -6,6 +6,7 @@ use engine_ecs::query::Query;
 use engine_ecs::schedule::{ResMut, Schedule};
 use engine_ecs::world::World;
 use engine_minds::affordances::Affordances;
+use engine_minds::beliefs::Beliefs;
 use engine_minds::catalogue::{Catalogue, TraitTally};
 use engine_minds::chance::ChanceEvents;
 use engine_minds::data::FeelingsSchema;
@@ -442,18 +443,84 @@ fn the_same_seed_plays_the_same_minute() {
     assert_ne!(play(5), play(6));
 }
 
+/// The hamlet, with minds that hold beliefs of each other.
+fn believing_hamlet() -> Documents<'static> {
+    Documents {
+        feelings: r#"{
+            "drives": [
+                { "name": "fed", "half_life_seconds": 180 },
+                { "name": "rested", "half_life_seconds": 240 },
+                { "name": "busy", "half_life_seconds": 200 },
+                { "name": "company", "half_life_seconds": 150 }
+            ],
+            "moods": [ { "name": "afraid", "half_life_seconds": 120 } ],
+            "traits": ["bold", "sociable"],
+            "beliefs": { "linger_half_seconds": 30 }
+        }"#,
+        ..hamlet()
+    }
+}
+
+#[test]
+fn minds_hold_beliefs_only_where_the_feelings_document_says_so() {
+    let Built { world, minds } = built(3);
+    assert!(
+        minds
+            .iter()
+            .all(|mind| world.get::<Beliefs>(mind.entity).is_none())
+    );
+    let Built { world, minds } = Loaded::parse(&believing_hamlet())
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(3), &WorldSettings::default())
+        .unwrap();
+    assert_eq!(minds.len(), 6);
+    assert!(minds.iter().all(|mind| {
+        world
+            .get::<Beliefs>(mind.entity)
+            .is_some_and(Beliefs::is_empty)
+    }));
+}
+
+#[test]
+fn villagers_who_start_together_come_to_hold_beliefs_of_each_other() {
+    let loaded = Loaded::parse(&believing_hamlet()).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let Built { mut world, minds } = loaded
+        .build(FixedEntropy::new(3), &WorldSettings::default())
+        .unwrap();
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule
+        .build(&mut world)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    // A game second: every mind has looked round its home, where two others live.
+    run(&mut world, &mut schedule, 60);
+    let rates = loaded.feelings.belief_rates().unwrap();
+    assert_eq!(world.resource::<Census>().unwrap().belief_rates(), rates);
+    let alice = minds.iter().find(|mind| mind.name == "alice").unwrap();
+    let beliefs = world.get::<Beliefs>(alice.entity).unwrap();
+    for housemate in ["agnes", "anne"] {
+        let number = loaded.numbers.named(housemate).unwrap();
+        assert!(beliefs.of(number, 1.0, &rates).is_some(), "{housemate}");
+    }
+    // And of nobody she has not seen.
+    let barnaby = loaded.numbers.named("barnaby").unwrap();
+    assert_eq!(beliefs.of(barnaby, 1.0, &rates), None);
+}
+
 #[test]
 fn the_systems_are_listed_in_the_order_they_run() {
-    assert_eq!(SYSTEMS.len(), 21);
+    assert_eq!(SYSTEMS.len(), 23);
     assert_eq!(SYSTEMS[0], "advance_entropy");
     assert_eq!(SYSTEMS[4], "catch_moods");
     assert_eq!(SYSTEMS[6], "show_minds");
-    assert_eq!(SYSTEMS[12], "tell_news");
-    assert_eq!(SYSTEMS[14], "land_acts");
-    assert_eq!(SYSTEMS[15], "onlook");
-    assert_eq!(SYSTEMS[16], "remember_acts");
-    assert_eq!(SYSTEMS[17], "show_doings");
-    assert_eq!(SYSTEMS[20], "survey_place_feelings");
+    assert_eq!(SYSTEMS[11], "believe");
+    assert_eq!(SYSTEMS[13], "share_beliefs");
+    assert_eq!(SYSTEMS[14], "tell_news");
+    assert_eq!(SYSTEMS[16], "land_acts");
+    assert_eq!(SYSTEMS[17], "onlook");
+    assert_eq!(SYSTEMS[18], "remember_acts");
+    assert_eq!(SYSTEMS[19], "show_doings");
+    assert_eq!(SYSTEMS[22], "survey_place_feelings");
     let mut schedule = Schedule::new();
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);

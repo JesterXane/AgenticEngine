@@ -20,6 +20,7 @@ use engine_ecs::world::{Threads, World, WorldConfig};
 
 use crate::Part;
 use crate::affordances::Affordances;
+use crate::beliefs::{Beliefs, believe, share_beliefs};
 use crate::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
 use crate::catching::{MoodsCaught, catch_moods};
 use crate::chance::{ChanceEvents, chance_events};
@@ -368,6 +369,10 @@ impl Loaded {
                 world.insert(entity, MindTier::default());
                 world.insert(entity, Episodes::default());
                 world.insert(entity, ChoiceTrace::default());
+                // What it believes of the others, where the feelings document has beliefs.
+                if self.feelings.belief_rates().is_some() {
+                    world.insert(entity, Beliefs::default());
+                }
                 minds.push(Mind {
                     name: name.clone(),
                     kind: kind_id,
@@ -415,7 +420,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 21] = [
+pub const SYSTEMS: [&str; 23] = [
     "advance_entropy",
     "tally_traits",
     "finish_on_time",
@@ -427,7 +432,9 @@ pub const SYSTEMS: [&str; 21] = [
     "witness",
     "remember",
     "perceive",
+    "believe",
     "socialize",
+    "share_beliefs",
     "tell_news",
     "act",
     "land_acts",
@@ -476,14 +483,31 @@ pub fn add_systems(schedule: &mut Schedule) {
             .after("remember")
             .tick_rates(mind_rates()),
     );
+    // Each mind that holds beliefs looks at those in sight.
     schedule.add(
-        socialize
-            .in_set(Part::Gossip.set_name())
+        believe
+            .in_set(SENSES_SET)
             .after("perceive")
             .tick_rates(mind_rates()),
     );
-    // Those who chatted tell each other news of what others did.
-    schedule.add(tell_news.in_set(Part::Gossip.set_name()).after("socialize"));
+    schedule.add(
+        socialize
+            .in_set(Part::Gossip.set_name())
+            .after("believe")
+            .tick_rates(mind_rates()),
+    );
+    // Those who chatted tell each other how others were when last seen, and news of what
+    // others did.
+    schedule.add(
+        share_beliefs
+            .in_set(Part::Gossip.set_name())
+            .after("socialize"),
+    );
+    schedule.add(
+        tell_news
+            .in_set(Part::Gossip.set_name())
+            .after("share_beliefs"),
+    );
     schedule.add(
         act.in_set(decisions)
             .after("tell_news")
