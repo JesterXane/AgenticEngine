@@ -444,15 +444,16 @@ fn the_same_seed_plays_the_same_minute() {
 
 #[test]
 fn the_systems_are_listed_in_the_order_they_run() {
-    assert_eq!(SYSTEMS.len(), 20);
+    assert_eq!(SYSTEMS.len(), 21);
     assert_eq!(SYSTEMS[0], "advance_entropy");
     assert_eq!(SYSTEMS[4], "catch_moods");
     assert_eq!(SYSTEMS[6], "show_minds");
-    assert_eq!(SYSTEMS[13], "land_acts");
-    assert_eq!(SYSTEMS[14], "onlook");
-    assert_eq!(SYSTEMS[15], "remember_acts");
-    assert_eq!(SYSTEMS[16], "show_doings");
-    assert_eq!(SYSTEMS[19], "survey_place_feelings");
+    assert_eq!(SYSTEMS[12], "tell_news");
+    assert_eq!(SYSTEMS[14], "land_acts");
+    assert_eq!(SYSTEMS[15], "onlook");
+    assert_eq!(SYSTEMS[16], "remember_acts");
+    assert_eq!(SYSTEMS[17], "show_doings");
+    assert_eq!(SYSTEMS[20], "survey_place_feelings");
     let mut schedule = Schedule::new();
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);

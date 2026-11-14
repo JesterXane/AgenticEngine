@@ -32,7 +32,7 @@ use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, witness};
 use crate::feelings::{GameTime, newborn, settle_feelings};
 use crate::geography::Geography;
-use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize};
+use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
 use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
 use crate::known::{EntityNumbers, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
@@ -415,7 +415,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 20] = [
+pub const SYSTEMS: [&str; 21] = [
     "advance_entropy",
     "tally_traits",
     "finish_on_time",
@@ -428,6 +428,7 @@ pub const SYSTEMS: [&str; 20] = [
     "remember",
     "perceive",
     "socialize",
+    "tell_news",
     "act",
     "land_acts",
     "onlook",
@@ -481,9 +482,11 @@ pub fn add_systems(schedule: &mut Schedule) {
             .after("perceive")
             .tick_rates(mind_rates()),
     );
+    // Those who chatted tell each other news of what others did.
+    schedule.add(tell_news.in_set(Part::Gossip.set_name()).after("socialize"));
     schedule.add(
         act.in_set(decisions)
-            .after("socialize")
+            .after("tell_news")
             .tick_rates(mind_rates()),
     );
     // Acts done to another villager land on both, whatever band either is in.

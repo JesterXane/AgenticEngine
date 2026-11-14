@@ -401,7 +401,7 @@ pub fn fold(
 /// Something one NPC lived through and is to remember, as nobody else there does: its side of an
 /// act between two (decided Nov 14, `DECISIONS.md`, "organic events, build 3").
 /// [`land_acts`](crate::decisions::land_acts) sends it and [`remember`] lays the memory down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lived {
     /// Who remembers it.
     pub by: Entity,
@@ -412,6 +412,9 @@ pub struct Lived {
     pub place: RegionId,
     /// Whom it was with.
     pub who: Option<EntityNumber>,
+    /// How much of the kind's salience the memory has: 1 for something lived through, less for
+    /// a tale heard (decided Nov 14, `DECISIONS.md`, "organic events, build 8").
+    pub share: f32,
 }
 
 /// An NPC as an event can be remembered by it. Naming `Asleep` is what lets an event that wakes
@@ -497,14 +500,15 @@ pub fn remember_acts(
         .read()
         .filter_map(|lived| {
             let effects = kinds.get(lived.what)?.effects;
-            (effects.salience > 0.0).then_some((
+            let intensity = effects.salience * lived.share.clamp(0.0, 1.0);
+            (intensity > 0.0).then_some((
                 lived.by,
                 Episode {
                     what: Some(lived.what),
                     place: lived.place,
                     who: lived.who,
                     felt: effects.place_feeling,
-                    intensity: effects.salience,
+                    intensity,
                     when: now,
                 },
             ))

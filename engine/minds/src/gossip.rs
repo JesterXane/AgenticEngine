@@ -35,16 +35,18 @@ use engine_core::json::Json;
 use engine_core::math;
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
+use engine_ecs::message::MessageWriter;
 use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
 use crate::data::{DataError, Report, join, member, number};
 use crate::entropy::{Entropy, NpcRng, NpcStream};
-use crate::episodes::Episodes;
+use crate::episodes::{Episode, Episodes, Lived};
+use crate::events::{EventKindId, EventKinds};
 use crate::feelings::GameTime;
 use crate::geography::{Geography, MAX_REGIONS, RegionId};
-use crate::known::{EntityNumbers, KnownEntities};
+use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::places::{PlaceFeelings, PlaceTime, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::senses::Census;
@@ -231,11 +233,29 @@ pub struct ChattedAt(pub f64);
 
 impl Component for ChattedAt {}
 
-/// How many chats have happened. A resource, for the harness and for tests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How many chats have happened, and who chatted in the step just run. A resource, for the
+/// harness, for tests, and for [`tell_news`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GossipTally {
     /// Chats since the resource was made, each counted once.
     pub chats: u64,
+    /// The chats of the last step [`socialize`] ran, each as who started it and with whom.
+    met: Vec<(Entity, Entity)>,
+}
+
+impl GossipTally {
+    /// Counts a chat and notes who it was between. [`socialize`] calls it; a game that runs
+    /// chats of its own can too.
+    pub fn record(&mut self, starter: Entity, partner: Entity) {
+        self.chats += 1;
+        self.met.push((starter, partner));
+    }
+
+    /// The chats noted since the note was last cleared: by [`socialize`] at the start of each
+    /// step, and by [`tell_news`] as it takes them.
+    pub fn met(&self) -> &[(Entity, Entity)] {
+        &self.met
+    }
 }
 
 /// What a speaker brings to a chat: its state as it was beforehand.
@@ -469,6 +489,8 @@ pub fn socialize(
     mut tally: ResMut<GossipTally>,
     mut npcs: Query<Gossiper<'_>>,
 ) {
+    // The note of who chatted is of this step alone.
+    tally.met.clear();
     let now = time.seconds;
     if now.is_nan() {
         return;
@@ -513,8 +535,203 @@ pub fn socialize(
         };
         listen(&mut npcs, starter, &joined, &chat, &entropy);
         listen(&mut npcs, partner, &started, &chat, &entropy);
-        tally.chats += 1;
+        tally.record(starter, partner);
     }
+}
+
+/// A mind as news is told: where it is, what it remembers, whom it regards, its temperament
+/// and its number. Naming `Asleep` lets a direct lookup reach a sleeping partner.
+type Teller<'a> = (
+    Entity,
+    &'a Whereabouts,
+    &'a Episodes,
+    Option<&'a mut Relationships>,
+    Option<&'a Temperament>,
+    Option<&'a WorldNumber>,
+    Has<Asleep>,
+);
+
+/// What a teller brings to a chat: its memories, each at its strength now, and its regard for
+/// others, as they were before either told the other anything.
+struct Telling {
+    entity: Entity,
+    number: Option<EntityNumber>,
+    memories: Vec<Episode>,
+    relationships: Option<Relationships>,
+}
+
+/// Has the two in each of the step's chats tell each other news (decided Nov 14,
+/// `DECISIONS.md`, "organic events, build 8"). One way, a teller to a hearer:
+///
+/// - **What is told** is the teller's strongest memory, as it has faded, whose kind says what
+///   it is `told_as`, that names someone other than the two, and that the hearer doesn't hold
+///   already: neither as the tale nor as anything told as that tale about the same one.
+///   One thing a chat, and nothing if there is none. No draw is made.
+/// - **The hearer remembers** the tale, about the same one, where it heard it: at the tale's
+///   salience, or less if the teller's memory is fainter than that. A tale told on (a kind
+///   told as itself) is told at the document's `retold` share of the teller's memory.
+/// - **The hearer's regard** for the one it is about changes by the tale's `heard` regard ×
+///   its belief in the teller (its trust, or the least anyone is believed) × the teller's
+///   slant × its own bend ([`leaning`] for each, good news or bad by the change's trust +
+///   affection − fear) × how faint the tale is × how swayed it is. Of someone it holds no
+///   regard for, also × how gullible it is, which for most is nothing.
+///
+/// What the teller saw excused is not excused in the telling: only the tale passes.
+///
+/// A game adds it to a step phase, in the gossip set, after [`socialize`], **without tick
+/// rates**, and before `remember_acts`, which lays the memory down. It needs the [`GameTime`],
+/// [`EventKinds`], [`GossipSettings`], [`Census`] and [`GossipTally`] resources. It does
+/// nothing unless the gossip document has a `rumour` section. A sleeping partner is told and
+/// tells, as in the rest of a chat.
+pub fn tell_news(
+    time: Res<GameTime>,
+    kinds: Res<EventKinds>,
+    settings: Res<GossipSettings>,
+    census: Res<Census>,
+    mut tally: ResMut<GossipTally>,
+    mut lived: MessageWriter<Lived>,
+    mut npcs: Query<Teller<'_>>,
+) {
+    let met = std::mem::take(&mut tally.met);
+    let now = time.seconds;
+    let Some(rumour) = settings.rumour else {
+        return;
+    };
+    if now.is_nan() {
+        return;
+    }
+    for (starter, partner) in met {
+        let (Some(started), Some(joined)) = (
+            telling_of(&mut npcs, starter, now),
+            telling_of(&mut npcs, partner, now),
+        ) else {
+            continue;
+        };
+        for (teller, hearer) in [(&started, partner), (&joined, starter)] {
+            let Some((_, whereabouts, episodes, relationships, temperament, number, _)) =
+                npcs.get_mut(hearer)
+            else {
+                continue;
+            };
+            let held = episodes.as_of(now);
+            let own_number = number.map(|number| number.0);
+            let Some((memory, subject, told)) = most_on_its_mind(teller, &held, own_number, &kinds)
+            else {
+                continue;
+            };
+            let Some(tale) = kinds.get(told) else {
+                continue;
+            };
+            let salience = tale.effects.salience;
+            if salience <= 0.0 {
+                continue;
+            }
+            // A tale told on is fainter than the teller's own memory of it.
+            let strength = if memory.what == Some(told) {
+                memory.intensity * rumour.retold
+            } else {
+                memory.intensity
+            };
+            let share = (strength / salience).clamp(0.0, 1.0);
+            if share <= 0.0 {
+                continue;
+            }
+            lived.send(Lived {
+                by: hearer,
+                what: told,
+                place: whereabouts.0,
+                who: Some(subject),
+                share,
+            });
+            // And what the hearer comes to think of the one it is about.
+            let (Some(relationships), Some(about)) = (relationships, census.entity_of(subject))
+            else {
+                continue;
+            };
+            if tale.heard == Regard::default() {
+                continue;
+            }
+            let of = |rate: Rate| temperament::of(temperament, rate);
+            let thought = relationships.toward(about);
+            let taken = match thought {
+                Some(_) => of(Rate::Swayed),
+                None => of(Rate::Swayed) * (of(Rate::Gullible) - 1.0).clamp(0.0, 1.0),
+            };
+            if taken <= 0.0 {
+                continue;
+            }
+            let trust = relationships
+                .toward(teller.entity)
+                .map_or(0.0, |regard| regard.trust);
+            let least = (settings.stranger_trust * of(Rate::StrangerTrust)).min(1.0);
+            let belief = trust.max(least);
+            let good = standing(tale.heard) > 0.0;
+            let tellers = teller
+                .relationships
+                .as_ref()
+                .and_then(|held| held.toward(about))
+                .unwrap_or_default();
+            let slant = leaning(tellers, good, rumour.slant);
+            let bend = leaning(thought.unwrap_or_default(), good, rumour.bend);
+            let scale = belief * slant * bend * share * taken;
+            relationships.adjust(
+                about,
+                Regard {
+                    trust: tale.heard.trust * scale,
+                    affection: tale.heard.affection * scale,
+                    fear: tale.heard.fear * scale,
+                },
+            );
+        }
+    }
+}
+
+/// What a mind brings to a chat as a teller, if it is there and remembers anything.
+fn telling_of(npcs: &mut Query<Teller<'_>>, npc: Entity, now: f64) -> Option<Telling> {
+    let (entity, _, episodes, relationships, _, number, _) = npcs.get_mut(npc)?;
+    Some(Telling {
+        entity,
+        number: number.map(|number| number.0),
+        memories: episodes.as_of(now),
+        relationships: relationships.as_deref().cloned(),
+    })
+}
+
+/// The teller's strongest memory that can be told to a hearer who holds `held` and has this
+/// number: the memory, whom it is about, and the kind it is told as. Among equals, the first.
+fn most_on_its_mind(
+    teller: &Telling,
+    held: &[Episode],
+    hearer: Option<EntityNumber>,
+    kinds: &EventKinds,
+) -> Option<(Episode, EntityNumber, EventKindId)> {
+    let told_as = |what: EventKindId| kinds.get(what).and_then(|kind| kind.told_as);
+    let mut best: Option<(Episode, EntityNumber, EventKindId)> = None;
+    for memory in &teller.memories {
+        let (Some(what), Some(subject)) = (memory.what, memory.who) else {
+            continue;
+        };
+        let Some(told) = told_as(what) else {
+            continue;
+        };
+        if memory.intensity <= 0.0 || Some(subject) == hearer || Some(subject) == teller.number {
+            continue;
+        }
+        // The hearer has it already, as the tale or as what the tale is told from.
+        let known = held.iter().any(|own| {
+            own.who == Some(subject)
+                && own
+                    .what
+                    .is_some_and(|kind| kind == told || told_as(kind) == Some(told))
+        });
+        if known {
+            continue;
+        }
+        if best.is_none_or(|(strongest, _, _)| memory.intensity > strongest.intensity) {
+            best = Some((*memory, subject, told));
+        }
+    }
+    best
 }
 
 /// Draws the starter's partner from the other gossipers in its region, asleep or awake, by

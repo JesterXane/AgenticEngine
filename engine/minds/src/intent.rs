@@ -599,6 +599,7 @@ pub fn land_acts(
                     what,
                     place: *place,
                     who,
+                    share: 1.0,
                 });
             }
         }

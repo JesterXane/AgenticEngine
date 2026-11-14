@@ -24,6 +24,7 @@ use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
+use crate::relationships::Regard;
 use crate::temperament::{self, Rate, Temperament};
 use crate::tiers::Roused;
 
@@ -87,6 +88,13 @@ pub struct EventKind {
     /// How it happens by chance, if it does. A game that wants chance events adds
     /// [`chance_events`](crate::chance::chance_events) to its schedule.
     pub chance: Option<Chance>,
+    /// What a memory of this kind is told as in talk: the kind a hearer remembers it as
+    /// (decided Nov 14, `DECISIONS.md`, "organic events, build 8"). A kind that tells as itself
+    /// is a tale, retold fainter each time. Nothing, for a kind that isn't told.
+    pub told_as: Option<EventKindId>,
+    /// For a kind that is heard: the change to a hearer's regard for the one it is about,
+    /// before the hearer's belief in the teller, the teller's slant and the hearer's own bend.
+    pub heard: Regard,
 }
 
 /// The events document. A resource.
@@ -99,6 +107,11 @@ pub struct EventKind {
 ///
 /// Only `name` is required: what a kind leaves out has no effect. `place_feeling` and each mood
 /// change are from −1 to 1.
+///
+/// A kind may say how it passes in talk (decided Nov 14, `DECISIONS.md`, "organic events, build
+/// 8"): `"told_as": "heard_quarrel"` names the kind a hearer remembers it as, and on that kind
+/// `"heard": { "regard": { "trust": -0.04, "affection": -0.04 } }` is what a hearer comes to
+/// think of the one it is about. [`tell_news`](crate::gossip::tell_news) does the telling.
 ///
 /// A kind may also happen by chance (decided Nov 13, `DECISIONS.md`, "Living Minds Phase 1 step
 /// 2b"):
@@ -135,10 +148,25 @@ impl EventKinds {
                 }
                 let mut taken = Vec::new();
                 let moods = feelings.mood_names();
+                // What each kind read says it is told as, by name, with where it says so.
+                let mut told: Vec<(usize, String, String)> = Vec::new();
                 for (index, item) in items.iter().enumerate() {
                     let path = format!("events[{index}]");
-                    if let Some(kind) = read_kind(&mut report, &path, item, &moods, &mut taken) {
+                    if let Some((kind, told_as)) =
+                        read_kind(&mut report, &path, item, &moods, &mut taken)
+                    {
+                        if let Some(name) = told_as {
+                            told.push((kinds.len(), name, join(&path, "told_as")));
+                        }
                         kinds.push(kind);
+                    }
+                }
+                // A kind may be told as one written after it, so they are found once all are
+                // read.
+                for (at, name, path) in told {
+                    match kinds.iter().position(|kind: &EventKind| kind.name == name) {
+                        Some(place) => kinds[at].told_as = Some(EventKindId(place as u16)),
+                        None => report.error(path, format!("\"{name}\" isn't an event kind")),
                     }
                 }
             }
@@ -171,7 +199,7 @@ fn read_kind(
     item: &Json,
     moods: &[&str],
     taken: &mut Vec<(String, String)>,
-) -> Option<EventKind> {
+) -> Option<(EventKind, Option<String>)> {
     let entry = report.object(path, item)?;
     report.keys(
         path,
@@ -184,6 +212,8 @@ fn read_kind(
             "wakes",
             "salience",
             "chance",
+            "told_as",
+            "heard",
         ],
     );
     let name = report
@@ -245,16 +275,72 @@ fn read_kind(
         None => Some(None),
         Some(value) => read_chance(report, &join(path, "chance"), value).map(Some),
     };
-    Some(EventKind {
-        name: name?,
-        effects: Witnessing {
-            place_feeling: place_feeling?,
-            moods: moods?,
-            makes_known: makes_known?,
-            wakes: wakes?,
-            salience: salience?,
+    let told_as = match member(entry, "told_as") {
+        None => Some(None),
+        Some(value) => match value.as_str().filter(|name| !name.is_empty()) {
+            Some(name) => Some(Some(name.to_owned())),
+            None => {
+                report.error(
+                    join(path, "told_as"),
+                    format!("has to be an event kind's name, and is {}", value.to_text()),
+                );
+                None
+            }
         },
-        chance: chance?,
+    };
+    let heard = match member(entry, "heard") {
+        None => Some(Regard::default()),
+        Some(value) => read_heard(report, &join(path, "heard"), value),
+    };
+    Some((
+        EventKind {
+            name: name?,
+            effects: Witnessing {
+                place_feeling: place_feeling?,
+                moods: moods?,
+                makes_known: makes_known?,
+                wakes: wakes?,
+                salience: salience?,
+            },
+            chance: chance?,
+            told_as: None,
+            heard: heard?,
+        },
+        told_as?,
+    ))
+}
+
+/// Reads a kind's `heard`: the change to a hearer's regard for the one it is about.
+fn read_heard(report: &mut Report, path: &str, value: &Json) -> Option<Regard> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["regard"]);
+    let Some(value) = member(written, "regard") else {
+        return Some(Regard::default());
+    };
+    let regard_path = join(path, "regard");
+    let parts = report.object(&regard_path, value)?;
+    report.keys(&regard_path, parts, &["trust", "affection", "fear"]);
+    let mut part = |key: &str| match member(parts, key) {
+        None => Some(0.0),
+        Some(value) => {
+            let change = number(value).filter(|change| (-1.0..=1.0).contains(change));
+            if change.is_none() {
+                report.error(
+                    join(&regard_path, key),
+                    format!(
+                        "has to be a number from -1 to 1, and is {}",
+                        value.to_text()
+                    ),
+                );
+            }
+            change.map(|change| change as f32)
+        }
+    };
+    let (trust, affection, fear) = (part("trust"), part("affection"), part("fear"));
+    Some(Regard {
+        trust: trust?,
+        affection: affection?,
+        fear: fear?,
     })
 }
 
