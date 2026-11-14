@@ -104,6 +104,7 @@ fn settings() -> DecisionSettings {
         travel: 0.1,
         fear_detour: 3.0,
         seconds_per_cost: 120.0,
+        joining_leaving: None,
     }
 }
 

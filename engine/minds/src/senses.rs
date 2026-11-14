@@ -19,6 +19,7 @@ use engine_ecs::query::{Has, Query};
 use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
+use crate::affordances::AffordanceId;
 use crate::data::{KindId, MAX_DRIVES, MAX_MOODS};
 use crate::feelings::{Drives, Moods};
 use crate::geography::RegionId;
@@ -188,6 +189,33 @@ pub struct Census {
     present: Vec<Present>,
     /// What each mind counted shows of itself, in the order counted.
     showing: Vec<(Entity, Shown)>,
+    /// What the minds awake in each region are doing, for the regions that have any.
+    doings: Vec<Doings>,
+}
+
+/// What the minds awake in one region are doing (decided Nov 14, `DECISIONS.md`, "organic
+/// events, build 7"): what a villager there can see of the others when it chooses.
+/// [`show_doings`](crate::decisions::show_doings) counts it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Doings {
+    /// The region.
+    pub region: RegionId,
+    /// How many minds are awake there: everything awake there that has an intent.
+    pub minds: u32,
+    /// How many of them are on their way out of the region.
+    pub leaving: u32,
+    /// How many are doing each act, by the affordance the act is counted as, in id order. An
+    /// act nobody is doing isn't listed.
+    pub acts: Vec<(AffordanceId, u32)>,
+}
+
+/// A count as a share of the others, to one of `minds` that isn't among those counted.
+fn share_of_others(count: u32, minds: u32) -> f32 {
+    if minds < 2 {
+        0.0
+    } else {
+        count as f32 / (minds - 1) as f32
+    }
 }
 
 /// What anyone in the same region can tell of a mind (decided Nov 13, `DECISIONS.md`, "organic
@@ -232,6 +260,37 @@ impl Census {
             .iter()
             .find(|(shower, _)| *shower == entity)
             .map(|(_, shown)| shown)
+    }
+
+    /// What the minds awake in a region are doing. Nothing for a region with none, and nothing
+    /// anywhere unless the game runs `show_doings` and something can be joined.
+    pub fn doings(&self, region: RegionId) -> Option<&Doings> {
+        self.doings.iter().find(|doings| doings.region == region)
+    }
+
+    /// The share of the others awake in a region who are doing an act, as it looks to a mind
+    /// there that is choosing, and so doing none: those doing it out of the minds less one.
+    /// Nothing where it would be alone.
+    pub fn share_doing(&self, region: RegionId, act: AffordanceId) -> f32 {
+        self.doings(region).map_or(0.0, |doings| {
+            let count = doings
+                .acts
+                .iter()
+                .find(|(counted, _)| *counted == act)
+                .map_or(0, |(_, count)| *count);
+            share_of_others(count, doings.minds)
+        })
+    }
+
+    /// The share of the others awake in a region who are on their way out, in the same way.
+    pub fn share_leaving(&self, region: RegionId) -> f32 {
+        self.doings(region)
+            .map_or(0.0, |doings| share_of_others(doings.leaving, doings.minds))
+    }
+
+    /// Replaces what the minds in each region are doing.
+    pub(crate) fn set_doings(&mut self, doings: Vec<Doings>) {
+        self.doings = doings;
     }
 
     /// Every mind counted that shows something, with what it shows, in the order counted.

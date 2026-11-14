@@ -17,7 +17,7 @@ use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
 use engine_ecs::message::{MessageReader, MessageWriter};
 use engine_ecs::query::{Has, Query};
-use engine_ecs::schedule::Res;
+use engine_ecs::schedule::{Res, ResMut};
 use engine_ecs::signal::Asleep;
 
 use crate::affordances::{Affordance, AffordanceId, Affordances};
@@ -34,7 +34,7 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::routes::{Surroundings, Traveller, journeys};
-use crate::senses::{Census, Percept, Percepts, Shown};
+use crate::senses::{Census, Doings, Percept, Percepts, Shown};
 use crate::temperament::{self, Rate, Temperament};
 use crate::trace::ChoiceTrace;
 
@@ -93,6 +93,14 @@ impl Default for Intent {
 }
 
 impl Intent {
+    /// An intent already in hand: for an NPC that starts in the middle of something.
+    pub fn new(doing: Doing) -> Intent {
+        Intent {
+            doing,
+            outcome: None,
+        }
+    }
+
     /// What the NPC is doing.
     pub fn doing(&self) -> Doing {
         self.doing
@@ -187,6 +195,7 @@ pub fn decide(
     };
     showing.sort_unstable_by_key(|(entity, _)| *entity);
     let reads_memories = affordances.reads_memories();
+    let reads_doings = affordances.reads_doings();
     let sight = |entity: Entity| {
         showing
             .binary_search_by_key(&entity, |(shower, _)| *shower)
@@ -232,7 +241,17 @@ pub fn decide(
                 .iter()
                 .filter_map(|held| held.what.map(|what| (what, held.intensity)))
                 .collect();
+            // The share of the others here doing each act being done, if any can be joined.
+            let shares: Vec<(AffordanceId, f32)> = match census.doings(here) {
+                Some(doings) if reads_doings => doings
+                    .acts
+                    .iter()
+                    .map(|&(act, _)| (act, census.share_doing(here, act)))
+                    .collect(),
+                _ => Vec::new(),
+            };
             let know = |percept: &Percept| Knowledge {
+                shares: shares.clone(),
                 anyone: anyone.clone(),
                 shown: sight(percept.entity),
                 memories: match percept.number {
@@ -257,13 +276,18 @@ pub fn decide(
                     known,
                     places,
                 };
-                candidates.extend(journeys(
-                    &traveller,
-                    &doer,
-                    &surroundings,
-                    &entity_of,
-                    &settings,
-                ));
+                let mut ways = journeys(&traveller, &doer, &surroundings, &entity_of, &settings);
+                // Setting off is joined as an act is: every way out of here gains the pull of
+                // the others on their way out, past this NPC's own point.
+                if let Some(joining) = settings.joining_leaving {
+                    let pull = joining.pull_at(census.share_leaving(here), traits);
+                    if pull != 0.0 {
+                        for way in &mut ways {
+                            way.score += pull;
+                        }
+                    }
+                }
+                candidates.extend(ways);
             }
             let choice = choose(
                 &candidates,
@@ -301,6 +325,62 @@ pub fn decide(
             });
         },
     );
+}
+
+/// Counts what the minds awake in each region are doing, into the [`Census`]: how many there
+/// are, how many are on their way out, and how many are doing each act (decided Nov 14,
+/// `DECISIONS.md`, "organic events, build 7"). [`decide`] reads it for the acts that can be
+/// joined and for leaving.
+///
+/// A game adds it to a step phase, in the decisions set, just before [`decide`], and **without
+/// tick rates**: it has to see every mind every step. It needs the [`Census`], [`Affordances`]
+/// and [`DecisionSettings`] resources. Sleepers aren't counted. Where no act can be joined and
+/// leaving can't either, it counts nothing.
+pub fn show_doings(
+    mut census: ResMut<Census>,
+    affordances: Res<Affordances>,
+    settings: Res<DecisionSettings>,
+    mut minds: Query<(&Whereabouts, &Intent)>,
+) {
+    let mut doings: Vec<Doings> = Vec::new();
+    if affordances.reads_doings() || settings.joining_leaving.is_some() {
+        // Where each region's count is in `doings`, by the region's id.
+        let mut places: Vec<Option<usize>> = Vec::new();
+        minds.for_each(|(whereabouts, intent)| {
+            let region = usize::from(whereabouts.0.0);
+            if places.len() <= region {
+                places.resize(region + 1, None);
+            }
+            let place = *places[region].get_or_insert_with(|| {
+                doings.push(Doings {
+                    region: whereabouts.0,
+                    minds: 0,
+                    leaving: 0,
+                    acts: Vec::new(),
+                });
+                doings.len() - 1
+            });
+            let here = &mut doings[place];
+            here.minds += 1;
+            match intent.doing {
+                Doing::Going { .. } => here.leaving += 1,
+                Doing::Acting { affordance, .. } => {
+                    let act = affordances
+                        .get(affordance)
+                        .map_or(affordance, |done| done.counted_as);
+                    match here.acts.iter_mut().find(|(counted, _)| *counted == act) {
+                        Some((_, count)) => *count += 1,
+                        None => here.acts.push((act, 1)),
+                    }
+                }
+                Doing::Undecided | Doing::Idle { .. } => {}
+            }
+        });
+        for here in &mut doings {
+            here.acts.sort_unstable_by_key(|(act, _)| *act);
+        }
+    }
+    census.set_doings(doings);
 }
 
 /// An act that reaches the one it was done to has finished: [`act`] sends this, and

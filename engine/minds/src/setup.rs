@@ -24,7 +24,9 @@ use crate::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
 use crate::catching::{MoodsCaught, catch_moods};
 use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
-use crate::decisions::{DecisionSettings, Intent, act, decide, finish_on_time, land_acts, onlook};
+use crate::decisions::{
+    DecisionSettings, Intent, act, decide, finish_on_time, land_acts, onlook, show_doings,
+};
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, witness};
@@ -177,7 +179,14 @@ impl Loaded {
             .as_ref()
             .and_then(|feelings| take(EventKinds::parse(documents.events, feelings), &mut errors));
         let gossip = take(GossipSettings::parse(documents.gossip), &mut errors);
-        let decisions = take(DecisionSettings::parse(documents.decisions), &mut errors);
+        // How leaving is joined can name traits, which the feelings document holds.
+        let decisions = take(
+            match &feelings {
+                Some(feelings) => DecisionSettings::parse_knowing(documents.decisions, feelings),
+                None => DecisionSettings::parse(documents.decisions),
+            },
+            &mut errors,
+        );
         let tiers = take(TierSettings::parse(documents.tiers), &mut errors);
         let episodes = take(EpisodeSettings::parse(documents.episodes), &mut errors);
         let start = match (&world, &geography) {
@@ -406,7 +415,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 19] = [
+pub const SYSTEMS: [&str; 20] = [
     "advance_entropy",
     "tally_traits",
     "finish_on_time",
@@ -423,6 +432,7 @@ pub const SYSTEMS: [&str; 19] = [
     "land_acts",
     "onlook",
     "remember_acts",
+    "show_doings",
     "decide",
     "forget_the_despawned",
     "survey_place_feelings",
@@ -486,10 +496,12 @@ pub fn add_systems(schedule: &mut Schedule) {
             .in_set(Part::Episodes.set_name())
             .after("onlook"),
     );
+    // What everyone is doing, for those about to choose who may join in.
+    schedule.add(show_doings.in_set(decisions).after("remember_acts"));
     schedule.add(
         decide
             .in_set(decisions)
-            .after("remember_acts")
+            .after("show_doings")
             .tick_rates(mind_rates()),
     );
     schedule.add(

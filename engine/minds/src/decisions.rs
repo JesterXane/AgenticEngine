@@ -7,7 +7,8 @@
 
 use engine_core::json::Json;
 
-use crate::data::{DataError, Report, read_number};
+use crate::affordances::{Joining, read_joining};
+use crate::data::{DataError, FeelingsSchema, Report, member, read_number};
 use crate::temperament::{Rate, Temperament};
 
 pub use crate::choice::{
@@ -17,6 +18,7 @@ pub use crate::choice::{
 };
 pub use crate::intent::{
     Acted, Doing, Intent, Outcome, Seen, act, decide, finish_on_time, land_acts, onlook,
+    show_doings,
 };
 
 /// The decisions document: a game's own values for how its NPCs choose. A resource.
@@ -37,6 +39,18 @@ pub use crate::intent::{
 ///
 /// Every value is required: there are no engine defaults. The spec's starting temperatures are
 /// 0.5 for the intent and 0.8 for the target, as values to tune.
+///
+/// One section is optional (decided Nov 14, `DECISIONS.md`, "organic events, build 7"): how
+/// leaving a place is joined.
+///
+/// ```json
+/// "joining_leaving": { "pull": 0.6, "point": 0.3, "traits": { "bold": 0.3 } }
+/// ```
+///
+/// With it, an NPC that sees a share of the others awake in its region on their way out is
+/// drawn to every journey out of there by `pull` × how far that share is past its own point
+/// ([`Joining`]). Its `traits` are named in the feelings document, so a document that names
+/// any is read with [`DecisionSettings::parse_knowing`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DecisionSettings {
     /// The weight of what an affordance does for the doer's drives.
@@ -57,6 +71,8 @@ pub struct DecisionSettings {
     pub fear_detour: f32,
     /// How long one unit of travel cost takes, in game seconds. 0 or more.
     pub seconds_per_cost: f64,
+    /// How leaving a place is joined, if it is.
+    pub joining_leaving: Option<Joining>,
 }
 
 impl DecisionSettings {
@@ -83,8 +99,22 @@ impl DecisionSettings {
         }
     }
 
-    /// Reads the `decisions` document, or returns every problem in it.
+    /// Reads the `decisions` document, or returns every problem in it. Read this way, a
+    /// `joining_leaving` section can name no traits.
     pub fn parse(text: &str) -> Result<DecisionSettings, Vec<DataError>> {
+        DecisionSettings::read(text, None)
+    }
+
+    /// Reads the `decisions` document with the feelings document, whose traits its
+    /// `joining_leaving` section may name, or returns every problem in it.
+    pub fn parse_knowing(
+        text: &str,
+        feelings: &FeelingsSchema,
+    ) -> Result<DecisionSettings, Vec<DataError>> {
+        DecisionSettings::read(text, Some(&feelings.trait_names()))
+    }
+
+    fn read(text: &str, trait_names: Option<&[&str]>) -> Result<DecisionSettings, Vec<DataError>> {
         const KEYS: [&str; 9] = [
             "need",
             "idle_score",
@@ -98,8 +128,14 @@ impl DecisionSettings {
         ];
         let mut report = Report::new("decisions");
         let mut values = [0.0_f64; 9];
+        let mut joining_leaving = None;
         if let Some(Json::Object(members)) = report.document(text) {
-            report.keys("", &members, &KEYS);
+            let mut known = KEYS.to_vec();
+            known.push("joining_leaving");
+            report.keys("", &members, &known);
+            if let Some(value) = member(&members, "joining_leaving") {
+                joining_leaving = read_joining(&mut report, "joining_leaving", value, trait_names);
+            }
             for (value, key) in values.iter_mut().zip(KEYS) {
                 let read = match key {
                     "need" | "idle_score" | "place" => {
@@ -146,6 +182,7 @@ impl DecisionSettings {
             travel: travel as f32,
             fear_detour: fear_detour as f32,
             seconds_per_cost,
+            joining_leaving,
         })
     }
 }

@@ -157,6 +157,7 @@ fn settings() -> DecisionSettings {
         travel: 0.15,
         fear_detour: 8.0,
         seconds_per_cost: 12.0,
+        joining_leaving: None,
     }
 }
 
@@ -211,6 +212,7 @@ fn knowing(shown: Shown, memories: &[(EventKindId, f32)]) -> Knowledge {
         shown: Some(shown),
         memories: memories.to_vec(),
         anyone: memories.to_vec(),
+        shares: Vec::new(),
     }
 }
 

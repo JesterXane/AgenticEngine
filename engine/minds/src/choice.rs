@@ -134,6 +134,9 @@ pub struct Knowledge {
     pub memories: Vec<(EventKindId, f32)>,
     /// All the doer's memories, whoever each is about: each one's kind and strength now.
     pub anyone: Vec<(EventKindId, f32)>,
+    /// The share of the others awake in the doer's region who are doing each act being done
+    /// there, by the affordance the act is counted as.
+    pub shares: Vec<(AffordanceId, f32)>,
 }
 
 /// [`score_seeing`], with what the doer remembers of the target added: for each kind of memory
@@ -171,6 +174,15 @@ pub fn score_knowing(
             .map(|(_, strength)| strength)
             .sum();
         score += pull * strength;
+    }
+    // And the pull of others doing the same act, past the doer's own point.
+    if let Some(joining) = &affordance.joining {
+        let share = known
+            .shares
+            .iter()
+            .find(|(act, _)| *act == affordance.counted_as)
+            .map_or(0.0, |(_, share)| *share);
+        score += joining.pull_at(share, doer.traits);
     }
     score
 }

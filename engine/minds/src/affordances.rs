@@ -14,7 +14,7 @@ use crate::data::{
     join, member, number, read_named,
 };
 use crate::events::{EventKindId, EventKinds};
-use crate::feelings::{Drives, Moods};
+use crate::feelings::{Drives, Moods, Traits};
 use crate::relationships::Regard;
 use crate::senses::Shown;
 
@@ -85,6 +85,96 @@ impl Sight {
     }
 }
 
+/// How doing what others are doing draws a villager (decided Nov 14, `DECISIONS.md`, "organic
+/// events, build 7"): an affordance's `joining` section, and the decisions document's
+/// `joining_leaving`.
+///
+/// ```json
+/// "joining": { "pull": 1.0, "point": 0.5, "traits": { "bold": -0.4 } }
+/// ```
+///
+/// A villager has its own point, the share of the others awake in its place who have to be
+/// doing the thing before it is drawn at all: `point` moved by each of its traits. Past that
+/// point the pull grows with how far past.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Joining {
+    /// The pull for each whole share past the villager's point.
+    pub pull: f32,
+    /// The point of a villager with none of the traits named, from 0 to 1.
+    pub point: f32,
+    /// What each trait adds to the point, by how much of the trait the villager has.
+    pub traits: [f32; MAX_TRAITS],
+}
+
+impl Joining {
+    /// A villager's own point: `point` plus each trait's weight × its level, kept from 0, where
+    /// one other doing it is enough, to 1, where not even everyone is.
+    pub fn point_of(&self, traits: Option<&Traits>) -> f32 {
+        let moved: f32 = traits.map_or(0.0, |traits| {
+            self.traits
+                .iter()
+                .zip(traits.values())
+                .map(|(weight, level)| weight * level)
+                .sum()
+        });
+        (self.point + moved).clamp(0.0, 1.0)
+    }
+
+    /// What is added to the score when this `share` of the others are doing it: `pull` × how
+    /// far the share is past the villager's point, and nothing at or below it.
+    pub fn pull_at(&self, share: f32, traits: Option<&Traits>) -> f32 {
+        self.pull * (share - self.point_of(traits)).max(0.0)
+    }
+}
+
+/// Reads a `joining` section, reporting every problem in it. Without `trait_names` the section
+/// can name no traits.
+pub(crate) fn read_joining(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    trait_names: Option<&[&str]>,
+) -> Option<Joining> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["pull", "point", "traits"]);
+    let pull = report.required(path, written, "pull").and_then(|value| {
+        let pull = number(value).filter(|pull| pull.is_finite());
+        if pull.is_none() {
+            report.error(
+                join(path, "pull"),
+                format!("has to be a number, and is {}", value.to_text()),
+            );
+        }
+        pull.map(|pull| pull as f32)
+    });
+    let point = report.required(path, written, "point").and_then(|value| {
+        let point = number(value).filter(|point| (0.0..=1.0).contains(point));
+        if point.is_none() {
+            report.error(
+                join(path, "point"),
+                format!("has to be a number from 0 to 1, and is {}", value.to_text()),
+            );
+        }
+        point.map(|point| point as f32)
+    });
+    let traits = match (trait_names, member(written, "traits")) {
+        (Some(names), _) => read_named(report, path, written, "traits", "trait", names, None),
+        (None, None) => Some([0.0; MAX_TRAITS]),
+        (None, Some(_)) => {
+            report.error(
+                join(path, "traits"),
+                "names traits, which the feelings document holds: read this document with it",
+            );
+            None
+        }
+    };
+    Some(Joining {
+        pull: pull?,
+        point: point?,
+        traits: traits?,
+    })
+}
+
 /// Something an NPC can do with an entity of one kind.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Affordance {
@@ -117,6 +207,12 @@ pub struct Affordance {
     pub eases: Vec<Named>,
     /// How it is seen by those who are there and not in it, if it is.
     pub seen: Option<Sight>,
+    /// How seeing others do it draws a villager to do it too, if it does.
+    pub joining: Option<Joining>,
+    /// What doing it is counted as, for joining: the first affordance in the document with
+    /// this action, whichever kind offers it. So work at the field and work at the forge are
+    /// one act.
+    pub counted_as: AffordanceId,
     /// The pull of each kind of memory the doer holds about the target, multiplied by how
     /// strong the memory now is: `appeal.memories` in the document.
     pub appeal_memories: Vec<(Named, f32)>,
@@ -339,7 +435,7 @@ impl Affordances {
                 let mut offered: Vec<(KindId, String, usize)> = Vec::new();
                 for (index, item) in items.iter().enumerate() {
                     let path = format!("affordances[{index}]");
-                    let Some(affordance) =
+                    let Some(mut affordance) =
                         read_affordance(&mut report, &path, item, world, feelings)
                     else {
                         continue;
@@ -358,6 +454,12 @@ impl Affordances {
                         continue;
                     }
                     offered.push((affordance.offered_by, affordance.action.clone(), index));
+                    // An act is counted as the first affordance with its action.
+                    let first = list
+                        .iter()
+                        .position(|earlier: &Affordance| earlier.action == affordance.action)
+                        .unwrap_or(list.len());
+                    affordance.counted_as = AffordanceId(first as u16);
                     list.push(affordance);
                 }
             }
@@ -454,6 +556,13 @@ impl Affordances {
             })
     }
 
+    /// Whether any affordance can be joined, so that what others are doing has to be counted.
+    pub fn reads_doings(&self) -> bool {
+        self.list
+            .iter()
+            .any(|affordance| affordance.joining.is_some())
+    }
+
     /// Whether any affordance's appeal reads the doer's memories of the one it is done to.
     pub fn reads_memories(&self) -> bool {
         self.list.iter().any(|affordance| {
@@ -507,6 +616,7 @@ fn read_affordance(
             "remember",
             "eases",
             "seen",
+            "joining",
             "appeal",
         ],
     );
@@ -583,6 +693,16 @@ fn read_affordance(
         None => Some(None),
         Some(value) => read_sight(report, &join(path, "seen"), value, feelings).map(Some),
     };
+    let joining = match member(entry, "joining") {
+        None => Some(None),
+        Some(value) => read_joining(
+            report,
+            &join(path, "joining"),
+            value,
+            Some(&feelings.trait_names()),
+        )
+        .map(Some),
+    };
     let appeal = read_appeal(report, path, entry, feelings);
     let appeal_memories = read_appeal_memories(report, path, entry, "memories");
     let appeal_any_memories = read_appeal_memories(report, path, entry, "any_memories");
@@ -603,6 +723,9 @@ fn read_affordance(
         remember_theirs,
         eases: eases?,
         seen: seen?,
+        joining: joining?,
+        // `Affordances::parse` finds it, once it has the affordances before this one.
+        counted_as: AffordanceId(0),
         appeal_memories: appeal_memories?,
         appeal_any_memories: appeal_any_memories?,
         appeal: appeal?,
