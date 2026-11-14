@@ -26,6 +26,7 @@ use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
 use crate::episodes::{Episodes, Lived};
+use crate::events::{EventKindId, Happened};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
@@ -406,6 +407,26 @@ pub fn act(
     );
 }
 
+/// An act between two landed, for those who were there to see: [`land_acts`] sends this and
+/// [`onlook`] lands it on them (decided Nov 14, `DECISIONS.md`, "organic events, build 4").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    /// Who did it.
+    pub by: Entity,
+    /// Whom it was done to.
+    pub to: Entity,
+    /// Where.
+    pub region: RegionId,
+    /// The event kind a witness takes its mood, place feeling and memory from, if any.
+    pub what: Option<EventKindId>,
+    /// The doer's world number, which a witness's memory names.
+    pub about: Option<EntityNumber>,
+    /// The change to a witness's regard for the doer, with what is excused already taken off.
+    pub regard: Regard,
+    /// How much more a witness takes it for being fond of the one it was done to.
+    pub sides: f32,
+}
+
 /// An NPC as an act lands on it. Naming `Asleep` reaches sleepers.
 type Landed<'a> = (
     Entity,
@@ -436,12 +457,17 @@ type Landed<'a> = (
 /// A game adds it to a step phase, in the decisions set, after [`act`] and before [`decide`],
 /// and **without tick rates**: it has to reach whoever an act was done to. It needs the
 /// [`GameTime`], [`Affordances`] and [`FeelingsSchema`] resources.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system's parameters say what it touches, and the ECS allows eight"
+)]
 pub fn land_acts(
     time: Res<GameTime>,
     affordances: Res<Affordances>,
     schema: Res<FeelingsSchema>,
     mut acted: MessageReader<Acted>,
     mut lived: MessageWriter<Lived>,
+    mut seen: MessageWriter<Seen>,
     places: Query<(Entity, &Whereabouts, Option<&WorldNumber>)>,
     mut npcs: Query<Landed<'_>>,
 ) {
@@ -492,7 +518,7 @@ pub fn land_acts(
         |(entity, settled, drives, moods, (pace, temperament), relationships, episodes, _)| {
             let (mut settled, mut drives, mut moods, mut relationships, mut episodes) =
                 (settled, drives, moods, relationships, episodes);
-            for (act, _, [doer_number, target_number]) in &landing {
+            for (act, place, [doer_number, target_number]) in &landing {
                 let (is_doer, is_target) = (act.doer == entity, act.target == entity);
                 if !is_doer && !is_target {
                     continue;
@@ -520,6 +546,25 @@ pub fn land_acts(
                             episodes.forget_about(*other, kind);
                         }
                     }
+                }
+                // How it is seen, by the doer as it was when it did it: what is visibly wrong
+                // with it excuses it to those looking on.
+                if let (true, Some(sight)) = (is_doer, &affordance.seen) {
+                    let excused = sight.excused(drives.as_deref(), moods.as_deref());
+                    let kept = 1.0 - excused;
+                    seen.send(Seen {
+                        by: act.doer,
+                        to: act.target,
+                        region: *place,
+                        what: sight.kind.as_ref().and_then(|named| named.kind),
+                        about: *doer_number,
+                        regard: Regard {
+                            trust: sight.regard.trust * kept,
+                            affection: sight.regard.affection * kept,
+                            fear: sight.regard.fear * kept,
+                        },
+                        sides: sight.sides,
+                    });
                 }
                 if is_doer {
                     affordance.apply_to(
@@ -550,6 +595,69 @@ pub fn land_acts(
             }
         },
     );
+}
+
+/// Lands what [`land_acts`] sent on everyone awake in the place who was not one of the two
+/// (decided Nov 14, `DECISIONS.md`, "organic events, build 4"):
+///
+/// - a witness's regard for the doer changes by the act's `seen.regard`, less what was excused,
+///   times 1 + `sides` × the witness's affection for the one it was done to: taking sides;
+/// - the act's `seen.as` kind is sent as a [`Happened`] event about the doer that passes the two
+///   by, so `witness` and `remember` give each witness its mood, its feeling about the place and
+///   its memory on the next step.
+///
+/// A game adds it to a step phase, in the decisions set, after [`land_acts`], and **without
+/// tick rates**. Without it nobody sees an act.
+pub fn onlook(
+    mut seen: MessageReader<Seen>,
+    mut happened: MessageWriter<Happened>,
+    mut npcs: Query<(
+        Entity,
+        &Whereabouts,
+        Option<&mut Relationships>,
+        Has<Asleep>,
+    )>,
+) {
+    let seen: Vec<Seen> = seen.read().copied().collect();
+    if seen.is_empty() {
+        return;
+    }
+    for sight in &seen {
+        if let Some(kind) = sight.what {
+            let mut event = Happened::of_kind(kind, sight.region).apart_from(sight.by, sight.to);
+            if let Some(about) = sight.about {
+                event = event.about(about);
+            }
+            happened.send(event);
+        }
+    }
+    npcs.for_each(|(entity, whereabouts, relationships, asleep)| {
+        let Some(relationships) = relationships else {
+            return;
+        };
+        for sight in &seen {
+            if asleep
+                || whereabouts.0 != sight.region
+                || entity == sight.by
+                || entity == sight.to
+                || sight.regard == Regard::default()
+            {
+                continue;
+            }
+            let fondness = relationships
+                .toward(sight.to)
+                .map_or(0.0, |regard| regard.affection);
+            let weight = 1.0 + sight.sides * fondness;
+            relationships.adjust(
+                sight.by,
+                Regard {
+                    trust: sight.regard.trust * weight,
+                    affection: sight.regard.affection * weight,
+                    fear: sight.regard.fear * weight,
+                },
+            );
+        }
+    });
 }
 
 /// A ready-made timer: reports an action done when its affordance's seconds are up, and, when a

@@ -15,7 +15,9 @@ pub use crate::choice::{
     intent_chances, nearby, nearby_knowing, nearby_seeing, score, score_knowing, score_seeing,
     target_chances,
 };
-pub use crate::intent::{Acted, Doing, Intent, Outcome, act, decide, finish_on_time, land_acts};
+pub use crate::intent::{
+    Acted, Doing, Intent, Outcome, Seen, act, decide, finish_on_time, land_acts, onlook,
+};
 
 /// The decisions document: a game's own values for how its NPCs choose. A resource.
 ///

@@ -32,6 +32,56 @@ pub struct Named {
     pub kind: Option<EventKindId>,
 }
 
+/// How an act is seen by those who are there and not in it (decided Nov 14, `DECISIONS.md`,
+/// "organic events, build 4"). The affordance's `seen` section:
+///
+/// ```json
+/// "seen": { "as": "saw_quarrel", "regard": { "trust": -0.04, "affection": -0.04 },
+///           "sides": 2,
+///           "excused_by": { "needs": { "fed": 0.4, "rested": 0.4 },
+///                           "moods": { "afraid": 0.4 }, "most": 0.8 } }
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sight {
+    /// The event kind a witness takes its mood, its feeling about the place and its memory
+    /// from. The memory names the doer.
+    pub kind: Option<Named>,
+    /// The change to a witness's regard for the doer.
+    pub regard: Regard,
+    /// How much more a witness takes it for being fond of the one it was done to: the change
+    /// in regard is multiplied by 1 + `sides` × the witness's affection for them.
+    pub sides: f32,
+    /// What excuses the doer: each of its needs, by how unmet it visibly is.
+    pub excused_needs: [f32; MAX_DRIVES],
+    /// And each of its moods, by how strongly it visibly feels it.
+    pub excused_moods: [f32; MAX_MOODS],
+    /// The most of the change in regard that can be excused, from 0, none, to 1, all of it.
+    pub excused_most: f32,
+}
+
+impl Sight {
+    /// The share of the change in regard that witnesses excuse a doer with these drives and
+    /// moods: each listed need × how unmet it is, and each listed mood × its level, added up,
+    /// and no more than `excused_most`.
+    pub fn excused(&self, drives: Option<&Drives>, moods: Option<&Moods>) -> f32 {
+        let needs: f32 = drives.map_or(0.0, |drives| {
+            self.excused_needs
+                .iter()
+                .zip(drives.values())
+                .map(|(weight, level)| weight * (1.0 - level))
+                .sum()
+        });
+        let moods: f32 = moods.map_or(0.0, |moods| {
+            self.excused_moods
+                .iter()
+                .zip(moods.values())
+                .map(|(weight, level)| weight * level)
+                .sum()
+        });
+        (needs + moods).clamp(0.0, self.excused_most.max(0.0))
+    }
+}
+
 /// Something an NPC can do with an entity of one kind.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Affordance {
@@ -62,6 +112,8 @@ pub struct Affordance {
     pub remember_theirs: Option<Named>,
     /// The memories of each other, by event kind, that it clears from both of the two.
     pub eases: Vec<Named>,
+    /// How it is seen by those who are there and not in it, if it is.
+    pub seen: Option<Sight>,
     /// The pull of each kind of memory the doer holds about the target, multiplied by how
     /// strong the memory now is: `appeal.memories` in the document.
     pub appeal_memories: Vec<(Named, f32)>,
@@ -159,6 +211,7 @@ impl Affordance {
             || self.remember_mine.is_some()
             || self.remember_theirs.is_some()
             || !self.eases.is_empty()
+            || self.seen.is_some()
     }
 }
 
@@ -351,6 +404,9 @@ impl Affordances {
             for (eased, named) in affordance.eases.iter_mut().enumerate() {
                 find(named, format!("{path}.eases[{eased}]"));
             }
+            if let Some(named) = affordance.seen.as_mut().and_then(|seen| seen.kind.as_mut()) {
+                find(named, format!("{path}.seen.as"));
+            }
             for (named, _) in &mut affordance.appeal_memories {
                 let at = format!("{path}.appeal.memories.{}", named.name);
                 find(named, at);
@@ -433,6 +489,7 @@ fn read_affordance(
             "regard",
             "remember",
             "eases",
+            "seen",
             "appeal",
         ],
     );
@@ -505,6 +562,10 @@ fn read_affordance(
         None => Some(Vec::new()),
         Some(value) => read_eases(report, &join(path, "eases"), value),
     };
+    let seen = match member(entry, "seen") {
+        None => Some(None),
+        Some(value) => read_sight(report, &join(path, "seen"), value, feelings).map(Some),
+    };
     let appeal = read_appeal(report, path, entry, feelings);
     let appeal_memories = read_appeal_memories(report, path, entry);
     let (to_them_drives, to_them_moods) = to_them?;
@@ -523,6 +584,7 @@ fn read_affordance(
         remember_mine,
         remember_theirs,
         eases: eases?,
+        seen: seen?,
         appeal_memories: appeal_memories?,
         appeal: appeal?,
     })
@@ -597,6 +659,95 @@ fn read_they_exceed(
         None,
     );
     Some((drives?, moods?))
+}
+
+/// An affordance's `seen` section.
+fn read_sight(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<Sight> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["as", "regard", "sides", "excused_by"]);
+    let kind = match member(written, "as") {
+        None => Some(None),
+        Some(value) => read_kind_name(report, &join(path, "as"), value).map(Some),
+    };
+    let regard = match member(written, "regard") {
+        None => Some(Regard::default()),
+        Some(value) => read_regard_change(report, &join(path, "regard"), value),
+    };
+    let sides = match member(written, "sides") {
+        None => Some(0.0),
+        Some(value) => {
+            let sides = number(value).filter(|sides| *sides >= 0.0 && sides.is_finite());
+            if sides.is_none() {
+                report.error(
+                    join(path, "sides"),
+                    format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                );
+            }
+            sides.map(|sides| sides as f32)
+        }
+    };
+    let excused = match member(written, "excused_by") {
+        None => Some(([0.0; MAX_DRIVES], [0.0; MAX_MOODS], 0.0)),
+        Some(value) => read_excused(report, &join(path, "excused_by"), value, feelings),
+    };
+    let (excused_needs, excused_moods, excused_most) = excused?;
+    Some(Sight {
+        kind: kind?,
+        regard: regard?,
+        sides: sides?,
+        excused_needs,
+        excused_moods,
+        excused_most,
+    })
+}
+
+/// A `seen` section's `excused_by`: weights for the doer's unmet needs and its moods, and the
+/// most that can be excused.
+fn read_excused(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<([f32; MAX_DRIVES], [f32; MAX_MOODS], f32)> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["needs", "moods", "most"]);
+    let needs = read_named(
+        report,
+        path,
+        written,
+        "needs",
+        "drive",
+        &feelings.drive_names(),
+        None,
+    );
+    let moods = read_named(
+        report,
+        path,
+        written,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        None,
+    );
+    let most = match member(written, "most") {
+        None => Some(1.0),
+        Some(value) => {
+            let most = number(value).filter(|most| (0.0..=1.0).contains(most));
+            if most.is_none() {
+                report.error(
+                    join(path, "most"),
+                    format!("has to be a number from 0 to 1, and is {}", value.to_text()),
+                );
+            }
+            most.map(|most| most as f32)
+        }
+    };
+    Some((needs?, moods?, most?))
 }
 
 /// The document's `envy` section.

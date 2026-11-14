@@ -449,8 +449,9 @@ pub fn remember(
     mut npcs: Query<Rememberer<'_>>,
 ) {
     let now = time.seconds;
-    // Each memorable event, as the episode it would make, and whether it wakes.
-    let events: Vec<(Episode, bool)> = happened
+    // Each memorable event, as the episode it would make, whether it wakes, and whom it passes
+    // by.
+    let events: Vec<(Episode, bool, [Option<Entity>; 2])> = happened
         .read()
         .filter_map(|event| {
             let effects = event.effects(&kinds);
@@ -464,6 +465,7 @@ pub fn remember(
                     when: now,
                 },
                 effects.wakes,
+                event.apart,
             ))
         })
         .collect();
@@ -501,8 +503,12 @@ pub fn remember(
             // What happened in its region, to everyone there, and then what it alone lived.
             let seen = events
                 .iter()
-                .filter(|(episode, wakes)| episode.place == whereabouts.0 && (!asleep || *wakes))
-                .map(|&(episode, _)| episode);
+                .filter(|(episode, wakes, apart)| {
+                    episode.place == whereabouts.0
+                        && (!asleep || *wakes)
+                        && !apart.contains(&Some(npc))
+                })
+                .map(|&(episode, _, _)| episode);
             let own = lived
                 .iter()
                 .filter(|(by, _)| *by == npc)

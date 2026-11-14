@@ -330,9 +330,23 @@ pub struct Happened {
     pub kind: Option<EventKindId>,
     /// Effects of this message's own, added to the kind's.
     pub extra: Witnessing,
+    /// Up to two entities the event passes by, though they are there: the two an act was
+    /// between, who take the act itself and are not its witnesses.
+    pub apart: [Option<Entity>; 2],
 }
 
 impl Happened {
+    /// Leaves two entities out: neither witnesses the event nor remembers it.
+    pub fn apart_from(mut self, one: Entity, other: Entity) -> Happened {
+        self.apart = [Some(one), Some(other)];
+        self
+    }
+
+    /// Whether the event passes an entity by.
+    pub fn passes_by(&self, entity: Entity) -> bool {
+        self.apart.contains(&Some(entity))
+    }
+
     /// An event of a kind from the events document.
     pub fn of_kind(kind: EventKindId, region: RegionId) -> Happened {
         Happened {
@@ -340,6 +354,7 @@ impl Happened {
             about: None,
             kind: Some(kind),
             extra: Witnessing::default(),
+            apart: [None; 2],
         }
     }
 
@@ -350,6 +365,7 @@ impl Happened {
             about: None,
             kind: None,
             extra: effects,
+            apart: [None; 2],
         }
     }
 
@@ -444,7 +460,7 @@ pub fn witness(
         )| {
             let mut roused = false;
             for (event, effects) in &events {
-                if event.region != whereabouts.0 {
+                if event.region != whereabouts.0 || event.passes_by(entity) {
                     continue;
                 }
                 if asleep {
