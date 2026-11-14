@@ -1,0 +1,8 @@
+# The wanderer's cut parts with their hidden regions painted (docs/design/bar-test.md, "The part
+# cutter"): one row a part; the owner keeps one fill for each. The lantern, face and far hand have
+# nothing hidden and need no fill.
+format = 1
+id = "wanderer-fills"
+title = "Bar test: the wanderer's parts, filled"
+per_recipe = 8
+recipes = ["bt-wanderer-hood-fill", "bt-wanderer-body-fill", "bt-wanderer-cape-fill", "bt-wanderer-near-boot-fill", "bt-wanderer-far-boot-fill", "bt-wanderer-near-hand-fill"]

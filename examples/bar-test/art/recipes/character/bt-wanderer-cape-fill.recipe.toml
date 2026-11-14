@@ -1,0 +1,29 @@
+# Paints the hidden region of the wanderer's cape part, the area another part covers in the kept
+# picture (docs/design/bar-test.md, "The part cutter"; DECISIONS.md, 2026-11-13, "The part cutter
+# fits M15 as derived masters"). The reference is the cut part; the template keeps its own pixels
+# exactly and paints only its transparent area.
+format = 1
+id = "bt-wanderer-cape-fill"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The wanderer's cape, with the place the cloak covers filled as cape."
+seed = 3303
+
+[model]
+workflow = "templates/flux2-klein-base-4b-inpaint-full.api.json"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+reference = "14ca3e1969095d548cae9923ca82d94cbace9dfce17e8657aa204a2ebb3d5f30"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light with warm lantern glow, matching the surrounding painting exactly, seamless, on a plain flat grey background, a deep blue cape with moss green shading, its painted folds continuing"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, lantern, hand, face"
+width = 528
+height = 864
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
+reference = { node = "90", input = "image" }
