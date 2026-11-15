@@ -225,10 +225,19 @@ pub struct LeaderSettings {
     pub clear_ahead: f64,
     /// Half the width of the strip kept clear ahead of it.
     pub clear_half_width: f64,
+    /// The share of arrival's steering a follower asks for each step (1: all of it, the
+    /// behaviour from before the jitter fixes). Arrival asks for the whole change back to its
+    /// desired velocity, so taken in full it cancels whatever a lower behaviour (a wander)
+    /// added the step before and takes the budget, and the step after asks for nothing: the
+    /// lower behaviour then gets all or nothing by turns (`DECISIONS.md`, 2026-11-15, "Track G,
+    /// the animals' jitter"). Below 1, both act a little every step. The step aside out of the
+    /// leader's way is not scaled by it.
+    pub gain: f64,
 }
 
 /// Leader following (\[P2\]: "The arrival target is a point offset slightly behind the leader"):
-/// a follower arrives at that point, and a follower that finds itself in the leader's way
+/// a follower arrives at that point (asking for [`LeaderSettings::gain`] of arrival's
+/// steering), and a follower that finds itself in the leader's way
 /// steers sideways out of it, at top speed, to the side it is already on (the side of the
 /// leader's own quarter turn, as [`Vehicle::side`], when it is exactly on its line).
 /// The paper's followers also use separation, which the game adds from [`flock`], ahead of
@@ -260,5 +269,5 @@ pub fn follow_leader(
         vehicle,
         leader.pos - heading * settings.behind,
         settings.slowing_distance,
-    )
+    ) * settings.gain
 }

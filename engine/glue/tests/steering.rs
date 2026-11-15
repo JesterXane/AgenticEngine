@@ -133,6 +133,7 @@ fn kind(scale: f64, call_loudness: f64, separation: f64, cohesion: f64, walk: f6
             slowing_distance: 150.0,
             clear_ahead: 200.0,
             clear_half_width: 50.0,
+            gain: 1.0,
         },
         wander: WanderSettings {
             distance: walk * 0.5,

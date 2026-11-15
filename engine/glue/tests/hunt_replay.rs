@@ -174,6 +174,7 @@ const HERD: LeaderSettings = LeaderSettings {
     slowing_distance: 150.0,
     clear_ahead: 200.0,
     clear_half_width: 50.0,
+    gain: 1.0,
 };
 
 /// The plain replay's three kinds, split into the glue's table and the game's own.

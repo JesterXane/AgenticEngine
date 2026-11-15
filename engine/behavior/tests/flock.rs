@@ -3,9 +3,10 @@
 //! physics crate's actor grid, with Reynolds' separation, alignment and cohesion ([P1], [P2]).
 //! A herd follows a lead animal ([P2]'s leader following).
 
+use engine_behavior::Dice;
 use engine_behavior::steer::{
-    Boid, FlockSettings, LeaderSettings, Neighbor, STARLING_NEIGHBORS, Vehicle, arrive, flock,
-    follow_leader, nearest,
+    Boid, FlockSettings, LeaderSettings, Neighbor, STARLING_NEIGHBORS, Vehicle, Wander,
+    WanderSettings, arrive, flock, follow_leader, nearest, wander,
 };
 use engine_core::rng::Pcg32;
 use engine_core::vec::{IVec2, Vec2};
@@ -522,6 +523,7 @@ const HERD: LeaderSettings = LeaderSettings {
     slowing_distance: 20.0,
     clear_ahead: 30.0,
     clear_half_width: 5.0,
+    gain: 1.0,
 };
 
 /// A lead doe at (100, 100) walking along +x.
@@ -616,4 +618,106 @@ fn a_boid_is_a_vehicles_public_face() {
             heading: v(0.0, 1.0),
         }
     );
+}
+
+// Fix 4 of the animals' jitter (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"):
+// a follower that also wanders.
+
+#[test]
+fn a_gain_scales_arrival_but_not_the_step_aside() {
+    let car = bird(Vec2::ZERO);
+    let half = LeaderSettings { gain: 0.5, ..HERD };
+    // Making for the point behind: half of arrival's steering.
+    assert_close(
+        follow_leader(v(30.0, 20.0), &car, &doe(), &half),
+        arrive(v(30.0, 20.0), &car, v(90.0, 100.0), 20.0) * 0.5,
+    );
+    // In the leader's way it still steps aside in full.
+    assert_eq!(
+        follow_leader(v(110.0, 102.0), &car, &doe(), &half),
+        follow_leader(v(110.0, 102.0), &car, &doe(), &HERD),
+    );
+    // A gain of 1 is arrival as it was.
+    assert_eq!(
+        follow_leader(v(30.0, 20.0), &car, &doe(), &HERD),
+        arrive(v(30.0, 20.0), &car, v(90.0, 100.0), 20.0),
+    );
+}
+
+/// A follower 80 behind a doe walking at 40 along +x, steered by the budget as a game's herd
+/// member is (follow, then wander) with M13's hunt replay's force and wander: the share of the
+/// budget left for wander each step, after a second to settle, over five seconds.
+fn wander_shares(gain: f64) -> Vec<f64> {
+    const DT: f64 = 1.0 / 60.0;
+    let herd = LeaderSettings {
+        behind: 80.0,
+        slowing_distance: 150.0,
+        clear_ahead: 200.0,
+        clear_half_width: 50.0,
+        gain,
+    };
+    let walk = WanderSettings {
+        distance: 30.0,
+        radius: 24.0,
+        jitter: 0.3,
+    };
+    let mut lead = Boid {
+        pos: v(500.0, 500.0),
+        velocity: v(40.0, 0.0),
+        heading: v(1.0, 0.0),
+    };
+    let mut pos = v(420.0, 500.0);
+    let mut car = Vehicle::new(v(1.0, 0.0), 600.0, 60.0);
+    car.velocity = v(40.0, 0.0);
+    let mut state = Wander::new();
+    let mut shares = Vec::new();
+    for step in 0..360u32 {
+        let mut budget = car.budget(DT);
+        let full = budget.left();
+        budget.add(follow_leader(pos, &car, &lead, &herd));
+        let share = budget.left() / full;
+        let dice = Dice {
+            seed: 9,
+            entity: 1,
+            step,
+        };
+        budget.add(wander(&mut state, &car, &walk, dice));
+        pos += car.steer(budget.total(), DT) * DT;
+        lead.pos += lead.velocity * DT;
+        if step >= 60 {
+            shares.push(share);
+        }
+    }
+    shares
+}
+
+/// How many steps the share left for wander swings by more than half the budget from the step
+/// before.
+fn swings(shares: &[f64]) -> usize {
+    shares
+        .windows(2)
+        .filter(|w| (w[1] - w[0]).abs() > 0.5)
+        .count()
+}
+
+/// The cause: with arrival taken in full, it cancels the last step's wander and takes the whole
+/// budget, and the step after it asks for nothing, so wander gets all or nothing by turns.
+#[test]
+fn a_follower_taking_arrival_in_full_wanders_every_other_step() {
+    let shares = wander_shares(1.0);
+    let n = swings(&shares);
+    assert!(n > shares.len() / 4, "{n} swings in {} steps", shares.len());
+}
+
+#[test]
+fn with_a_gain_below_one_a_follower_wanders_a_little_every_step() {
+    let shares = wander_shares(0.5);
+    let n = swings(&shares);
+    assert!(
+        n < shares.len() / 20,
+        "{n} swings in {} steps",
+        shares.len()
+    );
+    // And it still keeps up: wander never takes the whole budget, nor arrival.
+    assert!(shares.iter().all(|&s| s > 0.0 && s < 1.0), "{shares:?}");
 }

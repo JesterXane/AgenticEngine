@@ -152,6 +152,7 @@ fn kinds() -> SenseKinds {
             slowing_distance: 40.0,
             clear_ahead: 0.0,
             clear_half_width: 0.0,
+            gain: 1.0,
         },
         wander: WanderSettings {
             distance: 0.0,

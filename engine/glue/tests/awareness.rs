@@ -94,6 +94,7 @@ fn kind(call_loudness: f64, call_gap_steps: u32) -> SenseKind {
             slowing_distance: 150.0,
             clear_ahead: 200.0,
             clear_half_width: 50.0,
+            gain: 1.0,
         },
         wander: WanderSettings {
             distance: 30.0,

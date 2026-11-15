@@ -338,6 +338,7 @@ const HERD: LeaderSettings = LeaderSettings {
     slowing_distance: 150.0,
     clear_ahead: 200.0,
     clear_half_width: 50.0,
+    gain: 1.0,
 };
 
 /// The musket's ball, the fowling piece's pellet and the bow's arrow, which the wind moves and

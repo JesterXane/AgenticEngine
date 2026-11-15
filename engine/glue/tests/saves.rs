@@ -336,6 +336,7 @@ fn table() -> SenseKinds {
             slowing_distance: 150.0,
             clear_ahead: 200.0,
             clear_half_width: 50.0,
+            gain: 1.0,
         },
         wander: WanderSettings {
             distance: 30.0,
