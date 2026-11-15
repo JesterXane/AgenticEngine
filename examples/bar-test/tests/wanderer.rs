@@ -109,3 +109,23 @@ fn the_clips_fit_the_skeleton() {
         clip.check(&skeleton).unwrap();
     }
 }
+
+#[test]
+fn the_thighs_are_the_rig_files_joints() {
+    let rig = doc::parse(RIG).expect("the rig file parses");
+    let joints = tables(&rig, "joint");
+    assert_eq!(joints.len(), wanderer::JOINTS.len());
+    for joint in &wanderer::JOINTS {
+        let t = joints
+            .iter()
+            .find(|t| text(t, "id") == Some(joint.id))
+            .unwrap_or_else(|| panic!("`{}` is a joint in the rig file", joint.id));
+        assert_eq!(
+            numbers(t, "pivot"),
+            vec![joint.pivot.0, joint.pivot.1],
+            "{}",
+            joint.id
+        );
+        assert_eq!(text(t, "parent"), joint.parent, "{}", joint.id);
+    }
+}

@@ -41,14 +41,14 @@ outline = [[385, 65], [650, 65], [650, 300], [400, 300]]
 
 [[part]]
 id = "near-boot"
-parent = "body"
+parent = "near-thigh"
 pivot = [485, 815]
 outline = [[430, 821], [499, 821], [500, 915], [530, 945], [552, 965], [557, 975], [548, 986], [470, 989], [436, 983], [431, 960], [429, 880]]
 extend = [[432, 770], [498, 770], [498, 821], [432, 821]]
 
 [[part]]
 id = "far-boot"
-parent = "body"
+parent = "far-thigh"
 pivot = [560, 815]
 outline = [[519, 821], [578, 821], [579, 880], [600, 898], [640, 905], [655, 915], [659, 935], [645, 943], [530, 943], [525, 920], [521, 860]]
 extend = [[521, 770], [578, 770], [578, 821], [521, 821]]
@@ -63,3 +63,16 @@ id = "cape"
 parent = "body"
 pivot = [430, 320]
 outline = [[200, 330], [430, 300], [430, 560], [300, 700], [200, 670]]
+
+# The thighs: joints, bones with no picture of their own (the cloak covers them in every pose), each
+# from its hip to the top of its boot, the knee (DECISIONS.md, 2026-11-15, "a pop-up book look, and
+# knees for the wanderer"). The cutter reads only parts; the game's rig reads these too.
+[[joint]]
+id = "near-thigh"
+parent = "body"
+pivot = [485, 690]
+
+[[joint]]
+id = "far-thigh"
+parent = "body"
+pivot = [560, 690]
