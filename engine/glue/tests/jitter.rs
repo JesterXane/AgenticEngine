@@ -10,8 +10,8 @@ use engine_behavior::sense::{
     Stature,
 };
 use engine_behavior::steer::{
-    FlockSettings, HeadingSettings, LeaderSettings, Obstacle as Circle, STARLING_NEIGHBORS, Swerve,
-    Vehicle, WanderSettings, avoid_obstacles,
+    Containment, FlockSettings, HeadingSettings, LeaderSettings, Obstacle as Circle,
+    STARLING_NEIGHBORS, Swerve, Vehicle, WanderSettings, avoid_obstacles,
 };
 use engine_core::math::acos;
 use engine_core::vec::{IVec2, Vec2};
@@ -92,6 +92,7 @@ fn kind() -> SenseKind {
             height: 1.0,
         },
         avoid_seconds: 1.0,
+        contain: None,
         swerve: Swerve::Full,
         heading: HeadingSettings::FREE,
     }
@@ -322,6 +323,7 @@ fn at_a_post(swerve: Swerve) -> (Vehicle, Vec2) {
     let (mut world, mut phases) = world(SenseKind {
         swerve,
         avoid_seconds: 1.5,
+        contain: None,
         ..kind()
     });
     let e = animal(&mut world, 0, IVec2::new(240, 190), Vec2::new(SPEED, 0.0));
@@ -358,4 +360,45 @@ fn steer_passes_the_kinds_swerve_to_obstacle_avoidance() {
     // Both turn away from the post; the eased one by less.
     assert!(full.velocity.y < 0.0 && eased.velocity.y < 0.0);
     assert!((eased.velocity - start).length() < (full.velocity - start).length());
+}
+
+// Fix 9: an animal keeps inside its kind's area.
+
+/// An animal fleeing a threat behind it and to one side, from (1010, 1010) toward the right
+/// edge of a field 1200 across, for ten seconds: its middle after each step.
+fn fleeing_to_the_edge(contain: Option<Containment>) -> Vec<Vec2> {
+    let (mut world, mut phases) = world(SenseKind { contain, ..kind() });
+    let e = animal(&mut world, 0, IVec2::new(1000, 1000), Vec2::ZERO);
+    world.get_mut::<Drive>(e).unwrap().flee_from = Some(Vec2::new(900.0, 900.0));
+    (0..600)
+        .map(|_| {
+            phases.run_step(&mut world);
+            world.get::<Body>(e).unwrap().middle()
+        })
+        .collect()
+}
+
+#[test]
+fn without_an_area_a_fleeing_animal_runs_off_the_field() {
+    let path = fleeing_to_the_edge(None);
+    assert!(path.iter().any(|p| p.x > 1300.0), "{:?}", path.last());
+}
+
+#[test]
+fn a_fleeing_animal_keeps_inside_its_kinds_area_and_runs_along_its_edge() {
+    let field = Containment::rectangle(Vec2::ZERO, Vec2::new(1200.0, 2000.0), 0.5);
+    let path = fleeing_to_the_edge(Some(field));
+    // Flee pushes straight on with what the budget leaves (600 / 60 = 10 a step), so it may
+    // settle as far as that times the half-second look-ahead past the edge, and no farther.
+    let most = FORCE * DT * 0.5;
+    assert!(
+        path.iter().all(|p| p.x <= 1200.0 + most + 1e-9),
+        "{:?}",
+        path.iter().map(|p| p.x).fold(0.0, f64::max)
+    );
+    // It never bounces back off the edge.
+    assert!(path.windows(2).all(|w| w[1].x >= w[0].x - 1e-9));
+    // And it runs on along it, away from the threat.
+    let end = *path.last().unwrap();
+    assert!(end.x > 1190.0 && end.y > 1300.0, "{end:?}");
 }

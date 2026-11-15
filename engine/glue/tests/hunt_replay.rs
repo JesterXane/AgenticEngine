@@ -226,6 +226,7 @@ fn kinds() -> (SenseKinds, Vec<GameKind>) {
         eye_height,
         stature: Stature { base: 0.0, height },
         avoid_seconds: 1.0,
+        contain: None,
         swerve: engine_behavior::steer::Swerve::Full,
         heading: engine_behavior::steer::HeadingSettings::FREE,
     };

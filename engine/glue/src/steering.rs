@@ -9,8 +9,8 @@ use engine_behavior::Dice;
 use engine_behavior::path::Steer;
 use engine_behavior::sense::{Eye, Stature, Target, visible_fraction};
 use engine_behavior::steer::{
-    Boid, Obstacle as Circle, Vehicle, Wander, avoid_collisions, avoid_obstacles, flee, flock,
-    follow_leader, match_velocity, wander,
+    Boid, Obstacle as Circle, Vehicle, Wander, avoid_collisions, avoid_obstacles, contain, flee,
+    flock, follow_leader, match_velocity, wander,
 };
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{Vec2, Vec3};
@@ -218,8 +218,9 @@ type Steered = (
 );
 
 /// For `Phase::PrePhysics`, after the game's `think`: each animal's steering from its
-/// [`Drive`], in the decided budget order (`docs/spec/behavior.md`, steering, M13-Q7 C): avoid
-/// the [`Obstacle`]s ahead (a corridor as wide as its body, the kind's `avoid_seconds` long), then
+/// [`Drive`], in the decided budget order (`docs/spec/behavior.md`, steering, M13-Q7 C): stay
+/// inside the kind's [`SenseKind::contain`](crate::SenseKind) area if it has one, avoid the
+/// [`Obstacle`]s ahead (a corridor as wide as its body, the kind's `avoid_seconds` long), then
 /// its neighbours, keep its distance, flee, then follow its lead animal or flock, then follow its
 /// path (a [`PathSteer`] to move, matched as a velocity), then wander or hold still. An animal
 /// whose [`Drive::stand`] is set only brakes, with its whole budget. The heading
@@ -269,6 +270,9 @@ pub fn steer(
                 .filter(|(key, _)| *key != me)
                 .map(|(_, circle)| *circle)
                 .collect();
+            if let Some(area) = &settings.contain {
+                budget.add(contain(pos, car, area));
+            }
             budget.add(avoid_obstacles(
                 pos,
                 car,

@@ -88,6 +88,7 @@ fn kinds() -> SenseKinds {
             height: 1.0,
         },
         avoid_seconds: 1.5,
+        contain: None,
         swerve: Swerve::Full,
         heading: engine_behavior::steer::HeadingSettings::FREE,
     }])
