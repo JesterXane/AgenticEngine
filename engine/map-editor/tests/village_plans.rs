@@ -18,6 +18,36 @@ const PLANS: [(&str, &str); 2] = [
     ),
 ];
 
+/// The map the owner kept on Nov 15 (candidate A), as the showcase will load it. It may be
+/// painted on after this, and has to go on keeping the brief.
+const KEPT: &str = include_str!("../../../examples/minds-village/map/village.map.json");
+
+/// Each candidate laid out from its plan, and the kept map read from its file.
+fn maps() -> Vec<(&'static str, Map)> {
+    let mut maps: Vec<(&'static str, Map)> = PLANS
+        .iter()
+        .map(|(name, plan)| {
+            (
+                *name,
+                lay_out(plan).unwrap_or_else(|errors| panic!("{name}: {errors:#?}")),
+            )
+        })
+        .collect();
+    maps.push((
+        "the kept map",
+        Map::parse(KEPT).unwrap_or_else(|errors| panic!("the kept map: {errors:#?}")),
+    ));
+    maps
+}
+
+#[test]
+fn the_kept_map_is_candidate_a_as_it_was_laid_out() {
+    // True on the day it was kept; when the map is first painted on, this test goes and the
+    // three below go on holding it to the brief.
+    let kept = Map::parse(KEPT).unwrap();
+    assert_eq!(kept, lay_out(PLANS[0].1).unwrap());
+}
+
 /// Every cell that can be walked to from `from`, stepping across sides, with the grounds in
 /// `shut` counted as not walkable. (A walker may also step diagonally, but never across a
 /// corner, so what it can reach is the same.)
@@ -64,8 +94,7 @@ fn reaches(map: &Map, seen: &[bool], cell: (u32, u32)) -> bool {
 
 #[test]
 fn each_candidate_is_the_size_the_owner_chose_with_the_nine_places() {
-    for (name, plan) in PLANS {
-        let map = lay_out(plan).unwrap_or_else(|errors| panic!("{name}: {errors:#?}"));
+    for (name, map) in maps() {
         assert_eq!(
             (map.cols(), map.rows(), map.tile()),
             (256, 192, 32),
@@ -105,8 +134,7 @@ fn each_candidate_is_the_size_the_owner_chose_with_the_nine_places() {
 
 #[test]
 fn every_place_can_be_walked_to() {
-    for (name, plan) in PLANS {
-        let map = lay_out(plan).unwrap();
+    for (name, map) in maps() {
         let start = beside(&map, "farmhouse");
         assert!(map.walkable(start.0, start.1), "{name}: {start:?}");
         let seen = reach(&map, start, &[]);
@@ -139,8 +167,7 @@ fn every_place_can_be_walked_to() {
 
 #[test]
 fn the_river_is_crossed_at_the_ford_and_the_bridge_and_nowhere_else() {
-    for (name, plan) in PLANS {
-        let map = lay_out(plan).unwrap();
+    for (name, map) in maps() {
         let (west, east) = (beside(&map, "farmhouse"), beside(&map, "inn"));
         // With both shut, the east bank can't be reached from the west.
         let neither = reach(&map, west, &["ford", "bridge"]);

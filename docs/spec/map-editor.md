@@ -45,7 +45,7 @@ A map of 256 by 192 cells is too much to write a letter at a time, so the assist
 
 **`cargo run -p engine-map-editor --bin map-plan -- <out folder> <plan.json>...`** lays each plan out and writes `<name>.map.json`, `<name>.png` and one `sheet.png` of them all, for the owner to choose from.
 
-**The showcase village's brief and candidates** are in `examples/minds-village/map/`: `brief.md` (drafted by the assistant from the showcase's present nine places and roads, for the owner to change), and `plans/village-a.json` and `plans/village-b.json`. A has the places spread across the map; B is A drawn three quarters of the way in toward the middle, so walks are shorter. Neither is kept yet: the owner keeps one, or asks for others.
+**The showcase village's brief and candidates** are in `examples/minds-village/map/`: `brief.md` (drafted by the assistant from the showcase's present nine places and roads, for the owner to change), and `plans/village-a.json` and `plans/village-b.json`. A has the places spread across the map; B is A drawn three quarters of the way in toward the middle, so walks are shorter. **The owner kept A on Nov 15** (`DECISIONS.md`, "the showcase village's map is candidate A"): it is `examples/minds-village/map/village.map.json`, which the showcase will load and the editor will paint on.
 
 **Mine, not asked (say if any should be otherwise):**
 - **A plan is the assistant's working file, and the map is what it lays out.** The owner chose a written brief over a rule-based generator; a plan is how the assistant turns the brief into cells without a generator choosing for it. Every rectangle, line and patch in a plan is one the assistant placed.
@@ -60,11 +60,11 @@ A map of 256 by 192 cells is too much to write a letter at a time, so the assist
 
 ## Tests
 
-Native, Nov 15, all 23 passing. `tests/editor.rs`, 10: the brush at each size and at the map's edge; a fill stopped by a wall of water and by corners; named places added and marked; things put down, named, moved and taken away; strokes undone and done again, and forgotten after a new stroke; saving; a region copied with its ground, places and the things inside it, pasted elsewhere and at the edge; layers hidden and shown; the view's scrolling, zooming and cell under a point, and the cells in view; and the minimap's size, frame and click.
+Native, Nov 15, all 24 passing. `tests/editor.rs`, 10: the brush at each size and at the map's edge; a fill stopped by a wall of water and by corners; named places added and marked; things put down, named, moved and taken away; strokes undone and done again, and forgotten after a new stroke; saving; a region copied with its ground, places and the things inside it, pasted elsewhere and at the edge; layers hidden and shown; the view's scrolling, zooming and cell under a point, and the cells in view; and the minimap's size, frame and click.
 
 `tests/plan.rs`, 10: a plan of only its fill; a rectangle and what falls off the map; a band through its points and a dab; a ragged patch the same for the same seed; later steps over earlier; named places and things; a thing given its own name; eight problems in one plan each at its path; a map drawn small; and a sheet of three.
 
-`tests/village_plans.rs`, 3, on the showcase village's two candidates: each is 256 by 192 with the nine places, the nine things the minds know by name and fifteen houses; every thing and every place can be walked to from the farmhouse; and with the ford and the bridge both shut the east bank can't be reached, while either alone is a way across.
+`tests/village_plans.rs`, 4, on the showcase village's two candidates and the kept map: the kept map is candidate A as laid out (until it is first painted on); each is 256 by 192 with the nine places, the nine things the minds know by name and fifteen houses; every thing and every place can be walked to from the farmhouse; and with the ford and the bridge both shut the east bank can't be reached, while either alone is a way across.
 
 They did not build before the code existed.
 
