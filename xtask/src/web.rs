@@ -211,11 +211,14 @@ pub fn itch_files(root: &Path) -> Vec<(String, PathBuf)> {
         ),
         ("look_test.js".into(), files.out.join("look_test.js")),
         ("look_test_bg.wasm".into(), files.final_wasm),
-        (
-            "loader.js".into(),
-            root.join("examples/look-test/web/loader.js"),
-        ),
+        ("loader.js".into(), loader_js(root)),
     ]
+}
+
+/// The page's Wasm download bar, `loader.js`: one engine copy that every upload carries, the
+/// look test's and a game's alike (track G, packaging a game outside the engine, step E1).
+pub fn loader_js(root: &Path) -> PathBuf {
+    root.join("engine/host/web/loader.js")
 }
 
 /// Where the itch.io upload is written.
@@ -418,14 +421,27 @@ mod tests {
             files[2].1,
             Path::new("/repo/target/look-test-web/look_test_bg.wasm")
         );
-        // The page's Wasm download bar (track G, M16, Nov 9).
-        assert_eq!(
-            files[3].1,
-            Path::new("/repo/examples/look-test/web/loader.js")
-        );
+        // The page's Wasm download bar (track G, M16, Nov 9), from its one engine home, which
+        // every game's upload shares (track G, packaging a game outside the engine, step E1).
+        assert_eq!(files[3].1, Path::new("/repo/engine/host/web/loader.js"));
+        assert_eq!(files[3].1, loader_js(Path::new("/repo")));
         assert_eq!(
             itch_zip(Path::new("/repo")),
             Path::new("/repo/target/itch/look-test.zip")
+        );
+    }
+
+    #[test]
+    fn the_download_bar_script_lives_in_the_engines_host_and_only_there() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let script = std::fs::read_to_string(loader_js(&root)).unwrap();
+        assert!(
+            script.contains("export async function loadWasm(init, url, bar)"),
+            "the bar's entry point"
+        );
+        assert!(
+            !root.join("examples/look-test/web/loader.js").exists(),
+            "one copy, not two"
         );
     }
 
