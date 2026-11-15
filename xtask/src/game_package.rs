@@ -775,6 +775,11 @@ pub fn ship_gate(art: &Path) -> Result<String, String> {
 pub enum Stage {
     /// [`ship_gate`] on the game's art: first, every run.
     ShipGate,
+    /// [`checklist`]: the release checklist and the approved disclosure. A release stops on
+    /// them; a draft only warns (step E9).
+    Checklist,
+    /// [`release_pin`]: a release only (step E9).
+    ReleasePin,
     /// [`build_game`]: the checks, Cargo, wasm-bindgen and the Safari 26 gate.
     Build,
     /// [`write_packs`].
@@ -787,21 +792,29 @@ pub enum Stage {
     Zip,
 }
 
-/// The stages a package runs, in order.
-pub fn stages() -> Vec<Stage> {
-    vec![
-        Stage::ShipGate,
+/// The stages a package runs, in order; a release adds its pin checks before building.
+pub fn stages(release: bool) -> Vec<Stage> {
+    let mut stages = vec![Stage::ShipGate, Stage::Checklist];
+    if release {
+        stages.push(Stage::ReleasePin);
+    }
+    stages.extend([
         Stage::Build,
         Stage::Packs,
         Stage::Budgets,
         Stage::BarCheck,
         Stage::Zip,
-    ]
+    ]);
+    stages
 }
 
-/// Where a game's itch.io upload is written.
-pub fn game_zip(game: &Path, package: &str) -> PathBuf {
-    game.join("target/itch").join(format!("{package}.zip"))
+/// Where a game's itch.io upload is written; a release's name carries the game's commit.
+pub fn game_zip(game: &Path, package: &str, commit: Option<&str>) -> PathBuf {
+    let name = match commit {
+        Some(commit) => format!("{package}-{commit}.zip"),
+        None => format!("{package}.zip"),
+    };
+    game.join("target/itch").join(name)
 }
 
 /// The upload's files, each by its name in the upload and where it comes from: the game's page
@@ -867,24 +880,31 @@ pub struct Packaged {
     pub totals: crate::web::BudgetTotals,
     /// What the ship gate said.
     pub gate: String,
+    /// A draft's open checklist items, which a release would stop on.
+    pub warnings: Vec<String>,
 }
 
 /// `package-game`: runs [`stages`] in order on the game in `game`, with `engine` the engine
-/// checkout xtask runs from, stopping at the first that fails.
-pub fn package_game(engine: &Path, game: &Path) -> Result<Packaged, String> {
+/// checkout xtask runs from, stopping at the first that fails. `release` adds the pin checks
+/// and makes the checklist binding (step E9).
+pub fn package_game(engine: &Path, game: &Path, release: bool) -> Result<Packaged, String> {
     // Absolute, since the tools run in the game's folder; `absolute` adds no `\\?\` prefix on
     // Windows, which `canonicalize` would.
     let game = &std::path::absolute(game).map_err(|e| format!("{}: {e}", game.display()))?;
     let package = PackageFile::read(game)?;
     let mut gate = String::new();
+    let mut warnings = Vec::new();
+    let mut commit = None;
     let mut build = None;
     let mut packs = Vec::new();
     let mut upload = Vec::new();
     let mut totals = None;
     let mut zip = None;
-    for stage in stages() {
+    for stage in stages(release) {
         match stage {
             Stage::ShipGate => gate = ship_gate(&package.art_dir(game))?,
+            Stage::Checklist => warnings = checklist(game, &package.art_dir(game), release)?,
+            Stage::ReleasePin => commit = Some(release_pin(engine, game)?),
             Stage::Build => build = Some(build_game(engine, game)?),
             Stage::Packs => {
                 let out = &build.as_ref().expect("built before packing").out;
@@ -914,7 +934,7 @@ pub fn package_game(engine: &Path, game: &Path) -> Result<Packaged, String> {
             }
             Stage::Zip => {
                 let build = build.as_ref().expect("built before zipping");
-                let out = game_zip(game, &build.package);
+                let out = game_zip(game, &build.package, commit.as_deref());
                 let bytes = write_zip(&read_upload(&upload)?, &out)?;
                 zip = Some((out, bytes));
             }
@@ -926,7 +946,328 @@ pub fn package_game(engine: &Path, game: &Path) -> Result<Packaged, String> {
         zip_bytes,
         totals: totals.expect("the budgets ran"),
         gate,
+        warnings,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The release (step E9): `package-game <game> --release`. The engine is named by a git
+// dependency pinned to one commit on the game's `release` branch (Q4 (a)); the packager that runs
+// must be that commit's own, from a clean tree; no sibling path to the engine is left; the
+// game's tree is clean; and the release checklist is confirmed (Q7 (a)). A draft package only
+// warns about the checklist.
+// ---------------------------------------------------------------------------------------------
+
+/// The release checklist, in the game's folder (Q7 (a)).
+pub const CHECKLIST_FILE: &str = "release-checklist.toml";
+
+/// The owner's approved copy of the disclosure draft, beside it in the art folder.
+pub const APPROVED_DISCLOSURE: &str = "disclosure.md";
+
+/// One line of the release checklist: what the owner confirms, and the date they did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChecklistItem {
+    pub id: String,
+    pub text: String,
+    pub confirmed: Option<String>,
+}
+
+/// Whether `date` is written `YYYY-MM-DD`.
+fn is_date(date: &str) -> bool {
+    let b = date.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// Reads a release checklist:
+///
+/// ```toml
+/// format = 1
+///
+/// [[item]]
+/// id = "stability-ai"
+/// text = "The Stability AI registration is done"
+/// confirmed = "2026-11-20"   # written only from the owner's answer; absent until then
+/// ```
+pub fn parse_checklist(text: &str) -> Result<Vec<ChecklistItem>, String> {
+    let at = |line: usize, message: String| format!("{CHECKLIST_FILE}: line {line}: {message}");
+    let table = doc::parse(text).map_err(|e| format!("{CHECKLIST_FILE}: {e}"))?;
+    for (key, entry) in table.iter() {
+        if key != "format" && key != "item" {
+            return Err(at(
+                entry.line,
+                format!("`{key}` isn't a key the checklist takes; it takes format and item"),
+            ));
+        }
+    }
+    match table.get("format") {
+        Some(Entry {
+            item: Item::Int(1), ..
+        }) => {}
+        _ => {
+            return Err(format!(
+                "{CHECKLIST_FILE}: this engine reads checklists of `format = 1`"
+            ));
+        }
+    }
+    let items = match table.get("item") {
+        Some(Entry {
+            item: Item::Array(array),
+            ..
+        }) if array.of_tables => &array.items,
+        Some(e) => return Err(at(e.line, "`item` is written as `[[item]]` tables".into())),
+        None => return Err(format!("{CHECKLIST_FILE}: the checklist lists nothing")),
+    };
+    let mut out: Vec<ChecklistItem> = Vec::new();
+    for entry in items {
+        let Item::Table(item) = &entry.item else {
+            return Err(at(
+                entry.line,
+                "`item` is written as `[[item]]` tables".into(),
+            ));
+        };
+        for (key, e) in item.iter() {
+            if !["id", "text", "confirmed"].contains(&key) {
+                return Err(at(
+                    e.line,
+                    format!("`{key}` isn't a key an item takes; it takes id, text and confirmed"),
+                ));
+            }
+        }
+        let text_of = |key: &str| match item.get(key) {
+            Some(Entry {
+                item: Item::Str(s), ..
+            }) => Ok(Some(s.clone())),
+            Some(e) => Err(at(e.line, format!("`{key}` is a string"))),
+            None => Ok(None),
+        };
+        let id = text_of("id")?.ok_or_else(|| at(entry.line, "an item needs its `id`".into()))?;
+        let text =
+            text_of("text")?.ok_or_else(|| at(entry.line, format!("{id} needs its `text`")))?;
+        let confirmed = text_of("confirmed")?;
+        if let Some(date) = &confirmed
+            && !is_date(date)
+        {
+            return Err(at(
+                item.get("confirmed").map_or(entry.line, |e| e.line),
+                format!("{id}: `confirmed` is the date the owner confirmed it, YYYY-MM-DD"),
+            ));
+        }
+        if out.iter().any(|i| i.id == id) {
+            return Err(at(entry.line, format!("{id} is listed twice")));
+        }
+        out.push(ChecklistItem {
+            id,
+            text,
+            confirmed,
+        });
+    }
+    Ok(out)
+}
+
+/// What still stands between the game and a release: each unconfirmed checklist item, and a
+/// disclosure draft with no approved copy. `checklist` is the checklist file's text, if the
+/// game has one.
+pub fn checklist_findings(checklist: Option<&str>, approved_disclosure: bool) -> Vec<String> {
+    let mut findings = Vec::new();
+    match checklist.map(parse_checklist) {
+        None => findings.push(format!(
+            "the game has no {CHECKLIST_FILE}: the owner's release checklist goes there"
+        )),
+        Some(Err(error)) => findings.push(error),
+        Some(Ok(items)) => {
+            for item in items.iter().filter(|i| i.confirmed.is_none()) {
+                findings.push(format!(
+                    "not confirmed by the owner yet: {} ({})",
+                    item.text, item.id
+                ));
+            }
+        }
+    }
+    if !approved_disclosure {
+        findings.push(format!(
+            "the disclosure draft has no approved copy: the owner edits disclosure.draft.md and approves it as {APPROVED_DISCLOSURE} beside it"
+        ));
+    }
+    findings
+}
+
+/// The checklist for a package: a release stops on any finding; a draft carries them as
+/// warnings.
+pub fn checklist(game: &Path, art: &Path, release: bool) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(game.join(CHECKLIST_FILE)).ok();
+    let approved = std::fs::metadata(art.join(APPROVED_DISCLOSURE)).is_ok_and(|m| m.len() > 0);
+    let findings = checklist_findings(text.as_deref(), approved);
+    if release && !findings.is_empty() {
+        return Err(format!(
+            "the release checklist stops the release:\n{}",
+            findings.join("\n")
+        ));
+    }
+    Ok(findings)
+}
+
+/// The engine's own crates: the packages its `Cargo.lock` lists with no source.
+pub fn engine_crates(engine_lock: &str) -> Vec<String> {
+    locked_packages(engine_lock)
+        .into_iter()
+        .filter(|p| p.source.is_none())
+        .map(|p| p.name)
+        .collect()
+}
+
+/// The one engine commit the game's `Cargo.lock` pins: every engine crate it uses must come
+/// from a git source with a `rev`, all at the same commit.
+pub fn engine_pin(game_lock: &str, engine_lock: &str) -> Result<String, String> {
+    let ours = engine_crates(engine_lock);
+    let mut commits: Vec<(String, String)> = Vec::new();
+    for package in locked_packages(game_lock)
+        .into_iter()
+        .filter(|p| ours.contains(&p.name))
+    {
+        let source = package.source.as_deref().unwrap_or("");
+        let Some(git) = source.strip_prefix("git+") else {
+            return Err(format!(
+                "the game's Cargo.lock names {} by path, not by a git dependency pinned to an engine commit: a release builds from the release branch",
+                package.name
+            ));
+        };
+        let (url, commit) = git.split_once('#').unwrap_or((git, ""));
+        if !url.contains("?rev=") {
+            return Err(format!(
+                "{} comes from {url}, which names a branch or tag: the release pins a `rev`",
+                package.name
+            ));
+        }
+        if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "{}'s source has no full commit after its `#`: {source}",
+                package.name
+            ));
+        }
+        commits.push((package.name, commit.to_owned()));
+    }
+    let Some((_, first)) = commits.first() else {
+        return Err("the game's Cargo.lock names no engine crate".into());
+    };
+    if let Some((name, other)) = commits.iter().find(|(_, c)| c != first) {
+        return Err(format!(
+            "the engine crates are pinned to more than one commit: {name} at {other}, others at {first}"
+        ));
+    }
+    Ok(first.clone())
+}
+
+/// The engine checkout running this must be the pinned commit, with nothing changed, so the
+/// packager, its budgets and its checks are the pinned engine's own. `porcelain` is
+/// `git status --porcelain`'s output.
+pub fn check_engine_checkout(pin: &str, head: &str, porcelain: &str) -> Result<(), String> {
+    if head.trim() != pin {
+        return Err(format!(
+            "xtask runs from the engine at {}, and the game pins {pin}: run the release from a clean engine worktree at the pinned commit",
+            head.trim()
+        ));
+    }
+    if !porcelain.trim().is_empty() {
+        return Err(format!(
+            "the engine checkout has changes, so it isn't the pinned commit's own:\n{}",
+            porcelain.trim_end()
+        ));
+    }
+    Ok(())
+}
+
+/// The game's tree must be clean for a release, so the zip's commit is what shipped.
+pub fn check_game_tree(porcelain: &str) -> Result<(), String> {
+    if porcelain.trim().is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the game's tree has changes: commit them before a release:\n{}",
+            porcelain.trim_end()
+        ))
+    }
+}
+
+/// Each place a file (path, text) still reaches the engine beside the game by a relative path,
+/// as `path:line`.
+pub fn sibling_engine_paths(files: &[(String, String)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, text) in files {
+        for (n, line) in text.lines().enumerate() {
+            if line.contains("../AgenticEngine") || line.contains("..\\AgenticEngine") {
+                found.push(format!("{path}:{}", n + 1));
+            }
+        }
+    }
+    found
+}
+
+/// The game's files a sibling engine path could hide in: `Cargo.toml`, `build.rs`, and every
+/// text file under `.cargo/`, `src/` and `web/`, by their paths from the game's folder.
+fn release_texts(game: &Path) -> Vec<(String, String)> {
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                walk(&path, base, out);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                let name = path.strip_prefix(base).unwrap_or(&path);
+                out.push((name.to_string_lossy().replace('\\', "/"), text));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for file in ["Cargo.toml", "build.rs"] {
+        if let Ok(text) = std::fs::read_to_string(game.join(file)) {
+            out.push((file.to_owned(), text));
+        }
+    }
+    for dir in [".cargo", "src", "web"] {
+        walk(&game.join(dir), game, &mut out);
+    }
+    out
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    Run {
+        program: "git".into(),
+        args: args.iter().map(|a| a.to_string()).collect(),
+        dir: dir.to_path_buf(),
+        set: Vec::new(),
+        remove: Vec::new(),
+    }
+    .execute()
+}
+
+/// The release's pin checks; returns the game's short commit, which the zip's name carries.
+pub fn release_pin(engine: &Path, game: &Path) -> Result<String, String> {
+    let game_lock = read_text(&game.join("Cargo.lock"), "the release branch's lock file")?;
+    let engine_lock = read_text(&engine.join("Cargo.lock"), "the engine's lock file")?;
+    let pin = engine_pin(&game_lock, &engine_lock)?;
+    check_engine_checkout(
+        &pin,
+        &git(engine, &["rev-parse", "HEAD"])?,
+        &git(engine, &["status", "--porcelain"])?,
+    )?;
+    let sibling = sibling_engine_paths(&release_texts(game));
+    if !sibling.is_empty() {
+        return Err(format!(
+            "the game still reaches the engine beside it by path, which the pin doesn't cover: {}",
+            sibling.join(", ")
+        ));
+    }
+    check_game_tree(&git(game, &["status", "--porcelain"])?)?;
+    let head = git(game, &["rev-parse", "HEAD"])?;
+    Ok(head.trim().chars().take(12).collect())
 }
 
 #[cfg(test)]
@@ -1531,9 +1872,10 @@ files = ["data/strings.txt"]
     #[test]
     fn packaging_runs_the_gate_first_then_builds_packs_checks_and_zips() {
         assert_eq!(
-            stages(),
+            stages(false),
             [
                 Stage::ShipGate,
+                Stage::Checklist,
                 Stage::Build,
                 Stage::Packs,
                 Stage::Budgets,
@@ -1595,7 +1937,7 @@ files = ["data/strings.txt"]
     #[test]
     fn the_zip_goes_in_the_games_own_target_folder() {
         assert_eq!(
-            game_zip(Path::new("/games/harvest-1621"), "harvest-1621"),
+            game_zip(Path::new("/games/harvest-1621"), "harvest-1621", None),
             Path::new("/games/harvest-1621/target/itch/harvest-1621.zip")
         );
     }
@@ -1665,7 +2007,7 @@ files = ["data/strings.txt"]
         // M15's fixture folder holds a code-drawn lamp with no log, which the gate refuses.
         let (game, _art) = gated_game("package-stops");
         let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let error = package_game(&engine, &game).unwrap_err();
+        let error = package_game(&engine, &game, false).unwrap_err();
         assert!(
             error.starts_with("the ship gate stops packaging:"),
             "{error}"
@@ -1677,7 +2019,221 @@ files = ["data/strings.txt"]
     #[test]
     fn packaging_a_folder_with_no_package_file_says_so() {
         let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let error = package_game(&engine, Path::new("/no/such/game")).unwrap_err();
+        let error = package_game(&engine, Path::new("/no/such/game"), false).unwrap_err();
         assert!(error.contains("package.toml"), "{error}");
+    }
+
+    // The release (step E9): fixture lock files and source text, each refusal.
+
+    const PIN: &str = "e248f9a0123456789abcdef0123456789abcdef0";
+
+    /// The engine's lock: its own crates have no source.
+    const ENGINE_LOCK: &str = "version = 4\n\n[[package]]\nname = \"engine-core\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"engine-host\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+
+    fn pinned_lock(core: &str, host: &str) -> String {
+        format!(
+            "version = 4\n\n[[package]]\nname = \"engine-core\"\nversion = \"0.1.0\"\nsource = \"{core}\"\n\n[[package]]\nname = \"engine-host\"\nversion = \"0.1.0\"\nsource = \"{host}\"\n\n[[package]]\nname = \"harvest-1621\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+        )
+    }
+
+    fn git_rev(commit: &str) -> String {
+        format!("git+https://github.com/JesterXane/AgenticEngine.git?rev={commit}#{commit}")
+    }
+
+    #[test]
+    fn the_engines_own_crates_are_those_its_lock_gives_no_source() {
+        assert_eq!(engine_crates(ENGINE_LOCK), ["engine-core", "engine-host"]);
+    }
+
+    #[test]
+    fn a_release_lock_pins_every_engine_crate_to_one_commit() {
+        let lock = pinned_lock(&git_rev(PIN), &git_rev(PIN));
+        assert_eq!(engine_pin(&lock, ENGINE_LOCK), Ok(PIN.to_string()));
+    }
+
+    #[test]
+    fn a_path_dependency_on_the_engine_is_refused_for_a_release() {
+        let error = engine_pin(GAME_LOCK, ENGINE_LOCK).unwrap_err();
+        assert!(error.contains("names engine-core by path"), "{error}");
+    }
+
+    #[test]
+    fn engine_crates_at_two_commits_are_refused() {
+        let other = "0000000000000000000000000000000000000001";
+        let error =
+            engine_pin(&pinned_lock(&git_rev(PIN), &git_rev(other)), ENGINE_LOCK).unwrap_err();
+        assert!(error.contains("more than one commit"), "{error}");
+        assert!(error.contains(other) && error.contains(PIN), "{error}");
+    }
+
+    #[test]
+    fn a_branch_or_tag_instead_of_a_rev_is_refused() {
+        let branch = format!(
+            "git+https://github.com/JesterXane/AgenticEngine.git?branch=phase-1-rust#{PIN}"
+        );
+        let error = engine_pin(&pinned_lock(&branch, &branch), ENGINE_LOCK).unwrap_err();
+        assert!(error.contains("branch or tag"), "{error}");
+        let short = "git+https://github.com/JesterXane/AgenticEngine.git?rev=e248f9a#e248f9a";
+        let error = engine_pin(&pinned_lock(short, short), ENGINE_LOCK).unwrap_err();
+        assert!(error.contains("no full commit"), "{error}");
+    }
+
+    #[test]
+    fn a_lock_with_no_engine_crate_is_refused() {
+        let error = engine_pin(GAME_LOCK, "version = 4\n").unwrap_err();
+        assert!(error.contains("no engine crate"), "{error}");
+    }
+
+    #[test]
+    fn the_packager_must_be_the_pinned_engine_from_a_clean_tree() {
+        assert_eq!(check_engine_checkout(PIN, &format!("{PIN}\n"), ""), Ok(()));
+        let other = "1111111111111111111111111111111111111111";
+        let error = check_engine_checkout(PIN, other, "").unwrap_err();
+        assert!(error.contains(other) && error.contains(PIN), "{error}");
+        let error = check_engine_checkout(PIN, PIN, " M xtask/src/web.rs\n").unwrap_err();
+        assert!(error.contains("xtask/src/web.rs"), "{error}");
+    }
+
+    #[test]
+    fn the_games_tree_must_be_clean_for_a_release() {
+        assert_eq!(check_game_tree(""), Ok(()));
+        let error = check_game_tree("?? notes.txt\n").unwrap_err();
+        assert!(error.contains("notes.txt"), "{error}");
+    }
+
+    #[test]
+    fn a_sibling_path_to_the_engine_is_found_by_file_and_line() {
+        let files = vec![
+            (
+                "Cargo.toml".to_string(),
+                "[dependencies]\nengine-core = { path = \"../AgenticEngine/engine/core\" }\n"
+                    .to_string(),
+            ),
+            (
+                "src/draw.rs".to_string(),
+                "// text\nconst PAGE: &[u8] = include_bytes!(\"../../AgenticEngine/assets/fonts/noto-sans-0.msdf.png\");\n".to_string(),
+            ),
+            (
+                "web/index.html".to_string(),
+                "<script src=\"..\\AgenticEngine\\game.js\"></script>\n".to_string(),
+            ),
+            (
+                "src/lib.rs".to_string(),
+                "use engine_render::default_font;\n".to_string(),
+            ),
+        ];
+        assert_eq!(
+            sibling_engine_paths(&files),
+            ["Cargo.toml:2", "src/draw.rs:2", "web/index.html:1"]
+        );
+        assert!(sibling_engine_paths(&files[3..]).is_empty());
+    }
+
+    #[test]
+    fn the_release_checklist_lists_items_with_the_date_each_was_confirmed() {
+        let text = "format = 1\n\n[[item]]\nid = \"stability-ai\"\ntext = \"The Stability AI registration is done\"\nconfirmed = \"2026-11-20\"\n\n[[item]]\nid = \"csd-credit\"\ntext = \"CSD is credited\"\n";
+        let items = parse_checklist(text).unwrap();
+        assert_eq!(
+            items,
+            [
+                ChecklistItem {
+                    id: "stability-ai".into(),
+                    text: "The Stability AI registration is done".into(),
+                    confirmed: Some("2026-11-20".into()),
+                },
+                ChecklistItem {
+                    id: "csd-credit".into(),
+                    text: "CSD is credited".into(),
+                    confirmed: None,
+                },
+            ]
+        );
+        for (bad, says) in [
+            (text.replace("2026-11-20", "Nov 20"), "YYYY-MM-DD"),
+            (text.replace("format = 1", "format = 2"), "format = 1"),
+            (
+                format!("{text}owner = \"x\"\n"),
+                "isn't a key an item takes",
+            ),
+            (text.replace("csd-credit", "stability-ai"), "listed twice"),
+            ("format = 1\n".to_string(), "lists nothing"),
+            (
+                text.replace("text = \"CSD is credited\"\n", ""),
+                "csd-credit needs its `text`",
+            ),
+        ] {
+            let error = parse_checklist(&bad).unwrap_err();
+            assert!(error.contains(says), "{says}: {error}");
+        }
+    }
+
+    #[test]
+    fn what_stands_between_the_game_and_a_release_is_listed() {
+        let confirmed =
+            "format = 1\n\n[[item]]\nid = \"a\"\ntext = \"A\"\nconfirmed = \"2026-11-20\"\n";
+        assert!(checklist_findings(Some(confirmed), true).is_empty());
+        let open = "format = 1\n\n[[item]]\nid = \"a\"\ntext = \"A\"\n";
+        assert_eq!(
+            checklist_findings(Some(open), true),
+            ["not confirmed by the owner yet: A (a)"]
+        );
+        let findings = checklist_findings(None, false);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings[0].contains("no release-checklist.toml"));
+        assert!(findings[1].contains("no approved copy"));
+    }
+
+    #[test]
+    fn a_release_stops_on_the_checklist_and_a_draft_only_warns() {
+        let game =
+            std::env::temp_dir().join(format!("xtask-game-checklist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&game);
+        let art = game.join("art");
+        std::fs::create_dir_all(&art).unwrap();
+        let warnings = checklist(&game, &art, false).unwrap();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        let error = checklist(&game, &art, true).unwrap_err();
+        assert!(
+            error.starts_with("the release checklist stops the release:"),
+            "{error}"
+        );
+        std::fs::write(
+            game.join(CHECKLIST_FILE),
+            "format = 1\n\n[[item]]\nid = \"a\"\ntext = \"A\"\nconfirmed = \"2026-11-20\"\n",
+        )
+        .unwrap();
+        std::fs::write(art.join(APPROVED_DISCLOSURE), "Made with code.\n").unwrap();
+        assert_eq!(checklist(&game, &art, true), Ok(vec![]));
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn a_release_runs_the_checklist_and_the_pin_checks_before_building() {
+        assert_eq!(
+            stages(true),
+            [
+                Stage::ShipGate,
+                Stage::Checklist,
+                Stage::ReleasePin,
+                Stage::Build,
+                Stage::Packs,
+                Stage::Budgets,
+                Stage::BarCheck,
+                Stage::Zip
+            ]
+        );
+        assert!(!stages(false).contains(&Stage::ReleasePin));
+    }
+
+    #[test]
+    fn a_release_zip_carries_the_games_commit() {
+        assert_eq!(
+            game_zip(
+                Path::new("/games/harvest-1621"),
+                "harvest-1621",
+                Some("6e5d44b01234")
+            ),
+            Path::new("/games/harvest-1621/target/itch/harvest-1621-6e5d44b01234.zip")
+        );
     }
 }

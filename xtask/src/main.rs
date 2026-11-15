@@ -174,6 +174,8 @@ enum Task {
     /// upload (track G, packaging a game outside the engine).
     PackageGame {
         game: String,
+        /// `--release`: the pinned engine, a clean tree and the confirmed checklist (step E9).
+        release: bool,
     },
     /// [`asset::Command::execute`]: the asset pipeline's `asset-check` and `asset-run`
     /// (track G, M15 wave 2).
@@ -185,7 +187,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-minds-village <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask package-game <game folder> | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder> | cargo xtask asset-cut <art folder> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>] | cargo xtask asset-parts <art folder> <rig id>";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-minds-village <folder> | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask package-game <game folder> [--release] | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder> | cargo xtask asset-cut <art folder> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>] | cargo xtask asset-parts <art folder> <rig id>";
 
 /// The cargo arguments that run Living Minds' benchmarks: the `minds-bench` crate in release,
 /// with its `gpu` feature if asked, then the benchmark's own arguments.
@@ -284,7 +286,16 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
             args: rest.iter().filter(|arg| *arg != "--gpu").cloned().collect(),
         }),
         [task] if task == "package-itch" => Ok(Task::PackageItch),
-        [task, game] if task == "package-game" => Ok(Task::PackageGame { game: game.clone() }),
+        [task, game] if task == "package-game" => Ok(Task::PackageGame {
+            game: game.clone(),
+            release: false,
+        }),
+        [task, game, flag] if task == "package-game" && flag == "--release" => {
+            Ok(Task::PackageGame {
+                game: game.clone(),
+                release: true,
+            })
+        }
         [task, rest @ ..] if task == "asset-check" => {
             asset::Command::parse_check(rest).map(Task::Asset)
         }
@@ -982,10 +993,13 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Ok(Task::PackageGame { game }) => {
-            match game_package::package_game(&root(), std::path::Path::new(&game)) {
+        Ok(Task::PackageGame { game, release }) => {
+            match game_package::package_game(&root(), std::path::Path::new(&game), release) {
                 Ok(done) => {
                     eprintln!("{}", done.gate);
+                    for warning in &done.warnings {
+                        eprintln!("before a release: {warning}");
+                    }
                     eprintln!(
                         "Packed {} ({:.1} MB; {:.1} MB unpacked, {:.1} MB in the first load) for itch.io: upload it to a restricted draft as an HTML game.",
                         done.zip.display(),
@@ -1244,14 +1258,24 @@ mod tests {
         assert_eq!(
             args(&["package-game", "../harvest-1621"]),
             Ok(Task::PackageGame {
-                game: "../harvest-1621".into()
+                game: "../harvest-1621".into(),
+                release: false,
             })
         );
+        // A release (step E9).
+        assert_eq!(
+            args(&["package-game", "../harvest-1621", "--release"]),
+            Ok(Task::PackageGame {
+                game: "../harvest-1621".into(),
+                release: true,
+            })
+        );
+        assert!(args(&["package-game", "../harvest-1621", "--draft"]).is_err());
         assert!(
             args(&["package-game"]).is_err(),
             "it needs the game's folder"
         );
-        assert!(USAGE.contains("cargo xtask package-game <game folder>"));
+        assert!(USAGE.contains("cargo xtask package-game <game folder> [--release]"));
         assert_eq!(
             args(&["gi-reference"]),
             Ok(Task::GiReference { only: None })
