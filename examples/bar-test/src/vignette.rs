@@ -83,7 +83,6 @@ const NEAR_LAYER: i32 = 150;
 /// The backdrop's textures, and the first id they use.
 const TEXTURES: u32 = 8_000;
 const GROUND: TextureId = TextureId(TEXTURES);
-const LEDGE_ART: TextureId = TextureId(TEXTURES + 1);
 const SKY: TextureId = TextureId(TEXTURES + 2);
 const FAR: TextureId = TextureId(TEXTURES + 3);
 const MID_A: TextureId = TextureId(TEXTURES + 4);
@@ -99,9 +98,8 @@ const PAGES: TextureId = TextureId(TEXTURES + 10);
 const GUTTER: TextureId = TextureId(TEXTURES + 11);
 /// The mound's picture.
 const MOUND: TextureId = TextureId(TEXTURES + 12);
-/// The ground strips' grass lines (the walk surface) in their 1344 by 768 pictures.
+/// The floor strip's grass line (the walk surface) in its 1344 by 768 picture.
 const GROUND_GRASS: f64 = 290.0;
-const LEDGE_GRASS: f64 = 306.0;
 
 macro_rules! art {
     ($path:literal) => {
@@ -1260,9 +1258,8 @@ const MOUND_PNG: &[u8] = art!("masters/backdrop/bt-mound-1.png");
 const MOUND_SIZE: (f64, f64) = (1536.0, 640.0);
 
 /// The backdrop's pictures: (texture, file). All are 1344 by 768.
-const PICTURES: [(TextureId, &[u8]); 9] = [
+const PICTURES: [(TextureId, &[u8]); 8] = [
     (GROUND, art!("masters/backdrop/bt-ground-2.png")),
-    (LEDGE_ART, art!("masters/backdrop/bt-ground-4.png")),
     (SKY, art!("masters/backdrop/bt-sky-2.png")),
     (FAR, art!("masters/backdrop/bt-far-trees-2.png")),
     (MID_A, art!("masters/backdrop/bt-mid-trees-1.png")),
@@ -1492,6 +1489,10 @@ const FERN_START: f64 = 700.0;
 const FOLD_BAND: f64 = 300.0;
 const FOLD_FLAT: f64 = 0.02;
 
+/// Where the trunks' feet show on screen: below the floor's grass line (900) by their root flares'
+/// height, so the floor covers their roots and mushrooms and the trunks rise out of the ground.
+const TRUNK_FEET: f64 = 1040.0;
+
 /// A piece of scenery standing on a card: its node, its hinge (its base, in its card's units), its
 /// sprite's scale, its card's scale, and its half width (card units); whether it folds up into view.
 pub struct Card {
@@ -1561,7 +1562,7 @@ fn placed(at: (f64, f64), scale: f64, mirror: bool) -> Transform {
 /// The pictures cut as paper (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), each with its
 /// shadow `PAPER_SHADOW` past its texture: all but the sky and the far trees, whose soft top
 /// would take a hard rim.
-const PAPERED: [TextureId; 7] = [GROUND, LEDGE_ART, MOUND, MID_A, MID_B, NEAR_A, NEAR_B];
+const PAPERED: [TextureId; 6] = [GROUND, MOUND, MID_A, MID_B, NEAR_A, NEAR_B];
 const PAPER_SHADOW: u32 = 100;
 /// The backdrop's paper rim, in its pictures' pixels (they show at about their own size).
 const BACKDROP_RIM: u32 = 3;
@@ -1625,40 +1626,6 @@ fn add_card(
     (scene.add(Pass::World, None, layer, visual, at), shadow)
 }
 
-/// A ground picture for a card's base: its texture, its grass line (rows down its picture), and its
-/// tint.
-struct Strip {
-    texture: TextureId,
-    grass: f64,
-    tint: Color,
-}
-
-/// Adds a strip of ground across a card: `strip`'s picture tiled (each other tile mirrored) at
-/// screen scale `k`, its grass line showing at `screen_grass`.
-fn ground_strip(scene: &mut Scene, layer: i32, s: f64, strip: Strip, screen_grass: f64, k: f64) {
-    let Strip {
-        texture,
-        grass,
-        tint,
-    } = strip;
-    let (w, h) = PICTURE;
-    let scale = k / s;
-    let top = card_y(screen_grass - grass * k, s);
-    let (from, to) = card_span(s, w * scale);
-    let mut x = from;
-    let mut i = 0;
-    while x < to {
-        add_card(
-            scene,
-            layer,
-            sprite_tinted(texture, (0.0, 0.0, w, h), (0.5, 0.0), tint),
-            placed((x, top), scale, i % 2 == 1),
-        );
-        x += w * scale;
-        i += 1;
-    }
-}
-
 /// The scene's cards, back to front (`DECISIONS.md`, 2026-11-15: the builder's picks of the
 /// owner's kept takes, and "a pop-up book look"): sky-2, flat and still, filling the view; the far
 /// card, far-trees-2 tiled with mirrored joins on a strip of ground-2 tinted deep blue; the mid
@@ -1706,20 +1673,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         x += w * scale;
         i += 1;
     }
-    ground_strip(
-        scene,
-        FAR_LAYER + 5,
-        s,
-        Strip {
-            texture: GROUND,
-            grass: GROUND_GRASS,
-            tint: Color::linear(0.32, 0.4, 0.72, 1.0),
-        },
-        790.0,
-        0.8,
-    );
-
-    // The mid card: trunks standing along their ground.
+    // The mid card: trunks rising from behind the floor.
     let s = card_scale(MID_DEPTH);
     let scale = 1.0 / s;
     let (from, to) = card_span(s, 0.0);
@@ -1728,7 +1682,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         let (texture, sx, sy, sw, sh) = TRUNKS[k % TRUNKS.len()];
         let hinge = (
             from + (to - from) * (k as f64 + 0.5) / count as f64,
-            card_y(930.0, s),
+            card_y(TRUNK_FEET, s),
         );
         let (node, shadow) = add_card(
             scene,
@@ -1747,19 +1701,6 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             folds: true,
         });
     }
-    ground_strip(
-        scene,
-        MID_LAYER + 5,
-        s,
-        Strip {
-            texture: LEDGE_ART,
-            grass: LEDGE_GRASS,
-            tint: Color::linear(0.62, 0.68, 0.88, 1.0),
-        },
-        915.0,
-        0.9,
-    );
-
     // The playfield: the floor and the ledge.
     let tiles = (WIDTH / w).ceil() as usize + 1;
     for i in 0..tiles {
@@ -1836,6 +1777,17 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             // The far band's top is a hard edge where its painted haze starts: faded in over
             // 150 rows, so the trees rise out of the sky.
             FAR => fade(&image, |_, y| ramp((y - 175.0) / 150.0))?,
+            // Each fern clump is a strip painted to repeat, its ends straight cuts: shaped as a
+            // bush, a dome from its foot with an uneven edge.
+            NEAR_A | NEAR_B => {
+                let (w, h) = image.size();
+                let (w, h) = (f64::from(w), f64::from(h));
+                fade(&image, |x, y| {
+                    let (dx, dy) = ((x - w * 0.5) / (w * 0.47), (h - y) / (h * 0.85));
+                    let uneven = (smooth(x as u32, 0, 60, 13) - 0.5) * 0.35;
+                    ramp((1.0 - dx * dx - dy * dy + uneven) / 0.12)
+                })?
+            }
             _ => image,
         };
         let image = if PAPERED.contains(&id) {
