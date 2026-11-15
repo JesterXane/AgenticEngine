@@ -1,0 +1,2432 @@
+format = 1
+asset = "bt-wanderer-body-far-thigh-fill"
+recipe_hash = "08edd341c4a6cccf"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "dfc3139431f54e177088418e483731e11cc0655ea1797b6fee530379001c05e9"
+seed = "6558847453700955734"
+gpu_seconds = 17.354
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "2091318d309114733f0ac9fa4955a892f8b72a100d5fe352de69fc18a92afdd0"
+seed = "13323300491361801445"
+gpu_seconds = 6.999
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "027fc27d0b95cb2692dd9cb7ec33f8af749ac187b7c89eeb387f1db407cb65f1"
+seed = "1516125460143438750"
+gpu_seconds = 6.713
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "4380d356901927199585010553fde0dd2c2af0edde1bdc5c7c1d1a2fece4245e"
+seed = "14488675697520196091"
+gpu_seconds = 6.118
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "6a4a69014a64531f1964ebe661e9d26bb692730daf77462a827c6d384296bb85"
+seed = "4875830730336041268"
+gpu_seconds = 6.274
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "4f251e5f71d683fbc069f4c4f2ca6335c3232a1067657d43ee74272c5c7ec7ab"
+seed = "16372705509150880048"
+gpu_seconds = 6.216
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "e3f57cda42f1d9e80615beaf86a2f575c36b0c80da198d7738fe06ae0388b8e7"
+seed = "3517222527466072357"
+gpu_seconds = 6.124
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "c2df4c90b9b5b412f1c0bce32e50dedc21860a3bcb3f7b340a44b2c850a898bb"
+seed = "3349087044404132794"
+gpu_seconds = 5.91
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "444998c2bac44bece840b474258c839c0b196755ec2fcfd5be1e66aa8d94231b"
+seed = "13840190493577989705"
+gpu_seconds = 5.912
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "103e1ea56e9ab386a36f45af29e2fd11fc9ad6f068bf575cda092d8a7351d017"
+seed = "7717874181397407909"
+gpu_seconds = 5.922
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "92389070a4a56a269a75e8fd2727a3f8531805655408548664bc01958d0d8925"
+seed = "18059314591714894987"
+gpu_seconds = 5.954
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "e96d80dcacbdf6dd2bea3336ae7afd53ee9bf836a054c248342e2f24f61b7bfb"
+seed = "13451982981225952177"
+gpu_seconds = 5.987
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "27c79594e774c7ff5c240e094bac342016826cbcd1e397488e99e8795c8a42a3"
+seed = "3290282494900463343"
+gpu_seconds = 6.057
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "49cb0b31a1729b808a8fc607433ff846b6dc3001ea9c995b1e691bdc37e258aa"
+seed = "15566439262220073986"
+gpu_seconds = 6.251
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "66eee56ad055238a1eebc58f59fb876b25b3f9f91b276c4364f46f0fcb3901dd"
+seed = "6719672095664150061"
+gpu_seconds = 6.144
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "feb34b6404cd68ced25d0414bd35510b4a98b56968b81ce82cc60ba45333ee3c"
+seed = "17683611934274459215"
+gpu_seconds = 6.278
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "9a7676761a36c033ce35be5063d5d735061559f40962091e2f1ce9b3380e6fcb"
+seed = "18298516484596103719"
+gpu_seconds = 6.237
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "ac1af008f4ea2998cd76560911f46a548350d01333a6e48490062931dd7ad1d0"
+seed = "13606346222459187257"
+gpu_seconds = 6.156
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "3d6b321ab815b3222d56e5e69e75042f7be7d09f82e24f72dce9e548a8abfd50"
+seed = "15687406419912318451"
+gpu_seconds = 6.181
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "2ac49fa2e6f7b0e7b420492d51972cccc5df8aed6d2fa30d00f6d40cc6e22f59"
+seed = "3588068186287212622"
+gpu_seconds = 6.169
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the thigh, in soft shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "220f16c2bef72b85a4efe4533cad5ede865020993200ac95940eaf04079217a4"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 320
+height = 944
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "dfc3139431f54e177088418e483731e11cc0655ea1797b6fee530379001c05e9"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.09452692627245984
+lightness_high = 0.6006324628109704
+chroma_high = 0.1108774170253023
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7676593024780386
+findings = ["fail palette.lightness_range: lightness goes down to 0.095, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "dfc3139431f54e177088418e483731e11cc0655ea1797b6fee530379001c05e9"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8363249618084504
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "dfc3139431f54e177088418e483731e11cc0655ea1797b6fee530379001c05e9"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.010728027375415302
+distance = 0.022109657254703565
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "dfc3139431f54e177088418e483731e11cc0655ea1797b6fee530379001c05e9"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "dfc3139431f54e177088418e483731e11cc0655ea1797b6fee530379001c05e9"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "dfc3139431f54e177088418e483731e11cc0655ea1797b6fee530379001c05e9"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.28182587919281415
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "2091318d309114733f0ac9fa4955a892f8b72a100d5fe352de69fc18a92afdd0"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 31118160.0
+lightness_low = 0.13312659016073378
+lightness_high = 0.5952120864657903
+chroma_high = 0.11329223334327439
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.734094335911892
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "2091318d309114733f0ac9fa4955a892f8b72a100d5fe352de69fc18a92afdd0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8398060475148516
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "2091318d309114733f0ac9fa4955a892f8b72a100d5fe352de69fc18a92afdd0"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.024114531906074
+distance = 0.03828831920149874
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "2091318d309114733f0ac9fa4955a892f8b72a100d5fe352de69fc18a92afdd0"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "2091318d309114733f0ac9fa4955a892f8b72a100d5fe352de69fc18a92afdd0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "2091318d309114733f0ac9fa4955a892f8b72a100d5fe352de69fc18a92afdd0"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2942362633152353
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "027fc27d0b95cb2692dd9cb7ec33f8af749ac187b7c89eeb387f1db407cb65f1"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 31118160.0
+lightness_low = 0.12503287752595646
+lightness_high = 0.5871040078207829
+chroma_high = 0.11661570565150678
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.8324128097548185
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "027fc27d0b95cb2692dd9cb7ec33f8af749ac187b7c89eeb387f1db407cb65f1"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8067502169660887
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "027fc27d0b95cb2692dd9cb7ec33f8af749ac187b7c89eeb387f1db407cb65f1"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.0174298613890075
+distance = 0.028575645201944885
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "027fc27d0b95cb2692dd9cb7ec33f8af749ac187b7c89eeb387f1db407cb65f1"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "027fc27d0b95cb2692dd9cb7ec33f8af749ac187b7c89eeb387f1db407cb65f1"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "027fc27d0b95cb2692dd9cb7ec33f8af749ac187b7c89eeb387f1db407cb65f1"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.25590654079832675
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "4380d356901927199585010553fde0dd2c2af0edde1bdc5c7c1d1a2fece4245e"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.09147225267917475
+lightness_high = 0.5916677087203944
+chroma_high = 0.1081788785518803
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7429526681526157
+findings = ["fail palette.lightness_range: lightness goes down to 0.091, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "4380d356901927199585010553fde0dd2c2af0edde1bdc5c7c1d1a2fece4245e"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.799387578641004
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "4380d356901927199585010553fde0dd2c2af0edde1bdc5c7c1d1a2fece4245e"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.01928974560428694
+distance = 0.03165874401710202
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "4380d356901927199585010553fde0dd2c2af0edde1bdc5c7c1d1a2fece4245e"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "4380d356901927199585010553fde0dd2c2af0edde1bdc5c7c1d1a2fece4245e"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "4380d356901927199585010553fde0dd2c2af0edde1bdc5c7c1d1a2fece4245e"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2513495654725536
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "6a4a69014a64531f1964ebe661e9d26bb692730daf77462a827c6d384296bb85"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.1011983004331467
+lightness_high = 0.5976706500166953
+chroma_high = 0.10548740400824724
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6765110790612299
+findings = ["fail palette.share_within: 0.677 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes down to 0.101, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "6a4a69014a64531f1964ebe661e9d26bb692730daf77462a827c6d384296bb85"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8403242556338277
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "6a4a69014a64531f1964ebe661e9d26bb692730daf77462a827c6d384296bb85"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.00798792186457772
+distance = 0.01990910978688536
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "6a4a69014a64531f1964ebe661e9d26bb692730daf77462a827c6d384296bb85"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "6a4a69014a64531f1964ebe661e9d26bb692730daf77462a827c6d384296bb85"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "6a4a69014a64531f1964ebe661e9d26bb692730daf77462a827c6d384296bb85"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2963566619459008
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "4f251e5f71d683fbc069f4c4f2ca6335c3232a1067657d43ee74272c5c7ec7ab"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 31118160.0
+lightness_low = 0.13312659016073378
+lightness_high = 0.6531122551961657
+chroma_high = 0.12149206999356628
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7595220925658843
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "4f251e5f71d683fbc069f4c4f2ca6335c3232a1067657d43ee74272c5c7ec7ab"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8543435828737391
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "4f251e5f71d683fbc069f4c4f2ca6335c3232a1067657d43ee74272c5c7ec7ab"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.0001607270581425928
+distance = 0.01688645838781197
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "4f251e5f71d683fbc069f4c4f2ca6335c3232a1067657d43ee74272c5c7ec7ab"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "4f251e5f71d683fbc069f4c4f2ca6335c3232a1067657d43ee74272c5c7ec7ab"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "4f251e5f71d683fbc069f4c4f2ca6335c3232a1067657d43ee74272c5c7ec7ab"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3143868869275148
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "e3f57cda42f1d9e80615beaf86a2f575c36b0c80da198d7738fe06ae0388b8e7"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.13300452207411295
+lightness_high = 0.6161149932907701
+chroma_high = 0.12633192953087016
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6597859577815655
+findings = ["fail palette.share_within: 0.660 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "e3f57cda42f1d9e80615beaf86a2f575c36b0c80da198d7738fe06ae0388b8e7"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8771073377791826
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "e3f57cda42f1d9e80615beaf86a2f575c36b0c80da198d7738fe06ae0388b8e7"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.00490965281473331
+distance = 0.009841584361986077
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "e3f57cda42f1d9e80615beaf86a2f575c36b0c80da198d7738fe06ae0388b8e7"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "e3f57cda42f1d9e80615beaf86a2f575c36b0c80da198d7738fe06ae0388b8e7"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "e3f57cda42f1d9e80615beaf86a2f575c36b0c80da198d7738fe06ae0388b8e7"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3368475620076369
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "c2df4c90b9b5b412f1c0bce32e50dedc21860a3bcb3f7b340a44b2c850a898bb"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 31118160.0
+lightness_low = 0.12653308889352669
+lightness_high = 0.5901470566833452
+chroma_high = 0.09857342116841018
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.837427887767143
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "c2df4c90b9b5b412f1c0bce32e50dedc21860a3bcb3f7b340a44b2c850a898bb"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8061869333426434
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "c2df4c90b9b5b412f1c0bce32e50dedc21860a3bcb3f7b340a44b2c850a898bb"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.01548718180303653
+distance = 0.026436763558813765
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "c2df4c90b9b5b412f1c0bce32e50dedc21860a3bcb3f7b340a44b2c850a898bb"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "c2df4c90b9b5b412f1c0bce32e50dedc21860a3bcb3f7b340a44b2c850a898bb"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "c2df4c90b9b5b412f1c0bce32e50dedc21860a3bcb3f7b340a44b2c850a898bb"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.25505655963499985
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "444998c2bac44bece840b474258c839c0b196755ec2fcfd5be1e66aa8d94231b"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 31118160.0
+lightness_low = 0.12247205612087554
+lightness_high = 0.6237233856703767
+chroma_high = 0.12623752951437706
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.704905270748656
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "444998c2bac44bece840b474258c839c0b196755ec2fcfd5be1e66aa8d94231b"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.861204786755456
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "444998c2bac44bece840b474258c839c0b196755ec2fcfd5be1e66aa8d94231b"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.016005118683269676
+distance = 0.024901661561676416
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "444998c2bac44bece840b474258c839c0b196755ec2fcfd5be1e66aa8d94231b"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "444998c2bac44bece840b474258c839c0b196755ec2fcfd5be1e66aa8d94231b"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "444998c2bac44bece840b474258c839c0b196755ec2fcfd5be1e66aa8d94231b"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3199744247722213
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "103e1ea56e9ab386a36f45af29e2fd11fc9ad6f068bf575cda092d8a7351d017"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.11386586537290545
+lightness_high = 0.622187441117399
+chroma_high = 0.13215610708643188
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7113134259866265
+findings = ["fail palette.lightness_range: lightness goes down to 0.114, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "103e1ea56e9ab386a36f45af29e2fd11fc9ad6f068bf575cda092d8a7351d017"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.839515227392176
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "103e1ea56e9ab386a36f45af29e2fd11fc9ad6f068bf575cda092d8a7351d017"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.020921595119069773
+distance = 0.02871632216834351
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "103e1ea56e9ab386a36f45af29e2fd11fc9ad6f068bf575cda092d8a7351d017"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "103e1ea56e9ab386a36f45af29e2fd11fc9ad6f068bf575cda092d8a7351d017"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "103e1ea56e9ab386a36f45af29e2fd11fc9ad6f068bf575cda092d8a7351d017"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3014741739522734
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "92389070a4a56a269a75e8fd2727a3f8531805655408548664bc01958d0d8925"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.09288292882125435
+lightness_high = 0.6255935062575921
+chroma_high = 0.12627773218360977
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.8001671692670775
+findings = ["fail palette.lightness_range: lightness goes down to 0.093, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "92389070a4a56a269a75e8fd2727a3f8531805655408548664bc01958d0d8925"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8126443602501895
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "92389070a4a56a269a75e8fd2727a3f8531805655408548664bc01958d0d8925"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.013562276155847023
+distance = 0.023916302949515297
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "92389070a4a56a269a75e8fd2727a3f8531805655408548664bc01958d0d8925"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "92389070a4a56a269a75e8fd2727a3f8531805655408548664bc01958d0d8925"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "92389070a4a56a269a75e8fd2727a3f8531805655408548664bc01958d0d8925"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.26851957620811473
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "e96d80dcacbdf6dd2bea3336ae7afd53ee9bf836a054c248342e2f24f61b7bfb"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 31118160.0
+lightness_low = 0.13151994733101785
+lightness_high = 0.5916677087203944
+chroma_high = 0.12794975454244575
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.8773600367116822
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "e96d80dcacbdf6dd2bea3336ae7afd53ee9bf836a054c248342e2f24f61b7bfb"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.807716741071462
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "e96d80dcacbdf6dd2bea3336ae7afd53ee9bf836a054c248342e2f24f61b7bfb"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.01133423078444429
+distance = 0.024330109749868177
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "e96d80dcacbdf6dd2bea3336ae7afd53ee9bf836a054c248342e2f24f61b7bfb"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "e96d80dcacbdf6dd2bea3336ae7afd53ee9bf836a054c248342e2f24f61b7bfb"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "e96d80dcacbdf6dd2bea3336ae7afd53ee9bf836a054c248342e2f24f61b7bfb"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2535415037676076
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "27c79594e774c7ff5c240e094bac342016826cbcd1e397488e99e8795c8a42a3"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.0818041687179497
+lightness_high = 0.5890194159057602
+chroma_high = 0.10093120995027739
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6924986888684935
+findings = ["fail palette.share_within: 0.692 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes down to 0.082, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "27c79594e774c7ff5c240e094bac342016826cbcd1e397488e99e8795c8a42a3"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.7822475695135243
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "27c79594e774c7ff5c240e094bac342016826cbcd1e397488e99e8795c8a42a3"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.012111129711367592
+distance = 0.024056791672840215
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "27c79594e774c7ff5c240e094bac342016826cbcd1e397488e99e8795c8a42a3"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "27c79594e774c7ff5c240e094bac342016826cbcd1e397488e99e8795c8a42a3"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "27c79594e774c7ff5c240e094bac342016826cbcd1e397488e99e8795c8a42a3"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2315519854037406
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "49cb0b31a1729b808a8fc607433ff846b6dc3001ea9c995b1e691bdc37e258aa"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.10627370716279885
+lightness_high = 0.6038838903083162
+chroma_high = 0.0992330489162212
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9107365281237708
+findings = ["fail palette.lightness_range: lightness goes down to 0.106, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "49cb0b31a1729b808a8fc607433ff846b6dc3001ea9c995b1e691bdc37e258aa"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.7925372656747219
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "49cb0b31a1729b808a8fc607433ff846b6dc3001ea9c995b1e691bdc37e258aa"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.02430569419466034
+distance = 0.03217958335639207
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "49cb0b31a1729b808a8fc607433ff846b6dc3001ea9c995b1e691bdc37e258aa"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "49cb0b31a1729b808a8fc607433ff846b6dc3001ea9c995b1e691bdc37e258aa"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "49cb0b31a1729b808a8fc607433ff846b6dc3001ea9c995b1e691bdc37e258aa"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23503203205875153
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "66eee56ad055238a1eebc58f59fb876b25b3f9f91b276c4364f46f0fcb3901dd"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.1297315408452889
+lightness_high = 0.6300529356398614
+chroma_high = 0.18711020559880293
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6969073685590664
+findings = ["fail palette.share_within: 0.697 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.max_chroma: chroma reaches 0.187, above `palette.max_chroma`, 0.156"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "66eee56ad055238a1eebc58f59fb876b25b3f9f91b276c4364f46f0fcb3901dd"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8501490683361288
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "66eee56ad055238a1eebc58f59fb876b25b3f9f91b276c4364f46f0fcb3901dd"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.0045655977138044585
+distance = 0.013956944914905709
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "66eee56ad055238a1eebc58f59fb876b25b3f9f91b276c4364f46f0fcb3901dd"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "66eee56ad055238a1eebc58f59fb876b25b3f9f91b276c4364f46f0fcb3901dd"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "66eee56ad055238a1eebc58f59fb876b25b3f9f91b276c4364f46f0fcb3901dd"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.31702230991966646
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "feb34b6404cd68ced25d0414bd35510b4a98b56968b81ce82cc60ba45333ee3c"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.11480958391267482
+lightness_high = 0.6436427516463193
+chroma_high = 0.11145407471064378
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7874573882260391
+findings = ["fail palette.lightness_range: lightness goes down to 0.115, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "feb34b6404cd68ced25d0414bd35510b4a98b56968b81ce82cc60ba45333ee3c"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8102070090886274
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "feb34b6404cd68ced25d0414bd35510b4a98b56968b81ce82cc60ba45333ee3c"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.018579125884517773
+distance = 0.02736781974419113
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "feb34b6404cd68ced25d0414bd35510b4a98b56968b81ce82cc60ba45333ee3c"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "feb34b6404cd68ced25d0414bd35510b4a98b56968b81ce82cc60ba45333ee3c"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "feb34b6404cd68ced25d0414bd35510b4a98b56968b81ce82cc60ba45333ee3c"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2780858519220093
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "9a7676761a36c033ce35be5063d5d735061559f40962091e2f1ce9b3380e6fcb"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.1180056130368003
+lightness_high = 0.5830227546197579
+chroma_high = 0.14653081646900323
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7558918972072899
+findings = ["fail palette.lightness_range: lightness goes down to 0.118, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "9a7676761a36c033ce35be5063d5d735061559f40962091e2f1ce9b3380e6fcb"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8497883216734496
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "9a7676761a36c033ce35be5063d5d735061559f40962091e2f1ce9b3380e6fcb"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.007522839670084739
+distance = 0.024336416213682696
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "9a7676761a36c033ce35be5063d5d735061559f40962091e2f1ce9b3380e6fcb"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "9a7676761a36c033ce35be5063d5d735061559f40962091e2f1ce9b3380e6fcb"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "9a7676761a36c033ce35be5063d5d735061559f40962091e2f1ce9b3380e6fcb"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.30314909975590804
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "ac1af008f4ea2998cd76560911f46a548350d01333a6e48490062931dd7ad1d0"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.08813553541252342
+lightness_high = 0.5886402945553266
+chroma_high = 0.14855687813472895
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7756162318080504
+findings = ["fail palette.lightness_range: lightness goes down to 0.088, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "ac1af008f4ea2998cd76560911f46a548350d01333a6e48490062931dd7ad1d0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.7896931504853159
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "ac1af008f4ea2998cd76560911f46a548350d01333a6e48490062931dd7ad1d0"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.016878276978250346
+distance = 0.030429519500292667
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "ac1af008f4ea2998cd76560911f46a548350d01333a6e48490062931dd7ad1d0"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "ac1af008f4ea2998cd76560911f46a548350d01333a6e48490062931dd7ad1d0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "ac1af008f4ea2998cd76560911f46a548350d01333a6e48490062931dd7ad1d0"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2478720530685452
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "3d6b321ab815b3222d56e5e69e75042f7be7d09f82e24f72dce9e548a8abfd50"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 31118160.0
+lightness_low = 0.12571454389060535
+lightness_high = 0.6019907059527079
+chroma_high = 0.13286114673076227
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7732889733840305
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "3d6b321ab815b3222d56e5e69e75042f7be7d09f82e24f72dce9e548a8abfd50"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8263659485960766
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "3d6b321ab815b3222d56e5e69e75042f7be7d09f82e24f72dce9e548a8abfd50"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.019886201263740945
+distance = 0.030603684928466664
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "3d6b321ab815b3222d56e5e69e75042f7be7d09f82e24f72dce9e548a8abfd50"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "3d6b321ab815b3222d56e5e69e75042f7be7d09f82e24f72dce9e548a8abfd50"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "3d6b321ab815b3222d56e5e69e75042f7be7d09f82e24f72dce9e548a8abfd50"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.28071977976596885
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "2ac49fa2e6f7b0e7b420492d51972cccc5df8aed6d2fa30d00f6d40cc6e22f59"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 31118160.0
+lightness_low = 0.13312659016073378
+lightness_high = 0.6111609548546706
+chroma_high = 0.12392072493753106
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6923266028582666
+findings = ["fail palette.share_within: 0.692 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "2ac49fa2e6f7b0e7b420492d51972cccc5df8aed6d2fa30d00f6d40cc6e22f59"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.8670427929268065
+masters_hash = "418fe593b6a4d47e"
+nearest = "wanderer-body-far-thigh-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "2ac49fa2e6f7b0e7b420492d51972cccc5df8aed6d2fa30d00f6d40cc6e22f59"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.016823456142651107
+compared = 1.0
+lightness = 0.012125698142673101
+distance = 0.023203691508369245
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "2ac49fa2e6f7b0e7b420492d51972cccc5df8aed6d2fa30d00f6d40cc6e22f59"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 122032.0
+box_width = 192.0
+box_height = 816.0
+fill = 0.7789011437908496
+feet_line = 880.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 320 by 944", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "2ac49fa2e6f7b0e7b420492d51972cccc5df8aed6d2fa30d00f6d40cc6e22f59"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5440613026819924
+cast_hash = "77de60371deb7a1f"
+nearest = "bt-wanderer-base-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "2ac49fa2e6f7b0e7b420492d51972cccc5df8aed6d2fa30d00f6d40cc6e22f59"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3308404468392886
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+master = "bt-wanderer-body-far-thigh-fill-1.png"
+why = "a whole leg in the leggings in shadow, the least grey of twenty (7%); the grey the model painted round it is keyed out at load"

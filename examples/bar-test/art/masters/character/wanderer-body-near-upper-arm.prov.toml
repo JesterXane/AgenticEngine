@@ -1,0 +1,26 @@
+format = 1
+asset = "wanderer-body-near-upper-arm"
+recipe_hash = "9722e4d79732569b"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-body-near-upper-arm-1.png"
+sha256 = "1194a35cf4600c6e45a8cd990cd5919f036155a049acbdeba60a33f9d11a8dad"
+from = "masters/character/bt-wanderer-base-1.png"
+from_sha256 = "50af442075f2c9a4ef40f6c670a98686bd3cfeec7534fa075985c480ef16fbda"
+rig = "wanderer-body"
+part = "near-upper-arm"
+crop = [306, 246, 120, 215]
+scale = 4
+outline = [[330, 262], [398, 262], [410, 300], [402, 445], [345, 445], [322, 320]]
+extend = []

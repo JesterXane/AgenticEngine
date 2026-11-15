@@ -1,0 +1,26 @@
+format = 1
+asset = "wanderer-body-near-thigh"
+recipe_hash = "9722e4d79732569b"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-body-near-thigh-1.png"
+sha256 = "ec750b6663a0bd1cf1ba88e41566cef67789b7256b17937c4f835e340c9e43c0"
+from = "masters/character/bt-wanderer-base-1.png"
+from_sha256 = "50af442075f2c9a4ef40f6c670a98686bd3cfeec7534fa075985c480ef16fbda"
+rig = "wanderer-body"
+part = "near-thigh"
+crop = [301, 520, 122, 236]
+scale = 4
+outline = [[316, 536], [403, 536], [407, 740], [328, 740]]
+extend = []

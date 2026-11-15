@@ -1,0 +1,29 @@
+# Paints the hidden region of the rebuilt wanderer's near-shin part, the area another part covers in
+# the picked base body (docs/design/bar-test.md, "The part cutter"; DECISIONS.md, 2026-11-15, "the
+# wanderer rebuilt as a rigged body with simulated clothing"). The reference is the cut part; the
+# template keeps its own pixels exactly and repaints its seeded hidden area from step 8 of 20.
+format = 1
+id = "bt-wanderer-body-near-shin-fill"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The near shin, its knee end under the thigh filled as the leg."
+seed = 3804
+
+[model]
+workflow = "templates/flux2-klein-base-4b-inpaint.api.json"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+reference = "f41b2b22c025686c941a932dfc7594348817ea0ef4a69836bf6b0b9ae81b181c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the shin"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+width = 448
+height = 912
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
+reference = { node = "90", input = "image" }

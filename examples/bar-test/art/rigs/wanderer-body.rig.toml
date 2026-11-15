@@ -1,0 +1,81 @@
+# The rebuilt wanderer's body (DECISIONS.md, 2026-11-15, "the wanderer rebuilt as a rigged body
+# with simulated clothing"): twelve parts cut from the builder's pick of the base body, rigged like
+# a person. Outlines and pivots are in the master's pixels (768 by 1024), drawn by the builder;
+# parts are listed front to back. Lower limbs run past their joints under the upper ones, and the
+# far limbs (hidden behind the torso and the near leg) are all painted.
+format = 1
+id = "wanderer-body"
+master = "masters/character/bt-wanderer-base-1.png"
+master_sha256 = "50af442075f2c9a4ef40f6c670a98686bd3cfeec7534fa075985c480ef16fbda"
+class = "character"
+
+[[part]]
+id = "near-upper-arm"
+parent = "torso"
+pivot = [360, 285]
+outline = [[330, 262], [398, 262], [410, 300], [402, 445], [345, 445], [322, 320]]
+
+[[part]]
+id = "near-forearm"
+parent = "near-upper-arm"
+pivot = [370, 432]
+outline = [[343, 418], [398, 418], [421, 560], [421, 600], [419, 645], [399, 651], [377, 648], [371, 620], [371, 575], [338, 450]]
+
+[[part]]
+id = "head"
+parent = "torso"
+pivot = [372, 238]
+outline = [[288, 38], [502, 38], [502, 218], [434, 228], [404, 256], [344, 256], [298, 218]]
+
+[[part]]
+id = "near-foot"
+parent = "near-shin"
+pivot = [372, 902]
+outline = [[318, 898], [440, 906], [480, 958], [476, 998], [314, 998]]
+
+[[part]]
+id = "near-shin"
+parent = "near-thigh"
+pivot = [370, 730]
+outline = [[326, 716], [406, 716], [402, 910], [332, 910]]
+
+[[part]]
+id = "near-thigh"
+parent = "torso"
+pivot = [362, 548]
+outline = [[316, 536], [403, 536], [407, 740], [328, 740]]
+
+[[part]]
+id = "torso"
+pivot = [368, 532]
+outline = [[298, 244], [444, 244], [450, 562], [306, 562]]
+
+[[part]]
+id = "far-foot"
+parent = "far-shin"
+pivot = [414, 893]
+outline = [[372, 882], [500, 894], [508, 962], [396, 964]]
+
+[[part]]
+id = "far-shin"
+parent = "far-thigh"
+pivot = [404, 730]
+outline = [[392, 716], [432, 716], [418, 902], [390, 902]]
+
+[[part]]
+id = "far-thigh"
+parent = "torso"
+pivot = [398, 548]
+outline = [[396, 536], [444, 536], [434, 740], [396, 740]]
+
+[[part]]
+id = "far-upper-arm"
+parent = "torso"
+pivot = [398, 285]
+outline = [[378, 262], [430, 262], [436, 300], [432, 445], [392, 445], [374, 300]]
+
+[[part]]
+id = "far-forearm"
+parent = "far-upper-arm"
+pivot = [414, 432]
+outline = [[392, 418], [434, 418], [476, 560], [478, 632], [434, 634], [420, 570], [392, 450]]

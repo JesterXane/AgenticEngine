@@ -1,0 +1,26 @@
+format = 1
+asset = "wanderer-body-near-shin"
+recipe_hash = "9722e4d79732569b"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-body-near-shin-1.png"
+sha256 = "f41b2b22c025686c941a932dfc7594348817ea0ef4a69836bf6b0b9ae81b181c"
+from = "masters/character/bt-wanderer-base-1.png"
+from_sha256 = "50af442075f2c9a4ef40f6c670a98686bd3cfeec7534fa075985c480ef16fbda"
+rig = "wanderer-body"
+part = "near-shin"
+crop = [312, 700, 110, 226]
+scale = 4
+outline = [[326, 716], [406, 716], [402, 910], [332, 910]]
+extend = []
