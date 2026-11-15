@@ -631,6 +631,128 @@ pub fn build_game(engine: &Path, game: &Path) -> Result<GameBuild, String> {
     Ok(build)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Writing the packs (step E6): each `[[pack]]`'s atlases through `pack-atlas`, its FLAC sounds
+// and its other files, into one `.pck` with the engine's own `write_pack` (the same source
+// file as `engine-host`'s `pack`). No PNG that goes in may carry a text chunk: ComfyUI writes
+// its workflow into one, and the M15 design asks that none ship ("Confirm the bake strips
+// them", `docs/design/g-asset-pipeline.md`).
+// ---------------------------------------------------------------------------------------------
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// The text chunks (`tEXt`, `zTXt`, `iTXt`) in a PNG file, by type, in order.
+pub fn png_text_chunks(bytes: &[u8]) -> Result<Vec<String>, String> {
+    if !bytes.starts_with(PNG_SIGNATURE) {
+        return Err("not a PNG file".into());
+    }
+    let mut found = Vec::new();
+    let mut at = PNG_SIGNATURE.len();
+    while at < bytes.len() {
+        let header = bytes.get(at..at + 8).ok_or("a PNG chunk is cut short")?;
+        let length = u32::from_be_bytes(header[..4].try_into().expect("4 bytes")) as usize;
+        let kind = String::from_utf8_lossy(&header[4..8]).into_owned();
+        if matches!(kind.as_str(), "tEXt" | "zTXt" | "iTXt") {
+            found.push(kind.clone());
+        }
+        at = at
+            .checked_add(12 + length)
+            .filter(|&end| end <= bytes.len())
+            .ok_or("a PNG chunk runs past the end of the file")?;
+        if kind == "IEND" {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+/// Refuses a PNG going into a pack that carries a text chunk.
+fn no_text_chunks(name: &str, bytes: &[u8]) -> Result<(), String> {
+    if !name.ends_with(".png") {
+        return Ok(());
+    }
+    let chunks = png_text_chunks(bytes).map_err(|e| format!("{name}: {e}"))?;
+    if chunks.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} carries text ({}), which can hold a generator's workflow and prompt: none ships",
+            chunks.join(", ")
+        ))
+    }
+}
+
+/// What goes into `pack`, each file by its name in the pack: every output of its atlases (by
+/// the names their layouts give their pages, written through `pack-atlas` into `scratch`),
+/// then its sounds and other files under the paths the package file gives them. Every PNG is
+/// checked for text chunks.
+pub fn pack_contents(
+    game: &Path,
+    pack: &PackDef,
+    scratch: &Path,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+    let mut contents = Vec::new();
+    for manifest in &pack.atlases {
+        let stem = Path::new(manifest)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("atlas");
+        let out = scratch.join(&pack.file).join(stem);
+        let _ = std::fs::remove_dir_all(&out);
+        let names = crate::pack::run(&game.join(manifest), &out)
+            .map_err(|e| format!("{}: the atlas {manifest}: {e}", pack.file))?;
+        for name in names {
+            let bytes = read(&out.join(&name))?;
+            contents.push((name, bytes));
+        }
+    }
+    for path in pack.sounds.iter().chain(&pack.files) {
+        contents.push((path.clone(), read(&game.join(path))?));
+    }
+    for (name, bytes) in &contents {
+        no_text_chunks(name, bytes).map_err(|e| format!("{}: {e}", pack.file))?;
+    }
+    Ok(contents)
+}
+
+/// One pack's bytes from its contents, read back through `Pack::parse` with every file's hash
+/// checked before it is kept.
+pub fn pack_bytes(file: &str, contents: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    let entries: Vec<(&str, &[u8])> = contents
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let bytes = crate::host_pack::write_pack(&entries).map_err(|e| format!("{file}: {e}"))?;
+    let pack = crate::host_pack::Pack::parse(bytes.clone())
+        .map_err(|e| format!("{file} doesn't read back: {e}"))?;
+    for i in 0..pack.index().entries.len() {
+        pack.file(i)
+            .map_err(|e| format!("{file} doesn't read back: {e}"))?;
+    }
+    Ok(bytes)
+}
+
+/// Writes every pack the package file names into `out` (the game's web build folder), its
+/// atlases packed in `out/atlases/`; returns each pack's name and path.
+pub fn write_packs(
+    game: &Path,
+    package: &PackageFile,
+    out: &Path,
+) -> Result<Vec<(String, PathBuf)>, String> {
+    let scratch = out.join("atlases");
+    let mut written = Vec::new();
+    for pack in &package.packs {
+        let contents = pack_contents(game, pack, &scratch)?;
+        let bytes = pack_bytes(&pack.file, &contents)?;
+        std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+        let path = out.join(&pack.file);
+        std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        written.push((pack.file.clone(), path));
+    }
+    Ok(written)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1012,6 +1134,152 @@ files = ["data/strings.txt"]
         )
         .unwrap();
         assert_eq!(check_game(&engine, &game), Ok("harvest-1621".to_string()));
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    // Writing the packs (step E6).
+
+    const GRADIENT: &[u8] = include_bytes!("../../engine/render/tests/data/packed/gradient.png");
+    const TONES: &[u8] =
+        include_bytes!("../../engine/audio-decode/tests/fixtures/audio/tones.flac");
+
+    /// `png` with a `tEXt` chunk put in after its header, as ComfyUI writes its workflow.
+    pub(crate) fn with_text_chunk(png: &[u8]) -> Vec<u8> {
+        let ihdr_end = 8 + 8 + 13 + 4;
+        let data = b"prompt\0{\"a workflow\": true}";
+        let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+        let mut body = b"tEXt".to_vec();
+        body.extend_from_slice(data);
+        chunk.extend_from_slice(&body);
+        chunk.extend_from_slice(&crate::zip::crc32(&body).to_be_bytes());
+        let mut out = png[..ihdr_end].to_vec();
+        out.extend_from_slice(&chunk);
+        out.extend_from_slice(&png[ihdr_end..]);
+        out
+    }
+
+    /// A game folder in the temp folder with a raw atlas of one picture (its master carrying a
+    /// text chunk), a FLAC effect and a text file.
+    fn pack_game(name: &str) -> PathBuf {
+        let game = std::env::temp_dir().join(format!("xtask-game-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&game);
+        let put = |path: &str, bytes: &[u8]| {
+            let path = game.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        put(
+            "art/title.atlas",
+            b"mip_levels 2\nraw\nimage 41 gradient.png\n",
+        );
+        put("art/gradient.png", &with_text_chunk(GRADIENT));
+        put("art/masters/sfx/bell.flac", TONES);
+        put("data/strings.txt", b"title = Autumn 1621\n");
+        game
+    }
+
+    fn title_pack() -> PackDef {
+        PackDef {
+            file: "title.pck".into(),
+            group: "title".into(),
+            atlases: vec!["art/title.atlas".into()],
+            sounds: vec!["art/masters/sfx/bell.flac".into()],
+            files: vec!["data/strings.txt".into()],
+        }
+    }
+
+    #[test]
+    fn a_png_with_text_is_found_and_one_without_is_clean() {
+        assert_eq!(png_text_chunks(GRADIENT), Ok(vec![]));
+        assert_eq!(
+            png_text_chunks(&with_text_chunk(GRADIENT)),
+            Ok(vec!["tEXt".to_string()])
+        );
+        assert!(png_text_chunks(b"GIF89a").is_err());
+        assert!(png_text_chunks(&GRADIENT[..GRADIENT.len() - 5]).is_err());
+    }
+
+    #[test]
+    fn a_pack_reads_back_whole_through_the_engines_reader() {
+        let game = pack_game("round-trip");
+        let out = game.join("target/web");
+        let package = PackageFile {
+            packs: vec![title_pack()],
+            ..PackageFile::parse(BARE).unwrap()
+        };
+        let written = write_packs(&game, &package, &out).unwrap();
+        assert_eq!(written, [("title.pck".to_string(), out.join("title.pck"))]);
+        let bytes = std::fs::read(out.join("title.pck")).unwrap();
+        let pack = crate::host_pack::Pack::parse(bytes).unwrap();
+        let names = pack.names();
+        for name in [
+            "title.layout",
+            "art/masters/sfx/bell.flac",
+            "data/strings.txt",
+        ] {
+            assert!(names.contains(&name), "{name} in {names:?}");
+        }
+        assert!(names.iter().any(|n| n.ends_with(".png")), "{names:?}");
+        for i in 0..pack.index().entries.len() {
+            pack.file(i).unwrap();
+        }
+        assert_eq!(pack.get("art/masters/sfx/bell.flac").unwrap(), TONES);
+        assert_eq!(
+            pack.get("data/strings.txt").unwrap(),
+            b"title = Autumn 1621\n"
+        );
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn no_page_pack_atlas_writes_carries_a_masters_text() {
+        // The master carries a tEXt chunk; the pages pack-atlas writes from it must not.
+        let game = pack_game("no-text");
+        let contents = pack_contents(&game, &title_pack(), &game.join("target/atlases")).unwrap();
+        let pages: Vec<&(String, Vec<u8>)> = contents
+            .iter()
+            .filter(|(n, _)| n.ends_with(".png"))
+            .collect();
+        assert!(!pages.is_empty());
+        for (name, bytes) in pages {
+            assert_eq!(png_text_chunks(bytes), Ok(vec![]), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn a_png_with_text_put_in_a_pack_as_it_is_is_refused() {
+        let game = pack_game("text-file");
+        let pack = PackDef {
+            atlases: vec![],
+            sounds: vec![],
+            files: vec!["art/gradient.png".into()],
+            ..title_pack()
+        };
+        let error = pack_contents(&game, &pack, &game.join("target/atlases")).unwrap_err();
+        assert!(
+            error.contains("art/gradient.png carries text (tEXt)"),
+            "{error}"
+        );
+        assert!(error.starts_with("title.pck: "), "{error}");
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn a_name_twice_in_a_pack_or_a_missing_file_is_refused() {
+        let contents = vec![
+            ("a.txt".to_string(), b"1".to_vec()),
+            ("a.txt".to_string(), b"2".to_vec()),
+        ];
+        let error = pack_bytes("title.pck", &contents).unwrap_err();
+        assert!(error.contains("twice"), "{error}");
+        let game = pack_game("missing");
+        let pack = PackDef {
+            files: vec!["data/nowhere.txt".into()],
+            ..title_pack()
+        };
+        let error = pack_contents(&game, &pack, &game.join("target/atlases")).unwrap_err();
+        assert!(error.contains("nowhere.txt"), "{error}");
         let _ = std::fs::remove_dir_all(&game);
     }
 }

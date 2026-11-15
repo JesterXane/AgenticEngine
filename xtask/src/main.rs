@@ -14,6 +14,12 @@ mod font;
 #[expect(dead_code, reason = "the package-game task comes in step E8")]
 mod game_package;
 mod gi_reference;
+// The asset pack format, from engine-host's own source file, so `package-game` writes packs with the
+// engine's one copy of the code without xtask depending on the whole host (track G, packaging a game
+// outside the engine, step E6).
+#[path = "../../engine/host/src/pack.rs"]
+#[allow(dead_code, reason = "xtask writes and checks packs; it reads no file by name")]
+mod host_pack;
 mod http;
 mod itch_page;
 #[cfg(test)]
