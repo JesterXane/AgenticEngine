@@ -37,53 +37,109 @@ pub struct Part {
     pub mask: &'static [u8],
 }
 
-/// A rig: its parts (parent before child, the skeleton's order), its draw order (back to front),
-/// the ground point under it in the master's pixels (the root), and the first texture id its parts
-/// use.
+/// A bone with no picture of its own: a joint between parts (the wanderer's thighs, under its
+/// cloak). Its id, its parent's, and its pivot (master pixels).
+pub struct Joint {
+    pub id: &'static str,
+    pub parent: Option<&'static str>,
+    pub pivot: (f64, f64),
+}
+
+/// A rig: its parts (parent before child), its joints, its draw order (back to front), the ground
+/// point under it in the master's pixels (the root), and the first texture id its parts use. Its
+/// skeleton has a bone a part and a joint, parents first: the parts in order, each joint placed
+/// before the first bone that hangs from it.
 pub struct Rig {
     pub name: &'static str,
     pub root: (f64, f64),
     pub textures: u32,
     pub parts: &'static [Part],
+    pub joints: &'static [Joint],
     pub draw: &'static [&'static str],
 }
 
 impl Rig {
-    /// The index of part `id`.
+    /// The bones in skeleton order: (id, parent, pivot).
+    fn bones(&self) -> Vec<(&'static str, Option<&'static str>, (f64, f64))> {
+        let mut all: Vec<_> = self
+            .parts
+            .iter()
+            .map(|p| (p.id, p.parent, p.pivot))
+            .chain(self.joints.iter().map(|j| (j.id, j.parent, j.pivot)))
+            .collect();
+        let mut order = Vec::with_capacity(all.len());
+        // Each pass takes, in order, every bone whose parent is already placed.
+        while !all.is_empty() {
+            let before = all.len();
+            all.retain(|bone| {
+                let ready = bone
+                    .1
+                    .is_none_or(|parent| order.iter().any(|(id, _, _)| *id == parent));
+                if ready {
+                    order.push(*bone);
+                }
+                !ready
+            });
+            assert!(
+                all.len() < before,
+                "{}: a bone's parent is missing",
+                self.name
+            );
+        }
+        order
+    }
+
+    /// The index of bone `id` (a part's or a joint's) in the skeleton.
     pub fn index(&self, id: &str) -> usize {
+        self.bones()
+            .iter()
+            .position(|(b, _, _)| *b == id)
+            .unwrap_or_else(|| panic!("{} has no bone `{id}`", self.name))
+    }
+
+    /// Part `id`, and its place in the parts (its texture's offset).
+    pub fn part(&self, id: &str) -> (usize, &Part) {
         self.parts
             .iter()
-            .position(|p| p.id == id)
+            .enumerate()
+            .find(|(_, p)| p.id == id)
             .unwrap_or_else(|| panic!("{} has no part `{id}`", self.name))
     }
 
-    /// A part's setup offset from its parent's pivot (the root's for the root part).
-    pub fn setup(&self, part: &Part) -> (f64, f64) {
-        let from = part
-            .parent
-            .map_or(self.root, |p| self.parts[self.index(p)].pivot);
-        (part.pivot.0 - from.0, part.pivot.1 - from.1)
+    /// A bone's setup offset from its parent's pivot (the root's for the root bone).
+    fn setup_of(&self, parent: Option<&str>, pivot: (f64, f64)) -> (f64, f64) {
+        let bones = self.bones();
+        let from = parent.map_or(self.root, |p| {
+            bones
+                .iter()
+                .find(|(b, _, _)| *b == p)
+                .map(|(_, _, at)| *at)
+                .unwrap_or_else(|| panic!("{} has no bone `{p}`", self.name))
+        });
+        (pivot.0 - from.0, pivot.1 - from.1)
     }
 
-    /// The skeleton: a bone a part at its pivot, unrotated.
+    /// Bone `id`'s setup offset from its parent's pivot (the root's for the root bone).
+    pub fn setup(&self, id: &str) -> (f64, f64) {
+        let bones = self.bones();
+        let (_, parent, pivot) = bones[self.index(id)];
+        self.setup_of(parent, pivot)
+    }
+
+    /// The skeleton: a bone a part and a joint at its pivot, unrotated.
     pub fn skeleton(&self) -> Skeleton {
-        let bones = self
-            .parts
+        let bones = self.bones();
+        let list = bones
             .iter()
-            .map(|p| {
-                let (x, y) = self.setup(p);
-                Bone::new(
-                    p.id,
-                    p.parent.map(|q| self.index(q)),
-                    Transform::at(x, y),
-                    0.0,
-                )
+            .map(|(id, parent, pivot)| {
+                let (x, y) = self.setup_of(*parent, *pivot);
+                Bone::new(id, parent.map(|q| self.index(q)), Transform::at(x, y), 0.0)
             })
             .collect();
-        Skeleton::new(bones).unwrap_or_else(|e| panic!("{}'s skeleton: {e}", self.name))
+        Skeleton::new(list).unwrap_or_else(|e| panic!("{}'s skeleton: {e}", self.name))
     }
 
-    /// A slot a part, in draw order, each on its part's bone.
+    /// A slot a drawn part, in draw order, each on its part's bone.
     pub fn slots(&self) -> Vec<Slot> {
         self.draw
             .iter()
@@ -98,8 +154,7 @@ impl Rig {
             .iter()
             .enumerate()
             .map(|(slot, id)| {
-                let i = self.index(id);
-                let p = &self.parts[i];
+                let (i, p) = self.part(id);
                 let (x, y, w, h) = p.crop;
                 let (w, h) = (f64::from(w), f64::from(h));
                 SkinEntry {
@@ -149,7 +204,7 @@ impl Rig {
     /// A bone's track from offsets to its setup: (time, (dx, dy), rotation).
     pub fn moves(&self, id: &str, keys: &[(f64, (f64, f64), f64)]) -> BoneTrack {
         let bone = self.index(id);
-        let (sx, sy) = self.setup(&self.parts[bone]);
+        let (sx, sy) = self.setup(id);
         BoneTrack {
             bone,
             rotation: track(keys.iter().map(|&(t, _, r)| (t, r)).collect()),

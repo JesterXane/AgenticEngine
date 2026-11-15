@@ -1007,8 +1007,7 @@ fn fade_visual(amount: f64) -> Visual {
 
 /// A life's lantern icon on the screen: the wanderer's own lantern part, small, top-left.
 fn add_icon(scene: &mut Scene, i: u32) -> NodeId {
-    let index = wanderer::RIG.index("lantern");
-    let part = &wanderer::PARTS[index];
+    let (index, part) = wanderer::RIG.part("lantern");
     let (w, h) = (f64::from(part.crop.2), f64::from(part.crop.3));
     let mut at = Transform::at(ICON_AT.0 + f64::from(i) * w * ICON_SCALE * 1.4, ICON_AT.1);
     at.scale = (ICON_SCALE, ICON_SCALE);

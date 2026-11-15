@@ -193,6 +193,7 @@ pub const RIG: Rig = Rig {
     root: ROOT,
     textures: TEXTURES,
     parts: &PARTS,
+    joints: &[],
     draw: &DRAW,
 };
 
