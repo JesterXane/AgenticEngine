@@ -1,0 +1,199 @@
+//! Living Minds, the walkable village, map build 3, second part: a world built on a map
+//! (`DECISIONS.md`, 2026-11-15, "map build 3, where a mind stands"). The showcase village's
+//! documents, on the map the owner kept, build a world in which every mind and every named
+//! thing stands somewhere on the map, in its home's named place; and the world holds the map as
+//! the minds read it. A world built without a map is as it was.
+
+use engine_ecs::query::Query;
+use engine_ecs::schedule::{ResMut, Schedule};
+use engine_ecs::world::World;
+use engine_map::Map;
+use engine_minds::entropy::FixedEntropy;
+use engine_minds::places::Whereabouts;
+use engine_minds::setup::{Built, Documents, Loaded, WorldSettings};
+use engine_minds::standing::{Eyes, Ground, Standing};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+fn village() -> Loaded {
+    let documents = Documents {
+        world: include_str!("../../../examples/minds-village/data/world.json"),
+        geography: include_str!("../../../examples/minds-village/data/geography.json"),
+        feelings: include_str!("../../../examples/minds-village/data/feelings.json"),
+        personalities: include_str!("../../../examples/minds-village/data/personalities.json"),
+        affordances: include_str!("../../../examples/minds-village/data/affordances.json"),
+        events: include_str!("../../../examples/minds-village/data/events.json"),
+        gossip: include_str!("../../../examples/minds-village/data/gossip.json"),
+        decisions: include_str!("../../../examples/minds-village/data/decisions.json"),
+        tiers: include_str!("../../../examples/minds-village/data/tiers.json"),
+        episodes: include_str!("../../../examples/minds-village/data/episodes.json"),
+        start: include_str!("../../../examples/minds-village/data/start.json"),
+    };
+    Loaded::parse(&documents).unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+/// The map the owner kept for the village (Nov 15).
+const KEPT: &str = include_str!("../../../examples/minds-village/map/village.map.json");
+
+fn kept() -> Map {
+    Map::parse(KEPT).unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+/// The owner's eyes (Nov 15).
+const EYES: Eyes = Eyes {
+    degrees: 120.0,
+    reach: 12.0,
+    near: 2.0,
+};
+
+fn built_on_map() -> Built {
+    let mut loaded = village();
+    loaded
+        .on_map(&kept(), EYES)
+        .unwrap_or_else(|error| panic!("{error}"));
+    loaded
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap()
+}
+
+/// Every entity with a whereabouts, where it is and where it stands.
+#[derive(Default)]
+struct Placed(Vec<(Whereabouts, Option<Standing>)>);
+
+fn note(mut placed: ResMut<Placed>, mut things: Query<(&Whereabouts, Option<&Standing>)>) {
+    things.for_each(|(whereabouts, standing)| placed.0.push((*whereabouts, standing.copied())));
+}
+
+/// Every entity with a whereabouts: where it is, and where it stands.
+fn placed(world: &mut World) -> Vec<(Whereabouts, Option<Standing>)> {
+    world.insert_resource(Placed::default());
+    let mut schedule = Schedule::new();
+    schedule.add(note);
+    schedule.build(world).unwrap();
+    schedule.run(world);
+    world.remove_resource::<Placed>().unwrap().0
+}
+
+#[test]
+fn a_world_built_on_a_map_holds_the_map_as_the_minds_read_it() {
+    let Built { world, .. } = built_on_map();
+    let ground = world
+        .resource::<Ground>()
+        .expect("the world has the ground");
+    assert_eq!((ground.cols(), ground.rows()), (256, 192));
+    assert_eq!(ground.eyes(), EYES);
+}
+
+#[test]
+fn every_mind_stands_on_open_ground_in_its_home() {
+    let Built { world, minds } = built_on_map();
+    let ground = world.resource::<Ground>().unwrap();
+    assert_eq!(minds.len(), 50);
+    let mut cells = Vec::new();
+    for mind in &minds {
+        let standing = world
+            .get::<Standing>(mind.entity)
+            .unwrap_or_else(|| panic!("{} has no standing", mind.name));
+        let home = world.get::<Whereabouts>(mind.entity).unwrap().0;
+        let (x, y) = standing.at();
+        assert_eq!(
+            ground.place_at((x, y)),
+            Some(home),
+            "{} at {x}, {y}",
+            mind.name
+        );
+        assert!(
+            ground.walkable(x as u32, y as u32),
+            "{} at {x}, {y}",
+            mind.name
+        );
+        // In the middle of its cell.
+        assert_eq!((x.fract(), y.fract()), (0.5, 0.5), "{}", mind.name);
+        cells.push((x as u32, y as u32));
+    }
+    // No two on one cell.
+    cells.sort_unstable();
+    cells.dedup();
+    assert_eq!(cells.len(), 50);
+}
+
+#[test]
+fn a_named_thing_stands_where_the_map_has_it_and_the_rest_in_their_home() {
+    let Built { mut world, .. } = built_on_map();
+    let everything = placed(&mut world);
+    let ground = world.resource::<Ground>().unwrap();
+    let map = kept();
+    // Everything with a whereabouts stands somewhere, in its home's named place.
+    assert!(everything.len() > 50, "{}", everything.len());
+    for (whereabouts, standing) in &everything {
+        let standing = standing.expect("everything placed stands somewhere");
+        assert_eq!(
+            ground.place_at(standing.at()),
+            Some(whereabouts.0),
+            "{standing:?}"
+        );
+    }
+    // The bakery stands in the middle of the stall the map has for it.
+    let bakery = &map.things()[map.thing_named("bakery").unwrap()];
+    let middle = (
+        bakery.at.0 as f32 + bakery.size.0 as f32 / 2.0,
+        bakery.at.1 as f32 + bakery.size.1 as f32 / 2.0,
+    );
+    assert!(
+        everything
+            .iter()
+            .any(|(_, standing)| standing.is_some_and(|standing| standing.at() == middle)),
+        "nothing stands at the bakery's middle, {middle:?}"
+    );
+}
+
+#[test]
+fn the_same_documents_and_map_place_everyone_the_same_whatever_the_seed() {
+    let spots = |seed: u64| -> Vec<(f32, f32)> {
+        let mut loaded = village();
+        loaded.on_map(&kept(), EYES).unwrap();
+        let Built { world, minds } = loaded
+            .build(FixedEntropy::new(seed), &WorldSettings::default())
+            .unwrap();
+        minds
+            .iter()
+            .map(|mind| world.get::<Standing>(mind.entity).unwrap().at())
+            .collect()
+    };
+    assert_eq!(spots(1), spots(2));
+}
+
+#[test]
+fn a_world_built_without_a_map_has_no_ground_and_nobody_stands_anywhere() {
+    let Built { mut world, .. } = village()
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    assert!(world.resource::<Ground>().is_none());
+    assert!(
+        placed(&mut world)
+            .iter()
+            .all(|(_, standing)| standing.is_none())
+    );
+}
+
+#[test]
+fn a_map_that_has_no_room_for_someone_s_home_is_refused() {
+    // Without the orchard marked, those whose home is the orchard have nowhere to stand.
+    let mut map = kept();
+    let orchard = map.area_named("orchard").unwrap();
+    for y in 0..map.rows() {
+        for x in 0..map.cols() {
+            if map.area_at(x, y) == Some(orchard) {
+                map.set_area(x, y, None);
+            }
+        }
+    }
+    let error = village().on_map(&map, EYES).unwrap_err();
+    assert!(error.contains("orchard"), "{error}");
+    // Nor can a map mark a place the geography doesn't have.
+    let mut strange = kept();
+    strange.add_area("moon", 'Q').unwrap();
+    strange.set_area(0, 0, Some(strange.area_named("moon").unwrap()));
+    let error = village().on_map(&strange, EYES).unwrap_err();
+    assert!(error.contains("moon"), "{error}");
+}

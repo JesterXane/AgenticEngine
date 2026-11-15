@@ -2195,6 +2195,19 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 
 **Tests** (`tests/standing.rs`, 9; the ninth, a wood blocking the eyes where the pond does not, added with trees blocking sight): a spot's named place, and none in open country and off the map; a map whose place the geography lacks, and four sets of eyes that make no sense, refused; where the ground can be walked; the cone at fifty and seventy degrees either side, its reach, and what is behind; who is close by, whichever way the eyes face; a building blocking where a pond and a bench do not, and not seen through from close by; a thing seen by its near side; and a standing's facing kept a unit long. They did not build before the code existed.
 
+## The walkable village, map build 3, second part: a world built on a map (`setup`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands"). `Loaded::on_map(map, eyes)` puts the worlds a `Loaded` builds on a game's map; `build` then gives the world the `Ground` as a resource and every named entity with a home a `Standing`, facing south. A `Loaded` with no map builds as before: no ground, and nobody stands anywhere. Nothing reads the standings yet.
+
+**Where each stands at the start** (`OnMap`, `Loaded::map`; `OnMap::spot(name)`):
+- **A named thing the map has** (the bakery, the farmhouse) stands in the middle of it. If that middle isn't in the thing's home, the map is refused.
+- **Everything else** (the villagers, the wolf) is spread over the open cells of its home's named place, one to a cell, in the start document's order: the k-th of n takes the middle of its share of the place's cells, so they stand apart across the place. A home with fewer open cells than those who start in it, or none, refuses the map.
+- **It is the same whatever the seed:** where an entity starts is starting data, not a draw.
+
+**Mine, not asked (say if any should be otherwise):** the spread as the default start; facing south at the start; a thing standing at its middle. The owner's start states (routines build 3) are where a game will be able to say an NPC's own start spot; until then this is what the start document's home gives.
+
+**Tests** (`tests/on_map.rs`, 6, on the showcase village's documents and the kept map): the world holds the ground; all fifty minds stand on open ground in their home, mid-cell, no two on a cell; every placed entity stands in its home and the bakery at its stall's middle; the same spots whatever the seed; no ground and no standings without a map; and a map refused for a home with no room (the orchard unmarked) and for a place the geography lacks. They did not build before the code existed.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

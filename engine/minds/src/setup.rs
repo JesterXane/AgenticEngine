@@ -33,16 +33,18 @@ use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, adva
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, witness};
 use crate::feelings::{GameTime, newborn, settle_feelings};
-use crate::geography::Geography;
+use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
 use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
 use crate::known::{EntityNumbers, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::forget_the_despawned;
 use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, take_census};
+use crate::standing::{Eyes, Ground, Standing};
 use crate::start::StartState;
 use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
 use crate::trace::ChoiceTrace;
+use engine_map::Map;
 
 /// The documents a game supplies, each as its text.
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +80,27 @@ pub struct Loaded {
     pub numbers: EntityNumbers,
     /// The event kinds that happen by chance, with their places and subjects found.
     pub chance: ChanceEvents,
+    /// The map a world is built on, if [`on_map`](Loaded::on_map) gave one: the ground as the
+    /// minds read it, and where each named entity stands at the start.
+    pub map: Option<OnMap>,
+}
+
+/// A world's map, as [`Loaded::on_map`] worked it out: the ground, and a spot for every named
+/// entity with a home, by name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnMap {
+    pub ground: Ground,
+    pub spots: Vec<(String, (f32, f32))>,
+}
+
+impl OnMap {
+    /// Where the entity of this name stands at the start.
+    pub fn spot(&self, name: &str) -> Option<(f32, f32)> {
+        self.spots
+            .iter()
+            .find(|(held, _)| held == name)
+            .map(|&(_, spot)| spot)
+    }
 }
 
 /// What a world is built with besides the documents.
@@ -260,6 +283,7 @@ impl Loaded {
             return Err(errors);
         };
         Ok(Loaded {
+            map: None,
             world,
             geography,
             feelings,
@@ -280,6 +304,80 @@ impl Loaded {
     /// world document's order.
     pub fn minded_kinds(&self) -> Vec<&str> {
         minded(&self.world, &self.personalities)
+    }
+
+    /// Puts the worlds this builds on a map (the walkable village, map build 3; `DECISIONS.md`,
+    /// 2026-11-15, "map build 3, where a mind stands"): the map's named places are matched to
+    /// the geography's regions by name, and every named entity with a home is given a spot to
+    /// stand at the start, in its home's named place. A named thing the map has stands in the
+    /// middle of it. Everything else is spread over the open cells of its home, in the start
+    /// document's order, one to a cell. Refused if the map marks a place the geography lacks,
+    /// a thing stands outside its home, or a home has fewer open cells than those who start in
+    /// it.
+    pub fn on_map(&mut self, map: &Map, eyes: Eyes) -> Result<(), String> {
+        let ground = Ground::from_map(map, &self.geography, eyes)?;
+        let region_name = |region: RegionId| {
+            self.geography.get(region).map_or_else(
+                || format!("region {}", region.0),
+                |region| region.name.clone(),
+            )
+        };
+        let mut spots = Vec::new();
+        // Those who are spread over their home, by home, in the start document's order.
+        let mut spread: Vec<(RegionId, Vec<String>)> = Vec::new();
+        for kind in self.world.kinds() {
+            for name in self.start.entities(&kind.name) {
+                let Some(home) = self.start.home(name) else {
+                    continue;
+                };
+                match map.thing_named(name) {
+                    Some(index) => {
+                        let thing = &map.things()[index];
+                        let middle = (
+                            thing.at.0 as f32 + thing.size.0 as f32 / 2.0,
+                            thing.at.1 as f32 + thing.size.1 as f32 / 2.0,
+                        );
+                        if ground.place_at(middle) != Some(home) {
+                            return Err(format!(
+                                "{name} stands on the map outside its home, the {}",
+                                region_name(home)
+                            ));
+                        }
+                        spots.push((name.clone(), middle));
+                    }
+                    None => match spread.iter_mut().find(|(region, _)| *region == home) {
+                        Some((_, names)) => names.push(name.clone()),
+                        None => spread.push((home, vec![name.clone()])),
+                    },
+                }
+            }
+        }
+        for (home, names) in spread {
+            let mut cells = Vec::new();
+            for y in 0..ground.rows() {
+                for x in 0..ground.cols() {
+                    let middle = (x as f32 + 0.5, y as f32 + 0.5);
+                    if ground.walkable(x, y) && ground.place_at(middle) == Some(home) {
+                        cells.push(middle);
+                    }
+                }
+            }
+            if cells.len() < names.len() {
+                return Err(format!(
+                    "the {} has {} open cells on the map, and {} start there",
+                    region_name(home),
+                    cells.len(),
+                    names.len()
+                ));
+            }
+            // Evenly over the place's open cells: the k-th of n takes the middle of its share.
+            let (count, share) = (names.len(), cells.len());
+            for (k, name) in names.into_iter().enumerate() {
+                spots.push((name, cells[(2 * k + 1) * share / (2 * count)]));
+            }
+        }
+        self.map = Some(OnMap { ground, spots });
+        Ok(())
     }
 
     /// Builds a world at game time 0: the documents' settings as resources, everything the start
@@ -320,6 +418,17 @@ impl Loaded {
         world.insert_resource(self.numbers.clone());
         world.insert_resource(self.feelings.clone());
         install_tiers(&mut world);
+        // The ground, in a world built on a map.
+        if let Some(on_map) = &self.map {
+            world.insert_resource(on_map.ground.clone());
+        }
+        // Where an entity of this name stands at the start, facing south.
+        let standing = |name: &str| {
+            self.map
+                .as_ref()
+                .and_then(|on_map| on_map.spot(name))
+                .map(|spot| Standing::new(spot, (0.0, 1.0)))
+        };
 
         let minded = self.minded_kinds();
         // Everything named that has no mind, where its home is.
@@ -334,7 +443,11 @@ impl Loaded {
                 if let (Some(number), Some(home)) =
                     (self.numbers.named(name), self.start.home(name))
                 {
-                    world.spawn((Whereabouts(home), Kind(kind_id), WorldNumber(number)));
+                    let entity =
+                        world.spawn((Whereabouts(home), Kind(kind_id), WorldNumber(number)));
+                    if let Some(standing) = standing(name) {
+                        world.insert(entity, standing);
+                    }
                 }
             }
         }
@@ -375,6 +488,9 @@ impl Loaded {
                 world.insert(entity, MindTier::default());
                 world.insert(entity, Episodes::default());
                 world.insert(entity, ChoiceTrace::default());
+                if let Some(standing) = standing(name) {
+                    world.insert(entity, standing);
+                }
                 // What it believes of the others, where the feelings document has beliefs.
                 if self.feelings.belief_rates().is_some() {
                     world.insert(entity, Beliefs::default());
