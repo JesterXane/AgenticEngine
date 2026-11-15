@@ -1153,7 +1153,16 @@ const PAGE: &str = r####"<!doctype html>
       if (m.mark || (m.note || "").trim()) marks.push({ tile: i, mark: m.mark, note: m.note || "" });
     }
     const left = tiles - kept - rejected;
-    if (!confirm("Finish this sheet with " + kept + " kept, " + rejected + " rejected and " + left + " unmarked? Your marks are then written to the logs and can't be changed here." + (scoreOnly ? "" : " Each keep is copied to the masters."))) return;
+    // A round closes every row at once, so name the rows nothing was decided in.
+    const bare = groups.filter((g) => {
+      for (let i = g.first; i < g.first + g.count; i++) if (state[i] && state[i].mark) return false;
+      return true;
+    });
+    const warning = groups.length > 1 && bare.length
+      ? bare.length + " of " + groups.length + " rows have nothing kept or rejected: " + bare.map((g) => g.recipe).join(", ") +
+        ". Finishing closes every row on this sheet, not only the ones you marked.\n\n"
+      : "";
+    if (!confirm(warning + "Finish this sheet with" + kept + " kept, " + rejected + " rejected and " + left + " unmarked? Your marks are then written to the logs and can't be changed here." + (scoreOnly ? "" : " Each keep is copied to the masters."))) return;
     const button = document.getElementById("finish");
     button.disabled = true;
     said.textContent = "";
