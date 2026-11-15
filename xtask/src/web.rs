@@ -262,7 +262,7 @@ pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String
             tools_dir(root).display()
         ));
     }
-    crate::itch_page::check_page(&chrome, itch_files(root))?;
+    crate::itch_page::check_page(&chrome, itch_files(root), crate::itch_page::LOOK_TEST_QUERY)?;
     let mut contents = Vec::new();
     for (name, path) in itch_files(root) {
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
