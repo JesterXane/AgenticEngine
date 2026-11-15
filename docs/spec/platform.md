@@ -81,6 +81,28 @@ Mine, not asked:
 
 Tests: `tests/input.rs`, the cases from `virtual_presses_count_like_keys` on. First run 2026-11-12, natively and as Wasm in Node: all pass once the 600-step golden was recorded (`0x628a6d3d84950718`, the same on both builds).
 
+## Text input (`input`, track G)
+
+**Decided** (2026-11-15): `DECISIONS.md`, "Track G, text input": an engine step adds text input for any game, typed characters and input-method composition natively from winit, and on the web a hidden input so a phone shows its own keyboard; the game's own rules (such as harvest-1621's name rules) stay in the game. The host's half is in `docs/spec/host.md` ("Text input"), the text field in `docs/spec/ui.md`.
+
+Step 1, the events and the frame:
+- **`InputEvent::Text { ch }`:** a character typed, or committed by the input method. Control characters (`char::is_control`, such as Enter's carriage return, Tab, and the characters some systems give Backspace and Delete) are dropped by the map.
+- **`InputEvent::Edit { edit: TextEdit }`:** an editing key: `Backspace`, `Delete`, `Left`, `Right`, `Home`, `End`.
+- **The composition** (what the input method is composing, not yet typed) arrives as `ComposeClear`, then a `ComposeChar { ch }` per character, then `ComposeCaret { start, end }` (in characters) if it shows a caret, each time it changes. That keeps `InputEvent` `Copy`, which games rely on (harvest-1621's `map.handle(event); match event`).
+- **`InputFrame::text()`:** the step's `TextInput::Char(ch)` and `TextInput::Edit(edit)`, in order, each step its own (like taps).
+- **`InputFrame::composition()`:** a `Composition { text, caret }` at the end of the step, empty when nothing is being composed. It stays until it changes, like a stick's value.
+- **Replays:** both are in the frame's `StateHash`, so a typed name replays to the same hashes.
+- **`TextArea { x, y, width, height }`** (step 2): where a field being edited is, in logical pixels, which a game gives the host while it wants text (`Game::text_input`).
+
+Mine, not asked:
+- **Text presses no button and names no device,** so typing on a phone's keyboard never reads as a hardware keyboard (on-screen controls hide by the last device) and never triggers a bound action. Keeping the game's keys out of a text field is the host's (`docs/spec/host.md`).
+- **Committed text ends the composition,** with or without a `ComposeClear` first (winit's `Ime::Commit` "clears the preedit", winit-core 0.31.0-beta.4 `src/event.rs`).
+- **A composition caret** is put in order and held within the composition's length.
+- **Focus loss** ends the composition; text already typed in the step stays in its frame.
+- **Hashing only when there is text:** a frame with no text and no composition hashes exactly as before, so the 600-step input golden, the touch goldens and every game's replay goldens hold. A frame with either adds them after the taps.
+
+Tests: `tests/input.rs`, the cases from `typed_characters_and_edits_are_listed_in_order_for_their_step` on (written first). Run 2026-11-15, natively (72 of 72) and as Wasm in Node (70 of 70): all pass, the 600-step golden unchanged.
+
 ## On-screen controls (`input::touch`, track G M2)
 
 **Decided** (Nov 9): the same row and design (M2-Q1 to Q6): fingers belong first to the UI, then the controls, the look zone, then the world; a floating stick by default; drag to look; named layouts as Rust values; sizes in points. Written test-first; first run 2026-11-12, natively and as Wasm in Node: all pass (the two goldens recorded then).

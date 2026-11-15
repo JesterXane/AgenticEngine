@@ -2,12 +2,14 @@
 //! coordinates, the wheel in logical pixels with the browser's sign, gamepads by Standard
 //! Gamepad position with stick up negative.
 
-use engine_platform::input::{InputEvent, Key, MouseButton, PadAxis, PadButton, PointerKind};
+use engine_platform::input::{
+    InputEvent, Key, MouseButton, PadAxis, PadButton, PointerKind, TextEdit,
+};
 use engine_platform::viewport::Viewport;
 use std::collections::BTreeMap;
 use winit::dpi::PhysicalPosition;
 use winit::event::{
-    ButtonSource, ElementState, FingerId, MouseButton as WinitMouseButton, MouseScrollDelta,
+    ButtonSource, ElementState, FingerId, Ime, MouseButton as WinitMouseButton, MouseScrollDelta,
     PointerKind as WinitPointerKind, PointerSource, WindowEvent,
 };
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -108,6 +110,23 @@ fn mouse_button(button: WinitMouseButton) -> Option<MouseButton> {
     })
 }
 
+/// The text field's edit for a logical key, if it is an editing key.
+fn text_edit(key: &winit::keyboard::Key) -> Option<TextEdit> {
+    use winit::keyboard::{Key as Logical, NamedKey};
+    let Logical::Named(named) = key else {
+        return None;
+    };
+    Some(match named {
+        NamedKey::Backspace => TextEdit::Backspace,
+        NamedKey::Delete => TextEdit::Delete,
+        NamedKey::ArrowLeft => TextEdit::Left,
+        NamedKey::ArrowRight => TextEdit::Right,
+        NamedKey::Home => TextEdit::Home,
+        NamedKey::End => TextEdit::End,
+        _ => return None,
+    })
+}
+
 /// Translates window events, keeping the touch id table.
 #[derive(Debug)]
 pub struct Translator {
@@ -116,6 +135,13 @@ pub struct Translator {
     /// The surface's size against the window's in device pixels (below 1 for a clamped web
     /// canvas, `engine_render::scale::clamp_side`).
     surface_scale: f64,
+    /// The game wants text: keys that type are text ([`Translator::set_text_input`]).
+    text_input: bool,
+    /// The input method is composing something, so turning text off clears it.
+    composing: bool,
+    /// Control without Alt (AltGr reads as both on Windows), or the command or Windows key, is
+    /// held, so a letter is a shortcut, not text.
+    shortcut_held: bool,
 }
 
 impl Default for Translator {
@@ -130,6 +156,111 @@ impl Translator {
             touches: BTreeMap::new(),
             next_touch_id: FIRST_TOUCH_ID,
             surface_scale: 1.0,
+            text_input: false,
+            composing: false,
+            shortcut_held: false,
+        }
+    }
+
+    /// Whether the game wants text now (track G; `DECISIONS.md`, 2026-11-15, "Track G, text
+    /// input"). While it does, [`Translator::window_events`] gives a key that types as
+    /// `InputEvent::Text` and an editing key (Backspace, Delete, the left and right arrows,
+    /// Home, End; by logical key, with their repeats) as `InputEvent::Edit`, not as key
+    /// presses, so typing never triggers the game's keys; the input method's composition and
+    /// commits come through too. Other keys (Enter, Escape, Tab, up and down) and every
+    /// release stay keys.
+    pub fn set_text_input(&mut self, on: bool) {
+        self.set_text_input_into(on, &mut Vec::new());
+    }
+
+    /// [`Translator::set_text_input`], with what that sends: turning text off while the input
+    /// method was composing ends the composition (`InputEvent::ComposeClear` onto `out`).
+    pub fn set_text_input_into(&mut self, on: bool, out: &mut Vec<InputEvent>) {
+        if !on && self.composing {
+            out.push(InputEvent::ComposeClear);
+            self.composing = false;
+        }
+        self.text_input = on;
+    }
+
+    pub fn text_input(&self) -> bool {
+        self.text_input
+    }
+
+    /// Every input event for `event`, onto `out`: [`Translator::window_event`]'s, or, while
+    /// the game wants text ([`Translator::set_text_input`]), the text, edits and composition a
+    /// key or the input method gives.
+    pub fn window_events(
+        &mut self,
+        event: &WindowEvent,
+        viewport: &Viewport,
+        wheel_line_px: f64,
+        out: &mut Vec<InputEvent>,
+    ) {
+        match event {
+            WindowEvent::ModifiersChanged(modifiers) => {
+                let state = modifiers.state();
+                self.shortcut_held = (state.control_key() && !state.alt_key()) || state.meta_key();
+                return;
+            }
+            WindowEvent::Ime(ime) => {
+                if self.text_input {
+                    self.ime(ime, out);
+                }
+                return;
+            }
+            WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic: false,
+                ..
+            } if self.text_input && key.state == ElementState::Pressed => {
+                if let Some(edit) = text_edit(&key.logical_key) {
+                    out.push(InputEvent::Edit { edit });
+                    return;
+                }
+                let typed = key.text.as_deref().unwrap_or("");
+                if !self.shortcut_held && typed.chars().any(|c| !c.is_control()) {
+                    out.extend(
+                        typed
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .map(|ch| InputEvent::Text { ch }),
+                    );
+                    return;
+                }
+            }
+            _ => {}
+        }
+        out.extend(self.window_event(event, viewport, wheel_line_px));
+    }
+
+    /// The input method's events: its composition, with byte offsets turned into characters,
+    /// and its commits as text.
+    fn ime(&mut self, ime: &Ime, out: &mut Vec<InputEvent>) {
+        match ime {
+            Ime::Preedit(text, caret) => {
+                out.push(InputEvent::ComposeClear);
+                out.extend(text.chars().map(|ch| InputEvent::ComposeChar { ch }));
+                if let Some((start, end)) = caret {
+                    let chars = |bytes: usize| text.get(..bytes).map_or(0, |s| s.chars().count());
+                    out.push(InputEvent::ComposeCaret {
+                        start: chars(*start) as u32,
+                        end: chars(*end) as u32,
+                    });
+                }
+                self.composing = !text.is_empty();
+            }
+            Ime::Commit(text) => {
+                out.push(InputEvent::ComposeClear);
+                out.extend(text.chars().map(|ch| InputEvent::Text { ch }));
+                self.composing = false;
+            }
+            Ime::Disabled => {
+                out.push(InputEvent::ComposeClear);
+                self.composing = false;
+            }
+            // Deleting around the caret needs the field's text, which the host doesn't have.
+            Ime::Enabled | Ime::DeleteSurrounding { .. } => {}
         }
     }
 

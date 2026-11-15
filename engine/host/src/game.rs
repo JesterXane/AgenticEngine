@@ -6,7 +6,7 @@ use crate::quality::{Quality, QualitySettings};
 use crate::unsupported::UnsupportedText;
 use engine_audio::{AudioState, Report, Sender};
 use engine_platform::input::touch::TouchControls;
-use engine_platform::input::{ActionMap, InputEvent, InputFrame};
+use engine_platform::input::{ActionMap, InputEvent, InputFrame, TextArea};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::color::Color;
 use engine_render::gpu::Tier;
@@ -236,5 +236,24 @@ pub trait Game: 'static {
     /// off under its menus.
     fn mouse_look(&self) -> bool {
         false
+    }
+
+    /// Whether the game wants text, and where its text field is in logical pixels (track G;
+    /// `DECISIONS.md`, 2026-11-15, "Track G, text input"; [`crate::text_entry`]): while it
+    /// does, keys that type reach the map as `InputEvent::Text` and editing keys as
+    /// `InputEvent::Edit` instead of key presses, and natively the window's input method is on,
+    /// its candidate box beside the area. Read every frame; `None` (the default) wants no text.
+    /// A game with an M1 text field passes `Ui::text_input()` on.
+    fn text_input(&self) -> Option<TextArea> {
+        None
+    }
+
+    /// Where a tap could start editing a text field, in logical pixels, ahead of time (none by
+    /// default). Read every frame. On the web the canvas's own tap handler focuses the hidden
+    /// input when a tap lands on one, inside the tap, which an iPhone needs before it opens its
+    /// keyboard (`DECISIONS.md`, 2026-11-15, "Track G, text input as built, and the web
+    /// keyboard", answer 2). A game with M1 text fields passes `Ui::text_field_areas()` on.
+    fn text_field_areas(&self) -> Vec<TextArea> {
+        Vec::new()
     }
 }
