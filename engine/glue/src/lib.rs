@@ -35,8 +35,8 @@ pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
 pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
 pub use eye::{
-    Eye, EyeHeight, Facing, ShownView, Viewer, direction_views, eye_follows_body, view,
-    viewer_forward,
+    Eye, EyeHeight, Facing, ShownView, ViewMargin, Viewer, direction_views,
+    direction_views_with_margin, eye_follows_body, view, viewer_forward,
 };
 pub use flipbooks::{Animated, Clips, ScaledDt, advance_clock, animate, show_frames};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};

@@ -13,14 +13,17 @@ use engine_behavior::steer::{
     Containment, FlockSettings, HeadingSettings, LeaderSettings, Obstacle as Circle,
     STARLING_NEIGHBORS, Swerve, Vehicle, WanderSettings, avoid_obstacles,
 };
+use engine_core::first_person::{DirectionView, EyePose};
 use engine_core::math::acos;
-use engine_core::vec::{IVec2, Vec2};
+use engine_core::rng::Pcg32;
+use engine_core::vec::{IVec2, Vec2, Vec3};
 use engine_ecs::entity::Entity;
 use engine_ecs::schedule::{IntoSystem, Phase, Phases};
 use engine_ecs::world::World;
 use engine_glue::{
-    Aware, Body, Crowd, DiceSeed, Drive, FixedDt, Heard, Key, Keys, Kind, Moved, Obstacle,
-    STEP_NOW, Scenery, SenseKind, SenseKinds, Showing, Steering, StepNow, Velocity, crowd, flip,
+    Aware, Body, Crowd, DiceSeed, Drive, Eye, Facing, FixedDt, Heard, Key, Keys, Kind, Moved,
+    Obstacle, STEP_NOW, Scenery, SenseKind, SenseKinds, Showing, ShownView, Steering, StepNow,
+    Velocity, ViewMargin, Viewer, crowd, direction_views, direction_views_with_margin, flip,
     move_bodies, show, steer, step_now,
 };
 use engine_physics::{Aabb, Actor, ActorGrid, Solids};
@@ -401,4 +404,144 @@ fn a_fleeing_animal_keeps_inside_its_kinds_area_and_runs_along_its_edge() {
     // And it runs on along it, away from the threat.
     let end = *path.last().unwrap();
     assert!(end.x > 1190.0 && end.y > 1300.0, "{end:?}");
+}
+
+// Fix 6: a billboard keeps its view until it has turned a margin past the view's edge.
+
+/// A viewer with yaw 0 and one billboard of `views` views, its heading set to each of
+/// `headings` in turn, through `direction_views` or, given a margin, through
+/// `direction_views_with_margin`: the views it shows.
+fn views_shown(
+    views: u32,
+    mirror: bool,
+    margin: Option<f64>,
+    headings: &[f64],
+) -> Vec<DirectionView> {
+    let mut world = World::new();
+    world.insert_resource(Keys::default());
+    world.spawn((Key(0), Eye(EyePose::new(Vec3::ZERO)), Viewer));
+    let e = world.spawn((
+        Key(1),
+        Facing {
+            heading: 0.0,
+            views,
+            mirror,
+        },
+        ShownView::default(),
+    ));
+    let mut phases = Phases::new();
+    match margin {
+        Some(m) => {
+            world.insert_resource(ViewMargin(m));
+            phases.add(Phase::PostPhysics, direction_views_with_margin);
+        }
+        None => {
+            phases.add(Phase::PostPhysics, direction_views);
+        }
+    }
+    phases.build(&mut world).expect("build");
+    headings
+        .iter()
+        .map(|&h| {
+            world.get_mut::<Facing>(e).unwrap().heading = h;
+            phases.run_step(&mut world);
+            world.get::<ShownView>(e).unwrap().0
+        })
+        .collect()
+}
+
+fn changes(shown: &[DirectionView]) -> usize {
+    shown.windows(2).filter(|w| w[0] != w[1]).count()
+}
+
+const DEGREE: f64 = PI / 180.0;
+
+/// With eight views and the eye's yaw 0, the edge between view 0 and view 1 is at a heading of
+/// a half turn and a sixteenth; a heading wavering a degree either side of it, 60 steps.
+fn wavering_on_an_edge(edge: f64) -> Vec<f64> {
+    (0..60)
+        .map(|i| edge + if i % 2 == 0 { -DEGREE } else { DEGREE })
+        .collect()
+}
+
+#[test]
+fn without_a_margin_a_heading_wavering_on_an_edge_flickers_the_view() {
+    let shown = views_shown(8, false, None, &wavering_on_an_edge(PI + PI / 8.0));
+    assert_eq!(changes(&shown), 59);
+}
+
+#[test]
+fn with_a_margin_a_heading_wavering_on_an_edge_keeps_its_view() {
+    let shown = views_shown(
+        8,
+        false,
+        Some(10.0 * DEGREE),
+        &wavering_on_an_edge(PI + PI / 8.0),
+    );
+    assert_eq!(changes(&shown), 0, "{shown:?}");
+    // The same for one mirrored view, wavering where it flips (facing straight away).
+    let flips = views_shown(1, true, None, &wavering_on_an_edge(2.0 * PI));
+    assert_eq!(changes(&flips), 59);
+    let kept = views_shown(1, true, Some(10.0 * DEGREE), &wavering_on_an_edge(2.0 * PI));
+    assert_eq!(changes(&kept), 0, "{kept:?}");
+}
+
+#[test]
+fn past_the_margin_the_view_changes_and_is_kept_on_the_way_back() {
+    let edge = PI + PI / 8.0;
+    let at = |degrees: f64| edge + degrees * DEGREE;
+    let shown = views_shown(
+        8,
+        false,
+        Some(10.0 * DEGREE),
+        &[at(-1.0), at(9.0), at(11.0), at(5.0), at(-5.0), at(-11.0)],
+    );
+    let index: Vec<u32> = shown.iter().map(|v| v.index).collect();
+    // View 0 is kept to 10 degrees past its edge, then view 1 to 10 degrees past its own.
+    assert_eq!(index, [0, 0, 1, 1, 1, 0]);
+}
+
+#[test]
+fn a_margin_of_nothing_shows_what_direction_views_shows() {
+    let mut rng = Pcg32::new(7, 1);
+    let headings: Vec<f64> = (0..400).map(|_| rng.range_f64(-10.0, 10.0)).collect();
+    for (views, mirror) in [
+        (1, false),
+        (1, true),
+        (2, true),
+        (3, false),
+        (8, true),
+        (8, false),
+    ] {
+        assert_eq!(
+            views_shown(views, mirror, Some(0.0), &headings),
+            views_shown(views, mirror, None, &headings),
+            "{views} views, mirror {mirror}"
+        );
+    }
+}
+
+#[test]
+fn with_a_margin_and_no_viewer_nothing_changes() {
+    let mut world = World::new();
+    world.insert_resource(Keys::default());
+    world.insert_resource(ViewMargin(0.2));
+    let stale = ShownView(DirectionView {
+        index: 3,
+        mirrored: false,
+    });
+    let e = world.spawn((
+        Key(1),
+        Facing {
+            heading: 0.0,
+            views: 8,
+            mirror: false,
+        },
+        stale,
+    ));
+    let mut phases = Phases::new();
+    phases.add(Phase::PostPhysics, direction_views_with_margin);
+    phases.build(&mut world).expect("build");
+    phases.run_step(&mut world);
+    assert_eq!(world.get::<ShownView>(e), Some(&stale));
 }
