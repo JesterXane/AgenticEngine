@@ -2,6 +2,8 @@
 //! types). The renderer's own tests keep covering them through its re-export.
 
 use engine_core::transform::{Affine, Transform};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn close(a: (f64, f64), b: (f64, f64)) -> bool {
     (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9
