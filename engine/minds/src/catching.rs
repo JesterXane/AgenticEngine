@@ -24,6 +24,8 @@ use crate::geography::RegionId;
 use crate::pace::Pace;
 use crate::places::Whereabouts;
 use crate::relationships::Relationships;
+use crate::senses::Percepts;
+use crate::standing::Standing;
 use crate::temperament::{self, Rate, Temperament};
 
 /// The game time moods were last caught up to. A resource [`catch_moods`] keeps; a world starts
@@ -46,9 +48,14 @@ type Catcher<'a> = (
     ),
     Option<&'a Relationships>,
     Option<&'a Temperament>,
+    // On a map: that it stands somewhere, and whom it perceives.
+    (Option<&'a Standing>, Option<&'a Percepts>),
 );
 
-/// Draws each awake mind's catching moods toward those of the minds awake in its region.
+/// Draws each awake mind's catching moods toward those of the minds awake in its region; on a
+/// map, toward those of the awake minds it perceives (decided Nov 15, `DECISIONS.md`, "map
+/// builds 3 and 4": moods catch from those a mind can see). A mind on a map that perceives no
+/// awake mind catches nothing.
 ///
 /// For each mood with a `catches` entry, a mind's target is the average of the others' levels,
 /// each counted 1 + `liking` × the mind's affection for that other. Over `dt` seconds of game
@@ -84,7 +91,7 @@ pub fn catch_moods(
     let mut present: Vec<(Entity, RegionId, [f32; MAX_MOODS])> = Vec::new();
     let mut regions: Vec<([f32; MAX_MOODS], u32)> = Vec::new();
     minds.for_each(
-        |(entity, whereabouts, moods, (settled, pace, mut drives), _, _)| {
+        |(entity, whereabouts, moods, (settled, pace, mut drives), _, _, _)| {
             if let Some(settled) = settled {
                 settle_to(
                     now,
@@ -117,20 +124,58 @@ pub fn catch_moods(
     // Those a mind likes who are awake in its region: its affection for each, and their moods.
     let mut liked: Vec<(f32, [f32; MAX_MOODS])> = Vec::new();
     minds.for_each(
-        |(entity, whereabouts, moods, _, relationships, temperament)| {
-            let (sums, count) = regions[usize::from(whereabouts.0.0)];
+        |(entity, whereabouts, moods, _, relationships, temperament, (standing, percepts))| {
             let swing = f64::from(temperament::of(temperament, Rate::MoodSwing));
-            if count < 2 || swing <= 0.0 {
+            if swing <= 0.0 {
                 return;
             }
+            // Whom it catches from: on a map, the awake minds it perceives; otherwise everyone
+            // awake in its region. As a sum of each mood, how many, and whether one counts.
+            let mut seen: Vec<Entity> = Vec::new();
+            let (sums, count) = match (standing, percepts) {
+                (Some(_), Some(percepts)) => {
+                    let mut sums = [0.0; MAX_MOODS];
+                    for percept in percepts.iter() {
+                        if percept.entity == entity {
+                            continue;
+                        }
+                        if let Ok(found) =
+                            present.binary_search_by_key(&percept.entity, |&(who, _, _)| who)
+                        {
+                            for (sum, level) in sums.iter_mut().zip(present[found].2) {
+                                *sum += level;
+                            }
+                            seen.push(percept.entity);
+                        }
+                    }
+                    // Counted as if the mind were among them, as the region's sum has it.
+                    for (sum, level) in sums.iter_mut().zip(moods.values()) {
+                        *sum += level;
+                    }
+                    (sums, seen.len() as u32 + 1)
+                }
+                (Some(_), None) => return,
+                _ => regions[usize::from(whereabouts.0.0)],
+            };
+            if count < 2 {
+                return;
+            }
+            let on_map = standing.is_some();
             liked.clear();
             if let Some(relationships) = relationships {
                 for (other, regard) in relationships.iter() {
                     if other == entity || regard.affection <= 0.0 {
                         continue;
                     }
+                    let with_it = |found: usize| {
+                        if on_map {
+                            seen.contains(&other)
+                        } else {
+                            present[found].1 == whereabouts.0
+                        }
+                    };
                     if let Ok(found) = present.binary_search_by_key(&other, |&(who, _, _)| who)
-                        && present[found].1 == whereabouts.0
+                        && with_it(found)
                     {
                         liked.push((regard.affection, present[found].2));
                     }

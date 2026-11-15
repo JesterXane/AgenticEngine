@@ -2245,6 +2245,19 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 
 **Tests** (`tests/walking.rs`, 6): the way round a fence to the market's nearest cell, on open ground, of the length of its steps, and none when the market is walled off; two tiles in the first second, facing the way, still counted in the mill and not moved by the timer; arriving when the way is walked, then in the market and standing still; a leg with no way failing; a pace that makes no sense refused; and without a map the timer moving a mind on time. `tests/on_map.rs` has one more (7): the showcase village on its kept map walks for a game minute, never off open ground, each mind not on its way standing in its region, and at least five having gone some way. They did not build before the code existed. `tests/setup.rs` counts twenty-five systems.
 
+## The walkable village, map build 4, second part: moods catch and joining in counts by sight (`catching`, `senses`, `intent`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map builds 3 and 4": "Those it can see"). On a map, for a mind with a `Standing`:
+
+- **Moods catch from the awake minds it perceives** (`catch_moods`): the target is the average of their moods and its own, those it likes counted 1 + `liking` × its affection, as in a region. A mind that perceives no awake mind catches nothing. What it perceives that isn't an awake mind (a stall, a sleeper) counts for nothing. Its region plays no part.
+- **Joining in counts the awake minds it perceives** (`decide`): the share doing each act, and the share on their way out, are of those it sees. `show_doings` now also notes what each awake mind is doing (`Census::activity`, `Activity { Still, Leaving, Doing(act) }`), and `Census::shares_seen(percepts)` counts the shares.
+
+A mind with no standing catches and joins in by its region as before.
+
+**Mine, not asked (say if any should be otherwise):** a mind is on a map, for these two, when it has a standing (not when the census has a ground), so that a test or a game can place minds one at a time; and moods catch from what was perceived the step before, since `catch_moods` runs before `perceive`.
+
+**Tests:** `tests/catching.rs` 4 more (19): catching from the one seen and not from the region, from one seen in another region, nothing from what is seen and is no waking mind, and one liked among those seen counting the more. `tests/joining.rs` 3 more (21): a timid villager leaving with those it sees leaving in another place, not drawn by those beside it it doesn't see, and a hothead joining a quarrel it sees in another place. Two of the catching tests and all three joining tests failed before the code; the other two catching tests hold under either rule and pin the new one.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

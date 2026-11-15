@@ -554,3 +554,100 @@ fn where_leaving_is_not_joined_nobody_follows() {
     let timid = beside_four(plain, 0.1, LEAVING);
     assert!(matches!(timid, Doing::Idle { .. }), "{timid:?}");
 }
+
+// --- on a map: those it can see (the walkable village; decided Nov 15, `DECISIONS.md`, "map
+// builds 3 and 4": joining in counts those a mind can see) ---
+
+use engine_minds::senses::Percept;
+use engine_minds::standing::Standing;
+
+/// The joining world without perceiving, so that a test says whom a mind sees.
+fn world_by_sight(settings: DecisionSettings) -> (World, Schedule) {
+    let (mut world, _) = world(ACTS, settings);
+    let decisions = Part::Decisions.set_name();
+    let mut schedule = Schedule::new();
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(show_doings.in_set(decisions).after("take_census"));
+    schedule.add(decide.in_set(decisions).after("show_doings"));
+    schedule
+        .build(&mut world)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    (world, schedule)
+}
+
+/// Puts a villager on a map, seeing these others.
+fn sees(world: &mut World, who: Entity, others: &[Entity]) {
+    world.insert(who, Standing::new((1.0, 1.0), (1.0, 0.0)));
+    let numbers: Vec<u32> = others
+        .iter()
+        .map(|&other| world.get::<WorldNumber>(other).unwrap().0.0)
+        .collect();
+    world.insert(
+        who,
+        Percepts::from_percepts(others.iter().zip(numbers).map(|(&entity, number)| Percept {
+            entity,
+            number: Some(EntityNumber(number)),
+            kind: Some(VILLAGER),
+            player: false,
+        })),
+    );
+}
+
+#[test]
+fn on_a_map_a_timid_villager_leaves_with_those_it_sees_leaving_wherever_they_are() {
+    let (mut world, mut schedule) = world_by_sight(settings());
+    let chooser = villager(&mut world, 2, HOME, 0.1, Doing::Undecided);
+    // Four on their way out, all in the other place, and all in its sight.
+    let others: Vec<Entity> = (4..8)
+        .map(|number| villager(&mut world, number, AWAY, 0.5, LEAVING))
+        .collect();
+    sees(&mut world, chooser, &others);
+    schedule.run(&mut world);
+    assert!(
+        matches!(doing(&world, chooser), Doing::Going { to: AWAY, .. }),
+        "{:?}",
+        doing(&world, chooser)
+    );
+}
+
+#[test]
+fn on_a_map_those_it_does_not_see_leaving_do_not_draw_it() {
+    let (mut world, mut schedule) = world_by_sight(settings());
+    let chooser = villager(&mut world, 2, HOME, 0.1, Doing::Undecided);
+    // Four on their way out beside it, in its own place, and none of them seen.
+    for number in 4..8 {
+        villager(&mut world, number, HOME, 0.5, LEAVING);
+    }
+    sees(&mut world, chooser, &[]);
+    schedule.run(&mut world);
+    assert!(
+        matches!(doing(&world, chooser), Doing::Idle { .. }),
+        "{:?}",
+        doing(&world, chooser)
+    );
+}
+
+#[test]
+fn on_a_map_a_hothead_joins_a_quarrel_it_sees_in_another_place() {
+    let (mut world, mut schedule) = world_by_sight(settings());
+    let hothead = villager(&mut world, 2, HOME, 0.9, Doing::Undecided);
+    // Five in the other place, three quarrelling with it and two idle: a share of 0.6 of those
+    // it sees, which carries a hothead (as in the region's case above).
+    let others: Vec<Entity> = (0..5)
+        .map(|index| {
+            let doing = if index < 3 {
+                quarrelling(hothead)
+            } else {
+                IDLING
+            };
+            villager(&mut world, 4 + index, AWAY, 0.5, doing)
+        })
+        .collect();
+    sees(&mut world, hothead, &others);
+    schedule.run(&mut world);
+    assert!(
+        is_quarrelling(&world, hothead),
+        "{:?}",
+        doing(&world, hothead)
+    );
+}

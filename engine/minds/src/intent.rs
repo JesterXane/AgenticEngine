@@ -35,7 +35,8 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::routes::{Surroundings, Traveller, journeys};
-use crate::senses::{Census, Doings, Percept, Percepts, Shown};
+use crate::senses::{Activity, Census, Doings, Percept, Percepts, Shown};
+use crate::standing::Standing;
 use crate::temperament::{self, Rate, Temperament};
 use crate::trace::ChoiceTrace;
 
@@ -146,6 +147,8 @@ type Decider<'a> = (
         &'a Whereabouts,
         &'a Percepts,
         Option<&'a mut ChoiceTrace>,
+        // On a map: joining in counts those it sees.
+        Option<&'a Standing>,
     ),
     (
         Option<&'a Drives>,
@@ -219,7 +222,7 @@ pub fn decide(
     };
 
     npcs.for_each(
-        |((intent, stream, whereabouts, percepts, trace), feelings, others)| {
+        |((intent, stream, whereabouts, percepts, trace, standing), feelings, others)| {
             if intent.doing != Doing::Undecided {
                 return;
             }
@@ -270,14 +273,21 @@ pub fn decide(
                 .iter()
                 .filter_map(|held| held.what.map(|what| (what, held.intensity)))
                 .collect();
-            // The share of the others here doing each act being done, if any can be joined.
-            let shares: Vec<(AffordanceId, f32)> = match census.doings(here) {
-                Some(doings) if reads_doings => doings
-                    .acts
-                    .iter()
-                    .map(|&(act, _)| (act, census.share_doing(here, act)))
-                    .collect(),
-                _ => Vec::new(),
+            // The share of the others here doing each act being done, if any can be joined, and
+            // of those on their way out; on a map, of those it sees.
+            let (shares, leaving): (Vec<(AffordanceId, f32)>, f32) = if standing.is_some() {
+                let (shares, leaving) = census.shares_seen(percepts);
+                (if reads_doings { shares } else { Vec::new() }, leaving)
+            } else {
+                let shares = match census.doings(here) {
+                    Some(doings) if reads_doings => doings
+                        .acts
+                        .iter()
+                        .map(|&(act, _)| (act, census.share_doing(here, act)))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                (shares, census.share_leaving(here))
             };
             let know = |percept: &Percept| Knowledge {
                 shares: shares.clone(),
@@ -315,7 +325,7 @@ pub fn decide(
                 // Setting off is joined as an act is: every way out of here gains the pull of
                 // the others on their way out, past this NPC's own point.
                 if let Some(joining) = settings.joining_leaving {
-                    let pull = joining.pull_at(census.share_leaving(here), traits);
+                    let pull = joining.pull_at(leaving, traits);
                     if pull != 0.0 {
                         for way in &mut ways {
                             way.score += pull;
@@ -375,13 +385,26 @@ pub fn show_doings(
     mut census: ResMut<Census>,
     affordances: Res<Affordances>,
     settings: Res<DecisionSettings>,
-    mut minds: Query<(&Whereabouts, &Intent)>,
+    mut minds: Query<(Entity, &Whereabouts, &Intent)>,
 ) {
     let mut doings: Vec<Doings> = Vec::new();
+    let mut activities: Vec<(Entity, Activity)> = Vec::new();
     if affordances.reads_doings() || settings.joining_leaving.is_some() {
         // Where each region's count is in `doings`, by the region's id.
         let mut places: Vec<Option<usize>> = Vec::new();
-        minds.for_each(|(whereabouts, intent)| {
+        minds.for_each(|(entity, whereabouts, intent)| {
+            activities.push((
+                entity,
+                match intent.doing {
+                    Doing::Going { .. } => Activity::Leaving,
+                    Doing::Acting { affordance, .. } => Activity::Doing(
+                        affordances
+                            .get(affordance)
+                            .map_or(affordance, |done| done.counted_as),
+                    ),
+                    Doing::Undecided | Doing::Idle { .. } => Activity::Still,
+                },
+            ));
             let region = usize::from(whereabouts.0.0);
             if places.len() <= region {
                 places.resize(region + 1, None);
@@ -416,6 +439,7 @@ pub fn show_doings(
         }
     }
     census.set_doings(doings);
+    census.set_activities(activities);
 }
 
 /// An act that reaches the one it was done to has finished: [`act`] sends this, and

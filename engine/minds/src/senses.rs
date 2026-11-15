@@ -198,6 +198,8 @@ pub struct Census {
     showing: Vec<(Entity, Shown)>,
     /// What the minds awake in each region are doing, for the regions that have any.
     doings: Vec<Doings>,
+    /// What each awake mind is doing, by entity: what a mind on a map counts of those it sees.
+    activities: Vec<(Entity, Activity)>,
     /// How beliefs change with time, as the game's feelings document has it. Nothing fades and
     /// nothing is put right until [`believe`](crate::beliefs::believe) has run.
     belief_rates: BeliefRates,
@@ -217,6 +219,15 @@ pub struct Doings {
     /// How many are doing each act, by the affordance the act is counted as, in id order. An
     /// act nobody is doing isn't listed.
     pub acts: Vec<(AffordanceId, u32)>,
+}
+
+/// What an awake mind is doing, as another sees it for joining in: an act, by what the act is
+/// counted as; on its way somewhere; or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Still,
+    Leaving,
+    Doing(AffordanceId),
 }
 
 /// A count as a share of the others, to one of `minds` that isn't among those counted.
@@ -325,6 +336,55 @@ impl Census {
     /// Replaces what the minds in each region are doing.
     pub(crate) fn set_doings(&mut self, doings: Vec<Doings>) {
         self.doings = doings;
+    }
+
+    /// What an awake mind is doing, as [`show_doings`](crate::decisions::show_doings) last
+    /// counted it. Nothing for a sleeper, something with no intent, or where nothing can be
+    /// joined.
+    pub fn activity(&self, entity: Entity) -> Option<Activity> {
+        self.activities
+            .binary_search_by_key(&entity, |(held, _)| *held)
+            .ok()
+            .map(|at| self.activities[at].1)
+    }
+
+    pub(crate) fn set_activities(&mut self, mut activities: Vec<(Entity, Activity)>) {
+        activities.sort_unstable_by_key(|(entity, _)| *entity);
+        self.activities = activities;
+    }
+
+    /// The shares of those a mind sees who are doing each act, and who are on their way out
+    /// (the walkable village: on a map joining in counts those a mind can see). Those seen that
+    /// aren't awake minds don't count. Nothing when it sees no awake mind.
+    pub fn shares_seen(&self, seen: &Percepts) -> (Vec<(AffordanceId, f32)>, f32) {
+        let mut minds = 0_u32;
+        let mut leaving = 0_u32;
+        let mut acts: Vec<(AffordanceId, u32)> = Vec::new();
+        for percept in seen.iter() {
+            let Some(activity) = self.activity(percept.entity) else {
+                continue;
+            };
+            minds += 1;
+            match activity {
+                Activity::Still => {}
+                Activity::Leaving => leaving += 1,
+                Activity::Doing(act) => match acts.iter_mut().find(|(held, _)| *held == act) {
+                    Some((_, count)) => *count += 1,
+                    None => acts.push((act, 1)),
+                },
+            }
+        }
+        if minds == 0 {
+            return (Vec::new(), 0.0);
+        }
+        acts.sort_unstable_by_key(|(act, _)| *act);
+        let share = |count: u32| count as f32 / minds as f32;
+        (
+            acts.into_iter()
+                .map(|(act, count)| (act, share(count)))
+                .collect(),
+            share(leaving),
+        )
     }
 
     /// Every mind counted that shows something, with what it shows, in the order counted.

@@ -411,3 +411,77 @@ fn the_same_start_catches_the_same_way_every_time() {
     };
     assert_eq!(play(), play());
 }
+
+// --- on a map: those it can see (the walkable village; decided Nov 15, `DECISIONS.md`, "map
+// builds 3 and 4": moods catch from those a mind can see) ---
+
+use engine_minds::senses::{Percept, Percepts};
+use engine_minds::standing::Standing;
+
+/// A mind on a map: it stands somewhere, and perceives these others.
+fn seer(world: &mut World, region: RegionId, afraid: f32, sees: &[Entity]) -> Entity {
+    let entity = mind(world, region, afraid, 0.0);
+    world.insert(entity, Standing::new((1.0, 1.0), (1.0, 0.0)));
+    sight(world, entity, sees);
+    entity
+}
+
+fn sight(world: &mut World, entity: Entity, sees: &[Entity]) {
+    let percepts = Percepts::from_percepts(sees.iter().map(|&seen| Percept {
+        entity: seen,
+        number: None,
+        kind: None,
+        player: false,
+    }));
+    world.insert(entity, percepts);
+}
+
+#[test]
+fn on_a_map_a_mind_catches_from_those_it_sees_and_not_from_its_region() {
+    let (mut world, mut schedule) = world(CATCHING);
+    // Bob is 0.8 afraid and Cid not at all, both with Ada in her region; she sees only Bob.
+    let bob = seer(&mut world, HOME, 0.8, &[]);
+    let cid = seer(&mut world, HOME, 0.0, &[]);
+    let ada = seer(&mut world, HOME, 0.0, &[bob]);
+    at(&mut world, &mut schedule, &[0.0, 120.0]);
+    // Half of the way to Bob's 0.8, not half of the way to the region's 0.4.
+    assert!(close(afraid(&world, ada), 0.4), "{}", afraid(&world, ada));
+    // Bob sees nobody, and catches nothing; nor does Cid.
+    assert!(close(afraid(&world, bob), 0.8));
+    assert!(close(afraid(&world, cid), 0.0));
+}
+
+#[test]
+fn on_a_map_a_mind_catches_from_one_it_sees_in_another_region() {
+    let (mut world, mut schedule) = world(CATCHING);
+    let dot = seer(&mut world, AWAY, 0.6, &[]);
+    let eve = seer(&mut world, HOME, 0.0, &[dot]);
+    at(&mut world, &mut schedule, &[0.0, 120.0]);
+    assert!(close(afraid(&world, eve), 0.3), "{}", afraid(&world, eve));
+}
+
+#[test]
+fn on_a_map_what_is_seen_and_is_no_waking_mind_counts_for_nothing() {
+    let (mut world, mut schedule) = world(CATCHING);
+    // A stall, with no moods, and nothing else in sight.
+    let stall = world.spawn((Whereabouts(HOME),));
+    let ada = seer(&mut world, HOME, 0.5, &[stall]);
+    at(&mut world, &mut schedule, &[0.0, 120.0]);
+    assert!(close(afraid(&world, ada), 0.5));
+}
+
+#[test]
+fn on_a_map_one_it_likes_among_those_it_sees_counts_the_more() {
+    let (mut world, mut schedule) = world(CATCHING);
+    let bob = seer(&mut world, HOME, 1.0, &[]);
+    let cid = seer(&mut world, HOME, 0.0, &[]);
+    let ada = seer(&mut world, HOME, 0.0, &[bob, cid]);
+    // Liking Bob at 0.5 counts him 1 + 2 x 0.5 = 2, Cid once: a target of 2 / 3.
+    likes(&mut world, ada, bob, 0.5);
+    at(&mut world, &mut schedule, &[0.0, 120.0]);
+    assert!(
+        close(afraid(&world, ada), 1.0 / 3.0),
+        "{}",
+        afraid(&world, ada)
+    );
+}
