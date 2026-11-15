@@ -1,0 +1,26 @@
+# The bar test's enemy, generated whole in a rest pose for its rig (docs/design/bar-test.md, step 4;
+# DECISIONS.md, 2026-11-13, "The bar test's character parts and model"): the owner keeps one, and
+# it is cut into the rig's parts.
+format = 1
+id = "bt-thorn-beetle"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The thorn-beetle: a spiny beetle that patrols a ledge, the enemy; side-on, facing right, in a rest pose with its legs clearly apart, for cutting into a rig."
+seed = 4201
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, side-on 2D game character art, of a stout spiny forest beetle about the size of a dog, a domed dark carapace with a row of sharp curved thorns along its back whose tips glow faintly amber, a small horned head with dull glowing eyes, six jointed legs, full body, seen exactly from the side facing right, standing in a rest pose with all six legs spread apart so every leg is clearly visible and separate, soft cool dusk light, deep plum and moss green shell with a sheen, isolated on a plain flat light grey background, no ground, no shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, multiple creatures, cropped, cut off legs, top view, front view, three-quarter view, background scenery, wings open"
+width = 1024
+height = 1024
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }

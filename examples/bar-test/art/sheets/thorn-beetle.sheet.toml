@@ -1,0 +1,7 @@
+# The bar test's enemy, whole in a rest pose (docs/design/bar-test.md, step 4): the owner keeps the
+# one that is cut into the thorn-beetle's rig.
+format = 1
+id = "thorn-beetle"
+title = "Bar test: the thorn-beetle"
+per_recipe = 7
+recipes = ["bt-thorn-beetle"]
