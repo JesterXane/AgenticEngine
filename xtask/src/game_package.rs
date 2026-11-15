@@ -766,6 +766,169 @@ pub fn ship_gate(art: &Path) -> Result<String, String> {
         .map_err(|findings| format!("the ship gate stops packaging:\n{findings}"))
 }
 
+// ---------------------------------------------------------------------------------------------
+// The task (step E8): `cargo xtask package-game <game folder>`, run from the engine's checkout.
+// ---------------------------------------------------------------------------------------------
+
+/// One stage of packaging, in the order they run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// [`ship_gate`] on the game's art: first, every run.
+    ShipGate,
+    /// [`build_game`]: the checks, Cargo, wasm-bindgen and the Safari 26 gate.
+    Build,
+    /// [`write_packs`].
+    Packs,
+    /// [`crate::web::check_budgets`]: the whole upload and the first load.
+    Budgets,
+    /// [`crate::itch_page::check_page`]: the page's download bar reaches 100% in Chrome.
+    BarCheck,
+    /// The stored zip, into the game's `target/itch/`.
+    Zip,
+}
+
+/// The stages a package runs, in order.
+pub fn stages() -> Vec<Stage> {
+    vec![
+        Stage::ShipGate,
+        Stage::Build,
+        Stage::Packs,
+        Stage::Budgets,
+        Stage::BarCheck,
+        Stage::Zip,
+    ]
+}
+
+/// Where a game's itch.io upload is written.
+pub fn game_zip(game: &Path, package: &str) -> PathBuf {
+    game.join("target/itch").join(format!("{package}.zip"))
+}
+
+/// The upload's files, each by its name in the upload and where it comes from: the game's page
+/// as `index.html` and its other page files, the engine's `loader.js`, the bindings, the Wasm
+/// and the packs. Only these go in: nothing from the art folder goes in as it is. A name used
+/// twice is refused.
+pub fn upload_files(
+    engine: &Path,
+    build: &GameBuild,
+    package: &PackageFile,
+    packs: &[(String, PathBuf)],
+) -> Result<Vec<(String, PathBuf)>, String> {
+    let web = build.game.join("web");
+    let mut files = vec![("index.html".to_string(), web.join(&package.page))];
+    for name in &package.page_files {
+        files.push((name.clone(), web.join(name)));
+    }
+    files.push(("loader.js".into(), crate::web::loader_js(engine)));
+    files.push((build.js_name(), build.js.clone()));
+    files.push((build.wasm_name(), build.final_wasm.clone()));
+    files.extend(packs.iter().cloned());
+    for (i, (name, _)) in files.iter().enumerate() {
+        if files[..i].iter().any(|(n, _)| n == name) {
+            return Err(format!(
+                "{name} is in the upload twice: rename the page file or pack"
+            ));
+        }
+    }
+    Ok(files)
+}
+
+/// Each upload file's name and bytes, read from where it comes from.
+pub fn read_upload(files: &[(String, PathBuf)]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    files
+        .iter()
+        .map(|(name, path)| {
+            std::fs::read(path)
+                .map(|bytes| (name.clone(), bytes))
+                .map_err(|e| format!("{name}: {}: {e}", path.display()))
+        })
+        .collect()
+}
+
+/// Writes `contents` as a stored zip at `out`; returns its size.
+pub fn write_zip(contents: &[(String, Vec<u8>)], out: &Path) -> Result<usize, String> {
+    let entries: Vec<(&str, &[u8])> = contents
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let zip = crate::zip::stored_zip(&entries)?;
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(out, &zip).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(zip.len())
+}
+
+/// What a package came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packaged {
+    pub zip: PathBuf,
+    pub zip_bytes: usize,
+    pub totals: crate::web::BudgetTotals,
+    /// What the ship gate said.
+    pub gate: String,
+}
+
+/// `package-game`: runs [`stages`] in order on the game in `game`, with `engine` the engine
+/// checkout xtask runs from, stopping at the first that fails.
+pub fn package_game(engine: &Path, game: &Path) -> Result<Packaged, String> {
+    // Absolute, since the tools run in the game's folder; `absolute` adds no `\\?\` prefix on
+    // Windows, which `canonicalize` would.
+    let game = &std::path::absolute(game).map_err(|e| format!("{}: {e}", game.display()))?;
+    let package = PackageFile::read(game)?;
+    let mut gate = String::new();
+    let mut build = None;
+    let mut packs = Vec::new();
+    let mut upload = Vec::new();
+    let mut totals = None;
+    let mut zip = None;
+    for stage in stages() {
+        match stage {
+            Stage::ShipGate => gate = ship_gate(&package.art_dir(game))?,
+            Stage::Build => build = Some(build_game(engine, game)?),
+            Stage::Packs => {
+                let out = &build.as_ref().expect("built before packing").out;
+                packs = write_packs(game, &package, out)?;
+            }
+            Stage::Budgets => {
+                let build = build.as_ref().expect("built before the budgets");
+                upload = upload_files(engine, build, &package, &packs)?;
+                let sizes = upload
+                    .iter()
+                    .map(|(name, path)| {
+                        std::fs::metadata(path)
+                            .map(|m| (name.clone(), m.len()))
+                            .map_err(|e| format!("{name}: {}: {e}", path.display()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                totals = Some(crate::web::check_budgets(
+                    &sizes,
+                    &package.later_packs(),
+                    package.budgets,
+                )?);
+            }
+            Stage::BarCheck => {
+                let chrome = crate::web::page_check_chrome(engine)?;
+                // A game's page needs no query: it starts the game.
+                crate::itch_page::check_page(&chrome, upload.clone(), "")?;
+            }
+            Stage::Zip => {
+                let build = build.as_ref().expect("built before zipping");
+                let out = game_zip(game, &build.package);
+                let bytes = write_zip(&read_upload(&upload)?, &out)?;
+                zip = Some((out, bytes));
+            }
+        }
+    }
+    let (zip, zip_bytes) = zip.expect("the zip is the last stage");
+    Ok(Packaged {
+        zip,
+        zip_bytes,
+        totals: totals.expect("the budgets ran"),
+        gate,
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1361,5 +1524,160 @@ files = ["data/strings.txt"]
             error.starts_with("the ship gate stops packaging:"),
             "{error}"
         );
+    }
+
+    // The task (step E8).
+
+    #[test]
+    fn packaging_runs_the_gate_first_then_builds_packs_checks_and_zips() {
+        assert_eq!(
+            stages(),
+            [
+                Stage::ShipGate,
+                Stage::Build,
+                Stage::Packs,
+                Stage::Budgets,
+                Stage::BarCheck,
+                Stage::Zip
+            ]
+        );
+    }
+
+    #[test]
+    fn the_upload_is_the_page_the_engines_loader_the_bindings_and_the_packs() {
+        let engine = Path::new("/engine");
+        let build = game_build(Path::new("/games/harvest-1621"), "harvest-1621");
+        let package = PackageFile::parse(FULL).unwrap();
+        let packs = vec![
+            ("title.pck".to_string(), build.out.join("title.pck")),
+            ("world.pck".to_string(), build.out.join("world.pck")),
+        ];
+        let files = upload_files(engine, &build, &package, &packs).unwrap();
+        let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "index.html",
+                "style.css",
+                "icons/favicon.png",
+                "loader.js",
+                "harvest_1621.js",
+                "harvest_1621_bg.wasm",
+                "title.pck",
+                "world.pck"
+            ]
+        );
+        assert_eq!(files[0].1, Path::new("/games/harvest-1621/web/index.html"));
+        assert_eq!(
+            files[2].1,
+            Path::new("/games/harvest-1621/web/icons/favicon.png")
+        );
+        assert_eq!(files[3].1, Path::new("/engine/engine/host/web/loader.js"));
+        assert_eq!(files[4].1, build.js);
+        assert_eq!(files[5].1, build.final_wasm);
+        assert!(
+            !files
+                .iter()
+                .any(|(_, p)| p.starts_with("/games/harvest-1621/art")),
+            "nothing from the art folder goes in as it is"
+        );
+    }
+
+    #[test]
+    fn a_name_used_twice_in_the_upload_is_refused() {
+        let build = game_build(Path::new("/games/g"), "g");
+        let package =
+            PackageFile::parse(&BARE.replace("art = ", "page_files = [\"g.js\"]\nart = ")).unwrap();
+        let error = upload_files(Path::new("/engine"), &build, &package, &[]).unwrap_err();
+        assert!(error.contains("g.js is in the upload twice"), "{error}");
+    }
+
+    #[test]
+    fn the_zip_goes_in_the_games_own_target_folder() {
+        assert_eq!(
+            game_zip(Path::new("/games/harvest-1621"), "harvest-1621"),
+            Path::new("/games/harvest-1621/target/itch/harvest-1621.zip")
+        );
+    }
+
+    #[test]
+    fn the_zip_holds_the_upload_in_its_order() {
+        let dir = std::env::temp_dir().join(format!("xtask-game-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut files = Vec::new();
+        for (name, body) in [
+            ("index.html", "<p>page</p>"),
+            ("loader.js", "// bar"),
+            ("g.js", "// bindings"),
+            ("g_bg.wasm", "\0asm"),
+        ] {
+            std::fs::write(dir.join(name), body).unwrap();
+            files.push((name.to_string(), dir.join(name)));
+        }
+        let contents = read_upload(&files).unwrap();
+        assert_eq!(
+            contents[0],
+            ("index.html".to_string(), b"<p>page</p>".to_vec())
+        );
+        let out = dir.join("itch/g.zip");
+        let size = write_zip(&contents, &out).unwrap();
+        let zip = std::fs::read(&out).unwrap();
+        assert_eq!(zip.len(), size);
+        assert!(zip.starts_with(b"PK\x03\x04"), "a zip");
+        let mut at = 0;
+        for (name, _) in &files {
+            let found = zip[at..]
+                .windows(name.len())
+                .position(|w| w == name.as_bytes())
+                .unwrap_or_else(|| panic!("{name} in the zip, after the one before"));
+            at += found + name.len();
+        }
+        let error = read_upload(&[("gone.js".to_string(), dir.join("gone.js"))]).unwrap_err();
+        assert!(error.starts_with("gone.js: "), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A game folder with a package file, its art folder from M15's fixtures, and nothing to
+    /// build.
+    fn gated_game(name: &str) -> (PathBuf, crate::asset::Art) {
+        let art = crate::asset::tests::art(name);
+        let game = art.root.with_file_name(format!(
+            "{}-game",
+            art.root.file_name().unwrap().to_string_lossy()
+        ));
+        let _ = std::fs::remove_dir_all(&game);
+        std::fs::create_dir_all(game.join("web")).unwrap();
+        let art_name = art.root.file_name().unwrap().to_string_lossy().into_owned();
+        // The fixture art folder moves into the game's folder, and the package file names it.
+        let moved = game.join(&art_name);
+        std::fs::rename(&art.root, &moved).unwrap();
+        std::fs::write(
+            game.join(PACKAGE_FILE),
+            BARE.replace("art = \"art\"", &format!("art = \"{art_name}\"")),
+        )
+        .unwrap();
+        (game, crate::asset::Art::new(moved))
+    }
+
+    #[test]
+    fn packaging_stops_at_the_gate_before_anything_is_built() {
+        // M15's fixture folder holds a code-drawn lamp with no log, which the gate refuses.
+        let (game, _art) = gated_game("package-stops");
+        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let error = package_game(&engine, &game).unwrap_err();
+        assert!(
+            error.starts_with("the ship gate stops packaging:"),
+            "{error}"
+        );
+        assert!(!game.join("target").exists(), "nothing was built");
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn packaging_a_folder_with_no_package_file_says_so() {
+        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let error = package_game(&engine, Path::new("/no/such/game")).unwrap_err();
+        assert!(error.contains("package.toml"), "{error}");
     }
 }

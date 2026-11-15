@@ -240,10 +240,6 @@ pub fn check_budget(files: &[(String, u64)], budget: u64) -> Result<u64, String>
 /// A game's two budgets in unpacked bytes (track G, packaging a game outside the engine, Q2):
 /// the whole upload, and the first load (the page, `loader.js`, the bindings, the Wasm and the
 /// packs of the groups loaded first). Both come from the game's package file.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "package-game uses it from step E8")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budgets {
     pub whole: u64,
@@ -251,10 +247,6 @@ pub struct Budgets {
 }
 
 /// What an upload adds up to, unpacked: all of it, and its first load.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "package-game uses it from step E8")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BudgetTotals {
     pub whole: u64,
@@ -263,10 +255,6 @@ pub struct BudgetTotals {
 
 /// The files of `upload` the first load downloads: every file but the packs in `later`, which
 /// load in the background behind the title.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "package-game uses it from step E8")
-)]
 pub fn first_load_files(upload: &[(String, u64)], later: &[String]) -> Vec<(String, u64)> {
     upload
         .iter()
@@ -277,10 +265,6 @@ pub fn first_load_files(upload: &[(String, u64)], later: &[String]) -> Vec<(Stri
 
 /// Checks `upload` against both `budgets`, with `later` the packs outside the first load. Each
 /// budget it is over is named in the error, with its files largest first.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "package-game uses it from step E8")
-)]
 pub fn check_budgets(
     upload: &[(String, u64)],
     later: &[String],
@@ -318,18 +302,25 @@ fn check_budget_of(what: &str, files: &[(String, u64)], budget: u64) -> Result<u
     ))
 }
 
+/// The pinned Chrome for Testing the download-bar check runs in, or where to get it.
+pub fn page_check_chrome(root: &Path) -> Result<PathBuf, String> {
+    let (chrome, _) = chrome_paths(root, platform());
+    if chrome.is_file() {
+        Ok(chrome)
+    } else {
+        Err(format!(
+            "Chrome for Testing {CHROME_VERSION} is not unpacked in {}: the page check needs it",
+            tools_dir(root).display()
+        ))
+    }
+}
+
 /// Builds the look test's web demo, checks [`itch_files`] against [`FIRST_LOAD_BUDGET`], checks
 /// the page's download bar reaches 100% in headless Chrome ([`crate::itch_page`]), and packs the
 /// files into [`itch_zip`] as a stored zip; returns the zip's path and size.
 pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String> {
     build_demo(cargo, root, "look-test")?;
-    let (chrome, _) = chrome_paths(root, platform());
-    if !chrome.is_file() {
-        return Err(format!(
-            "Chrome for Testing {CHROME_VERSION} is not unpacked in {}: the page check needs it",
-            tools_dir(root).display()
-        ));
-    }
+    let chrome = page_check_chrome(root)?;
     crate::itch_page::check_page(&chrome, itch_files(root), crate::itch_page::LOOK_TEST_QUERY)?;
     let mut contents = Vec::new();
     for (name, path) in itch_files(root) {
