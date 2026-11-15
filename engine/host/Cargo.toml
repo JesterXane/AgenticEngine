@@ -34,8 +34,10 @@ wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 # ReadableStream, ReadableStreamDefaultReader and Response: the asset loader's fetches, read in
 # counted chunks (track G, M16; DECISIONS.md, "Track G, M1 UI, M14 save slots, M16 loading": only
-# web-sys features).
-web-sys = { version = "=0.3.107", features = ["console", "CssStyleDeclaration", "Document", "Element", "HtmlCanvasElement", "Location", "Node", "Performance", "ReadableStream", "ReadableStreamDefaultReader", "Response", "Storage", "Window"] }
+# web-sys features). CompositionEvent to TouchList: the web's hidden input for text (track G, text
+# input; DECISIONS.md, 2026-11-15, "Track G, text input as built, and the web keyboard"), only
+# web-sys features.
+web-sys = { version = "=0.3.107", features = ["CompositionEvent", "console", "CssStyleDeclaration", "DataTransfer", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusEvent", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "InputEvent", "KeyboardEvent", "Location", "MouseEvent", "Node", "Performance", "PointerEvent", "ReadableStream", "ReadableStreamDefaultReader", "Response", "Storage", "Touch", "TouchEvent", "TouchList", "Window"] }
 
 [dev-dependencies]
 engine-testkit = { path = "../testkit" }

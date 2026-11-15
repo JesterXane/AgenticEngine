@@ -1,0 +1,17 @@
+[package]
+name = "engine-map"
+version = "0.1.0"
+description = "A game's map as data: ground, things with a place, and named areas (the walkable village)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Decided Nov 15 (`DECISIONS.md`, "the walkable village": the parts are built in the engine, for
+# any game; "a new crate, engine-map"). It depends only on engine-core, so the renderer's tile
+# layer, collision, pathfinding, the minds and the map editor can each read a map without
+# depending on one another.
+[dependencies]
+engine-core = { path = "../core" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

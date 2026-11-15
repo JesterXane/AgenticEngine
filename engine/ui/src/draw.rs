@@ -7,8 +7,8 @@
 use crate::spec::{Kind, WidgetId};
 use crate::style::{NineSlice, Rect, SpriteStyle};
 use crate::ui::{InputMode, ScreenId, Ui};
-use engine_render::scene::NodeId;
 use engine_render::color::Color;
+use engine_render::scene::NodeId;
 use engine_render::scene::{Pass, Rect as Source, Scene, Sprite, TextId, Visual};
 use engine_render::text::TextSpec;
 use engine_render::transform::Transform;
@@ -194,6 +194,62 @@ impl Ui {
                     &look.right,
                     Rect::new(content.right() - side, y, side, side),
                 ));
+            }
+            Kind::TextField { look, .. } => {
+                // The caret, after the text before it, a line tall and centred like the text,
+                // and the composition's underline from its start to its end along the line's
+                // bottom (owner's answer, 2026-11-15, "Track G, text input as built, and the
+                // web keyboard", 3). Always two pieces, shown only while this field is edited
+                // (the underline only while something is composed), so editing never rebuilds
+                // the screen.
+                let area = self.text_box(id);
+                let shown = self.shown_field_text(id);
+                let advance = |chars: usize| -> f64 {
+                    let before: String = shown.chars().take(chars).collect();
+                    if before.is_empty() {
+                        return 0.0;
+                    }
+                    let spec = crate::Fonts::spec(
+                        &look.text,
+                        &before,
+                        self.text_scale(),
+                        engine_render::text::Align::Left,
+                        None,
+                    );
+                    let m = fonts.measure(&spec);
+                    m.ink_right.max(m.width)
+                };
+                let line = self.field_line_height(&look.text, fonts);
+                let top = area.y + (area.height - line) / 2.0;
+                let editing = self.editing.filter(|e| e.id == id);
+                let composed = self.composition.text.chars().count();
+                let composing = editing.is_some() && composed > 0;
+                // The caret: at the typed caret, or inside the composition where the input
+                // method puts it (hidden when it hides it, as winit's `Preedit` says).
+                let caret = editing.and_then(|e| {
+                    if composing {
+                        self.composition.caret.map(|(start, _)| e.caret + start)
+                    } else {
+                        Some(e.caret)
+                    }
+                });
+                let width = look.caret_width * s;
+                let at = Rect::new(
+                    area.x + advance(caret.unwrap_or(0)) - width / 2.0,
+                    top,
+                    width,
+                    line,
+                );
+                let mut piece = sprite(&look.caret, at);
+                piece.visible &= caret.is_some();
+                pieces.push(piece);
+                let start = editing.map_or(0, |e| e.caret);
+                let (from, to) = (advance(start), advance(start + composed));
+                let thick = look.underline_height * s;
+                let under = Rect::new(area.x + from, top + line - thick, to - from, thick);
+                let mut piece = sprite(&look.underline, under);
+                piece.visible &= composing;
+                pieces.push(piece);
             }
             Kind::Group | Kind::Label { .. } | Kind::List { .. } => {}
         }

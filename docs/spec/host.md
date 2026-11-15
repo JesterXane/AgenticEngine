@@ -75,6 +75,73 @@ Tests: `tests/translate.rs`.
 
 Tests: `tests/mouse_look.rs` (nothing locked before a click; a mouse click asks only when wanted, not for touches, pens or moves; a refused lock; no second request while locked; motion in logical pixels, through a clamped surface, non-finite dropped; letting go when unwanted and on focus loss; the web's late grant and Escape; the locking click's press and release swallowed, later clicks passed on, nothing swallowed when mouse look isn't wanted, a refused lock's click swallowed, other events never swallowed). `tests/browser.rs`: the host test's game wants mouse look, and a mouse `pointerdown` on the canvas makes exactly one pointer-lock request (counted by a stand-in for `requestPointerLock`, since the lock itself needs a real window). First run 2026-11-12: `tests/mouse_look.rs` 15 of 15 natively and as Wasm in Node; the browser check passes in headless Chrome on SwiftShader and on WebGPU.
 
+## Text input (`text_entry`, `translate`; track G)
+
+**Decided** (2026-11-15): `DECISIONS.md`, "Track G, text input": typed characters and input-method composition natively from winit's keyboard and IME events, and on the web a hidden input so a phone shows its own keyboard, for any game. The events and the frame are engine-platform's (`docs/spec/platform.md`, "Text input"); the text field is engine-ui's.
+
+Step 2, natively:
+- **`Game::text_input() -> Option<TextArea>`** (default `None`), read every frame like `mouse_look`: whether the game wants text, and where its field is in logical pixels. A game with an M1 text field passes `Ui::text_input()` on.
+- **`Game::text_field_areas() -> Vec<TextArea>`** (default empty; **Decided** 2026-11-15, `DECISIONS.md`, "Track G, text input as built, and the web keyboard", answer 2), read every frame: where a tap could start editing a field, ahead of time. A game with M1 text fields passes `Ui::text_field_areas()` on. On the web the canvas uses them to focus its hidden input inside the tap (below).
+- **`TextEntry`** (`text_entry`, headless): `frame(wanted, &viewport)` returns `TextChange::Start(area)`, `Move(area)` or `Stop` as the wish changes, the area in the window's device pixels (`DeviceArea`: through the viewport, then back from the web canvas's clamp). The window host does what it says.
+- **The input method:** natively, `Start` asks winit for it (`Window::request_ime_update(ImeRequest::Enable)`, with the cursor area and the hint and purpose "normal"), `Move` updates the cursor area so the candidate box follows the field, and `Stop` disables it. winit's docs: with the IME allowed the window gets `Ime` events, and IME is not allowed by default (winit-core 0.31.0-beta.4, `src/window.rs`, `set_ime_allowed`). A refusal is logged and keys still type.
+- **`Translator::window_events(event, viewport, line_px, &mut out)`** replaces `window_event` in the host (which stays, for one event). While text is wanted (`set_text_input`):
+    - a key press whose `text` has a printable character is `InputEvent::Text` per character, not a `KeyDown`, repeats included, so typing never triggers the game's keys (Space types a space, never jumps or confirms);
+    - Backspace, Delete, the left and right arrows, Home and End are `InputEvent::Edit`, by logical key (the keypad's 4 with Num Lock off is a left arrow), repeats included;
+    - Enter, Escape, Tab, the up and down arrows, function keys, and every release stay keys, so the UI's confirm and back still work and a key held from before lets go;
+    - the IME's `Preedit` is `ComposeClear`, `ComposeChar`s and a `ComposeCaret` (its byte offsets turned into characters), `Commit` is `ComposeClear` then `Text`s, and `Disabled` is `ComposeClear`.
+- **When text stops** while the input method was composing, the host sends `ComposeClear` to the map (`set_text_input_into`).
+
+Mine, not asked:
+- **A shortcut is a key:** with Control held without Alt, or the command or Windows key, a letter is a `KeyDown`, not text. Control and Alt together read as AltGr (Windows reports AltGr so) and type.
+- **`Ime::DeleteSurrounding` is ignored:** it needs the field's text, which the host doesn't have. Which platforms send it is not confirmed.
+- **Text starts the frame after** the step that wanted it: the wish is read once a frame, before the steps.
+- **The input method is left on through focus loss;** focus loss still clears the composition in the map.
+- **An area that isn't finite** counts as 0 (and a size below 0 as 0), so text still starts.
+
+Not confirmed:
+- That no platform sends a typed character both as a key's `text` and as an `Ime::Commit`. On Windows winit sends a composition's result only as a commit (winit-win32 0.31.0-beta.4, `src/event_loop.rs`, `WM_IME_COMPOSITION`, which does not call `DefWindowProc`, so no `WM_CHAR` follows); macOS and Linux were not read.
+
+Not built:
+- Selection, word-wise deletion (a phone keyboard's word delete deletes one character), clipboard paste natively (the web's hidden input takes a paste).
+
+Tests: `tests/translate.rs`, the cases from `without_text_input_keys_are_keys_as_before` on, and `tests/text_entry.rs`, written first. Run 2026-11-15, natively and as Wasm in Node: `translate.rs` 24 of 24, `text_entry.rs` 6 of 6. `tests/browser.rs`'s host test (step 4) also has its game want text: a synthetic `keydown` of KeyA on the canvas then types an "a" and presses nothing, and once text is no longer wanted the same key presses again. Run 2026-11-15 in headless Chrome on SwiftShader: the file's 7 pass (not run on WebGPU). The window smoke test (`tests/window.rs`), which goes through the new event path, was not run.
+
+### The web's hidden input (`hidden_input`, steps 7 and 8)
+
+**Decided** (2026-11-15): `DECISIONS.md`, "Track G, text input as built, and the web keyboard": (1) the hidden input sits transparent over the field being edited, so the browser keeps it above the phone's keyboard, its text at least 16 px (smaller and iPhones zoom in: the owner's row says unconfirmed); (2) the game reports its text fields' areas ahead of time (`Game::text_field_areas`), and the canvas's own tap handler focuses the hidden input when a tap lands on one, since iPhones open the keyboard only inside a real tap (WebKit bug 195884). **Not confirmed on a real iPhone:** that iOS 26's Safari opens the keyboard for a focus made in the canvas's `pointerup` or `touchend` handler, and that the page doesn't zoom; neither can be checked without one. winit-web has no input method of its own (its docs: "Web / Orbital: Unsupported"), so on the web the hidden input is also where the browser's own input methods come in.
+
+Step 7, the logic without a page (`hidden_input`, tested natively and in Node):
+- **Placement:** `css_area(device_area, scale_factor, canvas_at)` turns the field's area in the canvas's device pixels into CSS pixels in the page's viewport; `tap_lands(areas, x, y)` says whether a tap lands on a field (`CssArea::contains`, edges as in M1).
+- **Keys on the input** (`key_down(KeyDown { code, key, ctrl, meta, alt, composing, repeat })`, `key_up(code)`): Backspace, Delete, left, right, Home and End are edits, their default stopped so no `beforeinput` repeats them; a key that types is left to `beforeinput`, so input methods and dead keys work; a key an input method is taking ("Process", `isComposing`) and an "Unidentified" one (Android keyboards report keys so) are the browser's; anything else (Enter, Escape, Tab, up, down, function keys, Control and command shortcuts) is a key press for the game, its default stopped except a shortcut's, so paste still pastes. Every release is a key release.
+- **`before_input(input_type, data, composing)`:** `insertText`, `insertFromPaste` and `insertFromDrop` are text; the `delete…Backward` kinds are Backspace and the `delete…Forward` kinds Delete; each is stopped so the input stays empty. The composition kinds (`insertCompositionText`, `deleteCompositionText`, `insertFromComposition`) and anything during a composition are left to the composition events. Anything else is stopped and does nothing.
+- **The composition:** `composition_update(value, selection)` is `ComposeClear`, the input's value as `ComposeChar`s, and its selection (UTF-16 units) as a `ComposeCaret` in characters; `composition_end(data)` is `ComposeClear` then the composed text as `Text`.
+- **`TapFocus`:** the input a tap focused is kept until a step has run (the tap's release starts editing in a step, after the tap); if the game still wants no text then (the tap was a drag), it is let go.
+
+Mine, not asked (step 7):
+- **Edits come from `keydown` where the key is named,** and from `beforeinput` otherwise (phone keyboards), never both: the `keydown`'s stopped default suppresses its `beforeinput`.
+- **A word delete deletes one character**; `insertReplacementText` (autocorrect replacing a word) and `insertLineBreak` do nothing, since the input holds none of the field's text.
+
+Tests: `tests/hidden_input.rs` (13, written first). Run 2026-11-15, natively and as Wasm in Node: 13 of 13.
+
+Step 8, the page (`web_input`, the web only; the window host does it each frame):
+- **The input:** an `<input type="text">` appended to the page's body when the window is made, with `autocomplete`, `autocorrect` and `spellcheck` off, `enterkeyhint="done"`, `aria-hidden`, and the style `INPUT_STYLE`: fixed, opacity 0, 16 px text, no border, padding or outline, transparent text and caret, and `pointer-events: none`, so every tap still reaches the canvas underneath.
+- **Ahead of time:** each frame the host maps `Game::text_field_areas()` to CSS pixels over the canvas (through the viewport, `css_area` with the window's scale factor and the canvas's `getBoundingClientRect`).
+- **The tap:** the canvas's own `pointerup` and `touchend` listeners, when the tap lands on one of those areas, put the input over it and focus it inside the tap (`TapFocus::tapped`).
+- **While text is wanted** (`Game::text_input`): `Start` puts the input over the field and focuses it if it isn't (from the frame: a key's confirm, or `Ui::start_editing`; an iPhone may then not open its keyboard), `Move` follows the field, `Stop` gives focus back to the canvas so winit hears the keys again. An input a tap focused is let go a step later if the game still wants no text (`TapFocus`).
+- **Its events** (keys, `beforeinput`, composition) go through `hidden_input`'s functions into a queue the host hands to the game (`Game::input`, then the map) at the next frame's start; the input is emptied after each composition and when it blurs.
+- **Focus:** the canvas's blur when the input takes focus is not a focus loss, so the game keeps running (`WebInput::owns_focus`). When the input loses focus by the player's doing (a keyboard dismissed, the canvas tapped), focus goes back to the canvas if the page still has it; if the page lost it, the game pauses as for the canvas's own blur, and resumes when the browser gives the input focus back.
+
+Mine, not asked (step 8):
+- **The input is appended to the body,** not beside the canvas, and fixed in the viewport, so a page's layout around the canvas doesn't move it.
+- **Its attributes:** autocomplete, autocorrect and spellcheck off (the input holds none of the field's text, so the browser's corrections could only replace nothing); `autocapitalize` is left to the browser; "done" on the keyboard's return key.
+- **Both `pointerup` and `touchend`** focus it; which of them iOS counts as the tap is not confirmed.
+- **A paste** takes the clipboard's text (`beforeinput`'s `dataTransfer`, as text).
+- web-sys gains the features `CompositionEvent`, `DataTransfer`, `DomRect`, `Event`, `EventTarget`, `FocusEvent`, `HtmlElement`, `HtmlInputElement`, `InputEvent`, `KeyboardEvent`, `MouseEvent`, `PointerEvent`, `Touch`, `TouchEvent` and `TouchList` (engine-host's `Cargo.toml`; no new crate, `Cargo.lock` unchanged).
+
+**Not confirmed without a real iPhone** (the owner's row says so too): that iOS 26's Safari opens its keyboard for the focus made in the canvas's tap handler; that 16 px text keeps it from zooming; that Safari keeps a fixed, transparent input above its keyboard; and how a phone keyboard's autocorrect and Android keyboards' backspace on an empty input behave. Headless Chrome checks the page's side only.
+
+Tests: `tests/browser.rs`'s host test (written first): a tap off the reported field leaves the input alone; a tap on it focuses the input inside the tap; while editing the input stays focused, sits over the field with 16 px text, and the canvas's blur never pauses the game; a `beforeinput` types, a typing key on the input presses nothing, a composition shows and is typed when it ends; once text isn't wanted focus is back on the canvas. Run 2026-11-15 in headless Chrome: 7 of 7 on SwiftShader, and 7 of 7 on WebGPU (this box's RTX 5070 Ti, the WebGPU tier).
+
 ## Gamepads
 
 - gilrs uses its **XInput** backend on Windows (`default-features = false, features = ["xinput"]`).

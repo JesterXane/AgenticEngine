@@ -19,6 +19,11 @@
 //! time, so a game binds an action to a key, a pad button and an on-screen button alike.
 //! **Deltas** are a fourth action kind beside buttons, axes and sticks: relative motion (a look
 //! drag, or mouse motion while the pointer is locked) summed per step, in logical pixels.
+//!
+//! **Text input** (track G; `DECISIONS.md`, 2026-11-15, "Track G, text input"): characters
+//! typed or committed by an input method, editing keys, and the input method's composition, in
+//! the frame for a text field ([`InputFrame::text`], [`InputFrame::composition`]). They press no
+//! button and name no device. A frame without any hashes as before, so earlier goldens hold.
 
 mod keys;
 pub mod touch;
@@ -263,6 +268,68 @@ pub enum InputEvent {
     DeviceUsed {
         device: Device,
     },
+    /// A character typed, or committed by the input method, for a text field. Control
+    /// characters are dropped. It ends any composition.
+    Text {
+        ch: char,
+    },
+    /// An editing key for a text field (a key press or its auto-repeat, or a phone keyboard's
+    /// delete).
+    Edit {
+        edit: TextEdit,
+    },
+    /// The input method's composition starts again empty, its caret hidden: the host sends
+    /// this, then each [`InputEvent::ComposeChar`], then any [`InputEvent::ComposeCaret`],
+    /// whenever the composition changes (so the event stays `Copy`).
+    ComposeClear,
+    /// The next character of the composition.
+    ComposeChar {
+        ch: char,
+    },
+    /// The composition's caret or selection, in characters from its start.
+    ComposeCaret {
+        start: u32,
+        end: u32,
+    },
+}
+
+/// Where a text field being edited is, in logical pixels: what a game tells the host while it
+/// wants text, so the input method's candidate box can sit beside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextArea {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// An editing key for a text field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TextEdit {
+    /// Deletes the character before the caret.
+    Backspace,
+    /// Deletes the character after the caret.
+    Delete,
+    Left,
+    Right,
+    Home,
+    End,
+}
+
+/// A step's text input, in order ([`InputFrame::text`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextInput {
+    Char(char),
+    Edit(TextEdit),
+}
+
+/// What the input method is composing (not yet typed), for the text field to show: empty when
+/// nothing is. `caret` is in characters from its start, `start <= end <= length`; `None` hides
+/// it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Composition {
+    pub text: String,
+    pub caret: Option<(usize, usize)>,
 }
 
 /// A button action during one step.
@@ -341,6 +408,8 @@ pub struct InputFrame<A> {
     last_device: Option<Device>,
     deltas: Vec<(A, (f64, f64))>,
     taps: Vec<Tap>,
+    text: Vec<TextInput>,
+    composition: Composition,
 }
 
 fn lookup<A: Ord, V: Copy>(list: &[(A, V)], action: A) -> Option<V> {
@@ -416,6 +485,31 @@ impl<A: Copy + Ord> InputFrame<A> {
     pub fn last_device(&self) -> Option<Device> {
         self.last_device
     }
+
+    /// Characters typed and editing keys during the step, in order, for a text field.
+    pub fn text(&self) -> &[TextInput] {
+        &self.text
+    }
+
+    /// What the input method is composing at the end of the step (empty when nothing is).
+    pub fn composition(&self) -> &Composition {
+        &self.composition
+    }
+}
+
+impl StateHash for TextInput {
+    fn hash_state(&self, hasher: &mut StateHasher) {
+        match *self {
+            TextInput::Char(ch) => {
+                0u8.hash_state(hasher);
+                (ch as u32).hash_state(hasher);
+            }
+            TextInput::Edit(edit) => {
+                1u8.hash_state(hasher);
+                (edit as u8).hash_state(hasher);
+            }
+        }
+    }
 }
 
 impl StateHash for ButtonState {
@@ -470,6 +564,20 @@ impl<A: StateHash> StateHash for InputFrame<A> {
         device.hash_state(hasher);
         self.deltas.hash_state(hasher);
         self.taps.hash_state(hasher);
+        // Text input is hashed only when there is some, so a frame without any hashes as it did
+        // before text input existed and every earlier golden holds.
+        if !self.text.is_empty() || self.composition != Composition::default() {
+            self.text.hash_state(hasher);
+            let chars: Vec<u32> = self.composition.text.chars().map(|c| c as u32).collect();
+            chars.hash_state(hasher);
+            match self.composition.caret {
+                None => 0u8.hash_state(hasher),
+                Some((start, end)) => {
+                    1u8.hash_state(hasher);
+                    (start as u64, end as u64).hash_state(hasher);
+                }
+            }
+        }
     }
 }
 
@@ -549,6 +657,9 @@ pub struct ActionMap<A> {
     /// Motion since the last step, per delta source.
     motion: BTreeMap<DeltaSource, (f64, f64)>,
     taps: Vec<Tap>,
+    /// Text typed and edits since the last step, in order.
+    text: Vec<TextInput>,
+    composition: Composition,
 }
 
 impl<A: Copy + Ord> Default for ActionMap<A> {
@@ -574,6 +685,8 @@ impl<A: Copy + Ord> ActionMap<A> {
             virtual_sticks: BTreeMap::new(),
             motion: BTreeMap::new(),
             taps: Vec::new(),
+            text: Vec::new(),
+            composition: Composition::default(),
         }
     }
 
@@ -713,6 +826,8 @@ impl<A: Copy + Ord> ActionMap<A> {
                 self.virtual_sticks.clear();
                 // Motion from before the blur isn't played when the game returns.
                 self.motion.clear();
+                // The input method lets go of its composition; text already typed stays.
+                self.composition = Composition::default();
             }
             InputEvent::VirtualDown { id } => self.press(Source::Virtual(id)),
             InputEvent::VirtualUp { id } => self.release(Source::Virtual(id)),
@@ -732,6 +847,25 @@ impl<A: Copy + Ord> ActionMap<A> {
                 self.add_motion(DeltaSource::MouseMotion, dx, dy);
             }
             InputEvent::DeviceUsed { .. } => {}
+            InputEvent::Text { ch } => {
+                if !ch.is_control() {
+                    // Committed text replaces whatever was being composed.
+                    self.composition = Composition::default();
+                    self.text.push(TextInput::Char(ch));
+                }
+            }
+            InputEvent::Edit { edit } => self.text.push(TextInput::Edit(edit)),
+            InputEvent::ComposeClear => self.composition = Composition::default(),
+            InputEvent::ComposeChar { ch } => {
+                if !ch.is_control() {
+                    self.composition.text.push(ch);
+                }
+            }
+            InputEvent::ComposeCaret { start, end } => {
+                let length = self.composition.text.chars().count();
+                let (start, end) = (start.min(end) as usize, start.max(end) as usize);
+                self.composition.caret = Some((start.min(length), end.min(length)));
+            }
         }
     }
 
@@ -806,6 +940,8 @@ impl<A: Copy + Ord> ActionMap<A> {
             last_device: self.last_device,
             deltas,
             taps: std::mem::take(&mut self.taps),
+            text: std::mem::take(&mut self.text),
+            composition: self.composition.clone(),
         };
         self.counts.clear();
         self.wheel = (0.0, 0.0);

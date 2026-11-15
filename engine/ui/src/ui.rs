@@ -23,7 +23,9 @@ use crate::style::{Rect, SpriteStyle, Theme, UiSettings};
 use engine_core::ease;
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_platform::input::touch::Area;
-use engine_platform::input::{InputFrame, MouseButton, Pointer, PointerKind, PointerPress};
+use engine_platform::input::{
+    Composition, InputFrame, MouseButton, Pointer, PointerKind, PointerPress,
+};
 use engine_platform::viewport::{Insets, Viewport};
 use engine_render::scene::NodeId;
 use engine_render::scene::{Rect as Source, TextId, TextureId};
@@ -114,6 +116,30 @@ pub enum UiEvent {
     FocusMoved(WidgetId),
     /// The back action on the top screen; the game decides what it closes.
     Back(ScreenId),
+    /// A text field started editing: the game wants text now ([`Ui::text_input`]).
+    TextStarted(WidgetId),
+    /// A text field's text changed during the step ([`Ui::field_text`]).
+    TextChanged(WidgetId),
+    /// A text field stopped editing, and how; its text stays as it is.
+    TextEnded(WidgetId, TextEnd),
+}
+
+/// How a text field stopped editing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEnd {
+    /// The confirm action (Enter, or a phone keyboard's return).
+    Confirm,
+    /// The back action.
+    Back,
+    /// Focus moved away, a press landed outside it, or it was hidden, disabled or covered.
+    Away,
+}
+
+/// The text field being edited and its caret, in characters from the start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Editing {
+    pub id: WidgetId,
+    pub caret: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -179,13 +205,21 @@ pub struct Ui {
     pub(crate) doomed: Vec<NodeId>,
     /// Fixed steps each direction (up, down, left, right) has been held since its press.
     pub(crate) held: [u32; 4],
+    /// The text field being edited, if one is.
+    pub(crate) editing: Option<Editing>,
+    /// What the input method is composing for it (empty when not editing).
+    pub(crate) composition: Composition,
 }
 
 /// Whether a kind draws a text.
 pub(crate) fn has_text(kind: &Kind) -> bool {
     matches!(
         kind,
-        Kind::Label { .. } | Kind::Button { .. } | Kind::Toggle { .. } | Kind::Choice { .. }
+        Kind::Label { .. }
+            | Kind::Button { .. }
+            | Kind::Toggle { .. }
+            | Kind::Choice { .. }
+            | Kind::TextField { .. }
     )
 }
 
@@ -212,6 +246,8 @@ impl Ui {
             removed_texts: Vec::new(),
             doomed: Vec::new(),
             held: [0; 4],
+            editing: None,
+            composition: Composition::default(),
         }
     }
 
@@ -379,6 +415,10 @@ impl Ui {
         if self.focus == Some(id) {
             self.focus = None;
         }
+        if self.editing.is_some_and(|e| e.id == id) {
+            self.editing = None;
+            self.composition = Composition::default();
+        }
         if self.hover == Some(id) {
             self.hover = None;
         }
@@ -419,13 +459,25 @@ impl Ui {
         self.screen_mut(screen).rebuild = true;
     }
 
-    /// Changes a label's, button's or toggle's text.
+    /// Changes a label's, button's or toggle's text, or a text field's (cut to its max length;
+    /// a caret past the new end moves to it).
     pub fn set_text(&mut self, id: WidgetId, text: &str) {
         match &mut self.node_mut(id).spec.kind {
             Kind::Label { text: t, .. }
             | Kind::Button { text: t }
             | Kind::Toggle { text: t, .. } => {
                 *t = text.to_string();
+            }
+            Kind::TextField {
+                text: t, max_len, ..
+            } => {
+                *t = text.chars().take(*max_len).collect();
+                let length = t.chars().count();
+                if let Some(editing) = &mut self.editing
+                    && editing.id == id
+                {
+                    editing.caret = editing.caret.min(length);
+                }
             }
             _ => {}
         }
@@ -668,7 +720,11 @@ impl Ui {
         }
         let mut events = Vec::new();
         self.pointer_step(input, &mut events);
-        self.navigate_step(input, bindings, &mut events);
+        // A field being edited takes the step's text, and its confirm, back and sideways
+        // actions; moving up, down or along the tab order leaves it and goes on below.
+        if !self.text_step(input, bindings, &mut events) {
+            self.navigate_step(input, bindings, &mut events);
+        }
         self.layout(fonts);
         self.ring_step();
         events
@@ -710,6 +766,10 @@ impl Ui {
         for node in self.nodes.iter().flatten() {
             if let Kind::Image { sprite, .. } = &node.spec.kind {
                 sources.push((sprite.texture, sprite.source));
+            }
+            if let Kind::TextField { look, .. } = &node.spec.kind {
+                sources.push((look.caret.texture, look.caret.source));
+                sources.push((look.underline.texture, look.underline.source));
             }
             if let Some(background) = &node.spec.background {
                 sources.push((background.texture, background.source));
@@ -890,6 +950,13 @@ impl Ui {
     /// Acts on a widget: a button activates, a toggle flips, a choice steps (left or right by
     /// where it was pressed; `None`, from a confirm, does nothing to it).
     fn activate(&mut self, id: WidgetId, left: Option<bool>, events: &mut Vec<UiEvent>) {
+        if matches!(self.node(id).spec.kind, Kind::TextField { .. }) {
+            if self.editing.is_none_or(|e| e.id != id) {
+                self.begin_editing(id);
+                events.push(UiEvent::TextStarted(id));
+            }
+            return;
+        }
         let is_choice = matches!(self.node(id).spec.kind, Kind::Choice { .. });
         if is_choice {
             if let Some(left) = left {
@@ -1298,6 +1365,10 @@ impl StateHash for Ui {
                 Kind::Slider { value, .. } => value.hash_state(hasher),
                 Kind::Choice { index, .. } => (*index as u64).hash_state(hasher),
                 Kind::List { scroll, .. } => scroll.hash_state(hasher),
+                Kind::TextField { text, .. } => {
+                    let chars: Vec<u32> = text.chars().map(|c| c as u32).collect();
+                    chars.hash_state(hasher);
+                }
                 _ => {}
             }
         }
@@ -1309,5 +1380,20 @@ impl StateHash for Ui {
         self.ring.to.hash_state(hasher);
         self.ring.step.hash_state(hasher);
         self.held.hash_state(hasher);
+        // Only while a field is edited, so a UI that never edits hashes as before text fields
+        // existed and its goldens hold.
+        if let Some(editing) = self.editing {
+            editing.id.hash_state(hasher);
+            (editing.caret as u64).hash_state(hasher);
+            let chars: Vec<u32> = self.composition.text.chars().map(|c| c as u32).collect();
+            chars.hash_state(hasher);
+            match self.composition.caret {
+                None => 0u8.hash_state(hasher),
+                Some((start, end)) => {
+                    1u8.hash_state(hasher);
+                    (start as u64, end as u64).hash_state(hasher);
+                }
+            }
+        }
     }
 }

@@ -19,17 +19,18 @@ pub mod reveal;
 pub mod slot_screen;
 mod spec;
 mod style;
+mod text_field;
 pub mod touch;
 mod ui;
 
 pub use draw::TextChanges;
 pub use fonts::{Fonts, Measured};
 pub use spec::{
-    Align, Arrange, Axis, Cross, Direction, Kind, Length, Neighbour, Place, Spec, TextAlign,
-    WidgetId,
+    Align, Arrange, Axis, CharFilter, Cross, Direction, Kind, Length, Neighbour, Place, Spec,
+    TextAlign, WidgetId,
 };
 pub use style::{
-    ButtonLook, ChoiceLook, NineSlice, Rect, SliderLook, SpriteStyle, TextStyle, Theme, ToggleLook,
-    UiSettings,
+    ButtonLook, ChoiceLook, NineSlice, Rect, SliderLook, SpriteStyle, TextFieldLook, TextStyle,
+    Theme, ToggleLook, UiSettings,
 };
-pub use ui::{InputMode, Repeat, ScreenId, ScreenSpec, Ui, UiBindings, UiConfig, UiEvent};
+pub use ui::{InputMode, Repeat, ScreenId, ScreenSpec, TextEnd, Ui, UiBindings, UiConfig, UiEvent};

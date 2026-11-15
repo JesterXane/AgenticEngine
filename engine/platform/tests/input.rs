@@ -1315,3 +1315,188 @@ fn nothing_virtual_is_a_finger() {
         "Jump is bound to Touch, which a virtual source never matches"
     );
 }
+
+// Text input (track G; `DECISIONS.md`, 2026-11-15, "Track G, text input"): typed characters,
+// editing keys and the input method's composition reach the frame in order, for a text field.
+
+fn typed(text: &str) -> Vec<InputEvent> {
+    text.chars().map(|ch| Text { ch }).collect()
+}
+
+fn edit(edit: TextEdit) -> InputEvent {
+    Edit { edit }
+}
+
+fn composing(text: &str, caret: Option<(u32, u32)>) -> Vec<InputEvent> {
+    let mut events = vec![ComposeClear];
+    events.extend(text.chars().map(|ch| ComposeChar { ch }));
+    if let Some((start, end)) = caret {
+        events.push(ComposeCaret { start, end });
+    }
+    events
+}
+
+#[test]
+fn typed_characters_and_edits_are_listed_in_order_for_their_step() {
+    let mut map = meat_grinder();
+    let mut events = typed("ab");
+    events.push(edit(TextEdit::Backspace));
+    events.extend(typed("é"));
+    events.push(edit(TextEdit::Left));
+    let frame = feed(&mut map, &events);
+    assert_eq!(
+        frame.text(),
+        [
+            TextInput::Char('a'),
+            TextInput::Char('b'),
+            TextInput::Edit(TextEdit::Backspace),
+            TextInput::Char('é'),
+            TextInput::Edit(TextEdit::Left),
+        ]
+    );
+    assert!(map.take_step().text().is_empty(), "each step has its own");
+}
+
+#[test]
+fn control_characters_are_not_text() {
+    let mut map = meat_grinder();
+    let frame = feed(&mut map, &typed("a\r\n\t\u{8}\u{7f}\u{0}b"));
+    assert_eq!(frame.text(), [TextInput::Char('a'), TextInput::Char('b')]);
+}
+
+#[test]
+fn text_presses_no_button_and_names_no_device() {
+    let mut map = meat_grinder();
+    feed(&mut map, &[down(KeyF)]);
+    let mut events = typed(" x");
+    events.push(edit(TextEdit::Backspace));
+    events.extend(composing("ka", Some((2, 2))));
+    let frame = feed(&mut map, &events);
+    assert_eq!(frame.button(Act::Jump), ButtonState::default());
+    assert_eq!(
+        frame.last_device(),
+        Some(Device::Keyboard),
+        "text names no device: a phone's keyboard must not read as a hardware one"
+    );
+    let mut map = meat_grinder();
+    let frame = feed(&mut map, &typed("x"));
+    assert_eq!(frame.last_device(), None);
+}
+
+#[test]
+fn the_composition_is_the_latest_one_sent_and_stays_until_it_changes() {
+    let mut map = meat_grinder();
+    let frame = feed(&mut map, &composing("か", Some((1, 1))));
+    assert_eq!(
+        frame.composition(),
+        &Composition {
+            text: "か".into(),
+            caret: Some((1, 1)),
+        }
+    );
+    let frame = map.take_step();
+    assert_eq!(
+        frame.composition().text,
+        "か",
+        "it stays like a stick's value"
+    );
+    let mut events = composing("k", Some((1, 1)));
+    events.extend(composing("ka", None));
+    let frame = feed(&mut map, &events);
+    assert_eq!(
+        frame.composition(),
+        &Composition {
+            text: "ka".into(),
+            caret: None,
+        },
+        "a composition sent without a caret hides it"
+    );
+}
+
+#[test]
+fn typed_text_ends_the_composition() {
+    let mut map = meat_grinder();
+    feed(&mut map, &composing("ka", Some((2, 2))));
+    let mut events = vec![ComposeClear];
+    events.extend(typed("か"));
+    let frame = feed(&mut map, &events);
+    assert_eq!(frame.composition(), &Composition::default());
+    assert_eq!(frame.text(), [TextInput::Char('か')]);
+    // Even without a clear first: committed text replaces what was being composed.
+    feed(&mut map, &composing("ka", Some((2, 2))));
+    let frame = feed(&mut map, &typed("か"));
+    assert!(frame.composition().text.is_empty());
+}
+
+#[test]
+fn a_composition_caret_is_kept_within_its_text() {
+    let mut map = meat_grinder();
+    let frame = feed(&mut map, &composing("ab", Some((5, 1))));
+    assert_eq!(
+        frame.composition().caret,
+        Some((1, 2)),
+        "ordered, then clamped"
+    );
+    let frame = feed(&mut map, &composing("ab", Some((9, 9))));
+    assert_eq!(frame.composition().caret, Some((2, 2)));
+}
+
+#[test]
+fn focus_loss_ends_the_composition_and_keeps_text_already_typed() {
+    let mut map = meat_grinder();
+    let mut events = typed("a");
+    events.extend(composing("ka", Some((2, 2))));
+    events.push(FocusLost);
+    let frame = feed(&mut map, &events);
+    assert_eq!(frame.text(), [TextInput::Char('a')]);
+    assert_eq!(frame.composition(), &Composition::default());
+}
+
+#[test]
+fn frames_hash_their_text_and_composition() {
+    let mut a = meat_grinder();
+    let mut b = meat_grinder();
+    let quiet = state_hash(&a.take_step());
+    assert_eq!(quiet, state_hash(&b.take_step()));
+    a.handle(Text { ch: 'a' });
+    b.handle(Text { ch: 'b' });
+    assert_ne!(state_hash(&a.take_step()), state_hash(&b.take_step()));
+    a.handle(Edit {
+        edit: TextEdit::Delete,
+    });
+    b.handle(Edit {
+        edit: TextEdit::Backspace,
+    });
+    assert_ne!(state_hash(&a.take_step()), state_hash(&b.take_step()));
+    for event in composing("ka", Some((2, 2))) {
+        a.handle(event);
+    }
+    assert_ne!(state_hash(&a.take_step()), state_hash(&b.take_step()));
+    for event in composing("", None) {
+        a.handle(event);
+    }
+    assert_eq!(
+        state_hash(&a.take_step()),
+        quiet,
+        "a frame with no text hashes as before text input existed, so earlier goldens hold"
+    );
+}
+
+#[test]
+fn a_scripted_name_replays_to_the_same_frames() {
+    let script = |map: &mut ActionMap<Act>| {
+        let mut hashes = Vec::new();
+        let steps: Vec<Vec<InputEvent>> = vec![
+            typed("Wil"),
+            composing("l", Some((1, 1))),
+            vec![ComposeClear, Text { ch: 'l' }],
+            vec![edit(TextEdit::Home), edit(TextEdit::Delete)],
+            typed("w"),
+        ];
+        for events in &steps {
+            hashes.push(state_hash(&feed(map, events)));
+        }
+        hashes
+    };
+    assert_eq!(script(&mut meat_grinder()), script(&mut meat_grinder()));
+}

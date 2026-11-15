@@ -1,0 +1,348 @@
+//! A game's map as data (the walkable village, map build 2; `DECISIONS.md`, 2026-11-15, "map
+//! build 2, the map as data" and "named places as areas"): what each cell's ground is, which
+//! named place a cell belongs to, and the things that stand on the map.
+
+use engine_map::{Area, Ground, Map, MapError, Thing};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+/// A little map: grass with a path across it and a pond, a mill's yard marked in one corner,
+/// and a stall standing on the path's north side.
+const SMALL: &str = r#"{
+  "tile": 32,
+  "grounds": [
+    { "name": "grass", "letter": "g", "walk": true, "rank": 0 },
+    { "name": "path", "letter": "p", "walk": true, "rank": 1 },
+    { "name": "water", "letter": "w", "walk": false, "rank": 2 }
+  ],
+  "ground": [
+    "gggggg",
+    "pppppp",
+    "ggwwgg",
+    "ggwwgg"
+  ],
+  "areas": [ { "name": "mill", "letter": "m" } ],
+  "area": [
+    "....mm",
+    "....mm",
+    "......",
+    "......"
+  ],
+  "things": [
+    { "name": "bakery", "kind": "stall", "at": [1, 0], "size": [2, 1] },
+    { "name": "bench", "kind": "seat", "at": [4, 3], "solid": false }
+  ]
+}"#;
+
+fn small() -> Map {
+    Map::parse(SMALL).unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+fn has(errors: &[MapError], path: &str) -> bool {
+    errors.iter().any(|error| error.path == path)
+}
+
+const GRASS: u8 = 0;
+const PATH: u8 = 1;
+const WATER: u8 = 2;
+const MILL: u8 = 0;
+
+// --- reading ---
+
+#[test]
+fn a_map_says_what_each_cell_is() {
+    let map = small();
+    assert_eq!((map.cols(), map.rows(), map.tile()), (6, 4, 32));
+    assert_eq!(map.grounds().len(), 3);
+    assert_eq!(map.grounds()[usize::from(PATH)].name, "path");
+    assert_eq!(map.ground_at(0, 0), Some(GRASS));
+    assert_eq!(map.ground_at(3, 1), Some(PATH));
+    assert_eq!(map.ground_at(2, 2), Some(WATER));
+    assert_eq!(map.ground_at(6, 0), None, "off the map");
+    assert_eq!(map.ground_at(0, 4), None);
+}
+
+#[test]
+fn a_map_says_which_named_place_a_cell_belongs_to() {
+    let map = small();
+    assert_eq!(
+        map.areas(),
+        [Area {
+            name: "mill".into(),
+            letter: 'm'
+        }]
+    );
+    assert_eq!(map.area_at(4, 0), Some(MILL));
+    assert_eq!(map.area_at(5, 1), Some(MILL));
+    // Ground between places belongs to none.
+    assert_eq!(map.area_at(0, 0), None);
+    assert_eq!(map.area_at(4, 2), None);
+    assert_eq!(map.area_at(9, 9), None);
+    assert_eq!(map.area_named("mill"), Some(MILL));
+    assert_eq!(map.area_named("market"), None);
+    // A map with no named places reads, and nowhere has a name.
+    let plain = Map::parse(
+        r#"{ "tile": 32, "grounds": [ { "name": "grass", "letter": "g", "walk": true, "rank": 0 } ],
+             "ground": ["gg"] }"#,
+    )
+    .unwrap();
+    assert!(plain.areas().is_empty() && plain.things().is_empty());
+    assert_eq!(plain.area_at(0, 0), None);
+}
+
+#[test]
+fn a_map_says_what_stands_where() {
+    let map = small();
+    assert_eq!(
+        map.things()[0],
+        Thing {
+            name: "bakery".into(),
+            kind: "stall".into(),
+            at: (1, 0),
+            size: (2, 1),
+            solid: true,
+        }
+    );
+    // A thing is one cell and solid unless it says otherwise.
+    assert_eq!(map.things()[1].size, (1, 1));
+    assert!(!map.things()[1].solid);
+    assert_eq!(map.thing_at(1, 0), Some(0));
+    assert_eq!(map.thing_at(2, 0), Some(0), "the stall's second cell");
+    assert_eq!(map.thing_at(3, 0), None);
+    assert_eq!(map.thing_at(4, 3), Some(1));
+    assert_eq!(map.thing_named("bench"), Some(1));
+}
+
+#[test]
+fn everything_open_walks_and_water_and_solid_things_do_not() {
+    let map = small();
+    assert!(map.walkable(0, 0), "grass");
+    assert!(map.walkable(3, 1), "path");
+    assert!(!map.walkable(2, 2), "water");
+    assert!(
+        !map.walkable(1, 0) && !map.walkable(2, 0),
+        "under the stall"
+    );
+    assert!(map.walkable(4, 3), "a bench is not solid");
+    assert!(!map.walkable(6, 0) && !map.walkable(0, 4), "off the map");
+}
+
+// --- problems ---
+
+#[test]
+fn every_problem_in_a_map_is_reported() {
+    let bad = r#"{
+      "tile": 0,
+      "grounds": [
+        { "name": "grass", "letter": "g", "walk": true, "rank": 0 },
+        { "name": "grass", "letter": "gg", "walk": 1, "rank": 300, "wet": true },
+        { "name": "path", "letter": "g", "walk": true, "rank": 1 }
+      ],
+      "ground": ["gg", "g", "gx"],
+      "areas": [ { "name": "mill", "letter": "." } ],
+      "area": ["mm"],
+      "things": [
+        { "name": "a", "kind": "stall", "at": [5, 0] },
+        { "name": "b", "kind": "", "at": [0, 0], "size": [0, 1] }
+      ],
+      "weather": "fine"
+    }"#;
+    let errors = Map::parse(bad).unwrap_err();
+    for path in [
+        "tile",
+        "grounds[1].name",
+        "grounds[1].letter",
+        "grounds[1].walk",
+        "grounds[1].rank",
+        "grounds[1].wet",
+        "grounds[2].letter",
+        "ground[1]",
+        "ground[2]",
+        "areas[0].letter",
+        // The row uses a letter no place has, the place above being refused.
+        "area[0]",
+        "things[1].kind",
+        "things[1].size",
+        "weather",
+    ] {
+        assert!(has(&errors, path), "nothing at {path}: {errors:#?}");
+    }
+    // Rows of places that don't match the map's rows are a problem at the section.
+    let short = SMALL.replace(
+        "    \"....mm\",
+    \"....mm\",
+",
+        "    \"....mm\",
+",
+    );
+    let errors = Map::parse(&short).unwrap_err();
+    assert!(has(&errors, "area"), "{errors:#?}");
+    // A thing off the map is a problem at its place (the map above has no size to go by).
+    let far = SMALL.replace("\"at\": [4, 3]", "\"at\": [6, 0]");
+    let errors = Map::parse(&far).unwrap_err();
+    assert!(has(&errors, "things[1].at"), "{errors:#?}");
+    // What isn't JSON is one problem, at the document.
+    let errors = Map::parse("{").unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert!(has(&errors, ""), "{errors:#?}");
+    // And the parts a map can't do without.
+    let errors = Map::parse("{}").unwrap_err();
+    for path in ["tile", "grounds", "ground"] {
+        assert!(has(&errors, path), "nothing at {path}: {errors:#?}");
+    }
+}
+
+#[test]
+fn things_may_not_share_a_name_or_stand_in_each_other() {
+    let two = SMALL.replace(
+        r#"{ "name": "bench", "kind": "seat", "at": [4, 3], "solid": false }"#,
+        r#"{ "name": "bakery", "kind": "seat", "at": [4, 3] },
+           { "name": "cart", "kind": "cart", "at": [2, 0] }"#,
+    );
+    let errors = Map::parse(&two).unwrap_err();
+    assert!(has(&errors, "things[1].name"), "{errors:#?}");
+    assert!(
+        has(&errors, "things[2].at"),
+        "it stands in the stall: {errors:#?}"
+    );
+}
+
+// --- writing ---
+
+#[test]
+fn a_map_written_out_reads_back_the_same() {
+    let map = small();
+    let text = map.to_text();
+    assert_eq!(Map::parse(&text).unwrap(), map);
+    // The same map writes the same text, with a row of ground a line.
+    assert_eq!(map.to_text(), text);
+    assert!(text.contains("\"gggggg\",\n"), "{text}");
+    assert!(text.contains("\"....mm\",\n"), "{text}");
+}
+
+// --- changing ---
+
+#[test]
+fn a_map_can_be_changed_cell_by_cell() {
+    let mut map = small();
+    assert!(map.set_ground(0, 0, WATER));
+    assert_eq!(map.ground_at(0, 0), Some(WATER));
+    assert!(!map.walkable(0, 0));
+    assert!(!map.set_ground(0, 0, 9), "no such ground");
+    assert!(!map.set_ground(6, 0, GRASS), "off the map");
+    // A cell joins a named place, or leaves it.
+    assert!(map.set_area(0, 3, Some(MILL)));
+    assert_eq!(map.area_at(0, 3), Some(MILL));
+    assert!(map.set_area(4, 0, None));
+    assert_eq!(map.area_at(4, 0), None);
+    assert!(!map.set_area(0, 0, Some(4)), "no such place");
+    // A new named place takes the next number.
+    assert_eq!(map.add_area("market", 'k'), Ok(1));
+    assert!(map.add_area("mill", 'x').is_err(), "the name is taken");
+    assert!(map.add_area("green", 'k').is_err(), "the letter is taken");
+    assert!(
+        map.add_area("green", '.').is_err(),
+        "a full stop is no place"
+    );
+    assert!(map.set_area(0, 0, Some(1)));
+    // Changed, it still writes out and reads back the same.
+    assert_eq!(Map::parse(&map.to_text()).unwrap(), map);
+}
+
+#[test]
+fn things_can_be_put_down_moved_and_taken_away() {
+    let mut map = small();
+    let well = Thing {
+        name: "well".into(),
+        kind: "well".into(),
+        at: (5, 3),
+        size: (1, 1),
+        solid: true,
+    };
+    assert_eq!(map.add_thing(well.clone()), Ok(2));
+    assert!(!map.walkable(5, 3));
+    // Refused: the name taken, off the map, or standing in another solid thing.
+    assert!(map.add_thing(well.clone()).is_err());
+    assert!(
+        map.add_thing(Thing {
+            name: "far".into(),
+            at: (6, 0),
+            ..well.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        map.add_thing(Thing {
+            name: "in".into(),
+            at: (2, 0),
+            ..well.clone()
+        })
+        .is_err()
+    );
+    // Something that isn't solid may share a cell.
+    let mat = Thing {
+        name: "mat".into(),
+        solid: false,
+        ..well.clone()
+    };
+    assert_eq!(map.add_thing(mat), Ok(3));
+    // Moved, the cell it left is free and the new one taken.
+    assert!(map.move_thing(2, (0, 3)));
+    assert!(map.walkable(5, 3) && !map.walkable(0, 3));
+    assert!(!map.move_thing(2, (1, 0)), "into the stall");
+    assert_eq!(map.things()[2].at, (0, 3));
+    // Taken away, the things after it close up.
+    assert_eq!(
+        map.remove_thing(0).map(|thing| thing.name),
+        Some("bakery".into())
+    );
+    assert!(map.walkable(1, 0));
+    assert_eq!(map.thing_named("well"), Some(1));
+    assert_eq!(map.remove_thing(9), None);
+}
+
+// --- a new map, and a big one ---
+
+#[test]
+fn a_new_map_is_all_its_first_ground() {
+    let grounds = vec![
+        Ground {
+            name: "grass".into(),
+            letter: 'g',
+            walk: true,
+            rank: 0,
+        },
+        Ground {
+            name: "water".into(),
+            letter: 'w',
+            walk: false,
+            rank: 1,
+        },
+    ];
+    let map = Map::new(256, 192, 32, grounds).unwrap();
+    assert_eq!((map.cols(), map.rows()), (256, 192));
+    assert_eq!(map.ground_at(255, 191), Some(0));
+    assert!(map.walkable(128, 96));
+    // The showcase's size writes out and reads back.
+    let text = map.to_text();
+    assert_eq!(Map::parse(&text).unwrap(), map);
+    // A map needs a ground, a size, and letters that differ.
+    assert!(Map::new(4, 4, 32, Vec::new()).is_err());
+    assert!(Map::new(0, 4, 32, map.grounds().to_vec()).is_err());
+    assert!(Map::new(4, 4, 0, map.grounds().to_vec()).is_err());
+    let same = vec![
+        Ground {
+            name: "a".into(),
+            letter: 'g',
+            walk: true,
+            rank: 0,
+        },
+        Ground {
+            name: "b".into(),
+            letter: 'g',
+            walk: true,
+            rank: 0,
+        },
+    ];
+    assert!(Map::new(4, 4, 32, same).is_err());
+}
