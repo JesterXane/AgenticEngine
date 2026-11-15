@@ -2931,6 +2931,7 @@ dependencies = [
  "engine-core",
  "engine-ecs",
  "engine-extract",
+ "engine-map",
  "engine-physics",
  "engine-platform",
  "engine-render",

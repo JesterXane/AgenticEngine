@@ -45,9 +45,18 @@ A game's map as data: what each cell's ground is, which named place a cell belon
 - **`walk` is yes or no,** as the owner chose: there is no cost of walking.
 - **`rank` lives in the map's grounds,** so the tile layer and the map agree on which ground is cut against which.
 
+## Read into the parts that use it (`engine-glue`, `maps`)
+
+The map crate knows nothing of drawing, collision or paths. Three functions in the glue crate are where they meet it:
+
+- **`map_tiles(map)`** is the ground as the renderer's `TileGrid`, each cell the index of its ground, and **`map_ranks(map)`** each ground's rank by index. A `TileLayer` is made from them with its kinds in the map's order of grounds.
+- **`map_solids(map, layer)`** is collision (`Solids` with a `TileMap`): a cell is solid where it can't be walked, for its ground or for a solid thing on it. A cell is the map's tile across in world units, from the origin.
+- **`map_nav(map)`** is the grid paths are found on (`NavGrid`): every cell that can be walked costs 1, since everything open walks the same, and every other cell is a wall.
+
+Each is made once from a map; a map that changes afterwards is read again. **Tests** (`engine/glue/tests/maps.rs`, 3, native, Nov 15): the grid cell for cell with the ranks picking a path's edges; solid exactly where the map can't be walked, with a cell's box and the map's bounds; and the path grid cell for cell, a way found round the pond by the path, and none into the pond.
+
 ## Not built
 
-- Reading a map into the renderer's `TileLayer`, into collision (`engine-physics` `Solids`) or into pathfinding (`engine-behavior` `NavGrid`).
 - The map editor, and the assistant that lays a map out from a brief.
 - Doors and insides; more than one map (a building's inside as a map of its own).
 
