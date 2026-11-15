@@ -1,0 +1,26 @@
+# The rebuilt wanderer's base body (docs/design/bar-test.md, step 6; DECISIONS.md, 2026-11-15,
+# "the wanderer rebuilt as a rigged body with simulated clothing"): a fitted base layer, side-on in a
+# rest pose, rigged like a person; the garments are generated onto the kept body. The builder picks.
+format = 1
+id = "bt-wanderer-base"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The wanderer's base body: a slender young adult of small stature in a plain close-fitting dark long-sleeved top and leggings and soft shoes, side-on facing right, arms held a little away from the body and legs apart, for rigging under its clothes."
+seed = 3701
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, side-on 2D game character art, of a slender young adult traveler of small stature, wearing a plain close-fitting dark blue long-sleeved top and dark leggings and soft brown leather shoes, short tousled dark hair, calm face in profile, full body, seen exactly from the side facing right, standing upright in a relaxed rest pose with the arms hanging a little away from the body and the legs slightly apart so every limb is clearly separate, human proportions, soft cool dusk light, isolated on a plain flat light grey background, no ground, no shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, multiple characters, cropped, cut off feet, front view, three-quarter view, background scenery, cloak, hood, cape, coat, armour, bag, weapon, child, nude, bare skin, revealing"
+width = 768
+height = 1024
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
