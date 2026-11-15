@@ -1,0 +1,26 @@
+# The bar test's large creature, generated whole lying down for its rig (docs/design/bar-test.md,
+# step 5; DECISIONS.md, 2026-11-15, "The forest giant lies down and lifts its head"): the builder
+# picks one, and it is cut into the rig's parts (body, neck, head, eye).
+format = 1
+id = "bt-forest-giant"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The forest giant: a huge moss-covered stag-like guardian lying down with its legs folded under it, its neck raised and head in profile, side-on facing right, for cutting into a rig."
+seed = 5201
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, side-on 2D game character art, of a huge ancient stag-like forest guardian lying down at rest with all four legs folded beneath its body, its back and flanks covered in thick deep green moss with small ferns and tiny softly glowing pale blue flowers, great branching antlers like bare twisted tree branches, a long neck raised gently upward and the head held up in clear profile, a calm open eye with a soft amber glow, full body, seen exactly from the side facing right, the neck and head clearly apart from the body, soft cool dusk light, deep greens, bark browns and mossy teals, isolated on a plain flat light grey background, no ground, no shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, multiple creatures, cropped, cut off antlers, standing, running, front view, three-quarter view, background scenery, rider, saddle"
+width = 1536
+height = 1024
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
