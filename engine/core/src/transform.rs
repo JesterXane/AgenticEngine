@@ -81,7 +81,9 @@ impl Transform {
     }
 
     /// Blends translation and scale linearly and rotation the short way round; `t` of 0 and 1
-    /// give `a` and `b` exactly.
+    /// give `a` and `b` exactly. A scale whose sign changes between `a` and `b` (on either axis,
+    /// on its own) is a flip and takes `b`'s at once, for any `t` above 0; a scale of 0 at
+    /// either end still blends.
     pub fn lerp(a: &Self, b: &Self, t: f64) -> Self {
         if t <= 0.0 {
             return *a;
@@ -93,10 +95,16 @@ impl Transform {
         if turn > PI {
             turn -= TAU;
         }
+        // A scale whose sign changes is a flip, which turns over at once: blended, it would
+        // pass through 0 and draw the node edge on part way (`DECISIONS.md`, 2026-11-15,
+        // "Track G, the animals' jitter").
+        let scale = |a: f64, b: f64| {
+            if a * b < 0.0 { b } else { f64::lerp(&a, &b, t) }
+        };
         Transform {
             translation: <(f64, f64)>::lerp(&a.translation, &b.translation, t),
             rotation: a.rotation + turn * t,
-            scale: <(f64, f64)>::lerp(&a.scale, &b.scale, t),
+            scale: (scale(a.scale.0, b.scale.0), scale(a.scale.1, b.scale.1)),
         }
     }
 }

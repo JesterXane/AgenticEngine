@@ -40,3 +40,57 @@ fn transforms_blend_the_short_way_round() {
         "{mid:?}"
     );
 }
+
+/// The jitter harvest-1621's motion log found (`DECISIONS.md`, 2026-11-15, "Track G, the
+/// animals' jitter"): a card turned over between two steps (its x scale from 1 to -1) was
+/// blended through 0, so a frame between the steps drew it edge on. A scale whose sign changes
+/// now takes the new sign at once; translation and rotation still blend.
+#[test]
+fn a_scale_that_changes_sign_turns_over_at_once() {
+    let a = Transform {
+        scale: (2.0, 1.0),
+        ..Transform::at(0.0, 0.0)
+    };
+    let b = Transform {
+        rotation: 1.0,
+        scale: (-2.0, 1.0),
+        ..Transform::at(10.0, 4.0)
+    };
+    for t in [0.001, 0.25, 0.5, 0.999] {
+        let mid = Transform::lerp(&a, &b, t);
+        assert_eq!(mid.scale, (-2.0, 1.0), "at {t}");
+        assert!(
+            close(mid.translation, (10.0 * t, 4.0 * t)),
+            "at {t}: {mid:?}"
+        );
+        assert!((mid.rotation - t).abs() < 1e-12, "at {t}: {mid:?}");
+    }
+    // The ends are still the two transforms exactly.
+    assert_eq!(Transform::lerp(&a, &b, 0.0), a);
+    assert_eq!(Transform::lerp(&a, &b, 1.0), b);
+    // Each axis on its own: a flip in y only, while x grows.
+    let up = Transform {
+        scale: (1.0, 3.0),
+        ..Transform::IDENTITY
+    };
+    let down = Transform {
+        scale: (2.0, -3.0),
+        ..Transform::IDENTITY
+    };
+    assert_eq!(Transform::lerp(&up, &down, 0.5).scale, (1.5, -3.0));
+}
+
+#[test]
+fn a_scale_that_keeps_its_sign_or_starts_from_nothing_still_blends() {
+    let small = Transform {
+        scale: (-1.0, 0.0),
+        ..Transform::IDENTITY
+    };
+    let big = Transform {
+        scale: (-3.0, 2.0),
+        ..Transform::IDENTITY
+    };
+    // Both negative in x: a plain blend. From 0 in y: a plain blend, as a node grows in.
+    assert_eq!(Transform::lerp(&small, &big, 0.5).scale, (-2.0, 1.0));
+    assert_eq!(Transform::lerp(&big, &small, 0.25).scale, (-2.5, 1.5));
+}
