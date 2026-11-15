@@ -21,6 +21,7 @@ use crate::bodies::{Body, Velocity};
 use crate::eye::{Eye, EyeHeight, Facing, Viewer};
 use crate::keys::{Group, Key, Keys, Kind, rebuild_keys};
 use crate::lifetimes::Lifetime;
+use crate::paths::PathRequest;
 use crate::shots::{Hurtbox, Shot};
 use crate::steering::{Obstacle, Sensed, Steering, Wandering};
 
@@ -172,6 +173,13 @@ mod parts {
     }
 
     /// M13's stature.
+    #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
+    #[component(id = "engine_glue::PathRequest")]
+    pub struct PathRequest {
+        pub goal: Vec2,
+        pub class: u8,
+    }
+
     #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
     pub struct Stature {
         pub base: f64,
@@ -478,10 +486,23 @@ mirrored!(
     }
 );
 
+mirrored!(
+    PathRequest,
+    parts::PathRequest,
+    |r| parts::PathRequest {
+        goal: v2(r.goal),
+        class: r.class,
+    },
+    |m| PathRequest {
+        goal: from_v2(m.goal),
+        class: m.class,
+    }
+);
+
 /// Declares every saved glue component and the [`Keys`] resource, so a save holds them and a
 /// load finds them. Call it on the world that saves and on the fresh world a save loads into.
 /// The opaque wrappers (`Aware`, `AlertBefore`, `Brain`, `Intent`, `Animated`, `Moved`, `Drive`,
-/// `ShownView`) aren't saved: a game saves between rounds and spawns what is live again (Q4).
+/// `ShownView`, `Path`, `PathSteer`) aren't saved: a game saves between rounds and spawns what is live again (Q4).
 pub fn register_saved(world: &mut World) {
     let fresh = "a saved glue component is always storable";
     world.register::<Key>().expect(fresh);
@@ -503,6 +524,7 @@ pub fn register_saved(world: &mut World) {
     world.register::<Hurtbox>().expect(fresh);
     world.register::<Sensed>().expect(fresh);
     world.register::<Obstacle>().expect(fresh);
+    world.register::<PathRequest>().expect(fresh);
     world.register_reflected_resource::<Keys>();
 }
 

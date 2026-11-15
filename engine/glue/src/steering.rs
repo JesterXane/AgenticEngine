@@ -6,6 +6,7 @@
 //! of the step before, so the order rows are visited in changes nothing (M13-Q11 A).
 
 use engine_behavior::Dice;
+use engine_behavior::path::Steer;
 use engine_behavior::sense::{Eye, Stature, Target, visible_fraction};
 use engine_behavior::steer::{
     Boid, Obstacle as Circle, Vehicle, Wander, avoid_collisions, avoid_obstacles, flee, flock,
@@ -21,6 +22,7 @@ use crate::awareness::{AlertBefore, Aware, Heard, SenseKinds, Showing, Shown, St
 use crate::bodies::{Body, Crowd, Scenery, Velocity};
 use crate::clock::{FixedDt, StepNow};
 use crate::keys::{Key, Keys, Kind};
+use crate::paths::PathSteer;
 
 /// Something others can sense: the hunter, or a metroidvania's player. Where it is comes from
 /// its [`Body`]'s middle, and who it is from its [`Key`]. The game writes these each step.
@@ -204,14 +206,16 @@ type Steered = (
     &'static Drive,
     &'static mut Steering,
     Option<&'static mut Wandering>,
+    Option<&'static PathSteer>,
     &'static mut Velocity,
 );
 
 /// For `Phase::PrePhysics`, after the game's `think`: each animal's steering from its
 /// [`Drive`], in the decided budget order (`docs/spec/behavior.md`, steering, M13-Q7 C): avoid
 /// the [`Obstacle`]s ahead (a corridor as wide as its body, the kind's `avoid_seconds` long), then
-/// its neighbours, keep its distance, flee, then follow its lead animal or flock, then wander or
-/// hold still. Its [`Velocity`] is the vehicle's new velocity, for `move_bodies`.
+/// its neighbours, keep its distance, flee, then follow its lead animal or flock, then follow its
+/// path (a [`PathSteer`] to move, matched as a velocity), then wander or hold still. Its
+/// [`Velocity`] is the vehicle's new velocity, for `move_bodies`.
 pub fn steer(
     (now, dt, seed): (Res<StepNow>, Res<FixedDt>, Res<DiceSeed>),
     (crowd, showing, kinds): (Res<Crowd>, Res<Showing>, Res<SenseKinds>),
@@ -232,63 +236,68 @@ pub fn steer(
     });
     // By key, so which of two equally near obstacles is met first doesn't depend on row order.
     circles.sort_by_key(|c| c.0);
-    animals.for_each(|(&me, &kind, body, drive, steering, wandering, velocity)| {
-        let settings = kinds.get(kind);
-        let car = &mut steering.0;
-        let pos = body.middle();
-        car.max_speed = drive.top_speed;
-        let near = settings
-            .flock
-            .nearest(&crowd.0, body.0.layer, me, pos, |key| {
-                showing.0.get(key).map(|s| s.boid)
-            });
-        let flocking = flock(pos, car, &near, &settings.flock);
-        let mut budget = car.budget(dt);
-        let around: Vec<Circle> = circles
-            .iter()
-            .filter(|(key, _)| *key != me)
-            .map(|(_, circle)| *circle)
-            .collect();
-        budget.add(avoid_obstacles(
-            pos,
-            car,
-            body.0.size.x as f64 * 0.5,
-            settings.avoid_seconds,
-            &around,
-        ));
-        budget.add(avoid_collisions(
-            pos,
-            car,
-            &near,
-            body.0.size.x as f64,
-            settings.avoid_seconds,
-        ));
-        budget.add(flocking.separation);
-        if let Some(threat) = drive.flee_from {
-            budget.add(flee(pos, car, threat));
-        }
-        match drive
-            .follow
-            .and_then(|lead| showing.0.get(lead).map(|s| s.boid))
-        {
-            Some(leader) => budget.add(follow_leader(pos, car, &leader, &settings.leader)),
-            None => budget.add(flocking.together()),
-        };
-        if drive.wander
-            && let Some(state) = wandering
-        {
-            budget.add(wander(
-                &mut state.0,
+    animals.for_each(
+        |(&me, &kind, body, drive, steering, wandering, path, velocity)| {
+            let settings = kinds.get(kind);
+            let car = &mut steering.0;
+            let pos = body.middle();
+            car.max_speed = drive.top_speed;
+            let near = settings
+                .flock
+                .nearest(&crowd.0, body.0.layer, me, pos, |key| {
+                    showing.0.get(key).map(|s| s.boid)
+                });
+            let flocking = flock(pos, car, &near, &settings.flock);
+            let mut budget = car.budget(dt);
+            let around: Vec<Circle> = circles
+                .iter()
+                .filter(|(key, _)| *key != me)
+                .map(|(_, circle)| *circle)
+                .collect();
+            budget.add(avoid_obstacles(
+                pos,
                 car,
-                &settings.wander,
-                dice(me, step, seed.0),
+                body.0.size.x as f64 * 0.5,
+                settings.avoid_seconds,
+                &around,
             ));
-        }
-        if drive.hold_still {
-            budget.add(match_velocity(car, Vec2::ZERO));
-        }
-        velocity.0 = car.steer(budget.total(), dt);
-    });
+            budget.add(avoid_collisions(
+                pos,
+                car,
+                &near,
+                body.0.size.x as f64,
+                settings.avoid_seconds,
+            ));
+            budget.add(flocking.separation);
+            if let Some(threat) = drive.flee_from {
+                budget.add(flee(pos, car, threat));
+            }
+            match drive
+                .follow
+                .and_then(|lead| showing.0.get(lead).map(|s| s.boid))
+            {
+                Some(leader) => budget.add(follow_leader(pos, car, &leader, &settings.leader)),
+                None => budget.add(flocking.together()),
+            };
+            if let Some(PathSteer(Steer::Move(desired))) = path {
+                budget.add(match_velocity(car, *desired));
+            }
+            if drive.wander
+                && let Some(state) = wandering
+            {
+                budget.add(wander(
+                    &mut state.0,
+                    car,
+                    &settings.wander,
+                    dice(me, step, seed.0),
+                ));
+            }
+            if drive.hold_still {
+                budget.add(match_velocity(car, Vec2::ZERO));
+            }
+            velocity.0 = car.steer(budget.total(), dt);
+        },
+    );
 }
 
 /// For `Phase::PostPhysics`, after the moves and before `flip`: records what each animal shows
