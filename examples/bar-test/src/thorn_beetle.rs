@@ -236,7 +236,7 @@ enum Tripod {
 ///   knees folded, then they trade; each upper sweeps 0.18 either side of rest, each lifted knee
 ///   folds 0.35. The body dips 3 as each tripod plants and the head nods with it.
 /// - **Turn** (0.36 s, once, holding its end): the squash-flip. The body's x scale runs from 1 through
-///   0 to −1 while it hops 14 and stretches 4% tall, the legs bunching (knees folded 0.3) at the top.
+///   0 to −1 in one eased sweep while it hops 14, the legs bunching (knees folded 0.3) at the top.
 pub fn bone_clips() -> [BoneClip; 3] {
     let still = (0.0, 0.0);
     let idle = BoneClip {
@@ -303,11 +303,9 @@ pub fn bone_clips() -> [BoneClip; 3] {
             (0.36, still, 0.0),
         ],
     );
-    body.scale = cutout::track(vec![
-        (0.0, (1.0, 1.0)),
-        (0.18, (0.0, 1.04)),
-        (0.36, (-1.0, 1.0)),
-    ]);
+    // One eased segment, so the x scale passes 0 at its fastest (two meeting at 0 would rest
+    // there, the beetle a sliver for several frames).
+    body.scale = cutout::track(vec![(0.0, (1.0, 1.0)), (0.36, (-1.0, 1.0))]);
     let mut turn = vec![body];
     for (leg, _, sign) in LEGS {
         turn.push(RIG.turns(
