@@ -2258,6 +2258,21 @@ A mind with no standing catches and joins in by its region as before.
 
 **Tests:** `tests/catching.rs` 4 more (19): catching from the one seen and not from the region, from one seen in another region, nothing from what is seen and is no waking mind, and one liked among those seen counting the more. `tests/joining.rs` 3 more (21): a timid villager leaving with those it sees leaving in another place, not drawn by those beside it it doesn't see, and a hothead joining a quarrel it sees in another place. Two of the catching tests and all three joining tests failed before the code; the other two catching tests hold under either rule and pin the new one.
 
+## The walkable village, map build 4, third part: acts face to face (`walking`, `standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map builds 3 and 4": "Walk up to them first", and a thing is used "beside it, as many as fit round it"). On a map, a mind with a `Standing` and a `Walking` that has chosen an act on someone or something that stands somewhere first walks to the nearest open cell beside them, at the ground's pace, and stops in the middle of it, facing them. The act's own time begins when it gets there: `walk` puts off the act's start by the time spent walking. If no open cell beside them can be reached the act fails and the mind stays put. A mind already beside them starts at once. An act on something with no standing runs on time as before.
+
+- **Beside** is touching at a side or a corner: a step away. A person takes up their own cell; a solid thing (a stall, a house) its whole rectangle (`Ground::footprint`, `within_reach`, `path_beside`).
+- While walking up, a mind's region is the named place it is in when it is in one; in open country it keeps the last.
+- `Intent::put_off` (in the crate) moves an act's or a leg's start later.
+
+**Mine, not asked (say if any should be otherwise):**
+- **The way is found once, when the walk begins.** If the other moves meanwhile, the walker goes to where they were and, if they are then out of reach, walks again.
+- **A cell beside a thing is not yet kept for one user:** two may walk to the same cell. Stepping round each other (decided Nov 15) is a later part; until it comes, "as many as fit round it" is not enforced.
+- **An act's landing (`land_acts`) still goes by region:** both must be in the same region when it ends. Next, it goes by reach.
+
+**Tests** (`tests/approach.rs`, 5): walking up to the one comforted, stopping beside him facing him, and the comfort's eight seconds counted from arrival; eating from the cell beside a stall; starting at once when already beside; an act on someone fenced in failing; and an act on something with no standing running on time. Three failed before the code; the last two pin what must not change. The first run of the code stopped walkers as soon as their cell touched the other's, short of the cell's middle; the tests caught it and it was fixed. `tests/on_map.rs`'s village test changed with the rule: a mind not on a journey is checked against its region only where it stands in a named place, since walking up crosses open country.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

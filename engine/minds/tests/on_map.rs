@@ -251,10 +251,13 @@ fn the_village_walks_its_map() {
                 world.get::<Intent>(mind.entity).unwrap().doing(),
                 Doing::Going { .. }
             );
-            if !going {
+            // One not on a journey that stands in a named place is counted there. Since map
+            // build 4's third part a mind walks up to the one it acts on, across open country
+            // too, and there (no place, decided Nov 15) it keeps the last place it was in.
+            if !going && let Some(place) = ground.place_at((x, y)) {
                 assert_eq!(
-                    ground.place_at((x, y)),
-                    Some(world.get::<Whereabouts>(mind.entity).unwrap().0),
+                    place,
+                    world.get::<Whereabouts>(mind.entity).unwrap().0,
                     "{} at {x}, {y} at step {step}",
                     mind.name
                 );

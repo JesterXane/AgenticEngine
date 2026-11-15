@@ -276,6 +276,15 @@ impl Census {
         self.ground.as_ref()
     }
 
+    /// Where something counted stands, if it stands anywhere.
+    pub fn standing_of(&self, entity: Entity) -> Option<Standing> {
+        self.present
+            .iter()
+            .zip(&self.stands)
+            .find(|(present, _)| present.entity == entity)
+            .and_then(|(_, stands)| *stands)
+    }
+
     /// Everything counted, in the order the ECS visits it, which is the fixed order.
     pub fn all(&self) -> &[Present] {
         &self.present

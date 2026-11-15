@@ -13,6 +13,7 @@
 
 use engine_core::math::sqrt;
 use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::Res;
 
@@ -30,6 +31,11 @@ use crate::standing::Standing;
 pub struct Walking {
     to: Option<RegionId>,
     way: Vec<(f32, f32)>,
+    /// Whom it is walking up to, for an act; how far along the way it is; and the game time it
+    /// last moved.
+    up_to: Option<Entity>,
+    travelled: f32,
+    moved_at: f64,
 }
 
 impl Component for Walking {}
@@ -81,6 +87,8 @@ impl Walking {
     fn clear(&mut self) {
         self.to = None;
         self.way.clear();
+        self.up_to = None;
+        self.travelled = 0.0;
     }
 }
 
@@ -106,13 +114,58 @@ pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_
         return;
     }
     minds.for_each(|(intent, standing, walking, whereabouts)| {
+        if intent.outcome().is_some() {
+            return;
+        }
+        // An act on someone, or at something, that stands somewhere: walk up to it first.
+        if let Doing::Acting { target, since, .. } = intent.doing() {
+            let Some(theirs) = census.standing_of(target) else {
+                walking.clear();
+                return;
+            };
+            let footprint = ground.footprint(theirs.at());
+            let mine = standing.at();
+            let on_its_way = walking.up_to == Some(target) && !walking.way.is_empty();
+            // Beside them, and not part-way along a way to the middle of a cell: the act goes on.
+            if !on_its_way && ground.within_reach(mine, footprint) {
+                standing.face((theirs.at().0 - mine.0, theirs.at().1 - mine.1));
+                walking.clear();
+                return;
+            }
+            if !on_its_way {
+                let Some(way) = ground.path_beside(mine, footprint) else {
+                    walking.clear();
+                    intent.report(Outcome::Failed);
+                    return;
+                };
+                walking.clear();
+                walking.up_to = Some(target);
+                walking.way = way;
+                // The act has not begun while it walks: from when it was chosen.
+                walking.moved_at = since;
+            }
+            let passed = (now - walking.moved_at).max(0.0);
+            walking.moved_at = now;
+            intent.put_off(passed);
+            walking.travelled =
+                (walking.travelled + ground.speed() * passed as f32).min(walking.length());
+            let (point, direction) = walking.along(walking.travelled);
+            standing.stand(point);
+            standing.face(direction);
+            if let Some(place) = ground.place_at(point) {
+                whereabouts.0 = place;
+            }
+            // There: facing them, the way done with, and the act's time runs from here.
+            if walking.travelled >= walking.length() {
+                standing.face((theirs.at().0 - point.0, theirs.at().1 - point.1));
+                walking.clear();
+            }
+            return;
+        }
         let Doing::Going { next, since, .. } = intent.doing() else {
             walking.clear();
             return;
         };
-        if intent.outcome().is_some() {
-            return;
-        }
         // A new leg: find its way, or fail it.
         if walking.to != Some(next) || walking.way.is_empty() {
             match ground.path_to(standing.at(), next) {

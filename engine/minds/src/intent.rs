@@ -136,6 +136,15 @@ impl Intent {
         self.doing = doing;
         self.outcome = None;
     }
+
+    /// Puts off the start of what it is doing by `seconds`, so that time doesn't count toward
+    /// it: while it walks up to the one an act is for (`walking::walk`).
+    pub(crate) fn put_off(&mut self, seconds: f64) {
+        match &mut self.doing {
+            Doing::Acting { since, .. } | Doing::Going { since, .. } => *since += seconds,
+            Doing::Undecided | Doing::Idle { .. } => {}
+        }
+    }
 }
 
 /// An NPC as [`decide`] reads it: its intent and stream, where it is and what it perceives, and

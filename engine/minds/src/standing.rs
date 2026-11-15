@@ -209,6 +209,90 @@ impl Ground {
     /// of each cell on a shortest path over open cells (stepping diagonally but never across a
     /// corner), ending in the middle of that cell. Nothing if the spot isn't on open ground, the
     /// place has no open cell, or there is no way.
+    /// The cells something standing at `spot` takes up: the solid thing's whole rectangle when
+    /// the spot is inside one, and otherwise the spot's own cell. A corner cell and a size.
+    pub fn footprint(&self, spot: (f32, f32)) -> ((u32, u32), (u32, u32)) {
+        self.solids
+            .iter()
+            .find(|((x, y), (wide, tall))| {
+                spot.0 >= *x as f32
+                    && spot.1 >= *y as f32
+                    && spot.0 < (x + wide) as f32
+                    && spot.1 < (y + tall) as f32
+            })
+            .copied()
+            .unwrap_or(((spot.0.max(0.0) as u32, spot.1.max(0.0) as u32), (1, 1)))
+    }
+
+    /// Whether a cell is beside a footprint: touching it at a side or a corner, and not in it.
+    fn beside(cell: (i64, i64), footprint: ((u32, u32), (u32, u32))) -> bool {
+        let ((x, y), (wide, tall)) = footprint;
+        let (left, top) = (i64::from(x), i64::from(y));
+        let (right, bottom) = (left + i64::from(wide) - 1, top + i64::from(tall) - 1);
+        let inside = cell.0 >= left && cell.0 <= right && cell.1 >= top && cell.1 <= bottom;
+        let near =
+            cell.0 >= left - 1 && cell.0 <= right + 1 && cell.1 >= top - 1 && cell.1 <= bottom + 1;
+        near && !inside
+    }
+
+    /// Whether one standing at `from` is within a step of a footprint: its cell is beside it.
+    pub fn within_reach(&self, from: (f32, f32), footprint: ((u32, u32), (u32, u32))) -> bool {
+        Self::beside((from.0.floor() as i64, from.1.floor() as i64), footprint)
+    }
+
+    /// The way from a spot to the nearest open cell beside a footprint, as [`path_to`] gives
+    /// it; just the spot when it is beside it already. Nothing if no open cell beside it can be
+    /// reached.
+    ///
+    /// [`path_to`]: Ground::path_to
+    pub fn path_beside(
+        &self,
+        from: (f32, f32),
+        footprint: ((u32, u32), (u32, u32)),
+    ) -> Option<Vec<(f32, f32)>> {
+        if self.within_reach(from, footprint) {
+            return Some(vec![from]);
+        }
+        self.path_where(from, |cell| Self::beside(cell, footprint))
+    }
+
+    /// The way from a spot to the nearest open cell for which `goal` holds.
+    fn path_where(
+        &self,
+        from: (f32, f32),
+        goal: impl Fn((i64, i64)) -> bool,
+    ) -> Option<Vec<(f32, f32)>> {
+        let start = self.cell(from)?;
+        if !self.open[start] {
+            return None;
+        }
+        let cols = self.cols as usize;
+        let (fx, fy) = ((start % cols) as i64, (start / cols) as i64);
+        let mut best: Option<(i64, usize)> = None;
+        for cell in 0..self.open.len() {
+            let (x, y) = ((cell % cols) as i64, (cell / cols) as i64);
+            if !self.open[cell] || !goal((x, y)) {
+                continue;
+            }
+            let far = (x - fx) * (x - fx) + (y - fy) * (y - fy);
+            if best.is_none_or(|(least, _)| far < least) {
+                best = Some((far, cell));
+            }
+        }
+        let (_, end) = best?;
+        let found = astar(&self.nav, start as u32, end as u32, self.cols * self.rows).ok()?;
+        let middle = |node: u32| {
+            let (x, y) = self.nav.cell(node);
+            (x as f32 + 0.5, y as f32 + 0.5)
+        };
+        let mut way = vec![from];
+        way.extend(found.nodes.iter().skip(1).map(|&node| middle(node)));
+        if found.nodes.len() == 1 {
+            way.push(middle(found.nodes[0]));
+        }
+        Some(way)
+    }
+
     pub fn path_to(&self, from: (f32, f32), place: RegionId) -> Option<Vec<(f32, f32)>> {
         let start = self.cell(from)?;
         if !self.open[start] {
