@@ -490,6 +490,7 @@ dependencies = [
  "engine-agent",
  "engine-core",
  "engine-host",
+ "engine-platform",
  "engine-render",
 ]
 

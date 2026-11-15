@@ -80,9 +80,13 @@ mod native {
         let folder = std::env::args()
             .nth(1)
             .unwrap_or_else(|| "target/bar-test-shots".into());
-        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(format!("{folder}/frames")).map_err(|e| e.to_string())?;
         let gpu = device()?;
         println!("rendering on {}", gpu.adapter.get_info().name);
+        // `play` as the second argument draws only the vignette's scripted playthrough.
+        if std::env::args().nth(2).as_deref() == Some("play") {
+            return play(&gpu, &folder);
+        }
         let mut renderer = Renderer::with_samples(&gpu, 4)?;
         renderer.set_hdr(&gpu, false)?;
         wanderer::load(&gpu, &mut renderer)?;
@@ -218,6 +222,50 @@ mod native {
         println!("{frames}");
         beetle(&gpu, &mut renderer, &folder)?;
         giant(&gpu, &mut renderer, &folder)
+    }
+
+    /// The vignette (step 6) played by a script, as the window would play it at 60 steps a second,
+    /// every third step drawn at half size into `frames/play-<n>.png` (20 a second): walk right,
+    /// a jump on the floor, onto the ledge, a jump along it, off its end, on to the end wall.
+    fn play(gpu: &Gpu, folder: &str) -> Result<(), String> {
+        use bar_test::vignette::{self, Action, VIEW, Vignette};
+        use engine_platform::input::{ActionMap, InputEvent, Key};
+        let mut renderer = Renderer::with_samples(gpu, 4)?;
+        renderer.set_hdr(gpu, false)?;
+        vignette::load(gpu, &mut renderer)?;
+        let mut map: ActionMap<Action> = ActionMap::new();
+        vignette::bind(&mut map);
+        let mut game = Vignette::new();
+        let size = ((VIEW.0 * 0.5) as u32, (VIEW.1 * 0.5) as u32);
+        let frames = format!("{folder}/frames");
+        let jumps = [70, 350, 470, 640];
+        for step in 0..900u32 {
+            if step == 10 {
+                map.handle(InputEvent::KeyDown {
+                    key: Key::ArrowRight,
+                    repeat: false,
+                });
+            }
+            if jumps.contains(&step) {
+                map.handle(InputEvent::KeyDown {
+                    key: Key::Space,
+                    repeat: false,
+                });
+            }
+            if jumps.contains(&(step.wrapping_sub(12))) {
+                map.handle(InputEvent::KeyUp { key: Key::Space });
+            }
+            game.step(&map.take_step());
+            if step % 3 == 2 {
+                let target = Target::new(gpu, size);
+                let frame = game.scene.frame(1.0, VIEW);
+                renderer.render(gpu, &frame, VIEW, &target, vignette::sky());
+                let rgba = block_on(read_rgba(gpu, &target))?;
+                save(&format!("{frames}/play-{:03}.png", step / 3), size, rgba)?;
+            }
+        }
+        println!("{frames}/play-*");
+        Ok(())
     }
 
     /// One frame of `scene` in a tile of `size`, read back.

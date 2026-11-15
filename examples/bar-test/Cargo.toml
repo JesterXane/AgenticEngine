@@ -11,9 +11,16 @@ publish.workspace = true
 name = "bar-test-shots"
 path = "src/shots.rs"
 
+# The vignette in a window (step 6).
+[[bin]]
+name = "bar-test-window"
+path = "src/main.rs"
+
 [dependencies]
 engine-core = { path = "../../engine/core" }
 engine-host = { path = "../../engine/host" }
+# The vignette's input and viewport (step 6).
+engine-platform = { path = "../../engine/platform" }
 engine-render = { path = "../../engine/render", default-features = false }
 
 [dev-dependencies]

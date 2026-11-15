@@ -4,4 +4,5 @@
 pub mod cutout;
 pub mod forest_giant;
 pub mod thorn_beetle;
+pub mod vignette;
 pub mod wanderer;
