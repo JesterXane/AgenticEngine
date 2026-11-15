@@ -1826,3 +1826,75 @@ bible_hash = "6b00ff1dae543cc1"
 outcome = "pass"
 figure = 0.32288105068834094
 backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+tile = 64
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+tile = 65
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+tile = 66
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+tile = 67
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+tile = 68
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+tile = 69
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+tile = 70
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+tile = 71
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+master = "bt-thorn-beetle-far-front-lower-fill-1.png"
+why = "a purple knee cap closest to the leg; the grey flag at its tip is in every take and sits under the upper at rest"

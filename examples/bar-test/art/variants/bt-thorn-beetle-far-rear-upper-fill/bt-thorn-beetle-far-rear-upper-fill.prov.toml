@@ -3250,3 +3250,75 @@ bible_hash = "6b00ff1dae543cc1"
 outcome = "pass"
 figure = 0.21020982969577207
 backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+tile = 72
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+tile = 73
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+tile = 74
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+tile = 75
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+tile = 76
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+tile = 77
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+tile = 78
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+tile = 79
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+master = "bt-thorn-beetle-far-rear-upper-fill-1.png"
+why = "the hip under the body painted dark purple with no grey, the closest match"

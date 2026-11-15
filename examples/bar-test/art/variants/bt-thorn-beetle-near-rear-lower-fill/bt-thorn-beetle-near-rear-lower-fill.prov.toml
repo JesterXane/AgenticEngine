@@ -1708,3 +1708,75 @@ bible_hash = "6b00ff1dae543cc1"
 outcome = "pass"
 figure = 0.316346061973429
 backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+tile = 16
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+tile = 17
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+tile = 18
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+tile = 19
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+tile = 20
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+tile = 21
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+tile = 22
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+tile = 23
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+master = "bt-thorn-beetle-near-rear-lower-fill-1.png"
+why = "a purple knee cap matching the leg (8% grey, at the cap's outer corner); takes 0, 1, 2, 5 and 6 paint it grey"

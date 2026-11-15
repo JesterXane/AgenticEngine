@@ -2083,3 +2083,75 @@ bible_hash = "6b00ff1dae543cc1"
 outcome = "pass"
 figure = 0.3496171214852787
 backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+tile = 80
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+tile = 81
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+tile = 82
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+tile = 83
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+tile = 84
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+tile = 85
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+tile = 86
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+tile = 87
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+master = "bt-thorn-beetle-far-rear-lower-fill-1.png"
+why = "the least grey (11%, a wedge outside the leg that the upper covers at rest)"

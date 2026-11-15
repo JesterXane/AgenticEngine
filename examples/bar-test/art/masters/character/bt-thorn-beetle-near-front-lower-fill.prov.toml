@@ -1,0 +1,2020 @@
+format = 1
+asset = "bt-thorn-beetle-near-front-lower-fill"
+recipe_hash = "434a1d97046a78f1"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "98755a319be4347cbd2d06ccba5bc72693b7221bfa94452b1c2c19ea2adc6f52"
+seed = "60220380098388525"
+gpu_seconds = 15.866
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "998482691b584cf3503868ff527d42a73dceefc71314b248e2bdb7afd70298a2"
+seed = "15495347832906161074"
+gpu_seconds = 8.05
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "78853e505067224f22e63a9a3fbe453a68a36d14c844aefb31fea2dcfc1582ee"
+seed = "13545835856709905691"
+gpu_seconds = 8.115
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "05ed31f131ddacdd51ceaa4cde1ab72321d61127eba851390f1aef21418203eb"
+seed = "1146030187328411486"
+gpu_seconds = 8.017
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "b74b8833bf39ff4d844f5e7d7db563020499356f680ae55411a0a06cb2d31650"
+seed = "17007103454362467595"
+gpu_seconds = 7.994
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "81f679852a51f757b8cc6c050968827c3937a80840496fadca3b947790825ae8"
+seed = "539638440382387815"
+gpu_seconds = 8.115
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "a53df1e2c48d981f70ee80f8272f11afe296a9eac8603147ab9678a9aa33d1fd"
+seed = "7725469493502253350"
+gpu_seconds = 8.07
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "62b7f826878e1cd7e3bf0970d374f5a23acd096c5e757310fb765824830b0498"
+seed = "4522065348745238237"
+gpu_seconds = 8.034
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "c92705f6023433520fd5f67fb6a5e6a5658bb942b5a1c57b0b638365f73a1837"
+seed = "14121542203075764889"
+gpu_seconds = 8.045
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "b8a89a8d02adeed6b2f61529a39e3ab13b887fa0b18466626ada3f27e833c9a9"
+seed = "17500605446512996403"
+gpu_seconds = 8.12
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "88c2b5a72cd29be19fd418c83bff56ea4f3a814c1fa3db6389ac9ab678bfa4de"
+seed = "17123897092844668505"
+gpu_seconds = 8.054
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "da961af6b0e0ab981461863f59eb368a3aefcfc642edb7708fe4925eb900d92a"
+seed = "2456431582482410539"
+gpu_seconds = 8.04
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "45758e28989d1c7f249145156ab0e43aeffda2293a98d76c470d8cce6d7d7bfb"
+seed = "1555391017041350388"
+gpu_seconds = 8.096
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "690b240cda7900845b9fc06be3259ab09f034ddd78eb2772bee608b2bf615271"
+seed = "9942381115454409408"
+gpu_seconds = 8.131
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "43496c2badff74ad030b4480d7c7bc97c4cd9ef62417e7c56d5172f24b30148e"
+seed = "14219162867660679252"
+gpu_seconds = 8.05
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "12b8fdb6320733f23aea0fa926ea2b52ef183b58cdf718304dced3616e71ddaf"
+seed = "9377628411453006850"
+gpu_seconds = 8.031
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "4ee39245a8fe96d47590e88fe3cc428ea5121ec6975bdaeaa3e4f36f4446dde8"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 832
+height = 912
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "98755a319be4347cbd2d06ccba5bc72693b7221bfa94452b1c2c19ea2adc6f52"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6130019508087607
+chroma_high = 0.05915211444765411
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7420401493930906
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "98755a319be4347cbd2d06ccba5bc72693b7221bfa94452b1c2c19ea2adc6f52"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9755360877492021
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.976, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "98755a319be4347cbd2d06ccba5bc72693b7221bfa94452b1c2c19ea2adc6f52"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.012573074536876639
+distance = 0.0230169750933735
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "98755a319be4347cbd2d06ccba5bc72693b7221bfa94452b1c2c19ea2adc6f52"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "98755a319be4347cbd2d06ccba5bc72693b7221bfa94452b1c2c19ea2adc6f52"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "98755a319be4347cbd2d06ccba5bc72693b7221bfa94452b1c2c19ea2adc6f52"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.32820625507657847
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "998482691b584cf3503868ff527d42a73dceefc71314b248e2bdb7afd70298a2"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6150777140076178
+chroma_high = 0.06108365220138462
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7402194211017741
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "998482691b584cf3503868ff527d42a73dceefc71314b248e2bdb7afd70298a2"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9741186441637888
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.974, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "998482691b584cf3503868ff527d42a73dceefc71314b248e2bdb7afd70298a2"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.013427606213133136
+distance = 0.024339837573480107
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "998482691b584cf3503868ff527d42a73dceefc71314b248e2bdb7afd70298a2"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "998482691b584cf3503868ff527d42a73dceefc71314b248e2bdb7afd70298a2"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "998482691b584cf3503868ff527d42a73dceefc71314b248e2bdb7afd70298a2"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.32530546341674155
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "78853e505067224f22e63a9a3fbe453a68a36d14c844aefb31fea2dcfc1582ee"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.1765010150040606
+lightness_high = 0.6118018592497265
+chroma_high = 0.06671168586718933
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.734640522875817
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "78853e505067224f22e63a9a3fbe453a68a36d14c844aefb31fea2dcfc1582ee"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9736426071126069
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.974, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "78853e505067224f22e63a9a3fbe453a68a36d14c844aefb31fea2dcfc1582ee"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.013532094914344072
+distance = 0.02387884841069322
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "78853e505067224f22e63a9a3fbe453a68a36d14c844aefb31fea2dcfc1582ee"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "78853e505067224f22e63a9a3fbe453a68a36d14c844aefb31fea2dcfc1582ee"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "78853e505067224f22e63a9a3fbe453a68a36d14c844aefb31fea2dcfc1582ee"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3255495906527001
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "05ed31f131ddacdd51ceaa4cde1ab72321d61127eba851390f1aef21418203eb"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.1784277920480398
+lightness_high = 0.6125020544232638
+chroma_high = 0.05902089654809661
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.738702147525677
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "05ed31f131ddacdd51ceaa4cde1ab72321d61127eba851390f1aef21418203eb"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9749377409587636
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.975, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "05ed31f131ddacdd51ceaa4cde1ab72321d61127eba851390f1aef21418203eb"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.011622134585042822
+distance = 0.02290156752300187
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "05ed31f131ddacdd51ceaa4cde1ab72321d61127eba851390f1aef21418203eb"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "05ed31f131ddacdd51ceaa4cde1ab72321d61127eba851390f1aef21418203eb"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "05ed31f131ddacdd51ceaa4cde1ab72321d61127eba851390f1aef21418203eb"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.32490932958724117
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "b74b8833bf39ff4d844f5e7d7db563020499356f680ae55411a0a06cb2d31650"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.1784277920480398
+lightness_high = 0.6125020544232638
+chroma_high = 0.05905354251609818
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7469887955182073
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "b74b8833bf39ff4d844f5e7d7db563020499356f680ae55411a0a06cb2d31650"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9723703027989739
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.972, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "b74b8833bf39ff4d844f5e7d7db563020499356f680ae55411a0a06cb2d31650"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.014085711476151626
+distance = 0.024591168621668765
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "b74b8833bf39ff4d844f5e7d7db563020499356f680ae55411a0a06cb2d31650"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "b74b8833bf39ff4d844f5e7d7db563020499356f680ae55411a0a06cb2d31650"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "b74b8833bf39ff4d844f5e7d7db563020499356f680ae55411a0a06cb2d31650"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3213445447308427
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "81f679852a51f757b8cc6c050968827c3937a80840496fadca3b947790825ae8"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6130019508087607
+chroma_high = 0.06104960252938493
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7489962651727358
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "81f679852a51f757b8cc6c050968827c3937a80840496fadca3b947790825ae8"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9705601650003987
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.971, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "81f679852a51f757b8cc6c050968827c3937a80840496fadca3b947790825ae8"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.012528996555529588
+distance = 0.023697377688747537
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "81f679852a51f757b8cc6c050968827c3937a80840496fadca3b947790825ae8"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "81f679852a51f757b8cc6c050968827c3937a80840496fadca3b947790825ae8"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "81f679852a51f757b8cc6c050968827c3937a80840496fadca3b947790825ae8"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3190960440893258
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "a53df1e2c48d981f70ee80f8272f11afe296a9eac8603147ab9678a9aa33d1fd"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6154821936531715
+chroma_high = 0.0700053734999327
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6549797696856521
+findings = ["fail palette.share_within: 0.655 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "a53df1e2c48d981f70ee80f8272f11afe296a9eac8603147ab9678a9aa33d1fd"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9823477423142286
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.982, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "a53df1e2c48d981f70ee80f8272f11afe296a9eac8603147ab9678a9aa33d1fd"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.011320882670927254
+distance = 0.02126061324734465
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "a53df1e2c48d981f70ee80f8272f11afe296a9eac8603147ab9678a9aa33d1fd"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "a53df1e2c48d981f70ee80f8272f11afe296a9eac8603147ab9678a9aa33d1fd"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "a53df1e2c48d981f70ee80f8272f11afe296a9eac8603147ab9678a9aa33d1fd"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3560511771535195
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "62b7f826878e1cd7e3bf0970d374f5a23acd096c5e757310fb765824830b0498"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17854745097470154
+lightness_high = 0.6125020544232638
+chroma_high = 0.06110775512377365
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7651960784313725
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "62b7f826878e1cd7e3bf0970d374f5a23acd096c5e757310fb765824830b0498"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9659656804857242
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.966, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "62b7f826878e1cd7e3bf0970d374f5a23acd096c5e757310fb765824830b0498"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.014338940384829578
+distance = 0.025745858006569942
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "62b7f826878e1cd7e3bf0970d374f5a23acd096c5e757310fb765824830b0498"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "62b7f826878e1cd7e3bf0970d374f5a23acd096c5e757310fb765824830b0498"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "62b7f826878e1cd7e3bf0970d374f5a23acd096c5e757310fb765824830b0498"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.31276633814111016
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "c92705f6023433520fd5f67fb6a5e6a5658bb942b5a1c57b0b638365f73a1837"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17065268353699448
+lightness_high = 0.6118018592497265
+chroma_high = 0.06579461271718728
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7646047307812014
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "c92705f6023433520fd5f67fb6a5e6a5658bb942b5a1c57b0b638365f73a1837"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9691331719550129
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.969, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "c92705f6023433520fd5f67fb6a5e6a5658bb942b5a1c57b0b638365f73a1837"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.013459717447725762
+distance = 0.02506642440604651
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "c92705f6023433520fd5f67fb6a5e6a5658bb942b5a1c57b0b638365f73a1837"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "c92705f6023433520fd5f67fb6a5e6a5658bb942b5a1c57b0b638365f73a1837"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "c92705f6023433520fd5f67fb6a5e6a5658bb942b5a1c57b0b638365f73a1837"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.31421744156941156
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "b8a89a8d02adeed6b2f61529a39e3ab13b887fa0b18466626ada3f27e833c9a9"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17471140089303994
+lightness_high = 0.6164717836258542
+chroma_high = 0.05874961252535123
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7522486772486773
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "b8a89a8d02adeed6b2f61529a39e3ab13b887fa0b18466626ada3f27e833c9a9"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9701693611440336
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.970, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "b8a89a8d02adeed6b2f61529a39e3ab13b887fa0b18466626ada3f27e833c9a9"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.0164485614968326
+distance = 0.028084707097328084
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "b8a89a8d02adeed6b2f61529a39e3ab13b887fa0b18466626ada3f27e833c9a9"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "b8a89a8d02adeed6b2f61529a39e3ab13b887fa0b18466626ada3f27e833c9a9"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "b8a89a8d02adeed6b2f61529a39e3ab13b887fa0b18466626ada3f27e833c9a9"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.31878127614008966
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "88c2b5a72cd29be19fd418c83bff56ea4f3a814c1fa3db6389ac9ab678bfa4de"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6125020544232638
+chroma_high = 0.0775181426544696
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7412620603797074
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "88c2b5a72cd29be19fd418c83bff56ea4f3a814c1fa3db6389ac9ab678bfa4de"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9718151413484354
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.972, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "88c2b5a72cd29be19fd418c83bff56ea4f3a814c1fa3db6389ac9ab678bfa4de"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.01677334180018825
+distance = 0.027177147579598965
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "88c2b5a72cd29be19fd418c83bff56ea4f3a814c1fa3db6389ac9ab678bfa4de"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "88c2b5a72cd29be19fd418c83bff56ea4f3a814c1fa3db6389ac9ab678bfa4de"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "88c2b5a72cd29be19fd418c83bff56ea4f3a814c1fa3db6389ac9ab678bfa4de"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3259276169319284
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "da961af6b0e0ab981461863f59eb368a3aefcfc642edb7708fe4925eb900d92a"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6118018592497265
+chroma_high = 0.06737027584493811
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7891534391534392
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "da961af6b0e0ab981461863f59eb368a3aefcfc642edb7708fe4925eb900d92a"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9683047089299318
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.968, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "da961af6b0e0ab981461863f59eb368a3aefcfc642edb7708fe4925eb900d92a"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.016270229028498007
+distance = 0.02646025554008144
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "da961af6b0e0ab981461863f59eb368a3aefcfc642edb7708fe4925eb900d92a"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "da961af6b0e0ab981461863f59eb368a3aefcfc642edb7708fe4925eb900d92a"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "da961af6b0e0ab981461863f59eb368a3aefcfc642edb7708fe4925eb900d92a"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3109390400799874
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "45758e28989d1c7f249145156ab0e43aeffda2293a98d76c470d8cce6d7d7bfb"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17824920964679758
+lightness_high = 0.6130019508087607
+chroma_high = 0.06784418701628205
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7433784624961095
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "45758e28989d1c7f249145156ab0e43aeffda2293a98d76c470d8cce6d7d7bfb"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9731409357292949
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.973, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "45758e28989d1c7f249145156ab0e43aeffda2293a98d76c470d8cce6d7d7bfb"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.014563152680544166
+distance = 0.025120929840844207
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "45758e28989d1c7f249145156ab0e43aeffda2293a98d76c470d8cce6d7d7bfb"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "45758e28989d1c7f249145156ab0e43aeffda2293a98d76c470d8cce6d7d7bfb"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "45758e28989d1c7f249145156ab0e43aeffda2293a98d76c470d8cce6d7d7bfb"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3235008492950737
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "690b240cda7900845b9fc06be3259ab09f034ddd78eb2772bee608b2bf615271"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6161356030901051
+chroma_high = 0.05874961252535123
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7674758792405851
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "690b240cda7900845b9fc06be3259ab09f034ddd78eb2772bee608b2bf615271"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9720174451259257
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.972, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "690b240cda7900845b9fc06be3259ab09f034ddd78eb2772bee608b2bf615271"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.014983252692861625
+distance = 0.026673427516546323
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "690b240cda7900845b9fc06be3259ab09f034ddd78eb2772bee608b2bf615271"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "690b240cda7900845b9fc06be3259ab09f034ddd78eb2772bee608b2bf615271"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "690b240cda7900845b9fc06be3259ab09f034ddd78eb2772bee608b2bf615271"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3157822307272068
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "43496c2badff74ad030b4480d7c7bc97c4cd9ef62417e7c56d5172f24b30148e"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6126601417472949
+chroma_high = 0.06564259673263814
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7635620915032679
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "43496c2badff74ad030b4480d7c7bc97c4cd9ef62417e7c56d5172f24b30148e"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.970627937890865
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.971, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "43496c2badff74ad030b4480d7c7bc97c4cd9ef62417e7c56d5172f24b30148e"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.013710845784188077
+distance = 0.02441930427095088
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "43496c2badff74ad030b4480d7c7bc97c4cd9ef62417e7c56d5172f24b30148e"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "43496c2badff74ad030b4480d7c7bc97c4cd9ef62417e7c56d5172f24b30148e"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "43496c2badff74ad030b4480d7c7bc97c4cd9ef62417e7c56d5172f24b30148e"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.31951891793321896
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "12b8fdb6320733f23aea0fa926ea2b52ef183b58cdf718304dced3616e71ddaf"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 32772600.0
+lightness_low = 0.17878458555269133
+lightness_high = 0.6118018592497265
+chroma_high = 0.08168459765152061
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7755213196389666
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "12b8fdb6320733f23aea0fa926ea2b52ef183b58cdf718304dced3616e71ddaf"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9685555364316246
+masters_hash = "dbe7fca16abb97fb"
+nearest = "thorn-beetle-near-front-lower-1.png"
+findings = ["report near_duplicate: nearly the same as `thorn-beetle-near-front-lower-1.png`: similarity 0.969, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "12b8fdb6320733f23aea0fa926ea2b52ef183b58cdf718304dced3616e71ddaf"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.02463429816370993
+compared = 1.0
+lightness = 0.020321240882481
+distance = 0.031425772768898436
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "12b8fdb6320733f23aea0fa926ea2b52ef183b58cdf718304dced3616e71ddaf"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 128520.0
+box_width = 636.0
+box_height = 720.0
+fill = 0.2806603773584906
+feet_line = 816.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 832 by 912", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "12b8fdb6320733f23aea0fa926ea2b52ef183b58cdf718304dced3616e71ddaf"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.3159371492704826
+cast_hash = "36ab949f5209fad4"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "12b8fdb6320733f23aea0fa926ea2b52ef183b58cdf718304dced3616e71ddaf"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3165558201437408
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+tile = 0
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-15"
+variant = 0
+sheet = "thorn-beetle-fills"
+master = "bt-thorn-beetle-near-front-lower-fill-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+tile = 1
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+tile = 2
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+tile = 3
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+tile = 4
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+tile = 5
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+tile = 6
+sheet = "thorn-beetle-fills"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+tile = 7
+sheet = "thorn-beetle-fills"

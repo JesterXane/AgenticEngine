@@ -59,7 +59,7 @@ pub const PARTS: [Part; 14] = [
         (450.0, 520.0),
         (46, 227, 765, 485),
         1,
-        "masters/character/thorn-beetle-body-1.png"
+        "masters/character/bt-thorn-beetle-body-fill-1.png"
     ),
     part!(
         "head",
@@ -67,7 +67,7 @@ pub const PARTS: [Part; 14] = [
         (790.0, 480.0),
         (729, 304, 264, 331),
         3,
-        "masters/character/thorn-beetle-head-1.png"
+        "masters/character/bt-thorn-beetle-head-fill-1.png"
     ),
     part!(
         "near-front-upper",
@@ -83,7 +83,7 @@ pub const PARTS: [Part; 14] = [
         (612.0, 705.0),
         (574, 665, 138, 152),
         6,
-        "masters/character/thorn-beetle-near-front-lower-1.png"
+        "masters/character/bt-thorn-beetle-near-front-lower-fill-1.png"
     ),
     part!(
         "near-middle-upper",
@@ -99,7 +99,7 @@ pub const PARTS: [Part; 14] = [
         (390.0, 725.0),
         (309, 686, 113, 138),
         7,
-        "masters/character/thorn-beetle-near-middle-lower-1.png"
+        "masters/character/bt-thorn-beetle-near-middle-lower-fill-1.png"
     ),
     part!(
         "near-rear-upper",
@@ -115,7 +115,7 @@ pub const PARTS: [Part; 14] = [
         (205.0, 712.0),
         (85, 673, 165, 138),
         6,
-        "masters/character/thorn-beetle-near-rear-lower-1.png"
+        "masters/character/bt-thorn-beetle-near-rear-lower-fill-1.png"
     ),
     part!(
         "far-middle-upper",
@@ -123,7 +123,7 @@ pub const PARTS: [Part; 14] = [
         (690.0, 605.0),
         (632, 569, 117, 106),
         8,
-        "masters/character/thorn-beetle-far-middle-upper-1.png"
+        "masters/character/bt-thorn-beetle-far-middle-upper-fill-1.png"
     ),
     part!(
         "far-middle-lower",
@@ -131,7 +131,7 @@ pub const PARTS: [Part; 14] = [
         (708.0, 655.0),
         (679, 625, 95, 88),
         8,
-        "masters/character/thorn-beetle-far-middle-lower-1.png"
+        "masters/character/bt-thorn-beetle-far-middle-lower-fill-1.png"
     ),
     part!(
         "far-front-upper",
@@ -139,7 +139,7 @@ pub const PARTS: [Part; 14] = [
         (755.0, 605.0),
         (710, 569, 109, 136),
         7,
-        "masters/character/thorn-beetle-far-front-upper-1.png"
+        "masters/character/bt-thorn-beetle-far-front-upper-fill-1.png"
     ),
     part!(
         "far-front-lower",
@@ -147,7 +147,7 @@ pub const PARTS: [Part; 14] = [
         (792.0, 668.0),
         (752, 635, 132, 120),
         7,
-        "masters/character/thorn-beetle-far-front-lower-1.png"
+        "masters/character/bt-thorn-beetle-far-front-lower-fill-1.png"
     ),
     part!(
         "far-rear-upper",
@@ -155,7 +155,7 @@ pub const PARTS: [Part; 14] = [
         (122.0, 640.0),
         (80, 609, 76, 83),
         8,
-        "masters/character/thorn-beetle-far-rear-upper-1.png"
+        "masters/character/bt-thorn-beetle-far-rear-upper-fill-1.png"
     ),
     part!(
         "far-rear-lower",
@@ -163,7 +163,7 @@ pub const PARTS: [Part; 14] = [
         (112.0, 676.0),
         (26, 644, 119, 90),
         8,
-        "masters/character/thorn-beetle-far-rear-lower-1.png"
+        "masters/character/bt-thorn-beetle-far-rear-lower-fill-1.png"
     ),
 ];
 
