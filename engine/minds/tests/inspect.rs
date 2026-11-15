@@ -455,6 +455,43 @@ fn every_kind_of_choice_is_put_in_words() {
 
 // --- as text and as JSON ---
 
+/// What was chosen had some chance, however small: one that rounds to nothing is shown as
+/// "under 1%", never as "0%". (The showcase's sixth still showed a villager's quarrel as a
+/// choice of "0%"; its chance was 0.4%.) A candidate that wasn't chosen still rounds as before.
+#[test]
+fn a_choice_that_was_made_is_never_shown_at_nothing() {
+    let (mut world, mut schedule, ada, _bakery) = deciding_world();
+    set_time(&mut world, 2.0);
+    schedule.run(&mut world);
+    let mut view = inspect(&world, ada).unwrap();
+    view.choices[0].chance = 0.0038605325;
+    let text = view.lines().join("\n");
+    assert!(
+        text.contains("2.0 s: eat with bakery under 1% (of 2: eat with bakery 100%, idle 0%)"),
+        "{text}"
+    );
+    let brief = view.brief();
+    assert_eq!(
+        brief.last().unwrap(),
+        "last choice, at 2.0 s: eat with bakery under 1% (of 2)"
+    );
+    // Whatever rounds to a whole percentage is shown as ever.
+    view.choices[0].chance = 0.006;
+    assert!(
+        view.brief()
+            .last()
+            .unwrap()
+            .contains("eat with bakery 1% (of 2)")
+    );
+    view.choices[0].chance = 0.87;
+    assert!(
+        view.brief()
+            .last()
+            .unwrap()
+            .contains("eat with bakery 87% (of 2)")
+    );
+}
+
 #[test]
 fn a_view_reads_as_lines_of_text() {
     let (mut world, mut schedule, ada, _bakery) = deciding_world();

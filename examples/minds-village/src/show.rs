@@ -50,12 +50,15 @@ pub const STRIPS_LAYER: i32 = 3;
 /// A soft dark shadow behind each villager's figure, so a pale figure reads on a pale picture.
 pub const SHADOWS_LAYER: i32 = 4;
 pub const DOTS_LAYER: i32 = 5;
+/// A dark casing under each line between two villagers, so a red line reads on a wash of fear
+/// and a green one on a wash of liking.
+pub const CASINGS_LAYER: i32 = 6;
 /// A line between two villagers for as long as one does something to the other, above the
 /// figures so a crowd can't hide it.
-pub const ACTS_LAYER: i32 = 6;
+pub const ACTS_LAYER: i32 = 7;
 /// The ring round the open villager, above every figure so a crowd can't hide it.
-pub const RING_LAYER: i32 = 7;
-const LABELS_LAYER: i32 = 8;
+pub const RING_LAYER: i32 = 8;
+const LABELS_LAYER: i32 = 9;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
 
@@ -221,6 +224,27 @@ pub const MAX_ACT_LINES: usize = 16;
 
 /// How thick a line is, in logical pixels.
 const ACT_LINE: f64 = 4.0;
+
+/// How far a line's casing reaches past it on every side, in logical pixels.
+const ACT_CASING: f64 = 2.0;
+
+/// The colour of the casing under every line: near black, whatever the act.
+pub fn casing_color() -> Color {
+    Color::linear(0.02, 0.024, 0.034, 0.9)
+}
+
+/// The casing of a line `length` long: the line's rectangle grown on every side, anchored at
+/// the same point (the middle of the line's start).
+fn casing_sprite(length: f64) -> Visual {
+    let size = (length + 2.0 * ACT_CASING, ACT_LINE + 2.0 * ACT_CASING);
+    Visual::Sprite(Sprite {
+        texture: SOLID,
+        source: solid(),
+        size,
+        anchor: (ACT_CASING / size.0, 0.5),
+        tint: casing_color(),
+    })
+}
 
 /// A line `length` long, anchored at the middle of its start.
 fn act_sprite(length: f64, kind: ActKind) -> Visual {
@@ -497,6 +521,8 @@ pub struct Showcase {
     /// The nodes the lines for acts between villagers are drawn with, [`MAX_ACT_LINES`] of
     /// them, each hidden while it has no act to show.
     lines: Vec<NodeId>,
+    /// The casing under each of `lines`, in the same order.
+    casings: Vec<NodeId>,
     /// The open villager's place in the village's list.
     open: Option<usize>,
     /// Which of [`SPEEDS`] the village runs at.
@@ -641,6 +667,19 @@ impl Showcase {
             Transform::IDENTITY,
         );
         scene.set_visible(ring, false);
+        let casings: Vec<NodeId> = (0..MAX_ACT_LINES)
+            .map(|_| {
+                let node = scene.add(
+                    Pass::World,
+                    None,
+                    CASINGS_LAYER,
+                    casing_sprite(0.0),
+                    Transform::IDENTITY,
+                );
+                scene.set_visible(node, false);
+                node
+            })
+            .collect();
         let lines: Vec<NodeId> = (0..MAX_ACT_LINES)
             .map(|_| {
                 let node = scene.add(
@@ -776,6 +815,7 @@ impl Showcase {
             shadows,
             ring,
             lines,
+            casings,
             open: None,
             speed: 0,
             region_rects,
@@ -978,24 +1018,26 @@ impl Showcase {
         // A line for each act between two villagers, from the middle of one figure to the
         // middle of the other. A line is put where it is at once: it has no walk to blend.
         let acts = self.act_lines();
-        for (at, &node) in self.lines.iter().enumerate() {
+        for (at, (&node, &casing)) in self.lines.iter().zip(&self.casings).enumerate() {
             let Some(act) = acts.get(at) else {
                 self.scene.set_visible(node, false);
+                self.scene.set_visible(casing, false);
                 continue;
             };
             let (from, to) = (spots[act.from], spots[act.to]);
             let (across, down) = (to.0 - from.0, to.1 - from.1);
             let length = engine_core::math::sqrt(across * across + down * down);
+            let placed = Transform {
+                translation: (from.0, from.1 - FIGURE.1 / 2.0),
+                rotation: engine_core::math::atan2(down, across),
+                ..Transform::IDENTITY
+            };
             self.scene.set_visual(node, act_sprite(length, act.kind));
-            self.scene.teleport(
-                node,
-                Transform {
-                    translation: (from.0, from.1 - FIGURE.1 / 2.0),
-                    rotation: engine_core::math::atan2(down, across),
-                    ..Transform::IDENTITY
-                },
-            );
+            self.scene.teleport(node, placed);
             self.scene.set_visible(node, true);
+            self.scene.set_visual(casing, casing_sprite(length));
+            self.scene.teleport(casing, placed);
+            self.scene.set_visible(casing, true);
         }
     }
 
@@ -1060,9 +1102,9 @@ impl Showcase {
     /// the mill and at the ford since the village began, and who is open, with what a line
     /// between two villagers is.
     pub fn notes(&self) -> [String; 3] {
-        let legend = "The redder a figure, the more it fears the mill. A wash on a region is the \
-                      heatmap of how it is felt about: red fear, green liking. The ring marks \
-                      the open villager."
+        let legend = "Redder figures fear the mill more. A wash is a region's heatmap, how the \
+                      village or the open villager feels about it: red fear, green liking. The \
+                      ring marks who is open."
             .to_owned();
         let mill = engine_minds::geography::RegionId(self.mill as u8);
         let ford = self.village.region("ford");

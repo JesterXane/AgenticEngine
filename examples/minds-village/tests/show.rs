@@ -10,9 +10,9 @@ use engine_testkit::render::{RecordingBackend, describe};
 use minds_village::plan::region_rect;
 use minds_village::region_art::keeps;
 use minds_village::show::{
-    ACTS_LAYER, ActKind, Action, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER, REGIONS_LAYER,
-    RING_LAYER, ROADS_LAYER, SHADOWS_LAYER, SHADOWS_TEXTURE, SPEEDS, STRIPS_LAYER, Showcase,
-    act_color, dot_color, figure_cell, region_texture,
+    ACTS_LAYER, ActKind, Action, CASINGS_LAYER, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER,
+    REGIONS_LAYER, RING_LAYER, ROADS_LAYER, SHADOWS_LAYER, SHADOWS_TEXTURE, SPEEDS, STRIPS_LAYER,
+    Showcase, act_color, casing_color, dot_color, figure_cell, region_texture,
 };
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
@@ -703,9 +703,15 @@ fn the_notes_under_the_map_say_what_the_picture_cannot() {
     showcase.act(Control::Speed);
     steps(&mut showcase, 900);
     let [legend, arrived, open] = showcase.notes();
-    assert!(legend.contains("redder") && legend.contains("heatmap") && legend.contains("ring"));
+    assert!(legend.contains("Redder") && legend.contains("heatmap") && legend.contains("ring"));
     // The wash is not only red any more: kindness makes a place liked (Nov 14).
     assert!(legend.contains("red fear, green liking"), "{legend}");
+    // Whose feeling the wash is: the village's, or the open villager's (the review of build
+    // 10's stills found a caption that read an open villager's wash as the village's).
+    assert!(
+        legend.contains("how the village or the open villager feels about it"),
+        "{legend}"
+    );
     // And the third note says what a line between two villagers is.
     const LINES: &str = " A line joins two villagers while one does something to the other: red a quarrel, green a kindness, blue making peace.";
     let mill = showcase.village().region("mill");
@@ -752,6 +758,48 @@ fn the_notes_under_the_map_say_what_the_picture_cannot() {
     for note in showcase.notes() {
         assert!(shown.contains(&note), "{note:?} isn't shown: {shown:?}");
     }
+}
+
+/// Each note is one line: the notes are 24 pixels apart, so one that wraps is drawn over the
+/// next. (A longer legend did exactly that in a still, Nov 14.) Checked with the font the
+/// showcase draws with, for every villager open and for one of them ill.
+#[test]
+fn each_note_under_the_map_fits_on_one_line() {
+    use engine_render::text::{Font, layout};
+    let font = Font::parse(include_str!("../../../assets/fonts/noto-sans.msdf.txt")).unwrap();
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    let one_line = |showcase: &mut Showcase| {
+        let texts = showcase.sync();
+        for note in showcase.notes() {
+            let Some((_, spec)) = texts.set.iter().find(|(_, spec)| spec.string == note) else {
+                continue; // unchanged since the last sync, and checked then
+            };
+            let laid = layout(&font, spec).unwrap();
+            assert_eq!(laid.lines, 1, "{note:?} wraps");
+        }
+    };
+    one_line(&mut showcase);
+    let names: Vec<String> = showcase
+        .village()
+        .villagers()
+        .iter()
+        .map(|villager| villager.name.clone())
+        .collect();
+    for name in &names {
+        assert!(showcase.open_named(name));
+        one_line(&mut showcase);
+    }
+    let longest = names.iter().max_by_key(|name| name.len()).unwrap();
+    assert!(showcase.open_named(longest));
+    showcase.act(Control::Ill);
+    assert!(showcase.notes()[2].contains(", ill."));
+    one_line(&mut showcase);
+    // And after the wolf, when the second note is at its longest.
+    showcase.act(Control::Wolf);
+    step(&mut showcase);
+    assert!(showcase.notes()[1].starts_with("Arrived before the wolf"));
+    one_line(&mut showcase);
 }
 
 // --- acts between villagers (Living Minds Phase 1 step 2d, build 10) ---
@@ -838,6 +886,61 @@ fn the_lines_are_above_the_figures_and_under_the_ring() {
     const {
         assert!(ACTS_LAYER > DOTS_LAYER && ACTS_LAYER < RING_LAYER);
     };
+}
+
+/// A red line on a wash of fear, or a green one on a wash of liking, is nearly the wash's own
+/// colour (the review of build 10's stills measured a quarrel's line at 240, 114, 95 on a wash
+/// of 222, 108, 86). So each line has a dark casing under it, wider than the line by two pixels
+/// a side, that reads on any wash.
+#[test]
+fn each_line_has_a_dark_casing_under_it() {
+    const {
+        assert!(CASINGS_LAYER > DOTS_LAYER && CASINGS_LAYER < ACTS_LAYER);
+    };
+    let dark = casing_color();
+    assert!(dark.r < 0.1 && dark.g < 0.1 && dark.b < 0.1 && dark.a > 0.8);
+    let mut showcase = Showcase::new(1);
+    steps(&mut showcase, 360);
+    assert!(on_layer(&drawn(showcase.scene()), CASINGS_LAYER).is_empty());
+    // The first comfort begins, and then a second beside it: a casing for each.
+    step(&mut showcase);
+    let frame = drawn(showcase.scene());
+    let (lines, casings) = (
+        on_layer(&frame, ACTS_LAYER),
+        on_layer(&frame, CASINGS_LAYER),
+    );
+    assert_eq!((lines.len(), casings.len()), (1, 1));
+    // The casing is the line's rectangle grown by two pixels on every side, turned as it is.
+    let sprite = |layer: i32| -> (f64, f64, engine_render::color::Color) {
+        let frame = showcase.scene().frame(1.0, (1920.0, 1080.0));
+        let found = frame
+            .world
+            .items
+            .iter()
+            .find_map(|item| match &item.visual {
+                engine_render::scene::Visual::Sprite(sprite) if item.layer == layer => {
+                    Some((sprite.size.0, sprite.size.1, sprite.tint))
+                }
+                _ => None,
+            });
+        found.expect("a sprite on the layer")
+    };
+    let (line, casing) = (sprite(ACTS_LAYER), sprite(CASINGS_LAYER));
+    assert!(
+        (casing.0 - line.0 - 4.0).abs() < 0.01,
+        "{line:?} {casing:?}"
+    );
+    assert!(
+        (casing.1 - line.1 - 4.0).abs() < 0.01,
+        "{line:?} {casing:?}"
+    );
+    assert_eq!(casing.2, dark);
+    steps(&mut showcase, 365);
+    assert_eq!(on_layer(&drawn(showcase.scene()), CASINGS_LAYER).len(), 2);
+    // When a line goes, its casing goes with it.
+    steps(&mut showcase, 115);
+    assert_eq!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).len(), 1);
+    assert_eq!(on_layer(&drawn(showcase.scene()), CASINGS_LAYER).len(), 1);
 }
 
 /// The open villager's panel ends on the screen, whoever is open. With acts between villagers

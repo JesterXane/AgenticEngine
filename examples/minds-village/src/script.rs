@@ -53,13 +53,13 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "02-the-wolf",
-        caption: "Six game seconds after a wolf attack at the mill. The nine villagers who saw it are reddened, the more the more they fear the mill; two of them, Patience and Peter, were leaving as it came and are in the market. The mill's wash is lighter here than in the fifth and seventh stills: it is the whole village's mean feeling, and nine of fifty fear the mill so far. The green lines in the market are villagers comforting Peter, who came in frightened.",
+        caption: "Six game seconds after a wolf attack at the mill. The nine villagers who saw it are reddened, the more the more they fear the mill; three of them were leaving as it came: Patience and Peter are in the market, and Tabitha is on the road there, with Isabel at the mill still in the middle of a quarrel with her, the red line. The mill's wash is lighter here than in the fifth and seventh stills: it is the whole village's mean feeling, and nine of fifty fear the mill so far. The green lines in the market are villagers comforting Peter, who came in frightened.",
         acts: &[Act::Press(Control::Wolf)],
         steps: 45,
     },
     Stage {
         name: "03-a-steadier-witness",
-        caption: "Winifred saw the wolf. The trait she drew is unreserved, which takes three tenths off what a frightening event does to her feeling about its place: her memory records the attack at -0.64 (the panel's \"felt\"; the event carries 0.9, which the panel doesn't show). Her mood when it came counts as well: cheer dulls a fright, and she was 0.8 cheerful. Six seconds on she fears the mill at -0.54, the least of the nine.",
+        caption: "Winifred saw the wolf. The trait she drew is unreserved, which takes three tenths off what a frightening event does to her feeling about its place: her memory records the attack at -0.64 (the panel's \"felt\"), where the event itself carries -0.9; the 0.90 beside it is how strongly she remembers it, not how it felt. Her mood when it came counts as well: cheer dulls a fright, and she was 0.8 cheerful. Six seconds on she fears the mill at -0.54, the least of the nine.",
         acts: &[Act::Open("winifred")],
         steps: 2,
     },
@@ -71,7 +71,7 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "05-the-news-spreads",
-        caption: "Two game minutes after the attack. Thirty-three of the fifty now fear the mill, as the status line counts; the less red a figure, the less it does. The mill's wash is deeper than in the second still, now that the fear is in most heads. Those who saw it are hardly talked down.",
+        caption: "Two game minutes after the attack. Thirty-three of the fifty now fear the mill, as the status line counts; the less red a figure, the less it does. The mill's wash is deeper than in the second still, now that the fear is in most heads. Those who saw it are hardly talked down. Two quarrels are under way, the red lines: Giles, who saw the wolf, with Walter at the farm, and Margery at the mill with Hugh, who is already walking to the market.",
         acts: &[
             Act::Open("isabel"),
             Act::Press(Control::Ill),
@@ -81,19 +81,19 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "06-an-elders-mind",
-        caption: "Giles, an elder who saw the wolf, in the inspector: the pace the showcase's data gives elders (moods, fears of places and memories fade at half pace), his trait, his feelings, the three villagers he is fondest of and the three he believes most stirred (with a count of the rest), every memory he holds, how much he knows and how many he perceives, and his latest choice with its chance. With a villager open the wash shows his own feeling about each place.",
+        caption: "Giles, an elder who saw the wolf, in the inspector: the pace the showcase's data gives elders (moods, fears of places and memories fade at half pace), his trait, his feelings, the three villagers he is fondest of and the three he believes most stirred (with a count of the rest), every memory he holds, how much he knows and how many he perceives, and his latest choice with its chance. That choice is the quarrel with Walter of the fifth still: it had under one chance in a hundred among the 33 things open to him, and it is what he did. With a villager open the wash shows his own feeling about each place.",
         acts: &[Act::Open("giles")],
         steps: 2,
     },
     Stage {
         name: "07-the-long-way-round",
-        caption: "Six game minutes after the attack. All fifty now fear the mill. The note under the map counts arrivals before the wolf and since: nobody went by the ford, the long way round, before the wolf, and nineteen have since, against forty at the mill. In the last two of these minutes as many go by the ford as come to the mill, seven and seven, where thirty-four came to the mill every two minutes before.",
+        caption: "Six game minutes after the attack. All fifty now fear the mill. The note under the map counts arrivals before the wolf and since: nobody went by the ford, the long way round, before the wolf, and nineteen have since, against forty at the mill. In the last two of these minutes as many go by the ford as come to the mill, seven and seven, where thirty-four came to the mill every two minutes before. The picture at this instant shows little of it: the mill stands empty, and one villager, Isaac, is on the road from the farm to the ford. The green line in the market is Luke comforting Hester.",
         acts: &[Act::Press(Control::Close)],
         steps: 1_800,
     },
     Stage {
         name: "08-an-ill-witness-an-hour-on",
-        caption: "A game hour of fast-forward later. Isabel saw the wolf and was made ill with the button six game seconds after, so everything of hers fades at half pace: she still remembers the wolf, at an intensity of 0.19. Nobody fears the mill any more, though its wash is still faintly red: fifty like it a little less than they did. Her ring is on the road north of the market: she is halfway to the green, and a villager on a road is still counted in the place it left.",
+        caption: "A game hour of fast-forward later. Isabel saw the wolf and was made ill with the button six game seconds after, so everything of hers fades at half pace: she still remembers the wolf, at an intensity of 0.19. Nobody fears the mill any more, as the status line counts. The faint red wash on the mill is her own feeling about it, -0.16: with a villager open the wash is that villager's. Her ring is on the road north of the market: she is halfway to the green, and a villager on a road is still counted in the place it left.",
         acts: &[Act::Press(Control::Speed), Act::Open("isabel")],
         steps: 1_800,
     },
@@ -105,14 +105,14 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "10-the-fear-fades",
-        caption: "Three game hours after the attack. Nobody fears the mill and it is busy again.",
+        caption: "Three game hours after the attack. Nobody fears the mill, and villagers come to it again: the note counts 2122 arrivals there since the wolf against 180 at the ford. At this instant two stand at the mill, three are walking out of it and three are on their way to it.",
         acts: &[Act::Press(Control::Close)],
         steps: 3_600,
     },
     // --- the second pass: the same village from the beginning again ---
     Stage {
         name: "11-a-quarrel",
-        caption: "The same village from the beginning again, fifty-three game seconds in. At the mill Thomas has set on Martha: the red line. Nobody rolled for a quarrel: each villager scores quarrelling with each other in sight as it scores eating or resting, from its needs, its moods and what it thinks and remembers of them, and Thomas's choice fell on this. Five others are at the mill. An act is seen by whoever is there when it is done, eight game seconds after it begins.",
+        caption: "The same village from the beginning again, fifty-three game seconds in. At the mill Thomas has set on Martha: the red line. Nobody rolled for a quarrel: each villager scores quarrelling with each other in sight as it scores eating or resting, from its needs, its moods and what it thinks and remembers of them, and Thomas's choice fell on this. Five others are counted at the mill: Clement and Matthew stand there, and Alice, Kit and Oliver are walking out of it (a villager on a road counts as in the place it left until it arrives). An act is seen by whoever is there when it is done, eight game seconds after it begins.",
         acts: &[Act::Press(Control::Speed)],
         steps: 400,
     },
@@ -124,7 +124,7 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "13-a-word-of-peace",
-        caption: "Twenty game seconds on. Two blue lines. The short one, at the mill, is Matthew having a word with Martha. The long one is Francis, at the farm, who saw Ellen set on Giles there some forty seconds ago in front of sixteen others and has begun a word with her; but she is already on the road to the mill, and an act lands only if the two are still in one place when it is done, so his will come to nothing. A word of peace is only possible for someone who saw the quarrel. The red at the orchard is Anne and Hugh, alone there and each quarrelling with the other.",
+        caption: "Twenty game seconds on. Two blue lines. The short one, at the mill, is Matthew having a word with Martha. The long one is Francis, at the farm, who saw Ellen set on Giles there some forty seconds ago in front of sixteen others and has begun a word with her; but she has already left for the mill and is most of the way there (drawn inside the mill's picture, as a walker on the last stretch of a road is), and an act lands only if the two are still counted in one place when it is done, so his will come to nothing. A word of peace is only possible for someone who saw the quarrel. The red at the orchard is Anne and Hugh, alone there and each quarrelling with the other.",
         acts: &[Act::Press(Control::Close)],
         steps: 155,
     },
@@ -142,13 +142,13 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "16-kindness-after-the-wolf",
-        caption: "Ten game seconds after the wolf. Peter saw it and came into the market 0.92 afraid; eight villagers are comforting him at once, the green lines. Comfort is drawn by the other's fear, and each comfort takes 0.3 off it. Moods also catch between those together, slowly: the others in the market who saw no wolf are no more than 0.06 afraid so far.",
+        caption: "Ten game seconds after the wolf. Peter saw it on his way out of the mill and was in the market within a second, as afraid as a villager can be; eight villagers are comforting him at once, the green lines. Comfort is drawn by the other's fear, and each comfort takes 0.3 off it. Moods also catch between those together, slowly: the others in the market who saw no wolf are no more than 0.06 afraid so far.",
         acts: &[Act::Press(Control::Close), Act::Press(Control::Wolf)],
         steps: 75,
     },
     Stage {
         name: "17-a-belief",
-        caption: "Three game seconds later, Bess, one of the eight. Her panel's beliefs say she takes Peter to be 0.96 afraid; by now he is not afraid at all. A villager acts on what it believes of another, and a belief of someone in sight closes on what is seen only over a while (half the gap every thirty game seconds), so first impressions linger: Peter went on being comforted after he had no need of it.",
+        caption: "Three game seconds later, Bess, one of the eight. Her panel's beliefs say she takes Peter to be 0.96 afraid, which he nearly was when he came in; by now he is not afraid at all. A villager acts on what it believes of another, and a belief of someone in sight closes on what is seen only over a while (half the gap every thirty game seconds), so first impressions linger: Peter went on being comforted after he had no need of it. His figure stays red all the same: the tint is his fear of the mill, the place (0.96 too, by chance), which comfort does not touch. The status line now counts ten who fear the mill: one more has been told.",
         acts: &[Act::Open("bess")],
         steps: 25,
     },

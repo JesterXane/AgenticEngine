@@ -451,6 +451,17 @@ fn percent(chance: f32) -> String {
     format!("{:.0}%", chance * 100.0)
 }
 
+/// The chance of what was chosen. It was chosen, so it had some chance: one that would round
+/// to "0%" reads "under 1%" instead.
+fn chosen(chance: f32) -> String {
+    let rounded = percent(chance);
+    if chance > 0.0 && rounded == "0%" {
+        "under 1%".to_owned()
+    } else {
+        rounded
+    }
+}
+
 /// A number as JSON. One that isn't finite has no JSON form, and is `null`.
 fn number(value: f64) -> Json {
     if value.is_finite() {
@@ -617,7 +628,7 @@ impl MindView {
                     "  {:.1} s: {} {} (of {}: {})",
                     choice.when,
                     choice.chose,
-                    percent(choice.chance),
+                    chosen(choice.chance),
                     choice.candidates,
                     likeliest.join(", ")
                 ));
@@ -785,7 +796,7 @@ impl MindView {
                 "last choice, at {:.1} s: {} {} (of {})",
                 choice.when,
                 choice.chose,
-                percent(choice.chance),
+                chosen(choice.chance),
                 choice.candidates
             ));
         }

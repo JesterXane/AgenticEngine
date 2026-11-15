@@ -69,6 +69,37 @@ fn at(showcase: &Showcase, name: &str) -> String {
     village.regions()[usize::from(village.place(named(showcase, name)).region.0)].clone()
 }
 
+/// Where a villager is walking to and how far along the road it is, if it is on one.
+fn walking(showcase: &Showcase, name: &str) -> Option<(String, f32)> {
+    let village = showcase.village();
+    village
+        .place(named(showcase, name))
+        .toward
+        .map(|(next, along)| (village.regions()[usize::from(next.0)].clone(), along))
+}
+
+/// Those walking to a region now, by name.
+fn walking_to(showcase: &Showcase, region: &str) -> Vec<String> {
+    showcase
+        .village()
+        .villagers()
+        .iter()
+        .filter(|villager| walking(showcase, &villager.name).is_some_and(|(to, _)| to == region))
+        .map(|villager| villager.name.clone())
+        .collect()
+}
+
+/// A row of a villager's panel, in the short form the showcase shows.
+fn panel_has(showcase: &Showcase, name: &str, row: &str) {
+    let panel = inspect(showcase.village().world(), named(showcase, name))
+        .unwrap()
+        .brief();
+    assert!(
+        panel.iter().any(|held| held == row),
+        "no {row:?} in {panel:#?}"
+    );
+}
+
 /// Everyone in a region, by name.
 fn those_at(showcase: &Showcase, region: &str) -> Vec<String> {
     showcase
@@ -272,6 +303,24 @@ fn the_first_pass_plays_the_wolfs_story() {
     play_to(&mut showcase, 1);
     assert_eq!(showcase.village().attacks(), 1);
     assert_eq!(afraid(&showcase), 9);
+    // Tabitha, the third who was leaving, is on the road to the market, counted at the mill,
+    // and Isabel is still in the middle of a quarrel with her. Six are comforting Peter.
+    assert_eq!(at(&showcase, "tabitha"), "mill");
+    let (to, along) = walking(&showcase, "tabitha").expect("tabitha is walking");
+    assert_eq!(to, "market");
+    assert!((0.4..0.7).contains(&along), "{along}");
+    assert_eq!(at(&showcase, "isabel"), "mill");
+    assert!(walking(&showcase, "isabel").is_none());
+    let now = lines(&showcase);
+    assert!(
+        now.contains(&line("isabel", "tabitha", ActKind::Quarrel)),
+        "{now:?}"
+    );
+    let comforting = now
+        .iter()
+        .filter(|(_, to, kind)| to == "peter" && *kind == ActKind::Kindness)
+        .count();
+    assert_eq!(comforting, 6, "{now:?}");
     // The nine who saw it are the nine who fear the mill, and each remembers the attack.
     let reddened: Vec<String> = showcase
         .village()
@@ -325,6 +374,12 @@ fn the_first_pass_plays_the_wolfs_story() {
     play_to(&mut showcase, 2);
     assert_eq!(showcase.opened(), Some("winifred"));
     on_the_screen(&showcase);
+    // The panel's row for the attack: how it felt, and how strongly it is remembered.
+    panel_has(
+        &showcase,
+        "winifred",
+        "  wolf_attack about wolf: felt -0.64, intensity 0.90",
+    );
     assert_eq!(
         showcase.village().trait_of(named(&showcase, "winifred")),
         Some("unreserved")
@@ -358,6 +413,25 @@ fn the_first_pass_plays_the_wolfs_story() {
     // 5, the news spreads, and Isabel is ill.
     play_to(&mut showcase, 4);
     assert_eq!(showcase.opened(), None);
+    // The two red lines: Giles with Walter at the farm, and Margery at the mill with Hugh,
+    // who is walking to the market.
+    assert_eq!(
+        lines(&showcase),
+        [
+            line("giles", "walter", ActKind::Quarrel),
+            line("margery", "hugh", ActKind::Quarrel),
+        ]
+    );
+    assert_eq!(at(&showcase, "giles"), "farm");
+    assert_eq!(at(&showcase, "walter"), "farm");
+    assert!(walking(&showcase, "giles").is_none() && walking(&showcase, "walter").is_none());
+    assert_eq!(at(&showcase, "margery"), "mill");
+    assert!(walking(&showcase, "margery").is_none());
+    assert_eq!(at(&showcase, "hugh"), "mill");
+    assert_eq!(
+        walking(&showcase, "hugh").expect("hugh is walking").0,
+        "market"
+    );
     assert!(showcase.village().is_ill(named(&showcase, "isabel")));
     assert!(!showcase.village().is_ill(named(&showcase, "peter")));
     assert_eq!(
@@ -379,6 +453,12 @@ fn the_first_pass_plays_the_wolfs_story() {
     // 6, an elder's mind.
     play_to(&mut showcase, 5);
     assert_eq!(showcase.opened(), Some("giles"));
+    // His latest choice: the quarrel of the fifth still, at under one chance in a hundred.
+    panel_has(
+        &showcase,
+        "giles",
+        "last choice, at 359.3 s: quarrel with walter under 1% (of 33)",
+    );
     let giles = showcase
         .village()
         .villagers()
@@ -452,6 +532,18 @@ fn the_first_pass_plays_the_wolfs_story() {
     );
     assert_eq!(before_the_wolf / 2, 34);
     assert_eq!(afraid(&showcase), 50, "all fifty fear the mill");
+    // The picture at this instant: nobody is at the mill or the ford, Isaac is on the road
+    // from the farm to the ford, and Luke is comforting Hester in the market.
+    assert!(those_at(&showcase, "mill").is_empty());
+    assert!(those_at(&showcase, "ford").is_empty());
+    assert_eq!(walking_to(&showcase, "ford"), ["isaac"]);
+    assert_eq!(at(&showcase, "isaac"), "farm");
+    assert_eq!(
+        lines(&showcase),
+        [line("luke", "hester", ActKind::Kindness)]
+    );
+    assert_eq!(at(&showcase, "luke"), "market");
+    assert_eq!(at(&showcase, "hester"), "market");
     // The second caption: the wash is lighter there than in the fifth and seventh stills.
     let wash_at_six_minutes = showcase.village().village_feeling(mill).unwrap();
     assert!(
@@ -477,6 +569,10 @@ fn the_first_pass_plays_the_wolfs_story() {
     }
     let ill = memory(&showcase, "isabel");
     assert!((ill - 0.19).abs() < 0.01, "the caption's 0.19: {ill}");
+    // Nobody fears the mill; the wash on it is her own feeling, which her panel gives.
+    assert_eq!(afraid(&showcase), 0);
+    let hers = mill_feeling(&showcase, "isabel");
+    assert!((hers + 0.16).abs() < 0.005, "the caption's -0.16: {hers}");
     // She is on the road from the market to the green, halfway along.
     assert_eq!(at(&showcase, "isabel"), "market");
     let (next, along) = showcase
@@ -510,13 +606,32 @@ fn the_first_pass_plays_the_wolfs_story() {
     play_to(&mut showcase, 9);
     assert_eq!(showcase.opened(), None);
     assert_eq!(afraid(&showcase), 0);
+    // The note's counts since the wolf, and who is where at this instant.
+    assert_eq!(
+        (
+            showcase.village().arrivals(mill) - before_the_wolf,
+            showcase.village().arrivals(ford)
+        ),
+        (2122, 180)
+    );
+    let (mut standing, mut leaving) = (Vec::new(), Vec::new());
+    for name in those_at(&showcase, "mill") {
+        if walking(&showcase, &name).is_some() {
+            leaving.push(name);
+        } else {
+            standing.push(name);
+        }
+    }
+    assert_eq!(standing, ["joan", "oliver"]);
+    assert_eq!(leaving, ["dorothy", "luke", "will"]);
+    assert_eq!(walking_to(&showcase, "mill"), ["agnes", "edmund", "rose"]);
     let before = showcase.village().arrivals(mill);
     for _ in 0..450 {
         showcase.step_alone();
     }
     assert!(
         showcase.village().arrivals(mill) - before > 100,
-        "the mill is busy again"
+        "villagers come to the mill again"
     );
 }
 
@@ -544,6 +659,17 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     for name in ["thomas", "martha", "clement", "kit", "matthew"] {
         assert!(at_the_mill.iter().any(|there| there == name), "{name}");
     }
+    // Of the five others, two stand there and three are walking out, still counted there.
+    let (mut standing, mut leaving) = (Vec::new(), Vec::new());
+    for name in &at_the_mill {
+        if walking(&showcase, name).is_some() {
+            leaving.push(name.as_str());
+        } else {
+            standing.push(name.as_str());
+        }
+    }
+    assert_eq!(standing, ["clement", "martha", "matthew", "thomas"]);
+    assert_eq!(leaving, ["alice", "kit", "oliver"]);
     // The thirteenth caption: Ellen set on Giles at the farm before this, with sixteen others
     // there.
     let ellen_on_giles = begun
@@ -635,7 +761,7 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     let ellen = showcase.village().place(named(&showcase, "ellen"));
     let (next, along) = ellen.toward.expect("ellen is walking");
     assert_eq!(showcase.village().regions()[usize::from(next.0)], "mill");
-    assert!(along > 0.5, "{along}");
+    assert!(along > 0.7, "most of the way there: {along}");
     // A word of peace needs the quarrel to have been seen: Francis saw Ellen's.
     assert!(
         remembers(&showcase, "francis", "saw_quarrel", "ellen").is_some()
@@ -736,17 +862,30 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     assert!((3.0..3.3).contains(&minutes_between), "{minutes_between}");
     assert_eq!(started("matthew", "martha", ActKind::Peace).len(), 2);
 
-    // 16, kindness after the wolf. Six seconds after it, as he came into the market, Peter was
-    // 0.92 afraid.
+    // 16, kindness after the wolf. Peter saw it on his way out of the mill and was in the
+    // market within a game second (eight steps are 1.07), as afraid as a villager can be. Six
+    // seconds after it he was still 0.92 afraid.
     for &act in STAGES[15].acts {
         perform(&mut showcase, act);
     }
-    for _ in 0..45 {
+    showcase.step_alone();
+    assert_eq!(at(&showcase, "peter"), "mill");
+    assert_eq!(
+        walking(&showcase, "peter").expect("peter is walking").0,
+        "market"
+    );
+    for _ in 1..7 {
         showcase.step_alone();
     }
     assert_eq!(at(&showcase, "peter"), "market");
     let came_in = mood(&showcase, "peter", AFRAID);
-    assert!((came_in - 0.92).abs() < 0.01, "{came_in}");
+    assert!(came_in > 0.985, "as afraid as a villager can be: {came_in}");
+    for _ in 7..45 {
+        showcase.step_alone();
+    }
+    assert_eq!(at(&showcase, "peter"), "market");
+    let six_seconds_on = mood(&showcase, "peter", AFRAID);
+    assert!((six_seconds_on - 0.92).abs() < 0.01, "{six_seconds_on}");
     for _ in 45..STAGES[15].steps {
         showcase.step_alone();
     }
@@ -759,6 +898,7 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
         "{now:?}"
     );
     assert!(now.iter().any(|(from, _, _)| from == "bess"));
+    assert_eq!(afraid(&showcase), 9, "the nine who saw it");
     // Making up cleared the quarrel from both.
     assert!(remembers(&showcase, "martha", "was_wronged", "thomas").is_none());
     assert!(remembers(&showcase, "thomas", "quarrelled", "martha").is_none());
@@ -785,6 +925,11 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     assert!(of_peter.contains("afraid 0.96"), "{of_peter}");
     let is = mood(&showcase, "peter", AFRAID);
     assert!(is < 0.005, "he is not afraid at all: {is}");
+    // His figure is red for his fear of the mill, the place, which comfort leaves alone.
+    let of_the_mill = mill_feeling(&showcase, "peter");
+    assert!((of_the_mill + 0.96).abs() < 0.005, "{of_the_mill}");
+    // And a tenth villager fears the mill by now, who was told.
+    assert_eq!(afraid(&showcase), 10);
 }
 
 #[test]
