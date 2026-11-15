@@ -48,6 +48,7 @@ pub mod sort;
 pub mod spectacle;
 pub mod sway;
 pub mod text;
+pub mod tiles;
 pub mod timing;
 pub mod trail;
 /// 2D transforms, in `engine-core` since 3c-A step 2a (`DECISIONS.md`, track G "M6 rest": bones

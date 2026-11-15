@@ -643,6 +643,31 @@ Tests: `tests/first_person.rs` (no eye by default and the flat view unchanged; t
 
 **First run, Nov 12** (track G's module test runs, `DECISIONS.md` 2026-11-12, "Track G, integration and the modules' first test runs"; unoptimized, as tests run): `tests/first_person.rs` 36 pass; `tests/ground.rs` 19 pass (with the recording backend's ground line); `tests/sorting.rs` 20 pass and `tests/motion.rs` 7 pass with M5's changes; `tests/browser_ground.rs` passes in the pinned headless Chrome on SwiftShader's WebGL2 and on WebGPU (the machine's GPU). `tests/gpu_ground.rs` (7) and `tests/gpu_sorting.rs` (1) pass on lavapipe. **On WARP every test in both fails before drawing**: creating any renderer compiles the particle pipeline (`Kind::Particles` is in `ITEM_KINDS`), and Windows' FXC, which wgpu uses for Direct3D 12 here (no `dxcompiler.dll` on the path), aborts on the particle shader with "internal error: compilation aborted unexpectedly" when wgpu's debug instance flags ask it to skip optimization. With the particle pipeline left out (a local diagnostic, not committed) all 8 pass on WARP unoptimized, and unchanged they pass in a release build, so the ground's own shader compiles and its geometry holds on WARP; the WARP failure was the particle shader's, not M5's. **Rerun the same day** after the 3c session made that shader compile under FXC unoptimized (commit 4978cbd^): `tests/gpu_ground.rs` (7) and `tests/gpu_sorting.rs` (1) pass on WARP and lavapipe. No goldens are recorded: the ground's GPU test has none by decision, and its per-pose goldens wait for the hunt scene.
 
+## Tile layers (`tiles`; the walkable village, map build 1)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 1, the tile layer"; `docs/design/minds-village-map.md`): tiles of 32 by 32 art pixels; the engine picks edge and corner pieces from what each cell is; a tile can be a short loop of frames. This is the first of the walkable village's eight builds, and the first tile layer in the renderer (`docs/research/aaa-2d-features.md` had "Tilemap. None exists").
+
+- **`TileGrid`** says what each cell is: a ground kind's index, or `EMPTY`.
+- **`TileKind`** is a ground kind: a `rank`, and its `pieces`. Sixteen pieces are indexed by which sides continue (`NORTH` 1, `EAST` 2, `SOUTH` 4, `WEST` 8); a kind with one piece uses it whatever its neighbours.
+- **`TileArt`** is a piece: its frames (`FrameImage`s, each one whole atlas image) and the `seconds` each is shown for.
+- **`sides(grid, ranks, x, y)`** is which sides of a cell continue: those whose neighbour is the same kind or ranks at least as high, and those at the map's edge. A side stops against lower ground and against an empty cell.
+- **`under(grid, ranks, x, y)`** is the kind drawn whole under a cell's own piece: the lowest-ranked of its four neighbours, where that ranks below the cell. So a piece's art is the kind itself with its stopped sides cut away to nothing, and the lower ground shows through.
+- **`TileLayer::new(grid, kinds, tile, origin, layer)`** is a grid drawn on one layer of the world pass, each cell `tile` world units square from `origin`. It is refused if a kind has neither one piece nor sixteen, a piece has no frame, a moving piece has no length, a cell names a kind there isn't, or `tile` isn't above nought.
+- **`sync(scene, view, seconds)`** brings the scene up to date: it draws the chunks (`CHUNK`, 8 cells a side) that `view`, a rectangle in world units, touches; lets go of those it no longer does; draws afresh the chunks `set(x, y, kind)` changed (a changed cell's neighbours across a chunk's edge included); and steps moving pieces to `seconds`, touching only the sprites whose frame changed.
+- **`shown()`** counts the layer's sprites in the scene, and **`clear(scene)`** takes them all out.
+
+A cell is one sprite, or two where lower ground shows under it. Sprites are tinted white and anchored at the cell's corner. For crisp pixel art the atlas the frames are in is sampled nearest (see "Atlases").
+
+**Mine, not asked (say if any should be otherwise):**
+- **It is built on sprites, with no new kind of visual and no shader:** a layer is ordinary sprite nodes, batched by their atlas like any others. With 32-unit tiles in a 480 by 270 view about three hundred cells are in view at once. Drawing a whole large map zoomed far out would want a faster path, which is not built.
+- **Edges go by four sides, sixteen pieces a kind.** Inner corners (where two stopped sides meet diagonally) are not told apart from the straight case, which the 47-piece sets some games use would do.
+- **Rank decides who is edged:** the higher kind is cut and the lower shows whole under it.
+- **The view is the caller's rectangle,** with no margin added: a game passes one a little larger than the screen if it wants chunks drawn before they scroll in.
+
+**Not built:** where the art for the sixteen pieces comes from (map build 7), a map as a game's data (map build 2), more than one layer stacked (a game makes several `TileLayer`s), and cutting tiles from one sheet image (each frame is a whole atlas image, as in "Flipbook sprites").
+
+**Tests** (`tests/tiles.rs`, 9, through the recording backend): the piece picked for grass, a lane, a lone cell, the map's edge and an empty neighbour; what shows under an edge; each cell at its place with its piece, the lower ground drawn first; nothing for an empty cell; a one-piece kind; only the chunks in view, as the view moves, leaves the map, and after `clear`; a changed cell and its neighbours; frames stepping in time with the count of sprites unchanged; and the five ways a layer is refused. They did not build before the code existed.
+
 ## Open
 
 - **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later. The same holds for layer groups and their blur: a game sets them in `load`, so focus pulls wait for that hook. Fog lives in the scene and can change every step.
