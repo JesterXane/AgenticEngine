@@ -216,6 +216,145 @@ mod native {
         }
         scene.teleport(rig.root, at);
         println!("{frames}");
+        beetle(&gpu, &mut renderer, &folder)
+    }
+
+    /// One frame of `scene` in a tile of `size`, read back.
+    fn shoot(
+        gpu: &Gpu,
+        renderer: &mut Renderer,
+        scene: &mut Scene,
+        size: (u32, u32),
+    ) -> Result<Vec<u8>, String> {
+        let tile = (f64::from(size.0), f64::from(size.1));
+        let target = Target::new(gpu, size);
+        let frame = scene.frame(1.0, tile);
+        renderer.render(gpu, &frame, tile, &target, sky());
+        block_on(read_rgba(gpu, &target))
+    }
+
+    /// Writes `rgba` (a tile of `size`) as a PNG at `path`.
+    fn save(path: &str, size: (u32, u32), rgba: Vec<u8>) -> Result<(), String> {
+        std::fs::write(path, Image::new(size, rgba)?.encode_png()?).map_err(|e| e.to_string())
+    }
+
+    /// The thorn-beetle (step 4): `thorn-beetle-clips.png`, one row a clip (the rest pose and idle
+    /// at 0, 0.5, 1 and 1.5 s; the patrol at eight even steps through its 0.9 s; the turn at 0,
+    /// 0.09, 0.18, 0.27 and 0.36 s), each tile also alone, and in `frames/` at 30 a second its idle
+    /// once round (`beetle-idle-`) and a patrol (`beetle-patrol-`): two cycles carried right at
+    /// the patrol speed, the turn, the root flipped, and two cycles back.
+    fn beetle(gpu: &Gpu, renderer: &mut Renderer, folder: &str) -> Result<(), String> {
+        use bar_test::thorn_beetle::{self as beetle, IDLE, PATROL, PATROL_SPEED, RIG, TURN};
+        const TILE: (f64, f64) = (420.0, 260.0);
+        const SCALE: f64 = 0.33;
+        let size = (TILE.0 as u32, TILE.1 as u32);
+        RIG.load(gpu, renderer)?;
+        let skeleton = RIG.skeleton();
+        let slots = RIG.slots();
+        engine_core::slots::check_slots(&skeleton, &slots)?;
+        let clips = beetle::bone_clips();
+        for clip in &clips {
+            clip.check(&skeleton)?;
+        }
+        let mut scene = Scene::new();
+        let mut at = Transform::at(TILE.0 * 0.5, TILE.1 - 20.0);
+        at.scale = (SCALE, SCALE);
+        let rig = add_rig(&mut scene, Pass::World, None, 1, at, &skeleton);
+        add_slots(&mut scene, &rig, &slots, &[&RIG.skin()]);
+        scene.teleport_view(View::new((TILE.0 * 0.5, TILE.1 * 0.5), 1.0));
+
+        let rest = skeleton.setup_pose();
+        let rows: Vec<(&str, Vec<Tile>)> = vec![
+            (
+                "idle",
+                [None]
+                    .into_iter()
+                    .chain([0.0, 0.5, 1.0, 1.5].map(|t| Some((IDLE, t))))
+                    .collect(),
+            ),
+            (
+                "patrol",
+                (0..8)
+                    .map(|i| Some((PATROL, f64::from(i) * 0.9 / 8.0)))
+                    .collect(),
+            ),
+            (
+                "turn",
+                [0.0, 0.09, 0.18, 0.27, 0.36]
+                    .map(|t| Some((TURN, t)))
+                    .to_vec(),
+            ),
+        ];
+        let columns = rows.iter().map(|(_, r)| r.len()).max().unwrap_or(1) as u32;
+        let sheet_size = (size.0 * columns, size.1 * rows.len() as u32);
+        let mut sheet = vec![0u8; (sheet_size.0 * sheet_size.1 * 4) as usize];
+        for (row, (name, tiles)) in rows.iter().enumerate() {
+            for (column, tile) in tiles.iter().enumerate() {
+                let pose = match tile {
+                    None => rest.clone(),
+                    Some((clip, time)) => beetle::pose_at(&skeleton, &clips, *clip, *time),
+                };
+                for (node, local) in rig.bones.iter().zip(&pose.local) {
+                    scene.teleport(*node, *local);
+                }
+                let rgba = shoot(gpu, renderer, &mut scene, size)?;
+                for y in 0..size.1 {
+                    let from = (y * size.0 * 4) as usize;
+                    let to = (((row as u32 * size.1 + y) * sheet_size.0 + column as u32 * size.0)
+                        * 4) as usize;
+                    sheet[to..to + (size.0 * 4) as usize]
+                        .copy_from_slice(&rgba[from..from + (size.0 * 4) as usize]);
+                }
+                save(
+                    &format!("{folder}/thorn-beetle-{name}-{column}.png"),
+                    size,
+                    rgba,
+                )?;
+            }
+        }
+        let path = format!("{folder}/thorn-beetle-clips.png");
+        save(&path, sheet_size, sheet)?;
+        println!("{path}");
+
+        let frames = format!("{folder}/frames");
+        let fps = 30.0;
+        let walk = 1.8;
+        let turn = beetle::CLIPS[TURN.0 as usize].1;
+        let travel = PATROL_SPEED * SCALE * walk;
+        let start = TILE.0 * 0.5 - travel * 0.5;
+        let idle = (beetle::CLIPS[IDLE.0 as usize].1 * fps).round() as u32;
+        for i in 0..idle {
+            let pose = beetle::pose_at(&skeleton, &clips, IDLE, f64::from(i) / fps);
+            for (node, local) in rig.bones.iter().zip(&pose.local) {
+                scene.teleport(*node, *local);
+            }
+            let rgba = shoot(gpu, renderer, &mut scene, size)?;
+            save(&format!("{frames}/beetle-idle-{i:03}.png"), size, rgba)?;
+        }
+        let count = ((2.0 * walk + turn) * fps).round() as u32;
+        for i in 0..count {
+            let t = f64::from(i) / fps;
+            let mut root = at;
+            let pose = if t < walk {
+                root.translation.0 = start + PATROL_SPEED * SCALE * t;
+                beetle::pose_at(&skeleton, &clips, PATROL, t % 0.9)
+            } else if t < walk + turn {
+                root.translation.0 = start + travel;
+                beetle::pose_at(&skeleton, &clips, TURN, t - walk)
+            } else {
+                let back = t - walk - turn;
+                root.translation.0 = start + travel - PATROL_SPEED * SCALE * back;
+                root.scale.0 = -SCALE;
+                beetle::pose_at(&skeleton, &clips, PATROL, back % 0.9)
+            };
+            for (node, local) in rig.bones.iter().zip(&pose.local) {
+                scene.teleport(*node, *local);
+            }
+            scene.teleport(rig.root, root);
+            let rgba = shoot(gpu, renderer, &mut scene, size)?;
+            save(&format!("{frames}/beetle-patrol-{i:03}.png"), size, rgba)?;
+        }
+        println!("{frames}/beetle-*");
         Ok(())
     }
 }
