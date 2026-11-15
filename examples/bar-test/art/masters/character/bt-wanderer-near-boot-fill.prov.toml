@@ -4588,3 +4588,710 @@ variant = 15
 tile = 27
 sheet = "wanderer-fills"
 round = 2
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 0
+file = "v000.png"
+sha256 = "2e4438135d4d6151065ef6b808de50857cd46420760a5f15a5e08639eb373824"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9621514114607772
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-2.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-2.png`: similarity 0.962, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 0
+file = "v000.png"
+sha256 = "2e4438135d4d6151065ef6b808de50857cd46420760a5f15a5e08639eb373824"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 1
+file = "v001.png"
+sha256 = "f17bf6fbd2811dbaf75bc59b58e6a0df7356b0b319bddeb7e9824ef75665662b"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9621514114607772
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-1.png`: similarity 0.962, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 1
+file = "v001.png"
+sha256 = "f17bf6fbd2811dbaf75bc59b58e6a0df7356b0b319bddeb7e9824ef75665662b"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 2
+file = "v002.png"
+sha256 = "4943671bfa8dfd4fc40664c7afabac2a7d977fd20f3e520039a10c52a9b89a4c"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9638956464243136
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-1.png`: similarity 0.964, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 2
+file = "v002.png"
+sha256 = "4943671bfa8dfd4fc40664c7afabac2a7d977fd20f3e520039a10c52a9b89a4c"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 3
+file = "v003.png"
+sha256 = "ef4e64135344a242248a9266d6d69988cf35d42221c1cb7eea6ad64964725c4c"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9614697329033797
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-5.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-5.png`: similarity 0.961, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 3
+file = "v003.png"
+sha256 = "ef4e64135344a242248a9266d6d69988cf35d42221c1cb7eea6ad64964725c4c"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 4
+file = "v004.png"
+sha256 = "cdab94ccb19eee0312cef1479283f8ce7434624297cecbc8833f610bf5c328ee"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9422527275017932
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 4
+file = "v004.png"
+sha256 = "cdab94ccb19eee0312cef1479283f8ce7434624297cecbc8833f610bf5c328ee"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 5
+file = "v005.png"
+sha256 = "39f82620c37871611f3f29768cf3f5f226074fe625c46d93fa89112d8d0eea7f"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9958998416580187
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.996, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 5
+file = "v005.png"
+sha256 = "39f82620c37871611f3f29768cf3f5f226074fe625c46d93fa89112d8d0eea7f"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 6
+file = "v006.png"
+sha256 = "a4849bfed8dd2a5d63ea9b8c3f40748cbf75a156cf679e0db8f2aa49bb489e04"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.989455821140145
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.989, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 6
+file = "v006.png"
+sha256 = "a4849bfed8dd2a5d63ea9b8c3f40748cbf75a156cf679e0db8f2aa49bb489e04"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 7
+file = "v007.png"
+sha256 = "ddf069181f57cbfba288d08c650f081c27f9a028e8f9e8bc30aa92568938807e"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9807709035055735
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-1.png`: similarity 0.981, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 7
+file = "v007.png"
+sha256 = "ddf069181f57cbfba288d08c650f081c27f9a028e8f9e8bc30aa92568938807e"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 8
+file = "v008.png"
+sha256 = "59a0b6aab99a33db2275ecdd9b71f0d3da641203e84249cad2d547a528e2cd0a"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9614697329033797
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.961, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 8
+file = "v008.png"
+sha256 = "59a0b6aab99a33db2275ecdd9b71f0d3da641203e84249cad2d547a528e2cd0a"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 9
+file = "v009.png"
+sha256 = "1e60c1c1a9aa3706ffc112eb892e89d0c2cc0742f5276a812e726e31224ef7ab"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9689990341476994
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-1.png`: similarity 0.969, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 9
+file = "v009.png"
+sha256 = "1e60c1c1a9aa3706ffc112eb892e89d0c2cc0742f5276a812e726e31224ef7ab"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 10
+file = "v010.png"
+sha256 = "4f3c59d4b0536018a1bcca657d2cb59d9da215c51cf285d4f1e7295250c394fb"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9826930364656818
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-1.png`: similarity 0.983, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 10
+file = "v010.png"
+sha256 = "4f3c59d4b0536018a1bcca657d2cb59d9da215c51cf285d4f1e7295250c394fb"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 11
+file = "v011.png"
+sha256 = "98a6b10eb09f5cdd862a843539af3d6345290377e31674e58c1c66add943a733"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9737518199035312
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-2.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-2.png`: similarity 0.974, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 11
+file = "v011.png"
+sha256 = "98a6b10eb09f5cdd862a843539af3d6345290377e31674e58c1c66add943a733"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 12
+file = "v012.png"
+sha256 = "cabb41654822da27ce081270ceb4fd1c2a5ac1cf428d79428dfd37051f33cbda"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9847311678317866
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.985, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 12
+file = "v012.png"
+sha256 = "cabb41654822da27ce081270ceb4fd1c2a5ac1cf428d79428dfd37051f33cbda"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 13
+file = "v013.png"
+sha256 = "029b6ba5886eff1e5c0de82b19f9efaef8a68725504cd4501acebbbb0b44f7a4"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9923630136198741
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.992, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 13
+file = "v013.png"
+sha256 = "029b6ba5886eff1e5c0de82b19f9efaef8a68725504cd4501acebbbb0b44f7a4"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 14
+file = "v014.png"
+sha256 = "f2169b43c502f49019a56d4a18bdfaedcb95ea55add06e98d215799fca428d26"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9760077823100652
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.976, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 14
+file = "v014.png"
+sha256 = "f2169b43c502f49019a56d4a18bdfaedcb95ea55add06e98d215799fca428d26"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 15
+file = "v015.png"
+sha256 = "e920637aa402dd65ffaff3327cd8335fe2dae56c9d4726c3f9f3697b2c5afbbb"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9569626813313358
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.957, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 15
+file = "v015.png"
+sha256 = "e920637aa402dd65ffaff3327cd8335fe2dae56c9d4726c3f9f3697b2c5afbbb"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 16
+file = "v016.png"
+sha256 = "9170710da7de077bb80cd7ac0627df120724f225c3518c0bf1a2aa4439801b87"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9766190530082735
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-2.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-2.png`: similarity 0.977, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 16
+file = "v016.png"
+sha256 = "9170710da7de077bb80cd7ac0627df120724f225c3518c0bf1a2aa4439801b87"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 17
+file = "v017.png"
+sha256 = "e7601e1278552881f09ba6d82cb13e7f106e5443c6ff73fd740d001585ac2618"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.986248054808297
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-1.png`: similarity 0.986, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 17
+file = "v017.png"
+sha256 = "e7601e1278552881f09ba6d82cb13e7f106e5443c6ff73fd740d001585ac2618"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 18
+file = "v018.png"
+sha256 = "9e9f93c5593962a57fa37c4170cc81cf69085d76676286816da56823a3b80fa0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9790691147241309
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-1.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-1.png`: similarity 0.979, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 18
+file = "v018.png"
+sha256 = "9e9f93c5593962a57fa37c4170cc81cf69085d76676286816da56823a3b80fa0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 19
+file = "v019.png"
+sha256 = "00a01b49cb8c91622e456b997c9fdc75ec6eb975e54c02a2be06156993c2abf8"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9670025210947752
+masters_hash = "15a46ef51e06fb1f"
+nearest = "bt-wanderer-near-boot-fill-3.png"
+findings = ["report near_duplicate: nearly the same as `bt-wanderer-near-boot-fill-3.png`: similarity 0.967, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-14"
+variant = 19
+file = "v019.png"
+sha256 = "00a01b49cb8c91622e456b997c9fdc75ec6eb975e54c02a2be06156993c2abf8"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5899736147757256
+cast_hash = "a3ac72dca32a3b8f"
+nearest = "bt-wanderer-far-boot-fill-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 16
+tile = 8
+sheet = "wanderer-fills-rest"
+round = 3
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 17
+tile = 9
+sheet = "wanderer-fills-rest"
+round = 3
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 18
+tile = 10
+sheet = "wanderer-fills-rest"
+round = 3
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-15"
+variant = 18
+sheet = "wanderer-fills-rest"
+master = "bt-wanderer-near-boot-fill-6.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 19
+tile = 11
+sheet = "wanderer-fills-rest"
+round = 3
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 16
+tile = 8
+sheet = "wanderer-fills"
+round = 3
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-15"
+variant = 16
+sheet = "wanderer-fills"
+master = "bt-wanderer-near-boot-fill-7.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 17
+tile = 9
+sheet = "wanderer-fills"
+round = 3
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 18
+tile = 10
+sheet = "wanderer-fills"
+round = 3
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 19
+tile = 11
+sheet = "wanderer-fills"
+round = 3

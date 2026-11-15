@@ -62,7 +62,7 @@ pub const PARTS: [Part; 9] = [
         pivot: (520.0, 560.0),
         crop: (314, 274, 376, 572),
         scale: 1,
-        picture: art!("masters/character/bt-wanderer-body-fill-1.png"),
+        picture: art!("masters/character/bt-wanderer-body-fill-5.png"),
         mask: art!("rigs/wanderer-body.mask.png"),
     },
     Part {
@@ -89,7 +89,7 @@ pub const PARTS: [Part; 9] = [
         pivot: (485.0, 815.0),
         crop: (414, 754, 159, 249),
         scale: 4,
-        picture: art!("masters/character/bt-wanderer-near-boot-fill-1.png"),
+        picture: art!("masters/character/bt-wanderer-near-boot-fill-7.png"),
         mask: art!("rigs/wanderer-near-boot.mask.png"),
     },
     Part {
@@ -125,7 +125,7 @@ pub const PARTS: [Part; 9] = [
         pivot: (455.0, 545.0),
         crop: (394, 516, 91, 91),
         scale: 8,
-        picture: art!("masters/character/bt-wanderer-near-hand-fill-1.png"),
+        picture: art!("masters/character/bt-wanderer-near-hand-fill-2.png"),
         mask: art!("rigs/wanderer-near-hand.mask.png"),
     },
     Part {
