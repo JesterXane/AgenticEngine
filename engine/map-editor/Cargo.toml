@@ -18,5 +18,16 @@ engine-map = { path = "../map" }
 # Without runtime text, as the other tools take it.
 engine-render = { path = "../render", default-features = false }
 
+# The window the program opens.
+engine-host = { path = "../host" }
+# Input frames, and insets for the panel's padding.
+engine-platform = { path = "../platform" }
+# The panel's buttons and labels.
+engine-ui = { path = "../ui" }
+
+[dev-dependencies]
+# The recording render backend and `describe`.
+engine-testkit = { path = "../testkit" }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

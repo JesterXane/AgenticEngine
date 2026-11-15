@@ -9,6 +9,7 @@
 
 use engine_map::{Map, Thing};
 
+pub mod app;
 pub mod plan;
 
 /// The most strokes kept to undo.
@@ -61,6 +62,9 @@ pub struct Editor {
     /// Whether the stroke in hand has changed the map yet, and so been given its undo.
     touched: bool,
     brush: u32,
+    /// Goes up whenever the map changes, by a stroke, an undo or a redo: what draws the map
+    /// reads it to know when to look again.
+    revision: u64,
     clip: Option<Clip>,
     hidden: Vec<Layer>,
 }
@@ -75,6 +79,7 @@ impl Editor {
             redo: Vec::new(),
             touched: false,
             brush: 1,
+            revision: 0,
             clip: None,
             hidden: Vec::new(),
         }
@@ -83,6 +88,12 @@ impl Editor {
     /// The map as it now is.
     pub fn map(&self) -> &Map {
         &self.map
+    }
+
+    /// A number that goes up whenever the map changes: by a change in a stroke, an undo or a
+    /// redo.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Whether the map differs from how it was opened or last saved.
@@ -105,6 +116,7 @@ impl Editor {
 
     /// Called just before the map is changed: gives the stroke in hand its undo, once.
     fn touch(&mut self) {
+        self.revision += 1;
         if !self.touched {
             self.touched = true;
             self.undo.push(self.map.clone());
@@ -126,6 +138,7 @@ impl Editor {
             return false;
         };
         self.redo.push(std::mem::replace(&mut self.map, before));
+        self.revision += 1;
         self.touched = false;
         true
     }
@@ -136,6 +149,7 @@ impl Editor {
             return false;
         };
         self.undo.push(std::mem::replace(&mut self.map, after));
+        self.revision += 1;
         self.touched = false;
         true
     }

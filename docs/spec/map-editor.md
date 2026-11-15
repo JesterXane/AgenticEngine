@@ -23,8 +23,35 @@ The library holds everything the editor does to a map and to its own view of it.
 - `cell_at(point)` is the cell under a point of the window; `cells_in_view()` the cells the window shows, for drawing only those.
 - `minimap(width)` is the minimap's size, the whole map in its own shape; `minimap_frame(width)` the part in view as a rectangle on it; `minimap_click(width, point)` moves the view there.
 
+## The program (`app`, and the `map-editor` binary)
+
+**`cargo run -p engine-map-editor --bin map-editor --release -- <map.json>`** opens the editor in a window on a map file. For the showcase village: `examples/minds-village/map/village.map.json`.
+
+`app::App` is the program without its window: it holds an `Editor` and its `ViewPort`, draws them into a scene, and turns a step's input into the editor's calls. The binary gives it a window, and writes the file when a save is asked for.
+
+**On screen** (a fixed 1,920 by 1,080 view): the map fills the window, drawn through the renderer's tile layer (`docs/spec/render.md`, "Tile layers") in a plain colour for each ground until the village's art exists; each named place is tinted over its cells; a thing is a brown rectangle; lines run between the cells while a cell is at least half its size; the brush is outlined under the pointer, and a selected region is outlined. A panel at the right has the tools, the map's grounds, its named places, the kinds of thing, the brush, undo and redo, copy and paste, save, the four layers, three lines of status, and the minimap with the part in view edged on it.
+
+**The mouse.**
+- The left button uses the tool in hand on the cell under the pointer.
+- The right or the middle button drags the map.
+- The wheel zooms about the pointer.
+- A click on the minimap moves the view there.
+
+**The tools.**
+- **Paint** lays the chosen ground under the brush for as long as the button is held; a drag is one stroke to undo.
+- **Fill** floods from the cell clicked.
+- **Mark** gives the cells under the brush to the chosen named place, or to none. "+ new" adds a place called `place_1`, `place_2` and so on.
+- **Thing** puts the chosen kind down where clicked (a house and a stall four cells by three, a hearth seven by five, a forge six by five, a field marker and a well one cell), or picks up the thing clicked and puts its corner where the button is let go.
+- **Erase** takes away the thing clicked.
+- **Select** drags out a region; Copy copies it and Paste puts it down with its corner at the pointer.
+
+**The keys.** `[` and `]` shrink and grow the brush. With Control held: Z undoes, Y does again, C copies, V pastes, S saves.
+
+**`cargo run -p engine-map-editor --bin map-editor-shot --release -- <map.json> <out folder>`** renders the editor on this machine's GPU with no window, as the Living Minds showcase takes its stills, and writes two pictures: as it opens, and zoomed out with a region selected. It is how the program's drawing was checked: on Nov 15 both pictures of the village's map showed the map, the tints, the things, the grid, the panel with every label, the status lines and the minimap. The first run showed a panel with no words, which was the shot tool dropping all but its last draw's text changes; the window program keeps them.
+
 ## Mine, not asked (say if any should be otherwise)
 
+- **Which button and key does what,** the panel's layout, the six kinds of thing it offers and their sizes, and the colours of the tints.
 - **Undo keeps whole copies of the map,** one a stroke, up to 100. Simple and exact; a 256 by 192 map is about a hundred kilobytes a stroke.
 - **A thing is named by the editor,** since the engine's UI has no text entry yet (`docs/spec/ui.md`). A name can be changed in the map's file.
 - **A named place gets its file letter from the editor,** in the order a to z, A to Z, 0 to 9: sixty-two places.
@@ -54,17 +81,22 @@ A map of 256 by 192 cells is too much to write a letter at a time, so the assist
 
 ## Not built
 
-- **The window program:**
- drawing the map through the tile layer, the tools' buttons and lists, the mouse and keys, opening and saving a file.
+- **Typing a name.** A new place is `place_N` and a thing `kind_N`; a name is changed in the map's file. The engine's UI has a text field, which the panel does not use yet.
+- **Doors and insides,** which come with map build 5.
+- **The far zoom has not been measured.** Zoomed all the way out the whole 256 by 192 map is tens of thousands of sprites.
 - **Art.** Until the village's art exists the program draws plain coloured squares.
+
+**Not run:** the `map-editor` binary in a real window. It builds, and its program is tested through `App` and rendered offscreen; nobody has yet clicked in it.
 
 ## Tests
 
-Native, Nov 15, all 24 passing. `tests/editor.rs`, 10: the brush at each size and at the map's edge; a fill stopped by a wall of water and by corners; named places added and marked; things put down, named, moved and taken away; strokes undone and done again, and forgotten after a new stroke; saving; a region copied with its ground, places and the things inside it, pasted elsewhere and at the edge; layers hidden and shown; the view's scrolling, zooming and cell under a point, and the cells in view; and the minimap's size, frame and click.
+Native, Nov 15, all 35 passing. `tests/editor.rs`, 10: the brush at each size and at the map's edge; a fill stopped by a wall of water and by corners; named places added and marked; things put down, named, moved and taken away; strokes undone and done again, and forgotten after a new stroke; saving; a region copied with its ground, places and the things inside it, pasted elsewhere and at the edge; layers hidden and shown; the view's scrolling, zooming and cell under a point, and the cells in view; and the minimap's size, frame and click.
 
 `tests/plan.rs`, 10: a plan of only its fill; a rectangle and what falls off the map; a band through its points and a dab; a ragged patch the same for the same seed; later steps over earlier; named places and things; a thing given its own name; eight problems in one plan each at its path; a map drawn small; and a sheet of three.
 
 `tests/village_plans.rs`, 4, on the showcase village's two candidates and the kept map: the kept map is candidate A as laid out (until it is first painted on); each is 256 by 192 with the nine places, the nine things the minds know by name and fifteen houses; every thing and every place can be walked to from the farmhouse; and with the ford and the bridge both shut the east bank can't be reached, while either alone is a way across.
 
-They did not build before the code existed.
+`tests/app.rs`, 11, the program driven by pointer moves, presses, the wheel and keys, with the recording render backend: what a small map shows as it opens (a sprite a cell, the tint, the house, the grid, a button for everything, the status); a click and a held drag painting, undone as one; the brush by its keys and buttons; the fill tool; marking a place and adding one; a thing put down, dragged and erased; a region selected, copied and pasted at the pointer, and not from the panel; undo, redo and save from keys and buttons; dragging with the right button and zooming with the wheel, and not over the panel; a click on the minimap; and each layer hidden and shown, with the grid left off when zoomed far out.
+
+They did not build before the code existed, except `tests/app.rs`: the program was written first and its tests second, and two faults found while writing the tests (a drag that jumped on the step the button went down, and Paste pasting under the panel) were fixed before the first run.
 

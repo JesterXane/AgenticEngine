@@ -2973,8 +2973,12 @@ name = "engine-map-editor"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-host",
  "engine-map",
+ "engine-platform",
  "engine-render",
+ "engine-testkit",
+ "engine-ui",
  "wasm-bindgen-test",
 ]
 
