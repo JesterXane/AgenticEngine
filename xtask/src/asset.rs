@@ -2505,12 +2505,12 @@ impl Command {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::comfy_runner::tests::{ID, PROMPT_OK, SYSTEM_STATS, VIEW_PNG, stand_in};
 
     const MINIMAL: &str = include_str!("../../engine/agent/tests/fixtures/minimal.toml");
-    const BOTTLE: &str =
+    pub(crate) const BOTTLE: &str =
         include_str!("../../engine/agent/tests/fixtures/recipes/test-bottle.recipe.toml");
     const LAMP: &str =
         include_str!("../../engine/agent/tests/fixtures/recipes/test-lamp.recipe.toml");
@@ -2524,7 +2524,7 @@ mod tests {
 
     /// A fresh art folder in the temp folder, laid out as decided, holding the engine's test
     /// bible, settings, two recipes and their workflow template.
-    fn art(name: &str) -> Art {
+    pub(crate) fn art(name: &str) -> Art {
         let root = std::env::temp_dir().join(format!("xtask-asset-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let put = |path: &str, bytes: &[u8]| {
@@ -2541,7 +2541,7 @@ mod tests {
         Art::new(root)
     }
 
-    fn put(art: &Art, path: &str, bytes: &[u8]) {
+    pub(crate) fn put(art: &Art, path: &str, bytes: &[u8]) {
         let path = art.root.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
@@ -2605,7 +2605,7 @@ mod tests {
 
     /// A log as the contact sheet leaves it beside the masters: `bytes` generated as variant 0
     /// of `recipe`, then kept by the owner as `master`.
-    fn kept_log(recipe: &str, bytes: &[u8], master: &str) -> String {
+    pub(crate) fn kept_log(recipe: &str, bytes: &[u8], master: &str) -> String {
         let recipe = Recipe::parse(recipe).unwrap();
         let generated = generated(0, bytes);
         let log = provenance::append(

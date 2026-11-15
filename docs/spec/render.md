@@ -146,6 +146,14 @@ Tests: `tests/gpu.rs` (the native tier and its capabilities, the adapter's own l
     - Missing characters draw .notdef. Spaces advance without drawing.
     - Errors: a size or line height that isn't positive, or an outline plus shadow blur wider than the font reaches (4 texels: 1/12 em for the default bake).
 
+## The default font (`default_font`; track G, packaging a game outside the engine, step E11)
+
+**Decided** (Nov 15): Q5 (a) of `docs/design/g-game-packaging.md`, `DECISIONS.md`, 2026-11-15, "Track G, packaging a game that lives outside the engine": the engine exposes its baked default font, so a game uses it through the crate (and, under a pinned git dependency, gets the pinned commit's font) instead of `include_bytes!` of the engine's path beside it.
+- `default_font::METRICS` (the metrics text) and `default_font::PAGES` (each page's file name and PNG bytes) are `assets/fonts/noto-sans.msdf.txt` and `noto-sans-0.msdf.png`, included at compile time, so a game that never names them carries none of them. `font()` parses the metrics; `pages()` decodes the pages in the order the metrics name them, for `Renderer::add_font`. Available without the `runtime-text` feature.
+- That a Cargo git dependency's checkout holds the whole repository, so the include path outside the crate's folder still finds the files, is my reading of Cargo's git sources, not confirmed until the first pinned build.
+- Mine, not asked: the module's name and its two constants and two functions. Not changed: the examples still include the files by path; harvest-1621 moving to the API is its own step.
+- Tests (`tests/default_font.rs`, native and Wasm; written first; first run 2026-11-15, 3 of 3 natively and 3 of 3 as Wasm in Node): `the_default_fonts_bytes_are_the_baked_files`, `every_page_the_metrics_name_is_given_at_its_size`, `the_default_font_draws_the_latin_letters`.
+
 ## Runtime text (`runtime_text` and `glyphs`, step 5b)
 
 - **The `runtime-text` feature** (on by default) adds cosmic-text `=0.19.0` with only `std` and `swash`, so no system fonts are read. It adds about 1.4 MB of wasm code (measured on a -O3 test binary). An MSDF-only game turns default features off. engine-testkit and xtask depend on engine-render without default features, so `--no-default-features` really reaches its tests.

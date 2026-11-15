@@ -102,3 +102,32 @@ async fn a_missing_file_fails_and_retries() {
         other => panic!("{other:?}"),
     }
 }
+
+#[wasm_bindgen_test]
+async fn a_fetched_packs_size_comes_from_its_index() {
+    // The game doesn't know the pack's size (track G, packaging a game outside the engine, Q6
+    // (a), step E12): the fetcher reports the pack's index from its first bytes.
+    let pack = write_pack(&[("logo.png", &[7u8; 5000][..])]).unwrap();
+    let file = base64::encode(&pack);
+    let mut loader = Loader::new(
+        vec![GroupSpec {
+            name: "title".into(),
+            packs: vec![PackSpec::size_from_index(&file)],
+            optional: false,
+        }],
+        RetryPolicy {
+            attempts: 1,
+            first_delay_ns: MS,
+            max_delay_ns: MS,
+        },
+    );
+    let mut fetcher = WebFetcher::new("data:application/octet-stream;base64,");
+    loader.request("title");
+    assert_eq!(loader.progress("title").total, 0);
+    fetcher.run(loader.poll(0));
+    settle(&fetcher).await;
+    fetcher.apply(&mut loader, 0);
+    let progress = loader.progress("title");
+    assert_eq!(progress.total, pack.len() as u64);
+    assert_eq!(progress.received, pack.len() as u64);
+}

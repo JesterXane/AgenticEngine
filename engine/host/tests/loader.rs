@@ -397,3 +397,143 @@ fn a_scripted_load_replays_to_its_golden_hashes() {
     }
     assert_golden(&checkpoints, &LOADER_GOLDEN);
 }
+
+// A pack's size learned from its own index (track G, packaging a game outside the engine, Q6
+// (a), step E12): the game is compiled before its packs are made, so it can't know their sizes.
+
+/// A loader whose title pack's size isn't known when the game is built.
+fn unsized_loader() -> Loader {
+    Loader::new(
+        vec![GroupSpec {
+            name: "title".into(),
+            packs: vec![PackSpec::size_from_index("title.pck")],
+            optional: false,
+        }],
+        policy(),
+    )
+}
+
+/// The pack's first bytes, up to the end of its index.
+fn index_bytes(pack: &[u8]) -> Vec<u8> {
+    let index = engine_host::pack::read_index(pack).unwrap();
+    pack[..index.data_start as usize].to_vec()
+}
+
+#[test]
+fn a_pack_with_its_size_from_its_index_says_so() {
+    assert_eq!(
+        PackSpec::size_from_index("title.pck"),
+        PackSpec {
+            file: "title.pck".into(),
+            size: 0,
+        }
+    );
+}
+
+#[test]
+fn a_packs_size_is_learned_from_its_index_as_its_first_bytes_arrive() {
+    let pack = title_pack();
+    let total = pack.len() as u64;
+    let mut loader = unsized_loader();
+    loader.request("title");
+    loader.poll(0);
+    // Before the index: no total, and the bytes so far aren't counted against nothing.
+    assert_eq!(loader.progress("title").total, 0);
+    loader.fetch_progress("title.pck", 10);
+    assert_eq!(loader.progress("title").received, 0);
+    assert_eq!(loader.progress("title").fraction(), 0.0);
+    assert!(
+        !loader.fetch_head("title.pck", &pack[..10]),
+        "ten bytes don't hold the index"
+    );
+    assert_eq!(loader.progress("title").total, 0);
+    // The index arrives: the pack's whole length is its total.
+    let head = index_bytes(&pack);
+    assert!(loader.fetch_head("title.pck", &head));
+    assert_eq!(loader.progress("title").total, total);
+    loader.fetch_progress("title.pck", head.len() as u64);
+    assert_eq!(loader.progress("title").received, head.len() as u64);
+    let half = head.len() as f64 / (2.0 * total as f64);
+    assert!((loader.progress("title").fraction() - half).abs() < 1e-12);
+    loader.fetch_done("title.pck", pack, 0);
+    let p = loader.progress("title");
+    assert_eq!((p.received, p.total, p.to_decode), (total, total, 2));
+}
+
+#[test]
+fn a_pack_whose_index_wasnt_reported_learns_its_size_when_it_arrives_whole() {
+    // Natively the file is read whole, with no head reported first.
+    let total = title_pack().len() as u64;
+    let mut loader = unsized_loader();
+    loader.request("title");
+    loader.poll(0);
+    loader.fetch_progress("title.pck", total);
+    loader.fetch_done("title.pck", title_pack(), 0);
+    let p = loader.progress("title");
+    assert_eq!((p.received, p.total), (total, total));
+}
+
+#[test]
+fn a_size_given_when_built_is_kept() {
+    // Given 10 bytes when built: the index says otherwise, and the given size stands.
+    let mut loader = Loader::new(
+        vec![GroupSpec {
+            name: "title".into(),
+            packs: vec![PackSpec {
+                file: "title.pck".into(),
+                size: 10,
+            }],
+            optional: false,
+        }],
+        policy(),
+    );
+    loader.request("title");
+    loader.poll(0);
+    assert!(
+        loader.fetch_head("title.pck", &index_bytes(&title_pack())),
+        "known already"
+    );
+    assert_eq!(loader.progress("title").total, 10);
+    loader.fetch_done("title.pck", title_pack(), 0);
+    assert_eq!(loader.progress("title").total, 10);
+}
+
+#[test]
+fn a_learned_size_outlasts_a_failed_fetch() {
+    let pack = title_pack();
+    let mut loader = unsized_loader();
+    loader.request("title");
+    loader.poll(0);
+    assert!(loader.fetch_head("title.pck", &index_bytes(&pack)));
+    loader.fetch_failed("title.pck", "offline", 0);
+    assert_eq!(loader.progress("title").total, pack.len() as u64);
+    assert!(
+        loader.fetch_head("title.pck", &[]),
+        "known already, so no more head is needed"
+    );
+}
+
+#[test]
+fn a_head_that_isnt_a_pack_teaches_nothing() {
+    let mut loader = unsized_loader();
+    loader.request("title");
+    loader.poll(0);
+    assert!(!loader.fetch_head("title.pck", b"<html>not found</html>"));
+    assert_eq!(loader.progress("title").total, 0);
+    assert!(
+        !loader.fetch_head("nothing.pck", &index_bytes(&title_pack())),
+        "a pack the loader doesn't have"
+    );
+}
+
+#[test]
+fn a_learned_size_is_part_of_the_state_hash() {
+    let mut learned = unsized_loader();
+    let mut not_yet = unsized_loader();
+    for loader in [&mut learned, &mut not_yet] {
+        loader.request("title");
+        loader.poll(0);
+    }
+    learned.fetch_head("title.pck", &index_bytes(&title_pack()));
+    assert_ne!(state_hash(&learned), state_hash(&not_yet));
+}

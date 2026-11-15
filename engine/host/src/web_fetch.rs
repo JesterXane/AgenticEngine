@@ -11,9 +11,23 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 enum Report {
-    Progress { file: String, received: u64 },
-    Done { file: String, bytes: Vec<u8> },
-    Failed { file: String, error: String },
+    /// The pack's first bytes, up to the end of its index, once they have arrived.
+    Head {
+        file: String,
+        head: Vec<u8>,
+    },
+    Progress {
+        file: String,
+        received: u64,
+    },
+    Done {
+        file: String,
+        bytes: Vec<u8>,
+    },
+    Failed {
+        file: String,
+        error: String,
+    },
 }
 
 #[derive(Default)]
@@ -74,6 +88,9 @@ impl WebFetcher {
         let reports = std::mem::take(&mut self.inbox.borrow_mut().reports);
         for report in reports {
             match report {
+                Report::Head { file, head } => {
+                    loader.fetch_head(&file, &head);
+                }
                 Report::Progress { file, received } => loader.fetch_progress(&file, received),
                 Report::Done { file, bytes } => loader.fetch_done(&file, bytes, now_ns),
                 Report::Failed { file, error } => loader.fetch_failed(&file, &error, now_ns),
@@ -82,7 +99,8 @@ impl WebFetcher {
     }
 }
 
-/// Fetches `url` whole, reporting the bytes received after each chunk.
+/// Fetches `url` whole, reporting the bytes received after each chunk, and the pack's index
+/// once its first bytes hold it, so the loader can learn a size the game wasn't built with.
 async fn fetch(url: &str, file: &str, inbox: &Rc<RefCell<Inbox>>) -> Result<Vec<u8>, String> {
     let window = web_sys::window().ok_or("no window")?;
     let response = JsFuture::from(window.fetch_with_str(url))
@@ -98,6 +116,7 @@ async fn fetch(url: &str, file: &str, inbox: &Rc<RefCell<Inbox>>) -> Result<Vec<
         .dyn_into()
         .map_err(|o: js_sys::Object| describe(o.into()))?;
     let mut bytes = Vec::new();
+    let mut head_sent = false;
     loop {
         let chunk = JsFuture::from(reader.read()).await.map_err(describe)?;
         let done = js_sys::Reflect::get(&chunk, &"done".into())
@@ -110,6 +129,13 @@ async fn fetch(url: &str, file: &str, inbox: &Rc<RefCell<Inbox>>) -> Result<Vec<
         let value = js_sys::Reflect::get(&chunk, &"value".into()).map_err(describe)?;
         let value: js_sys::Uint8Array = value.dyn_into().map_err(describe)?;
         bytes.extend(value.to_vec());
+        if !head_sent && let Ok(index) = crate::pack::read_index(&bytes) {
+            head_sent = true;
+            inbox.borrow_mut().reports.push(Report::Head {
+                file: file.to_string(),
+                head: bytes[..index.data_start as usize].to_vec(),
+            });
+        }
         inbox.borrow_mut().reports.push(Report::Progress {
             file: file.to_string(),
             received: bytes.len() as u64,

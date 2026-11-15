@@ -211,11 +211,14 @@ pub fn itch_files(root: &Path) -> Vec<(String, PathBuf)> {
         ),
         ("look_test.js".into(), files.out.join("look_test.js")),
         ("look_test_bg.wasm".into(), files.final_wasm),
-        (
-            "loader.js".into(),
-            root.join("examples/look-test/web/loader.js"),
-        ),
+        ("loader.js".into(), loader_js(root)),
     ]
+}
+
+/// The page's Wasm download bar, `loader.js`: one engine copy that every upload carries, the
+/// look test's and a game's alike (track G, packaging a game outside the engine, step E1).
+pub fn loader_js(root: &Path) -> PathBuf {
+    root.join("engine/host/web/loader.js")
 }
 
 /// Where the itch.io upload is written.
@@ -229,8 +232,60 @@ pub fn itch_zip(root: &Path) -> PathBuf {
 pub const FIRST_LOAD_BUDGET: u64 = 20_000_000;
 
 /// The upload's unpacked total, or an error listing its files largest first when it is over
-/// `budget` bytes.
+/// `budget` bytes. The look test's one check.
 pub fn check_budget(files: &[(String, u64)], budget: u64) -> Result<u64, String> {
+    check_budget_of("the upload", files, budget)
+}
+
+/// A game's two budgets in unpacked bytes (track G, packaging a game outside the engine, Q2):
+/// the whole upload, and the first load (the page, `loader.js`, the bindings, the Wasm and the
+/// packs of the groups loaded first). Both come from the game's package file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budgets {
+    pub whole: u64,
+    pub first_load: u64,
+}
+
+/// What an upload adds up to, unpacked: all of it, and its first load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetTotals {
+    pub whole: u64,
+    pub first_load: u64,
+}
+
+/// The files of `upload` the first load downloads: every file but the packs in `later`, which
+/// load in the background behind the title.
+pub fn first_load_files(upload: &[(String, u64)], later: &[String]) -> Vec<(String, u64)> {
+    upload
+        .iter()
+        .filter(|(name, _)| !later.contains(name))
+        .cloned()
+        .collect()
+}
+
+/// Checks `upload` against both `budgets`, with `later` the packs outside the first load. Each
+/// budget it is over is named in the error, with its files largest first.
+pub fn check_budgets(
+    upload: &[(String, u64)],
+    later: &[String],
+    budgets: Budgets,
+) -> Result<BudgetTotals, String> {
+    let whole = check_budget_of("the whole upload", upload, budgets.whole);
+    let first = first_load_files(upload, later);
+    let first_load = check_budget_of("the first load", &first, budgets.first_load);
+    match (whole, first_load) {
+        (Ok(whole), Ok(first_load)) => Ok(BudgetTotals { whole, first_load }),
+        (whole, first_load) => Err([whole.err(), first_load.err()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n")),
+    }
+}
+
+/// `files`' unpacked total, or an error naming `what` and listing the files largest first when
+/// it is over `budget` bytes.
+fn check_budget_of(what: &str, files: &[(String, u64)], budget: u64) -> Result<u64, String> {
     let total: u64 = files.iter().map(|(_, size)| size).sum();
     if total <= budget {
         return Ok(total);
@@ -242,9 +297,22 @@ pub fn check_budget(files: &[(String, u64)], budget: u64) -> Result<u64, String>
         .map(|(name, size)| format!("{name} {size}"))
         .collect();
     Err(format!(
-        "the upload is {total} bytes unpacked, over its budget of {budget}: {}",
+        "{what} is {total} bytes unpacked, over its budget of {budget}: {}",
         list.join(", ")
     ))
+}
+
+/// The pinned Chrome for Testing the download-bar check runs in, or where to get it.
+pub fn page_check_chrome(root: &Path) -> Result<PathBuf, String> {
+    let (chrome, _) = chrome_paths(root, platform());
+    if chrome.is_file() {
+        Ok(chrome)
+    } else {
+        Err(format!(
+            "Chrome for Testing {CHROME_VERSION} is not unpacked in {}: the page check needs it",
+            tools_dir(root).display()
+        ))
+    }
 }
 
 /// Builds the look test's web demo, checks [`itch_files`] against [`FIRST_LOAD_BUDGET`], checks
@@ -252,14 +320,8 @@ pub fn check_budget(files: &[(String, u64)], budget: u64) -> Result<u64, String>
 /// files into [`itch_zip`] as a stored zip; returns the zip's path and size.
 pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String> {
     build_demo(cargo, root, "look-test")?;
-    let (chrome, _) = chrome_paths(root, platform());
-    if !chrome.is_file() {
-        return Err(format!(
-            "Chrome for Testing {CHROME_VERSION} is not unpacked in {}: the page check needs it",
-            tools_dir(root).display()
-        ));
-    }
-    crate::itch_page::check_page(&chrome, itch_files(root))?;
+    let chrome = page_check_chrome(root)?;
+    crate::itch_page::check_page(&chrome, itch_files(root), crate::itch_page::LOOK_TEST_QUERY)?;
     let mut contents = Vec::new();
     for (name, path) in itch_files(root) {
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -283,9 +345,9 @@ pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String
     Ok((out, zip.len()))
 }
 
-/// Builds `package`'s web demo: its library as release WebAssembly, then wasm-bindgen's web
-/// bindings next to its page (`examples/<package>/web/index.html`). Returns the final `.wasm`.
-pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, String> {
+/// Whether the installed wasm-bindgen CLI is [`WASM_BINDGEN_VERSION`], which the crate in
+/// `Cargo.lock` must match: the engine's, or an outside game's.
+pub fn check_wasm_bindgen_cli() -> Result<(), String> {
     let version = run("wasm-bindgen", &["--version"])?;
     if version.trim() != format!("wasm-bindgen {WASM_BINDGEN_VERSION}") {
         return Err(format!(
@@ -293,6 +355,13 @@ pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, St
             version.trim()
         ));
     }
+    Ok(())
+}
+
+/// Builds `package`'s web demo: its library as release WebAssembly, then wasm-bindgen's web
+/// bindings next to its page (`examples/<package>/web/index.html`). Returns the final `.wasm`.
+pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, String> {
+    check_wasm_bindgen_cli()?;
     run(
         cargo,
         &[
@@ -418,14 +487,27 @@ mod tests {
             files[2].1,
             Path::new("/repo/target/look-test-web/look_test_bg.wasm")
         );
-        // The page's Wasm download bar (track G, M16, Nov 9).
-        assert_eq!(
-            files[3].1,
-            Path::new("/repo/examples/look-test/web/loader.js")
-        );
+        // The page's Wasm download bar (track G, M16, Nov 9), from its one engine home, which
+        // every game's upload shares (track G, packaging a game outside the engine, step E1).
+        assert_eq!(files[3].1, Path::new("/repo/engine/host/web/loader.js"));
+        assert_eq!(files[3].1, loader_js(Path::new("/repo")));
         assert_eq!(
             itch_zip(Path::new("/repo")),
             Path::new("/repo/target/itch/look-test.zip")
+        );
+    }
+
+    #[test]
+    fn the_download_bar_script_lives_in_the_engines_host_and_only_there() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let script = std::fs::read_to_string(loader_js(&root)).unwrap();
+        assert!(
+            script.contains("export async function loadWasm(init, url, bar)"),
+            "the bar's entry point"
+        );
+        assert!(
+            !root.join("examples/look-test/web/loader.js").exists(),
+            "one copy, not two"
         );
     }
 
@@ -524,5 +606,114 @@ mod tests {
     #[test]
     fn the_first_load_budget_is_twenty_megabytes() {
         assert_eq!(FIRST_LOAD_BUDGET, 20_000_000);
+    }
+
+    // A game's two budgets (track G, packaging a game outside the engine, Q2: the whole upload
+    // and the first load, both counted unpacked; step E3).
+
+    fn game_upload() -> Vec<(String, u64)> {
+        [
+            ("index.html", 2_000),
+            ("loader.js", 3_000),
+            ("game.js", 50_000),
+            ("game_bg.wasm", 9_000_000),
+            ("title.pck", 4_000_000),
+            ("world.pck", 30_000_000),
+        ]
+        .iter()
+        .map(|(n, s)| (n.to_string(), *s))
+        .collect()
+    }
+
+    const GAME_BUDGETS: Budgets = Budgets {
+        whole: 50_000_000,
+        first_load: 20_000_000,
+    };
+
+    #[test]
+    fn the_first_load_is_everything_but_the_packs_loaded_in_the_background() {
+        let first = first_load_files(&game_upload(), &["world.pck".to_string()]);
+        let names: Vec<&str> = first.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "index.html",
+                "loader.js",
+                "game.js",
+                "game_bg.wasm",
+                "title.pck"
+            ]
+        );
+        assert_eq!(
+            first_load_files(&game_upload(), &[]).len(),
+            6,
+            "with no background packs, everything is the first load"
+        );
+    }
+
+    #[test]
+    fn an_upload_within_both_budgets_passes_with_both_totals() {
+        let later = ["world.pck".to_string()];
+        assert_eq!(
+            check_budgets(&game_upload(), &later, GAME_BUDGETS),
+            Ok(BudgetTotals {
+                whole: 43_055_000,
+                first_load: 13_055_000,
+            })
+        );
+    }
+
+    #[test]
+    fn a_first_load_over_its_budget_fails_though_the_whole_fits() {
+        let mut upload = game_upload();
+        upload[4].1 = 12_000_000; // title.pck
+        upload[5].1 = 20_000_000; // world.pck, so the whole upload is 41055000
+        let error = check_budgets(&upload, &["world.pck".to_string()], GAME_BUDGETS).unwrap_err();
+        assert!(
+            error.contains("the first load is 21055000 bytes"),
+            "{error}"
+        );
+        assert!(error.contains("20000000"), "{error}");
+        assert!(!error.contains("the whole upload"), "{error}");
+        assert!(
+            !error.contains("world.pck"),
+            "the first load's files only: {error}"
+        );
+    }
+
+    #[test]
+    fn a_whole_upload_over_its_budget_fails_though_the_first_load_fits() {
+        let mut upload = game_upload();
+        upload[5].1 = 45_000_000; // world.pck
+        let error = check_budgets(&upload, &["world.pck".to_string()], GAME_BUDGETS).unwrap_err();
+        assert!(
+            error.contains("the whole upload is 58055000 bytes"),
+            "{error}"
+        );
+        assert!(error.contains("50000000"), "{error}");
+        assert!(!error.contains("the first load"), "{error}");
+        let world = error.find("world.pck").unwrap();
+        let wasm = error.find("game_bg.wasm").unwrap();
+        assert!(world < wasm, "largest first: {error}");
+    }
+
+    #[test]
+    fn both_budgets_failing_are_both_named() {
+        let mut upload = game_upload();
+        upload[3].1 = 25_000_000; // game_bg.wasm
+        upload[5].1 = 45_000_000;
+        let error = check_budgets(&upload, &["world.pck".to_string()], GAME_BUDGETS).unwrap_err();
+        assert!(error.contains("the whole upload is"), "{error}");
+        assert!(error.contains("the first load is"), "{error}");
+    }
+
+    #[test]
+    fn the_look_tests_single_check_still_names_the_upload() {
+        let files = [("look_test_bg.wasm".to_string(), 21_000_000)];
+        let error = check_budget(&files, FIRST_LOAD_BUDGET).unwrap_err();
+        assert!(
+            error.starts_with("the upload is 21000000 bytes unpacked"),
+            "{error}"
+        );
     }
 }

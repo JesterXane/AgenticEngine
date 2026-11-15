@@ -1,6 +1,7 @@
-//! `cargo xtask fetch-tools`: the pinned test-only tools, downloaded into the git-ignored
-//! `tools/` folder and checked against SHA-256 sums recorded here (`DECISIONS.md`, "Pixel test
-//! tools"). None of them ships with a game. Windows (win64) only for now; Linux comes with
+//! `cargo xtask fetch-tools`: the pinned tools, downloaded into the git-ignored `tools/` folder and
+//! checked against SHA-256 sums recorded here: the test-only ones (`DECISIONS.md`, "Pixel test
+//! tools"), and itch.io's `butler` uploader, the owner's choice for uploading a game (track G,
+//! packaging a game outside the engine, Q8, Nov 15). None of them ships with a game. Windows (win64) only for now; Linux comes with
 //! hosted CI.
 
 use crate::sha256;
@@ -29,7 +30,7 @@ pub struct Tool {
 }
 
 /// Every tool `fetch-tools` installs. Hashes were recorded from the first download on
-/// Oct 30, 2026 (the Chrome ones are also in `docs/spec/host.md`).
+/// Oct 30, 2026 (the Chrome ones are also in `docs/spec/host.md`), butler's on Nov 15.
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
@@ -63,6 +64,19 @@ pub fn tools() -> Vec<Tool> {
             dir: "tools/chrome-for-testing/156.0.8078.80",
             extract: Extract::All,
             marker: "chromedriver-win64/chromedriver.exe",
+        },
+        // itch.io's uploader (Q8, Nov 15), from broth, the download host itch.io's butler docs
+        // name for scripts ("Installing butler", https://itch.io/docs/butler/installing.html):
+        // 15.32.0 of 2026-10-06, the newest on broth on Nov 15. The archive holds butler.exe,
+        // 7z.dll and c7zip.dll at its top; butler.exe carries a valid Authenticode signature by
+        // "itch corp." (checked Nov 15). The hash was recorded from two downloads that day.
+        Tool {
+            name: "butler",
+            url: "https://broth.itch.zone/butler/windows-amd64/15.32.0/archive/default",
+            sha256: "5902c488b86bb3518ca00bf4e706d7687f229e3f0f28653cd943348ea9ec8878",
+            dir: "tools/butler/15.32.0",
+            extract: Extract::All,
+            marker: "butler.exe",
         },
     ]
 }
@@ -186,6 +200,8 @@ mod tests {
     /// The versions in the URLs above; the test kit pins the same ones.
     const WARP_VERSION: &str = "1.0.20";
     const MESA_VERSION: &str = "26.1.3";
+    /// itch.io's uploader (Q8).
+    const BUTLER_VERSION: &str = "15.32.0";
 
     #[test]
     fn every_tool_is_pinned_by_version_and_hash() {
@@ -197,7 +213,8 @@ mod tests {
                 "WARP",
                 "Mesa lavapipe",
                 "Chrome for Testing",
-                "chromedriver"
+                "chromedriver",
+                "butler"
             ]
         );
         for tool in &tools {
@@ -219,6 +236,14 @@ mod tests {
             "pal1000/mesa-dist-win/releases/download/{MESA_VERSION}/"
         )));
         assert!(tools[2].url.contains(CHROME_VERSION) && tools[3].url.contains(CHROME_VERSION));
+        assert!(
+            tools[4].url.starts_with(&format!(
+                "https://broth.itch.zone/butler/windows-amd64/{BUTLER_VERSION}/"
+            )),
+            "itch.io's own download host, at one version"
+        );
+        assert_eq!(tools[4].dir, format!("tools/butler/{BUTLER_VERSION}"));
+        assert_eq!(tools[4].marker, "butler.exe");
     }
 
     #[test]

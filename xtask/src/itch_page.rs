@@ -3,8 +3,8 @@
 //! page from a local server and checks the bar reaches 100%).
 //!
 //! [`serve`] is a small static HTTP/1.1 server over `std::net` for the upload's files (no new
-//! dependency). [`check_page`] loads `?look` in the pinned Chrome for Testing with `--dump-dom`
-//! and reads the bar's `data-progress` from the page it prints. That `--virtual-time-budget`
+//! dependency). [`check_page`] loads the page (the look test's with `?look`, a game's with no
+//! query) in the pinned Chrome for Testing with `--dump-dom` and reads the bar's `data-progress` from the page it prints. That `--virtual-time-budget`
 //! keeps Chrome waiting for the page's fetch before it prints is my reading of Chrome's flag; it
 //! is not confirmed.
 
@@ -105,11 +105,24 @@ fn answer(mut stream: TcpStream, files: &[(String, PathBuf)]) -> std::io::Result
     stream.flush()
 }
 
-/// Serves the upload's `files`, loads its look test page in `chrome`, and checks the download
-/// bar reached 100%.
-pub fn check_page(chrome: &Path, files: Vec<(String, PathBuf)>) -> Result<(), String> {
+/// The query the look test's start page is opened with, to start the look test.
+pub const LOOK_TEST_QUERY: &str = "?look";
+
+/// The local server's page URL with the page's `query`: empty for none, with or without its `?`.
+pub fn page_url(port: u16, query: &str) -> String {
+    let query = match query {
+        "" => String::new(),
+        q if q.starts_with('?') => q.to_owned(),
+        q => format!("?{q}"),
+    };
+    format!("http://127.0.0.1:{port}/{query}")
+}
+
+/// Serves the upload's `files`, loads its page in `chrome` with `query` (the look test's
+/// [`LOOK_TEST_QUERY`], or none for a game's page), and checks the download bar reached 100%.
+pub fn check_page(chrome: &Path, files: Vec<(String, PathBuf)>, query: &str) -> Result<(), String> {
     let port = serve(files)?;
-    let url = format!("http://127.0.0.1:{port}/?look");
+    let url = page_url(port, query);
     let output = Command::new(chrome)
         .args(chrome_args(&url))
         .output()
@@ -164,6 +177,20 @@ mod tests {
             None,
             "only the bar's own attribute"
         );
+    }
+
+    #[test]
+    fn the_page_is_loaded_with_its_own_query_or_none() {
+        // The look test's start page opens the look test with `?look`; a game's page needs no
+        // query (track G, packaging a game outside the engine, step E2).
+        assert_eq!(page_url(8123, "?look"), "http://127.0.0.1:8123/?look");
+        assert_eq!(page_url(8123, ""), "http://127.0.0.1:8123/");
+        assert_eq!(
+            page_url(8123, "look"),
+            "http://127.0.0.1:8123/?look",
+            "the question mark is added when it is left out"
+        );
+        assert_eq!(LOOK_TEST_QUERY, "?look");
     }
 
     #[test]
