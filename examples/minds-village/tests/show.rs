@@ -7,11 +7,12 @@ use engine_platform::input::{ActionMap, InputEvent, MouseButton, PointerKind};
 use engine_render::backend::RenderBackend;
 use engine_render::scene::Scene;
 use engine_testkit::render::{RecordingBackend, describe};
+use minds_village::plan::region_rect;
 use minds_village::region_art::keeps;
 use minds_village::show::{
-    Action, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER, REGIONS_LAYER, RING_LAYER,
-    ROADS_LAYER, SHADOWS_LAYER, SHADOWS_TEXTURE, SPEEDS, STRIPS_LAYER, Showcase, dot_color,
-    figure_cell, region_texture,
+    ACTS_LAYER, ActKind, Action, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER, REGIONS_LAYER,
+    RING_LAYER, ROADS_LAYER, SHADOWS_LAYER, SHADOWS_TEXTURE, SPEEDS, STRIPS_LAYER, Showcase,
+    act_color, dot_color, figure_cell, region_texture,
 };
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
@@ -101,7 +102,7 @@ fn the_regions_are_named_and_a_line_says_how_things_stand() {
 /// A calm villager's dot is pale and a frightened one's red, by how afraid of the mill it is.
 #[test]
 fn a_dot_reddens_with_fear_of_the_mill() {
-    let (calm, uneasy, afraid) = (dot_color(0.0), dot_color(0.15), dot_color(0.9));
+    let (calm, uneasy, afraid) = (dot_color(0.0), dot_color(0.4), dot_color(0.9));
     assert!(calm.g > 0.7 && calm.b > 0.5, "{calm:?}");
     assert!(
         afraid.r > 0.8 && afraid.g < 0.3 && afraid.b < 0.3,
@@ -317,8 +318,26 @@ fn an_open_villager_has_a_ring_and_a_panel() {
 
 // --- the attack, on the map ---
 
+/// The mill's wash on the map as it is drawn: its tint, premultiplied, if it has one. A region
+/// the village feels nothing about has no wash.
+fn mill_wash(lines: &[String]) -> Option<[f32; 4]> {
+    let rect = region_rect("mill").expect("the mill is on the plan");
+    let at = format!("at ({:.2}, {:.2})", rect.x, rect.y);
+    let wash = on_layer(lines, HEAT_LAYER)
+        .into_iter()
+        .find(|line| line.contains(&at))?;
+    let tint = wash.split_once(" tint (").unwrap().1;
+    let parts: Vec<f32> = tint
+        .trim_end_matches(')')
+        .split(", ")
+        .map(|part| part.parse().unwrap())
+        .collect();
+    Some([parts[0], parts[1], parts[2], parts[3]])
+}
+
 /// After the wolf comes, the mill is tinted red on the map, the dots of those who fear it
-/// redden, and the line counts them.
+/// redden, and the line counts them. Before it the mill has no wash; other places do, since
+/// kindness and quarrels move how the village feels about where they happen (Nov 14).
 #[test]
 fn after_the_attack_the_mill_is_red_and_the_frightened_are_counted() {
     let mut showcase = opened();
@@ -326,24 +345,17 @@ fn after_the_attack_the_mill_is_red_and_the_frightened_are_counted() {
     showcase.act(Control::Speed);
     steps(&mut showcase, 4 * 60 * 60 / 8);
     showcase.sync();
-    assert!(on_layer(&drawn(showcase.scene()), HEAT_LAYER).is_empty());
+    assert_eq!(mill_wash(&drawn(showcase.scene())), None);
 
     showcase.act(Control::Wolf);
     steps(&mut showcase, 60 * 60 / 8);
     showcase.sync();
     let lines = drawn(showcase.scene());
-    let heat = on_layer(&lines, HEAT_LAYER);
-    assert_eq!(heat.len(), 1, "only the mill is felt about: {heat:#?}");
-    // Red, premultiplied: more red than green or blue.
-    let tint = heat[0].split_once(" tint (").unwrap().1;
-    let parts: Vec<f32> = tint
-        .trim_end_matches(')')
-        .split(", ")
-        .map(|part| part.parse().unwrap())
-        .collect();
+    let wash = mill_wash(&lines).expect("the mill is felt about");
+    // Red, premultiplied: more red than green or blue, and strong enough to see.
     assert!(
-        parts[0] > parts[1] * 3.0 && parts[0] > parts[2] * 3.0,
-        "{tint}"
+        wash[0] > wash[1] * 3.0 && wash[0] > wash[2] * 3.0 && wash[3] > 0.1,
+        "{wash:?}"
     );
 
     let status = showcase.status();
@@ -356,7 +368,8 @@ fn after_the_attack_the_mill_is_red_and_the_frightened_are_counted() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!(afraid >= 10, "{status}");
+    // The nine who saw it, and by a minute on a few who have heard.
+    assert!(afraid >= 9, "{status}");
     assert!(status.contains("1 wolf attack"), "{status}");
     let reddened = on_layer(&lines, DOTS_LAYER)
         .iter()
@@ -383,7 +396,9 @@ fn under_fast_forward_the_red_fades_from_the_map() {
     // Four game hours.
     steps(&mut showcase, 4 * 3600 * 60 / 120);
     showcase.sync();
-    assert!(on_layer(&drawn(showcase.scene()), HEAT_LAYER).is_empty());
+    // The mill's red is gone: no wash, or one too faint to see.
+    let wash = mill_wash(&drawn(showcase.scene()));
+    assert!(wash.is_none_or(|wash| wash[3] < 0.02), "{wash:?}");
     assert!(
         showcase.status().contains("0 of 50 fear the mill"),
         "{}",
@@ -612,14 +627,15 @@ fn every_figure_has_a_shadow_at_its_own_place() {
 
 // --- what the independent review of the stills found (Nov 12) ---
 
-/// The tint tells a little fear from a lot: a villager the status counts as afraid is visibly
-/// tinted, and one who fears the mill by half is clearly paler than one who fears it wholly.
+/// The tint tells a little fear from a lot: a villager the status counts as afraid (from 0.25,
+/// since Nov 14: a quarrel seen at the mill sours it by 0.1 and is not fear) is visibly tinted,
+/// and one who fears the mill by half is clearly paler than one who fears it wholly.
 #[test]
 fn the_tint_tells_a_little_fear_from_a_lot() {
     let (calm, counted, half, whole) = (
-        dot_color(0.04),
-        dot_color(0.06),
-        dot_color(0.45),
+        dot_color(0.24),
+        dot_color(0.26),
+        dot_color(0.5),
         dot_color(1.0),
     );
     assert_eq!(
@@ -726,4 +742,90 @@ fn the_notes_under_the_map_say_what_the_picture_cannot() {
     for note in showcase.notes() {
         assert!(shown.contains(&note), "{note:?} isn't shown: {shown:?}");
     }
+}
+
+// --- acts between villagers (Living Minds Phase 1 step 2d, build 10) ---
+
+fn name(showcase: &Showcase, villager: usize) -> &str {
+    &showcase.village().villagers()[villager].name
+}
+
+/// While one villager does something to another, a line joins the two, coloured by what the
+/// act is. At the speed the showcase opens at, seed 1's first is Ellen comforting Alice, from 6
+/// game seconds for the 8 a comfort takes; Margery comforts Hester from 12.1.
+#[test]
+fn an_act_between_two_villagers_is_drawn_as_a_line_between_them() {
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    assert!(showcase.act_lines().is_empty());
+    assert!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).is_empty());
+    // Six game seconds in, nothing yet; a step later the first comfort has begun.
+    steps(&mut showcase, 359);
+    assert!(showcase.act_lines().is_empty());
+    step(&mut showcase);
+    let named = |showcase: &Showcase| -> Vec<(String, String, ActKind)> {
+        showcase
+            .act_lines()
+            .iter()
+            .map(|line| {
+                (
+                    name(showcase, line.from).to_owned(),
+                    name(showcase, line.to).to_owned(),
+                    line.kind,
+                )
+            })
+            .collect()
+    };
+    let first = ("ellen".to_owned(), "alice".to_owned(), ActKind::Kindness);
+    let comfort = ("margery".to_owned(), "hester".to_owned(), ActKind::Kindness);
+    assert_eq!(named(&showcase), std::slice::from_ref(&first));
+    assert_eq!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).len(), 1);
+    // At 12.1 seconds a second comfort has begun beside it.
+    steps(&mut showcase, 365);
+    assert_eq!(named(&showcase), [first, comfort.clone()]);
+    assert_eq!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).len(), 2);
+    // The first lasts its 8 seconds, to 14, and then its line is gone.
+    steps(&mut showcase, 114);
+    assert_eq!(named(&showcase).len(), 2);
+    step(&mut showcase);
+    assert_eq!(named(&showcase), [comfort]);
+    assert_eq!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).len(), 1);
+}
+
+/// A talk is not an act done to someone: it changes only the talker, and has no line.
+#[test]
+fn a_talk_has_no_line() {
+    let mut showcase = Showcase::new(1);
+    // Two game seconds in, villagers are already talking, and nobody has yet done anything
+    // to anyone.
+    steps(&mut showcase, 120);
+    assert!(showcase.village().summary().acting > 0);
+    assert!(showcase.act_lines().is_empty());
+}
+
+#[test]
+fn a_line_is_coloured_by_what_the_act_is() {
+    let colors = [
+        act_color(ActKind::Quarrel),
+        act_color(ActKind::Kindness),
+        act_color(ActKind::Peace),
+        act_color(ActKind::Other),
+    ];
+    for (at, color) in colors.iter().enumerate() {
+        for other in &colors[at + 1..] {
+            assert_ne!(color, other);
+        }
+    }
+    // A quarrel is the red one, a kindness the green, making peace the blue.
+    let (quarrel, kindness, peace) = (colors[0], colors[1], colors[2]);
+    assert!(quarrel.r > quarrel.g && quarrel.r > quarrel.b);
+    assert!(kindness.g > kindness.r && kindness.g > kindness.b);
+    assert!(peace.b > peace.r && peace.b > peace.g);
+}
+
+#[test]
+fn the_lines_are_above_the_figures_and_under_the_ring() {
+    const {
+        assert!(ACTS_LAYER > DOTS_LAYER && ACTS_LAYER < RING_LAYER);
+    };
 }

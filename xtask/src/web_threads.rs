@@ -862,10 +862,10 @@ pub fn run_sample(cargo: &str, root: &Path, toolchain: &str, folder: &Path) -> R
 
 /// The Living Minds showcase's stills: each stage of its script, by name, and the steps the
 /// stage plays (`examples/minds-village/src/script.rs`; a test checks they match).
-const MINDS_VILLAGE_STAGES: [(&str, u64); 10] = [
+const MINDS_VILLAGE_STAGES: [(&str, u64); 17] = [
     ("01-an-ordinary-day", 1_800),
     ("02-the-wolf", 45),
-    ("03-a-fearless-witness", 2),
+    ("03-a-steadier-witness", 2),
     ("04-a-fearful-witness", 2),
     ("05-the-news-spreads", 900),
     ("06-an-elders-mind", 2),
@@ -873,7 +873,19 @@ const MINDS_VILLAGE_STAGES: [(&str, u64); 10] = [
     ("08-an-ill-witness-an-hour-on", 1_800),
     ("09-a-well-witness-an-hour-on", 2),
     ("10-the-fear-fades", 3_600),
+    ("11-a-quarrel", 400),
+    ("12-an-onlooker", 45),
+    ("13-a-word-of-peace", 155),
+    ("14-a-tale", 10),
+    ("15-making-up", 1_190),
+    ("16-kindness-after-the-wolf", 75),
+    ("17-a-belief", 25),
 ];
+
+/// The stage the script's second pass starts at: the page plays it from the village's
+/// beginning again, so the steps to wait for start again from nothing (the script's
+/// `SECOND_PASS`; the same test checks it).
+const MINDS_VILLAGE_SECOND_PASS: usize = 10;
 
 /// Builds the Living Minds showcase for the web and draws each still of its script: the page
 /// is asked for each stage in turn (`?stage=<n>`), plays the script to it by itself, and holds.
@@ -899,6 +911,9 @@ pub fn run_minds_village(
     driver.fit_viewport(CROWD_VIEWPORT)?;
     let mut steps = 0;
     for (index, (name, stage_steps)) in MINDS_VILLAGE_STAGES.iter().enumerate() {
+        if index == MINDS_VILLAGE_SECOND_PASS {
+            steps = 0;
+        }
         steps += stage_steps;
         let url = format!("http://127.0.0.1:{plain}/?stage={}", index + 1);
         let path = folder.join(format!("{name}.png"));
@@ -1334,7 +1349,10 @@ mod tests {
             .split_whitespace()
             .collect::<String>()
             .replace('_', "");
-        assert!(compact.contains("pubconstSTAGES:[Stage;10]"));
+        assert!(compact.contains("pubconstSTAGES:[Stage;17]"));
+        assert!(compact.contains(&format!(
+            "pubconstSECONDPASS:usize={MINDS_VILLAGE_SECOND_PASS};"
+        )));
         let mut after = 0;
         for (name, steps) in MINDS_VILLAGE_STAGES {
             let named = format!("name:\"{name}\",");
@@ -1355,7 +1373,8 @@ mod tests {
                 .iter()
                 .map(|stage| stage.1)
                 .sum::<u64>(),
-            9_953
+            // 9,953 in the wolf's ten and 1,900 in the second pass's seven.
+            11_853
         );
     }
 

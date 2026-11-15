@@ -7,5 +7,6 @@
   "place": 1,
   "travel": 0.15,
   "fear_detour": 8,
-  "seconds_per_cost": 12
+  "seconds_per_cost": 12,
+  "joining_leaving": { "pull": 0.6, "point": 0.3, "traits": { "bold": 0.3 } }
 }

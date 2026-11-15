@@ -12,6 +12,8 @@
 //! under the host, in the stills and in tests.
 
 use engine_ecs::entity::Entity;
+use engine_minds::affordances::Affordances;
+use engine_minds::decisions::{Doing, Intent};
 use engine_minds_overlay::heat::{Heatmap, RegionRects};
 use engine_minds_overlay::panel::{MindPanel, PanelLook};
 use engine_minds_overlay::{HeatOf, MindOverlay};
@@ -48,9 +50,12 @@ pub const STRIPS_LAYER: i32 = 3;
 /// A soft dark shadow behind each villager's figure, so a pale figure reads on a pale picture.
 pub const SHADOWS_LAYER: i32 = 4;
 pub const DOTS_LAYER: i32 = 5;
+/// A line between two villagers for as long as one does something to the other, above the
+/// figures so a crowd can't hide it.
+pub const ACTS_LAYER: i32 = 6;
 /// The ring round the open villager, above every figure so a crowd can't hide it.
-pub const RING_LAYER: i32 = 6;
-const LABELS_LAYER: i32 = 7;
+pub const RING_LAYER: i32 = 7;
+const LABELS_LAYER: i32 = 8;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
 
@@ -96,8 +101,11 @@ const PANEL_Y: f64 = 290.0;
 /// second.
 pub const SPEEDS: [u32; 3] = [1, 8, 120];
 
-/// How afraid of the mill counts as fearing it, in the status line.
-const FEARS: f32 = 0.05;
+/// How afraid of the mill counts as fearing it, in the status line and in a figure's tint. It
+/// was 0.05 until Nov 14: with acts between villagers a quarrel seen at the mill takes 0.1 off
+/// a feeling about it, which is souring and not fear; the least any of seed 1's witnesses felt
+/// of the wolf was 0.34 (`DECISIONS.md`, "organic events, build 10", second round).
+const FEARS: f32 = 0.25;
 
 /// What a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +159,7 @@ pub fn dot_color(fear: f32) -> Color {
     let along = if fear.is_nan() || fear <= FEARS {
         0.0
     } else {
-        (0.25 + 0.75 * fear).clamp(0.0, 1.0)
+        (0.25 + 0.75 * (fear - FEARS) / (1.0 - FEARS)).clamp(0.0, 1.0)
     };
     let mix = |calm: f32, afraid: f32| calm + (afraid - calm) * along;
     Color::linear(
@@ -160,6 +168,69 @@ pub fn dot_color(fear: f32) -> Color {
         mix(CALM[2], AFRAID[2]),
         1.0,
     )
+}
+
+/// What an act between two villagers is, for the colour of its line (decided Nov 14,
+/// `DECISIONS.md`, "organic events, build 10: the showcase's two numbers, its stills").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActKind {
+    /// A quarrel: red.
+    Quarrel,
+    /// Comfort, or shared food: green.
+    Kindness,
+    /// Making up, or a word of peace: blue.
+    Peace,
+    /// Anything else a game's data has one villager do to another: white.
+    Other,
+}
+
+impl ActKind {
+    /// The kind of an act, by its action's name in the showcase's affordances document.
+    pub fn of(action: &str) -> ActKind {
+        match action {
+            "quarrel" => ActKind::Quarrel,
+            "comfort" | "share_food" => ActKind::Kindness,
+            "make_up" | "mediate" => ActKind::Peace,
+            _ => ActKind::Other,
+        }
+    }
+}
+
+/// A line's colour by what the act is.
+pub fn act_color(kind: ActKind) -> Color {
+    match kind {
+        ActKind::Quarrel => Color::linear(1.0, 0.18, 0.12, 0.95),
+        ActKind::Kindness => Color::linear(0.25, 0.95, 0.35, 0.95),
+        ActKind::Peace => Color::linear(0.3, 0.6, 1.0, 0.95),
+        ActKind::Other => Color::linear(1.0, 1.0, 1.0, 0.95),
+    }
+}
+
+/// One act between two villagers as it is drawn: a line from the one doing it to the one it is
+/// done to, each by its place in the village's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActLine {
+    pub from: usize,
+    pub to: usize,
+    pub kind: ActKind,
+}
+
+/// The most lines drawn at once. Seed 1's village has at most a few acts between villagers at
+/// a time; more than this many are not drawn.
+pub const MAX_ACT_LINES: usize = 16;
+
+/// How thick a line is, in logical pixels.
+const ACT_LINE: f64 = 4.0;
+
+/// A line `length` long, anchored at the middle of its start.
+fn act_sprite(length: f64, kind: ActKind) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: SOLID,
+        source: solid(),
+        size: (length, ACT_LINE),
+        anchor: (0.0, 0.5),
+        tint: act_color(kind),
+    })
 }
 
 /// A cell of the UI's sheet, 16 texels square.
@@ -421,6 +492,9 @@ pub struct Showcase {
     /// Each villager's shadow, which goes where its figure goes.
     shadows: Vec<NodeId>,
     ring: NodeId,
+    /// The nodes the lines for acts between villagers are drawn with, [`MAX_ACT_LINES`] of
+    /// them, each hidden while it has no act to show.
+    lines: Vec<NodeId>,
     /// The open villager's place in the village's list.
     open: Option<usize>,
     /// Which of [`SPEEDS`] the village runs at.
@@ -565,6 +639,19 @@ impl Showcase {
             Transform::IDENTITY,
         );
         scene.set_visible(ring, false);
+        let lines: Vec<NodeId> = (0..MAX_ACT_LINES)
+            .map(|_| {
+                let node = scene.add(
+                    Pass::World,
+                    None,
+                    ACTS_LAYER,
+                    act_sprite(0.0, ActKind::Other),
+                    Transform::IDENTITY,
+                );
+                scene.set_visible(node, false);
+                node
+            })
+            .collect();
         let figures: Vec<Figure> = village
             .villagers()
             .iter()
@@ -683,6 +770,7 @@ impl Showcase {
             figures,
             shadows,
             ring,
+            lines,
             open: None,
             speed: 0,
             region_rects,
@@ -852,6 +940,7 @@ impl Showcase {
     /// Puts each dot, and the ring round the open villager, where the village has it now. A
     /// dot moved in a step is blended to over the step; `at_once` puts it there without.
     fn place(&mut self, at_once: bool) {
+        let mut spots = Vec::with_capacity(self.dots.len());
         for (at, villager) in self.village.villagers().iter().enumerate() {
             let place = self.village.place(villager.entity);
             let here = self.region_rects[usize::from(place.region.0)];
@@ -859,6 +948,7 @@ impl Showcase {
                 .toward
                 .map(|(next, along)| (self.region_rects[usize::from(next.0)], along));
             let (x, y) = dot_position(here, toward, at);
+            spots.push((x, y));
             // The figure stands with its feet at the spot; the ring is round its middle.
             let mut nodes = vec![(self.dots[at], y), (self.shadows[at], y)];
             if self.open == Some(at) {
@@ -872,6 +962,59 @@ impl Showcase {
                 }
             }
         }
+        // A line for each act between two villagers, from the middle of one figure to the
+        // middle of the other. A line is put where it is at once: it has no walk to blend.
+        let acts = self.act_lines();
+        for (at, &node) in self.lines.iter().enumerate() {
+            let Some(act) = acts.get(at) else {
+                self.scene.set_visible(node, false);
+                continue;
+            };
+            let (from, to) = (spots[act.from], spots[act.to]);
+            let (across, down) = (to.0 - from.0, to.1 - from.1);
+            let length = engine_core::math::sqrt(across * across + down * down);
+            self.scene.set_visual(node, act_sprite(length, act.kind));
+            self.scene.teleport(
+                node,
+                Transform {
+                    translation: (from.0, from.1 - FIGURE.1 / 2.0),
+                    rotation: engine_core::math::atan2(down, across),
+                    ..Transform::IDENTITY
+                },
+            );
+            self.scene.set_visible(node, true);
+        }
+    }
+
+    /// The acts between villagers going on now, in the village's order of who is doing them:
+    /// every villager in the middle of something its data says reaches the one it is done to.
+    /// A talk is not one.
+    pub fn act_lines(&self) -> Vec<ActLine> {
+        let world = self.village.world();
+        let Some(acts) = world.resource::<Affordances>() else {
+            return Vec::new();
+        };
+        let villagers = self.village.villagers();
+        let mut lines = Vec::new();
+        for (from, villager) in villagers.iter().enumerate() {
+            let Some(Doing::Acting {
+                affordance, target, ..
+            }) = world.get::<Intent>(villager.entity).map(Intent::doing)
+            else {
+                continue;
+            };
+            let Some(act) = acts.get(affordance).filter(|act| act.reaches_other()) else {
+                continue;
+            };
+            if let Some(to) = villagers.iter().position(|other| other.entity == target) {
+                lines.push(ActLine {
+                    from,
+                    to,
+                    kind: ActKind::of(&act.action),
+                });
+            }
+        }
+        lines
     }
 
     /// Puts every figure exactly where the village has it now, with no blending from where it

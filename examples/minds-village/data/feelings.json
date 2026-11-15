@@ -7,9 +7,12 @@
   ],
   "moods": [
     { "name": "afraid", "half_life_seconds": 120,
-      "events": { "fright": 1.5, "comfort": 0.5 } },
+      "events": { "fright": 1.5, "comfort": 0.5 },
+      "catches": { "half_seconds": 120, "liking": 2 } },
     { "name": "cheerful", "half_life_seconds": 240,
-      "events": { "fright": 0.5, "comfort": 1.5 } }
+      "events": { "fright": 0.5, "comfort": 1.5 },
+      "catches": { "half_seconds": 180, "liking": 2 } }
   ],
-  "traits": ["bold", "sociable"]
+  "traits": ["bold", "sociable"],
+  "beliefs": { "linger_half_seconds": 30 }
 }

@@ -14,7 +14,7 @@ use engine_render::gpu::Target;
 use engine_render::scene::Scene;
 
 use crate::plan::VIEWPORT;
-use crate::script::{STAGES, perform};
+use crate::script::{STAGES, pass_start, perform};
 use crate::show::{Action, CLEAR, Showcase, Texts, load};
 use crate::sim::STEP_HZ;
 
@@ -58,14 +58,16 @@ impl VillageGame {
         }
     }
 
-    /// A game that plays the script's first `stages` stages by itself and then holds, as the
-    /// stills do: `scripted(seed, 3)` ends where the third still is taken. More stages than the
-    /// script has is all of it.
+    /// A game that plays the script to its stage `stages` by itself and then holds, as the
+    /// stills do: `scripted(seed, 3)` ends where the third still is taken. It plays the pass
+    /// that stage is in from its beginning, so the eleventh still is reached without the first
+    /// ten. More stages than the script has is its last.
     pub fn scripted(seed: u64, stages: usize) -> VillageGame {
+        let stages = stages.min(STAGES.len());
         VillageGame {
             script: Some(Script {
-                stages: stages.min(STAGES.len()),
-                stage: 0,
+                stages,
+                stage: pass_start(stages.saturating_sub(1)),
                 begun: false,
                 left: 0,
                 settled: false,

@@ -9,6 +9,30 @@
     { "name": "fair", "place_feeling": 0.6, "moods": { "cheerful": 0.6 }, "salience": 0.6,
       "chance": { "every_seconds": 109500, "where": ["trade"] } },
     { "name": "good_harvest", "place_feeling": 0.4, "moods": { "cheerful": 0.4 }, "salience": 0.4,
-      "chance": { "every_seconds": 109500, "where": ["farm", "orchard"] } }
+      "chance": { "every_seconds": 109500, "where": ["farm", "orchard"] } },
+
+    { "name": "comforted", "place_feeling": 0.3, "salience": 0.5, "told_as": "heard_kindness" },
+    { "name": "gave_comfort", "salience": 0.3 },
+    { "name": "was_fed", "place_feeling": 0.4, "salience": 0.6, "told_as": "heard_kindness" },
+    { "name": "gave_food", "salience": 0.4 },
+    { "name": "was_wronged", "place_feeling": -0.4, "salience": 0.7, "told_as": "heard_quarrel" },
+    { "name": "quarrelled", "place_feeling": -0.2, "salience": 0.5 },
+    { "name": "made_up", "place_feeling": 0.2, "salience": 0.4 },
+
+    { "name": "saw_quarrel", "place_feeling": -0.1,
+      "moods": { "cheerful": -0.05, "afraid": 0.03 }, "salience": 0.3,
+      "told_as": "heard_quarrel" },
+    { "name": "saw_set_on", "salience": 0.3 },
+    { "name": "saw_kindness", "place_feeling": 0.05, "moods": { "cheerful": 0.03 },
+      "salience": 0.2, "told_as": "heard_kindness" },
+    { "name": "saw_making_up", "place_feeling": 0.05, "salience": 0.2 },
+
+    { "name": "was_urged", "salience": 0.5 },
+    { "name": "had_a_word", "salience": 0.5 },
+
+    { "name": "heard_quarrel", "salience": 0.2, "told_as": "heard_quarrel",
+      "heard": { "regard": { "trust": -0.04, "affection": -0.04 } } },
+    { "name": "heard_kindness", "salience": 0.15, "told_as": "heard_kindness",
+      "heard": { "regard": { "trust": 0.03, "affection": 0.02 } } }
   ]
 }

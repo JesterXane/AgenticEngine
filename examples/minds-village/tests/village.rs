@@ -32,6 +32,17 @@ fn afraid_of_the_mill(village: &Village) -> usize {
         .count()
 }
 
+/// How many villagers fear the mill as the showcase's status line counts it since Nov 14: a
+/// feeling of -0.25 or worse. A quarrel seen at the mill sours it by 0.1, which is not fear.
+fn fearing_the_mill(village: &Village) -> usize {
+    let mill = village.region("mill");
+    village
+        .villagers()
+        .iter()
+        .filter(|villager| village.feeling(villager.entity, mill) <= -0.25)
+        .count()
+}
+
 /// The village a few game minutes in, with everyone about their day.
 fn settled() -> Village {
     let mut village = Village::new(1);
@@ -234,13 +245,16 @@ fn the_fear_fades_under_fast_forward() {
         village.steps() - steps_before,
         4 * 3600 * u64::from(STEP_HZ) / 120
     );
+    // The wolf's fear is gone: nobody fears the mill. The village's mean feeling about it is
+    // not at nothing, as it was before villagers did things to each other: they quarrel there,
+    // and a quarrel seen sours a place a little. Measured: 0.07 four hours on, against 0.29 at the
+    // wolf's height, so under a third of it.
     let faded = village.village_feeling(mill).map_or(0.0, f32::abs);
-    assert!(faded < 0.02, "{faded}");
     assert!(
-        afraid_of_the_mill(&village) <= 2,
-        "{}",
-        afraid_of_the_mill(&village)
+        faded < at_its_height.abs() / 3.0,
+        "{faded} four hours on, {at_its_height} at its height"
     );
+    assert_eq!(fearing_the_mill(&village), 0);
 }
 
 // --- repeatable ---

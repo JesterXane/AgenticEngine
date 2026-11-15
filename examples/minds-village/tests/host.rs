@@ -5,7 +5,7 @@
 use engine_host::Game;
 use engine_platform::input::ActionMap;
 use minds_village::host::{SEED, VillageGame};
-use minds_village::script::{STAGES, play_to};
+use minds_village::script::{SECOND_PASS, STAGES, pass_start, play_to};
 use minds_village::show::{Action, Showcase};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -50,6 +50,29 @@ fn a_scripted_game_plays_the_script_to_its_stage_and_holds() {
         }
         assert_eq!(game.showcase().village().steps(), played.village().steps());
     }
+}
+
+/// A stage of the second pass is reached from that pass's own beginning: the game does not
+/// play the wolf's three hours first.
+#[test]
+fn a_stage_of_the_second_pass_is_played_from_its_own_beginning() {
+    assert_eq!((pass_start(0), pass_start(9)), (0, 0));
+    assert_eq!((pass_start(10), pass_start(16)), (SECOND_PASS, SECOND_PASS));
+    for stage in [11, 13] {
+        let mut game = VillageGame::scripted(SEED, stage);
+        run_until_held(&mut game);
+        let mut played = Showcase::new(SEED);
+        for index in SECOND_PASS..stage {
+            play_to(&mut played, index);
+        }
+        assert_eq!(game.steps_run(), played.village().steps(), "stage {stage}");
+        assert_eq!(game.showcase().status(), played.status(), "stage {stage}");
+        assert_eq!(game.showcase().opened(), played.opened(), "stage {stage}");
+    }
+    // The eleventh still is 400 steps into the village, not 400 past the tenth.
+    let mut game = VillageGame::scripted(SEED, 11);
+    run_until_held(&mut game);
+    assert_eq!(game.steps_run(), 400);
 }
 
 /// A stage past the script's end is its last stage, and a game with no stage isn't held.

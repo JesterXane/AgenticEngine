@@ -20,7 +20,7 @@ mod native {
     use engine_render::wgpu;
     use minds_village::host::SEED;
     use minds_village::plan::VIEWPORT;
-    use minds_village::script::{STAGES, play_to};
+    use minds_village::script::{SECOND_PASS, STAGES, play_to};
     use minds_village::show::{CLEAR, Showcase, load};
     use std::future::Future;
 
@@ -70,6 +70,10 @@ mod native {
 
         let mut showcase = Showcase::new(SEED);
         for (index, stage) in STAGES.iter().enumerate() {
+            // The second pass is the same village from the beginning again.
+            if index == SECOND_PASS {
+                showcase = Showcase::new(SEED);
+            }
             play_to(&mut showcase, index);
             showcase.sync().apply(&mut renderer)?;
             let frame = showcase.scene().frame(1.0, VIEWPORT);
