@@ -150,6 +150,9 @@ mod host {
         adapter: String,
         tier: Option<engine_render::gpu::Tier>,
         hdr: Option<bool>,
+        /// Whether the game wants text now, and what it was typed (text input, track G).
+        wants_text: bool,
+        typed: String,
     }
 
     struct Probe(Rc<RefCell<Log>>);
@@ -193,6 +196,11 @@ mod host {
             log.jump_held = input.held(Action::Jump);
             log.fire_presses += input.presses(Action::Fire);
             log.climb = input.axis(Action::Climb);
+            for text in input.text() {
+                if let engine_platform::input::TextInput::Char(ch) = text {
+                    log.typed.push(*ch);
+                }
+            }
         }
 
         fn draw(&mut self, _alpha: f64, viewport: &Viewport) {
@@ -216,6 +224,19 @@ mod host {
         /// Mouse look (track G, M5 step 5): a click asks the page for the pointer lock.
         fn mouse_look(&self) -> bool {
             true
+        }
+
+        /// Text input (track G): a field at the view's top-left while the test wants text.
+        fn text_input(&self) -> Option<engine_platform::input::TextArea> {
+            self.0
+                .borrow()
+                .wants_text
+                .then_some(engine_platform::input::TextArea {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 100.0,
+                    height: 20.0,
+                })
         }
     }
 
@@ -367,6 +388,27 @@ mod host {
         key("keyup", "KeyA");
         wait_for(&log, "the key release", |l| !l.jump_held).await;
         assert_eq!(log.borrow().jump_presses, 1);
+
+        // Text input (track G; `DECISIONS.md`, 2026-11-15, "Track G, text input"): while the
+        // game wants text, the same key types an "a" and presses nothing.
+        log.borrow_mut().wants_text = true;
+        let steps = log.borrow().steps;
+        wait_for(&log, "a frame wanting text", |l| l.steps > steps + 1).await;
+        key("keydown", "KeyA");
+        wait_for(&log, "the typed key", |l| l.typed == "a").await;
+        key("keyup", "KeyA");
+        let steps = log.borrow().steps;
+        wait_for(&log, "steps after the release", |l| l.steps > steps + 1).await;
+        assert_eq!(log.borrow().jump_presses, 1, "typing never jumps");
+        assert!(!log.borrow().jump_held);
+        log.borrow_mut().wants_text = false;
+        let steps = log.borrow().steps;
+        wait_for(&log, "a frame wanting no text", |l| l.steps > steps + 1).await;
+        key("keydown", "KeyA");
+        wait_for(&log, "the key press after text", |l| l.jump_presses == 2).await;
+        key("keyup", "KeyA");
+        wait_for(&log, "its release", |l| !l.jump_held).await;
+        assert_eq!(log.borrow().typed, "a", "nothing more is typed");
 
         // Standard Gamepad: button 0 is the bottom face button; axis 1 is the left stick's
         // y, -1 up. The engine's up is -1 too.

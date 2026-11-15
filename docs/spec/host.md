@@ -104,7 +104,7 @@ Not built:
 - **The web's hidden input** (the phone's keyboard, and the browser's own input methods: winit-web has no IME, its docs say "Web / Orbital: Unsupported"): its place on the page and how it is raised on iOS are design questions for the owner. On the web today, text input gives typed characters from the canvas's key events only.
 - Clipboard paste, selection, word-wise deletion.
 
-Tests: `tests/translate.rs`, the cases from `without_text_input_keys_are_keys_as_before` on, and `tests/text_entry.rs`, written first. Run 2026-11-15, natively and as Wasm in Node: `translate.rs` 24 of 24, `text_entry.rs` 6 of 6. The window smoke test (`tests/window.rs`), which goes through the new event path, was not run.
+Tests: `tests/translate.rs`, the cases from `without_text_input_keys_are_keys_as_before` on, and `tests/text_entry.rs`, written first. Run 2026-11-15, natively and as Wasm in Node: `translate.rs` 24 of 24, `text_entry.rs` 6 of 6. `tests/browser.rs`'s host test (step 4) also has its game want text: a synthetic `keydown` of KeyA on the canvas then types an "a" and presses nothing, and once text is no longer wanted the same key presses again. Run 2026-11-15 in headless Chrome on SwiftShader: the file's 7 pass (not run on WebGPU). The window smoke test (`tests/window.rs`), which goes through the new event path, was not run.
 
 ## Gamepads
 
