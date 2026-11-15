@@ -11,7 +11,7 @@
 //! page_files = ["style.css"]     # optional: other files in web/, published under their names
 //! art = "art"                    # the art folder the ship gate checks, from the game's folder
 //! whole_budget = 50000000        # unpacked bytes, 10^6 to the MB
-//! first_load_budget = 20000000
+//! first_load_budget = 20000000  # optional: the engine's 20 MB when left out
 //! first_load_groups = ["title"]  # optional: the groups whose packs are in the first load
 //!
 //! [[pack]]                       # optional, one per .pck file
@@ -252,16 +252,23 @@ impl PackageFile {
         let art = path(required(&table, "art")?, "art")?;
         let whole_entry = required(&table, "whole_budget")?;
         let whole = budget(whole_entry, "whole_budget")?;
-        let first_entry = required(&table, "first_load_budget")?;
-        let first_load = budget(first_entry, "first_load_budget")?;
-        if first_load > whole {
-            return Err(at(
-                first_entry.line,
-                format!(
-                    "the first load's budget ({first_load}) is more than the whole upload's ({whole})"
-                ),
-            ));
-        }
+        // The game's to set, with no ceiling; the engine's 20 MB when it sets none (the owner,
+        // Nov 15).
+        let first_load = match table.get("first_load_budget") {
+            Some(first_entry) => {
+                let first_load = budget(first_entry, "first_load_budget")?;
+                if first_load > whole {
+                    return Err(at(
+                        first_entry.line,
+                        format!(
+                            "the first load's budget ({first_load}) is more than the whole upload's ({whole})"
+                        ),
+                    ));
+                }
+                first_load
+            }
+            None => crate::web::FIRST_LOAD_BUDGET,
+        };
         let packs = match table.get("pack") {
             Some(Entry {
                 item: Item::Array(array),
@@ -1362,8 +1369,8 @@ files = ["data/strings.txt"]
     }
 
     #[test]
-    fn a_package_file_needs_its_format_page_art_and_both_budgets() {
-        for key in ["format", "page", "art", "whole_budget", "first_load_budget"] {
+    fn a_package_file_needs_its_format_page_art_and_whole_budget() {
+        for key in ["format", "page", "art", "whole_budget"] {
             let text: String = BARE
                 .lines()
                 .filter(|line| !line.starts_with(key))
@@ -1373,6 +1380,31 @@ files = ["data/strings.txt"]
             assert!(error.contains(&format!("needs `{key}`")), "{key}: {error}");
         }
         assert!(refused(&BARE.replace("format = 1", "format = 2")).contains("format = 1"));
+    }
+
+    #[test]
+    fn without_a_first_load_budget_the_engines_twenty_megabytes_apply() {
+        // The owner's answer, Nov 15: the first-load budget is the game's to set, with no
+        // ceiling, and the engine's 20 MB when it sets none.
+        let text = BARE.replace("first_load_budget = 20000000\n", "");
+        let file = PackageFile::parse(&text).unwrap();
+        assert_eq!(file.budgets.first_load, crate::web::FIRST_LOAD_BUDGET);
+        assert_eq!(file.budgets.whole, 50_000_000);
+        // A smaller whole budget with no first-load one is fine: the whole caps it anyway.
+        let small = text.replace("50000000", "8000000");
+        assert_eq!(
+            PackageFile::parse(&small).unwrap().budgets.first_load,
+            20_000_000
+        );
+        // A game may set more than 20 MB for its first load.
+        let big = BARE.replace(
+            "first_load_budget = 20000000",
+            "first_load_budget = 30000000",
+        );
+        assert_eq!(
+            PackageFile::parse(&big).unwrap().budgets.first_load,
+            30_000_000
+        );
     }
 
     #[test]
