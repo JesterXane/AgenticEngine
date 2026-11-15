@@ -39,10 +39,38 @@ A ninth layer after rendering (track G, M1): retained screens, layout, focus and
 
 ## Widgets and drawing
 
-**Decided:** the full proposed set, styled in code (`Theme`) until M15; no text entry. Panel (a group with a nine-slice background), label, image, button, toggle, slider, choice, scroll list, modal confirm (`modal::confirm`, focus on "no"), focus ring.
+**Decided:** the full proposed set, styled in code (`Theme`) until M15; no text entry (Nov 9; a text field was added on 2026-11-15, see "Text field" below). Panel (a group with a nine-slice background), label, image, button, toggle, slider, choice, scroll list, modal confirm (`modal::confirm`, focus on "no"), focus ring.
 - `Ui::sync(&mut Scene, &Fonts)` adds or updates screen-pass nodes: nine-slices as nine unit sprites scaled by their transforms (so the scene blends them), and texts whose specs it returns in `TextChanges` for `Renderer::set_text` and `remove_text`. Each open screen draws on two layers up from the config's, the ring above the top screen.
 - `loading::LoadingScreen` (track G, M16): the title, a bar and "x of y MB", or the error and a Retry button.
 - `slot_screen::SlotScreen` (track G, M14): a title, a scroll list with a button per slot from `Slots::list` (worded by the game; disabled where loading or saving can't use it, and a newer game's slot never), and Back; `slot_of` maps an activated button to its slot.
+
+## Text field (`text_field`, track G)
+
+**Decided** (2026-11-15): `DECISIONS.md`, "Track G, text input": an M1 text field that uses the engine's text input, with focus, a caret, editing keys, a max length and a game-supplied character filter; the game's own rules (harvest-1621's name rules) stay in the game. The input it reads is engine-platform's (`docs/spec/platform.md`, "Text input"); the host's half is in `docs/spec/host.md`.
+
+Step 3:
+- **`Spec::text_field(TextFieldLook, max_len)`**, with `.text(start)` (cut to the max length) and `.filter(fn(char) -> bool)` (`CharFilter`). `Kind::TextField { text, max_len, filter, look }` is interactive, so it focuses, navigates and is listed in `pointer_areas` like a button.
+- **Starting:** activating it starts editing (`UiEvent::TextStarted`), the caret at the end: a click or tap released on it, or confirm while it is focused (after the first press reveals the focus, as for any widget). `Ui::start_editing(id)` does the same from the game, with no event.
+- **While editing:** each step's `InputFrame::text()` applies at the caret in order: a character goes in if the field has room and the filter takes it; Backspace, Delete, left, right, Home and End edit and move the caret (counted in characters). A step whose text changed reports `UiEvent::TextChanged` once. The field takes the step's confirm, back and sideways actions.
+- **Ending** (`UiEvent::TextEnded(id, TextEnd)`), the text kept in every case: `Confirm` on the confirm action; `Back` on the back action (and the screen's `Back` isn't reported); `Away` when up, down, next or previous move focus on (they go on to move it), when a press lands outside the field, or when it is hidden, disabled, covered by another screen or loses focus. A removed field ends silently. `Ui::stop_editing()` ends it from the game.
+- **Reading it:** `Ui::field_text(id)`, `Ui::editing()`, `Ui::caret()`, `Ui::composition()` (the frame's, while editing), and `Ui::set_text(id, text)`, which also sets a field's text (cut to its max length, the caret held inside it).
+- **The host:** `Ui::text_input()` is the edited field's rectangle as a `TextArea`, `None` otherwise; the game returns it from `Game::text_input`, so the host types keys as text only while a field is edited.
+- **Drawing:** the field's panel is its `Spec::background`; its text is drawn left-aligned in its content box in `look.text`; the caret is `look.caret` stretched to `caret_width` by one line's height, just after the text before it, shown only while the field is edited (always one scene piece, so editing never rebuilds the screen).
+- **Replays:** each field's text is in the UI's `StateHash`, and the edited field, its caret and the composition while one is edited, so a scripted name replays to the same hashes. A UI with no text field, never edited, hashes as before (the three M1 replay goldens held, run 2026-11-15).
+
+Mine, not asked:
+- **The look comes with the field** (`TextFieldLook { text, caret, caret_width }`), not in `Theme`, so the themes games already build (harvest-1621's, minds-village's) don't change.
+- **The caret starts at the end** on a click or tap, wherever it lands; it doesn't move to the pressed character.
+- **Editing ends on any press outside the field,** on the press, not the release; the press goes on to what it landed on.
+- **Fitted size:** a fitted field is as wide as its text plus the caret and one line tall; a game gives it a width.
+- **A changed text is reported once a step,** not per character, and moving the caret alone reports nothing.
+- **The caret is solid:** it doesn't blink.
+
+Not built:
+- **Showing the composition** (what an input method is composing, before it is typed): the field keeps it (`Ui::composition`) but doesn't draw it; how it shows is a question for the owner. Natively on Windows winit hides the system's own composition window (winit-win32 0.31.0-beta.4, `src/event_loop.rs`, `WM_IME_SETCONTEXT` clears `ISC_SHOWUICOMPOSITIONWINDOW`), so until it is drawn, Japanese or Chinese input shows nothing until it is committed.
+- A placeholder, selection, clipboard, scrolling text wider than the field (`Ui::overflows` lists it), a blinking caret.
+
+Tests: `tests/text_field.rs` (22, written first): focus and starting by click, tap and confirm; typing at the caret, the editing keys, the max length and the filter; text ignored when not editing; each way editing ends; the game's start, stop and set; the composition; the hash and a scripted replay; the caret drawn only while editing, at the text's start and end; the caret in `Ui::sources`. Run 2026-11-15, natively and as Wasm in Node: 22 of 22. Run the same day to check nothing moved: `navigation.rs` 24, `pointer.rs` 16, `slot_screen.rs` 6 (natively and in Node, the three replay goldens unchanged), and natively `widgets.rs` 10, `draw.rs` 10, `layout.rs` 18, `loading.rs` 4, `touch.rs` 17, `gutter.rs` 6. `pixels.rs` and `browser.rs` were not run (no text field is in them).
 
 ## On-screen touch controls (track G, M2)
 

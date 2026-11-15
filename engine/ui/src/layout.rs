@@ -86,8 +86,16 @@ impl Ui {
                 TextAlign::Center,
                 false,
             ),
+            Kind::TextField { text, look, .. } => (look.text, text.clone(), TextAlign::Left, false),
             _ => return None,
         })
+    }
+
+    /// The height of one line of a text field's text at the current text scale, whatever it
+    /// holds (an empty field is still a line tall).
+    pub(crate) fn field_line_height(&self, style: &TextStyle, fonts: &Fonts) -> f64 {
+        let spec = Fonts::spec(style, "Hg", self.text_scale(), TextAlign::Left, None);
+        fonts.measure(&spec).height
     }
 
     /// A widget's text spec for a text box `width` wide (used when it wraps).
@@ -157,6 +165,11 @@ impl Ui {
                 let look = theme.choice;
                 let arrows = 2.0 * (look.arrow_size + look.gap) * s;
                 (arrows + m.width, (look.arrow_size * s).max(m.height))
+            }
+            Kind::TextField { look, .. } => {
+                let m = text(avail_w);
+                let line = self.field_line_height(&look.text, fonts);
+                (m.width + look.caret_width * s, line.max(m.height))
             }
         }
     }

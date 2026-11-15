@@ -224,6 +224,17 @@ pub struct ChoiceLook {
     pub text: TextStyle,
 }
 
+/// A text field's look, given with the field itself ([`crate::Spec::text_field`]) so the
+/// [`Theme`] games already build stays as it is: its text's style, and the caret, a sprite
+/// stretched to `caret_width` (logical pixels at UI scale 1) by the text's line height. The
+/// field's panel is its [`crate::Spec::background`], like any widget's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFieldLook {
+    pub text: TextStyle,
+    pub caret: SpriteStyle,
+    pub caret_width: f64,
+}
+
 /// The whole look, passed in by the game. Lengths are logical pixels at UI scale 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {

@@ -1,7 +1,7 @@
 //! What the game builds a screen from: each widget's kind, placement, size and arrangement of
 //! its children (`DECISIONS.md`, "Track G, M1 UI ...": anchors, stacks and grid).
 
-use crate::style::{NineSlice, SpriteStyle, TextStyle};
+use crate::style::{NineSlice, SpriteStyle, TextFieldLook, TextStyle};
 use engine_platform::viewport::Insets;
 
 /// A widget in a [`crate::Ui`].
@@ -171,6 +171,39 @@ pub enum Kind {
         spacing: f64,
         scroll: f64,
     },
+    /// A one-line text field (track G; `DECISIONS.md`, 2026-11-15, "Track G, text input"):
+    /// `text` edited at a caret, at most `max_len` characters, each typed one passing the
+    /// game's `filter` if it has one. Activating it (a click, a tap, or confirm while focused)
+    /// starts editing; see [`crate::Ui::editing`].
+    TextField {
+        text: String,
+        max_len: usize,
+        filter: Option<CharFilter>,
+        look: TextFieldLook,
+    },
+}
+
+/// A game's rule for which typed characters a text field takes (true takes it). The game's
+/// other rules on the whole text, such as where spaces may go, stay the game's.
+#[derive(Clone, Copy)]
+pub struct CharFilter(pub fn(char) -> bool);
+
+impl CharFilter {
+    pub fn allows(&self, ch: char) -> bool {
+        (self.0)(ch)
+    }
+}
+
+impl PartialEq for CharFilter {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl std::fmt::Debug for CharFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CharFilter")
+    }
 }
 
 impl Kind {
@@ -178,7 +211,11 @@ impl Kind {
     pub fn is_interactive(&self) -> bool {
         matches!(
             self,
-            Kind::Button { .. } | Kind::Toggle { .. } | Kind::Slider { .. } | Kind::Choice { .. }
+            Kind::Button { .. }
+                | Kind::Toggle { .. }
+                | Kind::Slider { .. }
+                | Kind::Choice { .. }
+                | Kind::TextField { .. }
         )
     }
 }
@@ -270,6 +307,36 @@ impl Spec {
             options: options.iter().map(|o| o.to_string()).collect(),
             index,
         })
+    }
+
+    /// An empty text field of at most `max_len` characters, drawn with `look`. Give it a
+    /// width ([`Spec::size`]): fitted, it is as wide as its text.
+    pub fn text_field(look: TextFieldLook, max_len: usize) -> Spec {
+        Spec::new(Kind::TextField {
+            text: String::new(),
+            max_len,
+            filter: None,
+            look,
+        })
+    }
+
+    /// A text field's starting text, cut to its max length.
+    pub fn text(mut self, text: &str) -> Spec {
+        if let Kind::TextField {
+            text: t, max_len, ..
+        } = &mut self.kind
+        {
+            *t = text.chars().take(*max_len).collect();
+        }
+        self
+    }
+
+    /// A text field's character filter: a typed character it refuses isn't taken.
+    pub fn filter(mut self, filter: fn(char) -> bool) -> Spec {
+        if let Kind::TextField { filter: f, .. } = &mut self.kind {
+            *f = Some(CharFilter(filter));
+        }
+        self
     }
 
     pub fn list(spacing: f64) -> Spec {

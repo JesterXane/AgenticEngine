@@ -7,8 +7,8 @@
 use crate::spec::{Kind, WidgetId};
 use crate::style::{NineSlice, Rect, SpriteStyle};
 use crate::ui::{InputMode, ScreenId, Ui};
-use engine_render::scene::NodeId;
 use engine_render::color::Color;
+use engine_render::scene::NodeId;
 use engine_render::scene::{Pass, Rect as Source, Scene, Sprite, TextId, Visual};
 use engine_render::text::TextSpec;
 use engine_render::transform::Transform;
@@ -194,6 +194,37 @@ impl Ui {
                     &look.right,
                     Rect::new(content.right() - side, y, side, side),
                 ));
+            }
+            Kind::TextField { text, look, .. } => {
+                // The caret, after the text before it, a line tall and centred like the text;
+                // always one piece, shown only while this field is edited.
+                let caret = self.editing.filter(|e| e.id == id).map(|e| e.caret);
+                let area = self.text_box(id);
+                let before: String = text.chars().take(caret.unwrap_or(0)).collect();
+                let advance = if before.is_empty() {
+                    0.0
+                } else {
+                    let spec = crate::Fonts::spec(
+                        &look.text,
+                        &before,
+                        self.text_scale(),
+                        engine_render::text::Align::Left,
+                        None,
+                    );
+                    let m = fonts.measure(&spec);
+                    m.ink_right.max(m.width)
+                };
+                let line = self.field_line_height(&look.text, fonts);
+                let width = look.caret_width * s;
+                let at = Rect::new(
+                    area.x + advance - width / 2.0,
+                    area.y + (area.height - line) / 2.0,
+                    width,
+                    line,
+                );
+                let mut piece = sprite(&look.caret, at);
+                piece.visible &= caret.is_some();
+                pieces.push(piece);
             }
             Kind::Group | Kind::Label { .. } | Kind::List { .. } => {}
         }
