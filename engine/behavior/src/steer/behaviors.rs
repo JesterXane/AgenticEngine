@@ -11,6 +11,7 @@ use engine_core::hash::{hash3, to_unit_f64};
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::Vec2;
 
+use super::avoid::Swerve;
 use super::vehicle::Vehicle;
 use crate::Dice;
 
@@ -137,21 +138,27 @@ pub struct Obstacle {
 /// character", here a corridor along the heading as wide as the vehicle (`radius` to each
 /// side) and `speed × seconds` long. Of the obstacles in the corridor, the one met first is the
 /// most threatening (the paper picks the one "which intersects the forward axis nearest the
-/// character"), and the steering is sideways, away from its centre, at top speed. An obstacle
-/// whose centre is exactly on the heading is passed on the [`Vehicle::side`] side. Touching
-/// the corridor's edge doesn't count. Zero when nothing threatens.
+/// character"), and the steering is sideways, away from its centre, as hard as `swerve` says:
+/// [`Swerve::Full`] at top speed; [`Swerve::Eased`] by how far its centre line still has to move
+/// to clear the obstacle over the time until the corridor meets it at the present speed, at
+/// most top speed, and top speed once it is already met. An obstacle whose centre is exactly
+/// on the heading is passed on the [`Vehicle::side`] side. Touching the corridor's edge
+/// doesn't count. Zero when nothing threatens.
 pub fn avoid_obstacles(
     pos: Vec2,
     vehicle: &Vehicle,
     radius: f64,
     seconds: f64,
     obstacles: &[Obstacle],
+    swerve: Swerve,
 ) -> Vec2 {
     let heading = vehicle.heading;
     let side = vehicle.side();
-    let length = vehicle.speed() * seconds;
-    // The nearest threat: how far ahead the corridor first touches it, and its side.
-    let mut first: Option<(f64, f64)> = None;
+    let speed = vehicle.speed();
+    let length = speed * seconds;
+    // The nearest threat: how far ahead the corridor first touches it, its side, and how far
+    // the centre line is from clearing it.
+    let mut first: Option<(f64, f64, f64)> = None;
     for obstacle in obstacles {
         let offset = obstacle.center - pos;
         let ahead = offset.dot(heading);
@@ -168,13 +175,22 @@ pub fn avoid_obstacles(
         if ahead + half <= 0.0 || met > length {
             continue;
         }
-        if first.is_none_or(|(nearest, _)| met < nearest) {
-            first = Some((met, lateral));
+        if first.is_none_or(|(nearest, _, _)| met < nearest) {
+            first = Some((met, lateral, reach - lateral.abs()));
         }
     }
-    match first {
-        Some((_, lateral)) if lateral > 0.0 => side * -vehicle.max_speed,
-        Some(_) => side * vehicle.max_speed,
-        None => Vec2::ZERO,
+    let Some((met, lateral, short)) = first else {
+        return Vec2::ZERO;
+    };
+    let time = if met > 0.0 && speed > 0.0 {
+        met / speed
+    } else {
+        0.0
+    };
+    let aside = swerve.speed(vehicle, short, time);
+    if lateral > 0.0 {
+        side * -aside
+    } else {
+        side * aside
     }
 }

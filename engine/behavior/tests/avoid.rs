@@ -5,7 +5,7 @@
 
 use engine_behavior::path::{FollowSettings, Follower, NavGrid, Steer, StepCosts, astar, smooth};
 use engine_behavior::steer::{
-    Boid, FlockSettings, Neighbor, Vehicle, avoid_collisions, flock, match_velocity,
+    Boid, FlockSettings, Neighbor, Swerve, Vehicle, avoid_collisions, flock, match_velocity,
 };
 use engine_core::vec::{IVec2, Vec2};
 use engine_physics::{Actor, Solids, TileMap};
@@ -50,7 +50,7 @@ fn other(key: u32, pos: Vec2, velocity: Vec2) -> Neighbor<u32> {
 
 /// Avoidance for `me()` against `others`, with a clearance of 4 and a 3 second horizon.
 fn avoid(others: &[Neighbor<u32>]) -> Vec2 {
-    avoid_collisions(Vec2::ZERO, &me(), others, 4.0, 3.0)
+    avoid_collisions(Vec2::ZERO, &me(), others, 4.0, 3.0, Swerve::Full)
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn a_dead_on_meeting_is_dodged_to_each_walkers_own_side() {
     them.velocity = v(-5.0, 0.0);
     let seen_by_them = [other(0, Vec2::ZERO, v(5.0, 0.0))];
     assert_close(
-        avoid_collisions(v(20.0, 0.0), &them, &seen_by_them, 4.0, 3.0),
+        avoid_collisions(v(20.0, 0.0), &them, &seen_by_them, 4.0, 3.0, Swerve::Full),
         v(0.0, -5.0),
     );
 }
@@ -237,7 +237,14 @@ fn cross(avoiding: bool) -> Crossing {
             // The decided order: avoid, separate, then follow the path.
             let mut budget = w.car.budget(DT);
             if avoiding {
-                budget.add(avoid_collisions(w.pos, &w.car, &near, CLEARANCE, HORIZON));
+                budget.add(avoid_collisions(
+                    w.pos,
+                    &w.car,
+                    &near,
+                    CLEARANCE,
+                    HORIZON,
+                    Swerve::Full,
+                ));
                 budget.add(flock(w.pos, &w.car, &near, &APART).separation);
             }
             budget.add(match_velocity(&w.car, desired));
@@ -327,7 +334,7 @@ fn a_repath_still_fires_when_the_door_is_shut() {
             distance: (bystander.boid.pos - pos).length(),
             ..bystander
         }];
-        let avoidance = avoid_collisions(pos, &car, &near, CLEARANCE, HORIZON);
+        let avoidance = avoid_collisions(pos, &car, &near, CLEARANCE, HORIZON, Swerve::Full);
         avoided |= avoidance != Vec2::ZERO;
         let mut budget = car.budget(DT);
         budget.add(avoidance);
@@ -347,4 +354,42 @@ fn a_repath_still_fires_when_the_door_is_shut() {
     // It stopped at the wall, short of it.
     assert!(actor.pos.x + 8 <= 96, "at x = {}", actor.pos.x);
     assert!(actor.pos.x + 8 > 80, "at x = {}", actor.pos.x);
+}
+
+// Fix 5 of the animals' jitter (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"):
+// collision avoidance can swerve just hard enough.
+
+fn eased(others: &[Neighbor<u32>]) -> Vec2 {
+    avoid_collisions(Vec2::ZERO, &me(), others, 4.0, 3.0, Swerve::Eased)
+}
+
+/// The cause: the full swerve is top speed for a walker that would pass a hair inside the
+/// clearance, and nothing for one exactly on it.
+#[test]
+fn a_full_swerve_jumps_from_nothing_to_top_speed_at_the_clearance() {
+    assert_close(
+        avoid(&[other(1, v(20.0, 3.9999), v(-5.0, 0.0))]),
+        v(0.0, -5.0),
+    );
+    assert_eq!(avoid(&[other(1, v(20.0, 4.0), v(-5.0, 0.0))]), Vec2::ZERO);
+}
+
+#[test]
+fn an_eased_swerve_clears_the_walker_by_the_nearest_approach() {
+    // In 2 seconds it would pass 1 away: 3 short of the clearance, so 1.5 a second aside.
+    assert_close(eased(&[other(1, v(20.0, 1.0), v(-5.0, 0.0))]), v(0.0, -1.5));
+    assert_close(eased(&[other(1, v(20.0, -1.0), v(-5.0, 0.0))]), v(0.0, 1.5));
+    // Dead on: the whole clearance in 2 seconds, to its own side.
+    assert_close(eased(&[other(1, v(20.0, 0.0), v(-5.0, 0.0))]), v(0.0, 2.0));
+    // A fifth of a second off it asks for 15 a second, and is cut to top speed.
+    assert_close(eased(&[other(1, v(2.0, 1.0), v(-5.0, 0.0))]), v(0.0, -5.0));
+    // A walker that grazes the clearance is hardly steered from, and one on it not at all.
+    assert!(eased(&[other(1, v(20.0, 3.9999), v(-5.0, 0.0))]).length() < 1e-4);
+    assert_eq!(eased(&[other(1, v(20.0, 4.0), v(-5.0, 0.0))]), Vec2::ZERO);
+    // The crossing walker: the same directions as the full swerve, gentler.
+    let crossing = [other(1, v(10.0, -12.0), v(0.0, 5.0))];
+    let full = avoid(&crossing);
+    let gentle = eased(&crossing);
+    assert_close(gentle.normalized_or_zero(), full.normalized_or_zero());
+    assert!(gentle.length() < full.length());
 }

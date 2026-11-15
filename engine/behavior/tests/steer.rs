@@ -7,8 +7,8 @@
 
 use engine_behavior::Dice;
 use engine_behavior::steer::{
-    Budget, HeadingSettings, Obstacle, Vehicle, Wander, WanderSettings, arrive, avoid_obstacles,
-    evade, flee, match_velocity, pursue, seek, truncate, wander,
+    Budget, HeadingSettings, Obstacle, Swerve, Vehicle, Wander, WanderSettings, arrive,
+    avoid_obstacles, evade, flee, match_velocity, pursue, seek, truncate, wander,
 };
 use engine_core::state_hash::state_hash;
 use engine_core::vec::Vec2;
@@ -362,7 +362,14 @@ fn wander_is_the_same_for_the_same_dice_and_differs_between_entities() {
 /// A vehicle of radius 1 at the origin moving along +x at speed 5, looking 2 seconds (10
 /// units) ahead.
 fn avoid(obstacles: &[Obstacle]) -> Vec2 {
-    avoid_obstacles(Vec2::ZERO, &vehicle(v(5.0, 0.0)), 1.0, 2.0, obstacles)
+    avoid_obstacles(
+        Vec2::ZERO,
+        &vehicle(v(5.0, 0.0)),
+        1.0,
+        2.0,
+        obstacles,
+        Swerve::Full,
+    )
 }
 
 fn rock(x: f64, y: f64, radius: f64) -> Obstacle {
@@ -413,12 +420,12 @@ fn a_stopped_vehicle_avoids_only_what_it_already_touches() {
     let stopped = vehicle(Vec2::ZERO);
     let ahead = [rock(6.0, 0.5, 1.0)];
     assert_eq!(
-        avoid_obstacles(Vec2::ZERO, &stopped, 1.0, 2.0, &ahead),
+        avoid_obstacles(Vec2::ZERO, &stopped, 1.0, 2.0, &ahead, Swerve::Full),
         Vec2::ZERO
     );
     let touching = [rock(1.5, 0.5, 1.0)];
     assert_eq!(
-        avoid_obstacles(Vec2::ZERO, &stopped, 1.0, 2.0, &touching),
+        avoid_obstacles(Vec2::ZERO, &stopped, 1.0, 2.0, &touching, Swerve::Full),
         v(0.0, -5.0)
     );
 }
@@ -494,5 +501,73 @@ fn a_vehicle_hashes_its_velocity_heading_and_limits() {
         for j in 0..i {
             assert_ne!(hashes[i], hashes[j], "{i} and {j}");
         }
+    }
+}
+
+// Fix 5 of the animals' jitter (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"):
+// obstacle avoidance can swerve just hard enough.
+
+fn eased(obstacles: &[Obstacle]) -> Vec2 {
+    avoid_obstacles(
+        Vec2::ZERO,
+        &vehicle(v(5.0, 0.0)),
+        1.0,
+        2.0,
+        obstacles,
+        Swerve::Eased,
+    )
+}
+
+/// The cause: the full swerve is top speed for an obstacle that only just reaches the corridor,
+/// and nothing for one a hair farther out, so a walker on that edge jerks aside and back.
+#[test]
+fn a_full_swerve_jumps_from_nothing_to_top_speed_at_the_corridors_edge() {
+    assert_eq!(avoid(&[rock(6.0, 1.9999, 1.0)]), v(0.0, -5.0));
+    assert_eq!(avoid(&[rock(6.0, 2.0, 1.0)]), Vec2::ZERO);
+    assert_eq!(Swerve::default(), Swerve::Full);
+}
+
+#[test]
+fn an_eased_swerve_clears_the_obstacle_by_the_time_it_is_met() {
+    // Its centre 0.5 to the left: the centre line has 2 - 0.5 = 1.5 to move aside, and the
+    // corridor meets it 6 - sqrt(2^2 - 0.5^2) ahead, which at 5 a second is that over 5.
+    let met = 6.0 - (3.75f64).sqrt();
+    let want = 1.5 / (met / 5.0);
+    assert_close(eased(&[rock(6.0, 0.5, 1.0)]), v(0.0, -want));
+    assert_close(eased(&[rock(6.0, -0.5, 1.0)]), v(0.0, want));
+    // Dead ahead it still goes left, with the whole reach to clear.
+    let met = 6.0 - 2.0;
+    assert_close(eased(&[rock(6.0, 0.0, 1.0)]), v(0.0, 2.0 / (met / 5.0)));
+    // Close ahead it asks for more than top speed, and is cut to it.
+    assert_close(eased(&[rock(2.5, 0.0, 1.0)]), v(0.0, 5.0));
+    // Already in its way (the corridor meets it at or behind the vehicle): top speed.
+    let stopped = vehicle(Vec2::ZERO);
+    assert_eq!(
+        avoid_obstacles(
+            Vec2::ZERO,
+            &stopped,
+            1.0,
+            2.0,
+            &[rock(1.5, 0.5, 1.0)],
+            Swerve::Eased
+        ),
+        v(0.0, -5.0)
+    );
+    // What isn't in the corridor is still left alone.
+    assert_eq!(eased(&[rock(6.0, 2.0, 1.0)]), Vec2::ZERO);
+    assert_eq!(eased(&[rock(13.0, 0.0, 1.0)]), Vec2::ZERO);
+}
+
+#[test]
+fn an_eased_swerve_falls_to_nothing_at_the_corridors_edge() {
+    assert!(eased(&[rock(6.0, 1.9999, 1.0)]).length() < 1e-3);
+    // Moving the obstacle in from the edge, the swerve grows smoothly: no step bigger than
+    // a small part of top speed for a hundredth of a unit.
+    let mut before = 0.0;
+    for i in 0..200 {
+        let lateral = 2.0 - f64::from(i) * 0.01;
+        let now = eased(&[rock(6.0, lateral, 1.0)]).length();
+        assert!(now - before < 0.05, "at {lateral}: {before} to {now}");
+        before = now;
     }
 }

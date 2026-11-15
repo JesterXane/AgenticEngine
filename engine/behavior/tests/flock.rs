@@ -5,7 +5,7 @@
 
 use engine_behavior::Dice;
 use engine_behavior::steer::{
-    Boid, FlockSettings, LeaderSettings, Neighbor, STARLING_NEIGHBORS, Vehicle, Wander,
+    Boid, FlockSettings, LeaderSettings, Neighbor, STARLING_NEIGHBORS, Swerve, Vehicle, Wander,
     WanderSettings, arrive, flock, follow_leader, nearest, wander,
 };
 use engine_core::rng::Pcg32;
@@ -524,6 +524,7 @@ const HERD: LeaderSettings = LeaderSettings {
     clear_ahead: 30.0,
     clear_half_width: 5.0,
     gain: 1.0,
+    swerve: Swerve::Full,
 };
 
 /// A lead doe at (100, 100) walking along +x.
@@ -655,6 +656,7 @@ fn wander_shares(gain: f64) -> Vec<f64> {
         clear_ahead: 200.0,
         clear_half_width: 50.0,
         gain,
+        swerve: Swerve::Full,
     };
     let walk = WanderSettings {
         distance: 30.0,
@@ -720,4 +722,46 @@ fn with_a_gain_below_one_a_follower_wanders_a_little_every_step() {
     );
     // And it still keeps up: wander never takes the whole budget, nor arrival.
     assert!(shares.iter().all(|&s| s > 0.0 && s < 1.0), "{shares:?}");
+}
+
+// Fix 5 of the animals' jitter: the step out of the leader's way can be eased.
+
+#[test]
+fn an_eased_step_aside_clears_the_strip_by_the_time_the_leader_comes() {
+    let car = bird(Vec2::ZERO);
+    let eased = LeaderSettings {
+        swerve: Swerve::Eased,
+        ..HERD
+    };
+    // 10 ahead of a doe coming on at 3: it arrives in 10/3 seconds, and the follower is 3 from
+    // the strip's edge, so 0.9 a second aside, to the side it is on.
+    assert_close(
+        follow_leader(v(110.0, 102.0), &car, &doe(), &eased),
+        v(0.0, 0.9),
+    );
+    assert_close(
+        follow_leader(v(110.0, 98.0), &car, &doe(), &eased),
+        v(0.0, -0.9),
+    );
+    // On the strip's edge, hardly anything.
+    assert!(follow_leader(v(110.0, 104.999), &car, &doe(), &eased).length() < 1e-3);
+    // Right in front of it, more than top speed is wanted, and cut to it.
+    assert_close(
+        follow_leader(v(100.1, 100.0), &car, &doe(), &eased),
+        v(0.0, 5.0),
+    );
+    // A leader standing still (heading, but no speed) isn't coming: the follower follows.
+    let standing = Boid {
+        velocity: Vec2::ZERO,
+        ..doe()
+    };
+    assert_close(
+        follow_leader(v(110.0, 102.0), &car, &standing, &eased),
+        arrive(v(110.0, 102.0), &car, v(90.0, 100.0), 20.0),
+    );
+    // The full swerve steps aside from it at top speed, as before.
+    assert_eq!(
+        follow_leader(v(110.0, 102.0), &car, &standing, &HERD),
+        v(0.0, 5.0)
+    );
 }

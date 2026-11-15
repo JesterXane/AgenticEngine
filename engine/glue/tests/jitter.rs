@@ -10,7 +10,8 @@ use engine_behavior::sense::{
     Stature,
 };
 use engine_behavior::steer::{
-    FlockSettings, HeadingSettings, LeaderSettings, STARLING_NEIGHBORS, Vehicle, WanderSettings,
+    FlockSettings, HeadingSettings, LeaderSettings, Obstacle as Circle, STARLING_NEIGHBORS, Swerve,
+    Vehicle, WanderSettings, avoid_obstacles,
 };
 use engine_core::math::acos;
 use engine_core::vec::{IVec2, Vec2};
@@ -18,9 +19,9 @@ use engine_ecs::entity::Entity;
 use engine_ecs::schedule::{IntoSystem, Phase, Phases};
 use engine_ecs::world::World;
 use engine_glue::{
-    Aware, Body, Crowd, DiceSeed, Drive, FixedDt, Heard, Key, Keys, Kind, Moved, STEP_NOW, Scenery,
-    SenseKind, SenseKinds, Showing, Steering, StepNow, Velocity, crowd, flip, move_bodies, show,
-    steer, step_now,
+    Aware, Body, Crowd, DiceSeed, Drive, FixedDt, Heard, Key, Keys, Kind, Moved, Obstacle,
+    STEP_NOW, Scenery, SenseKind, SenseKinds, Showing, Steering, StepNow, Velocity, crowd, flip,
+    move_bodies, show, steer, step_now,
 };
 use engine_physics::{Aabb, Actor, ActorGrid, Solids};
 #[cfg(target_arch = "wasm32")]
@@ -78,6 +79,7 @@ fn kind() -> SenseKind {
             clear_ahead: 0.0,
             clear_half_width: 0.0,
             gain: 1.0,
+            swerve: Swerve::Full,
         },
         wander: WanderSettings {
             distance: 0.0,
@@ -90,6 +92,7 @@ fn kind() -> SenseKind {
             height: 1.0,
         },
         avoid_seconds: 1.0,
+        swerve: Swerve::Full,
         heading: HeadingSettings::FREE,
     }
 }
@@ -309,4 +312,50 @@ fn standing_brakes_with_the_whole_budget_and_nothing_else() {
         assert_eq!(car(&world, e).heading, Vec2::new(1.0, 0.0));
     }
     assert_eq!(car(&world, e).velocity, Vec2::ZERO);
+}
+
+// Fix 5: the kind's swerve reaches the avoidance terms.
+
+/// An animal walking past a post that reaches 5 into its corridor: its vehicle after one step
+/// with the kind's `swerve`, and its velocity before.
+fn at_a_post(swerve: Swerve) -> (Vehicle, Vec2) {
+    let (mut world, mut phases) = world(SenseKind {
+        swerve,
+        avoid_seconds: 1.5,
+        ..kind()
+    });
+    let e = animal(&mut world, 0, IVec2::new(240, 190), Vec2::new(SPEED, 0.0));
+    world.spawn((
+        Key(1),
+        Body(Actor::new(IVec2::new(290, 225), IVec2::new(20, 20), 0, 0)),
+        Obstacle { radius: 30.0 },
+    ));
+    let before = car(&world, e);
+    let pos = world.get::<Body>(e).unwrap().middle();
+    phases.run_step(&mut world);
+    let mut expected = before;
+    let mut budget = expected.budget(DT);
+    budget.add(avoid_obstacles(
+        pos,
+        &expected,
+        10.0,
+        1.5,
+        &[Circle {
+            center: Vec2::new(300.0, 235.0),
+            radius: 30.0,
+        }],
+        swerve,
+    ));
+    expected.steer(budget.total(), DT);
+    assert_eq!(car(&world, e), expected);
+    (expected, before.velocity)
+}
+
+#[test]
+fn steer_passes_the_kinds_swerve_to_obstacle_avoidance() {
+    let (full, start) = at_a_post(Swerve::Full);
+    let (eased, _) = at_a_post(Swerve::Eased);
+    // Both turn away from the post; the eased one by less.
+    assert!(full.velocity.y < 0.0 && eased.velocity.y < 0.0);
+    assert!((eased.velocity - start).length() < (full.velocity - start).length());
 }

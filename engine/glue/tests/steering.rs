@@ -18,8 +18,8 @@ use engine_behavior::sense::{
     Target, visible_fraction,
 };
 use engine_behavior::steer::{
-    Boid, FlockSettings, LeaderSettings, STARLING_NEIGHBORS, Vehicle, Wander, WanderSettings,
-    avoid_collisions, flee, flock, follow_leader, match_velocity, wander,
+    Boid, FlockSettings, LeaderSettings, STARLING_NEIGHBORS, Swerve, Vehicle, Wander,
+    WanderSettings, avoid_collisions, flee, flock, follow_leader, match_velocity, wander,
 };
 use engine_core::math::{cos, sin};
 use engine_core::rng::Pcg32;
@@ -134,6 +134,7 @@ fn kind(scale: f64, call_loudness: f64, separation: f64, cohesion: f64, walk: f6
             clear_ahead: 200.0,
             clear_half_width: 50.0,
             gain: 1.0,
+            swerve: Swerve::Full,
         },
         wander: WanderSettings {
             distance: walk * 0.5,
@@ -146,6 +147,7 @@ fn kind(scale: f64, call_loudness: f64, separation: f64, cohesion: f64, walk: f6
             height: 60.0 * scale,
         },
         avoid_seconds: 1.0,
+        swerve: Swerve::Full,
         heading: engine_behavior::steer::HeadingSettings::FREE,
     }
 }
@@ -420,6 +422,7 @@ fn plain_step(p: &mut Plain) {
             &near,
             a.actor.size.x as f64,
             kind.avoid_seconds,
+            Swerve::Full,
         ));
         budget.add(flocking.separation);
         if let Some(threat) = drive.flee_from {

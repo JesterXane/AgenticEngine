@@ -275,6 +275,7 @@ pub fn steer(
                 body.0.size.x as f64 * 0.5,
                 settings.avoid_seconds,
                 &around,
+                settings.swerve,
             ));
             budget.add(avoid_collisions(
                 pos,
@@ -282,6 +283,7 @@ pub fn steer(
                 &near,
                 body.0.size.x as f64,
                 settings.avoid_seconds,
+                settings.swerve,
             ));
             budget.add(flocking.separation);
             if let Some(threat) = drive.flee_from {

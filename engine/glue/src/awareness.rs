@@ -7,7 +7,7 @@ use engine_behavior::sense::{
     ScentSettings, SightRays, SightSettings, Snapshot, Stagger, Stature,
 };
 use engine_behavior::steer::{
-    Boid, FlockSettings, HeadingSettings, LeaderSettings, WanderSettings,
+    Boid, FlockSettings, HeadingSettings, LeaderSettings, Swerve, WanderSettings,
 };
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_ecs::Component;
@@ -141,6 +141,10 @@ pub struct SenseKind {
     pub stature: Stature,
     /// How far ahead, in seconds, it looks for neighbours it might run into.
     pub avoid_seconds: f64,
+    /// How hard it steps aside from the obstacles and neighbours it would run into, in
+    /// [`crate::steer`]. [`Swerve::Full`] (top speed) keeps the behaviour from before the jitter
+    /// fixes. How a herd member steps out of its leader's way is the leader settings' own.
+    pub swerve: Swerve,
     /// How its heading follows its velocity in [`crate::steer`] (a slowest speed it turns at,
     /// and a most it turns in a second). [`HeadingSettings::FREE`] keeps the behaviour from
     /// before the jitter fixes (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter").

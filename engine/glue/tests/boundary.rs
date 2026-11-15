@@ -153,6 +153,7 @@ fn kinds() -> SenseKinds {
             clear_ahead: 0.0,
             clear_half_width: 0.0,
             gain: 1.0,
+            swerve: engine_behavior::steer::Swerve::Full,
         },
         wander: WanderSettings {
             distance: 0.0,
@@ -165,6 +166,7 @@ fn kinds() -> SenseKinds {
             height: 24.0,
         },
         avoid_seconds: 1.0,
+        swerve: engine_behavior::steer::Swerve::Full,
         heading: engine_behavior::steer::HeadingSettings::FREE,
     };
     SenseKinds(vec![row(1.0e6), row(0.0)])

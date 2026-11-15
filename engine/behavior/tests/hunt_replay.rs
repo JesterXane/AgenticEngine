@@ -36,8 +36,8 @@ use engine_behavior::sense::{
     Target, visible_fraction,
 };
 use engine_behavior::steer::{
-    Boid, FlockSettings, LeaderSettings, STARLING_NEIGHBORS, Vehicle, Wander, WanderSettings,
-    avoid_collisions, flee, flock, follow_leader, match_velocity, wander,
+    Boid, FlockSettings, LeaderSettings, STARLING_NEIGHBORS, Swerve, Vehicle, Wander,
+    WanderSettings, avoid_collisions, flee, flock, follow_leader, match_velocity, wander,
 };
 use engine_behavior::{
     BrainState, Context, Curve, Dice, Tree, action, condition, option, selector, sequence, utility,
@@ -339,6 +339,7 @@ const HERD: LeaderSettings = LeaderSettings {
     clear_ahead: 200.0,
     clear_half_width: 50.0,
     gain: 1.0,
+    swerve: Swerve::Full,
 };
 
 /// The musket's ball, the fowling piece's pellet and the bow's arrow, which the wind moves and
@@ -842,6 +843,7 @@ fn animal_step(h: &mut Hunt, grid: &ActorGrid<u32>, e: Entity, wind: Vec2) {
         &near,
         kind.body.x as f64,
         1.0,
+        Swerve::Full,
     ));
     budget.add(flocking.separation);
     // Flee from where the hunter was last sensed; failing that, from the latest thing sensed.

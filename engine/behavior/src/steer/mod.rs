@@ -19,7 +19,7 @@ mod behaviors;
 mod flock;
 mod vehicle;
 
-pub use avoid::avoid_collisions;
+pub use avoid::{Swerve, avoid_collisions};
 pub use behaviors::{
     Obstacle, Wander, WanderSettings, arrive, avoid_obstacles, evade, flee, match_velocity,
     predict, pursue, seek, wander,
