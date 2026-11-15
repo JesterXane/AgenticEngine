@@ -1,0 +1,727 @@
+format = 1
+asset = "bt-mound"
+recipe_hash = "1f3ae896fac8cce9"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "01a8d5e8fe6c2228fad3f52ed28d7e7047664f000f3429c850600385f3712faf"
+seed = "5887813877226860423"
+gpu_seconds = 29.843
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a single wide raised mound of forest earth, a long nearly flat mossy grass top with small glowing flowers, both ends sloping down in gentle rounded earthen banks with exposed roots and mossy stones, its foot spreading wide and flat at the bottom edge, seen straight from the side, the whole mound in frame with space around it, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature, trees, cliff, floating island, cave, water, sky, hanging roots below"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1536
+height = 640
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "01e8e115acb0a52f71a892d1ccf2c9f808ec0563056e43bc299454ec8da6cafd"
+seed = "17999131280846949318"
+gpu_seconds = 28.602
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a single wide raised mound of forest earth, a long nearly flat mossy grass top with small glowing flowers, both ends sloping down in gentle rounded earthen banks with exposed roots and mossy stones, its foot spreading wide and flat at the bottom edge, seen straight from the side, the whole mound in frame with space around it, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature, trees, cliff, floating island, cave, water, sky, hanging roots below"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1536
+height = 640
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "916663ed726e0a4d0cd3ec5c0d37c48c4dca1e694d9caeceab5a39e67db53787"
+seed = "9959774530213708941"
+gpu_seconds = 20.889
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a single wide raised mound of forest earth, a long nearly flat mossy grass top with small glowing flowers, both ends sloping down in gentle rounded earthen banks with exposed roots and mossy stones, its foot spreading wide and flat at the bottom edge, seen straight from the side, the whole mound in frame with space around it, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature, trees, cliff, floating island, cave, water, sky, hanging roots below"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1536
+height = 640
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "2fc64d3789b08e9cdb09e273cada27a089890a0db677877e20d4929e7e308040"
+seed = "10893595169764269334"
+gpu_seconds = 20.877
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a single wide raised mound of forest earth, a long nearly flat mossy grass top with small glowing flowers, both ends sloping down in gentle rounded earthen banks with exposed roots and mossy stones, its foot spreading wide and flat at the bottom edge, seen straight from the side, the whole mound in frame with space around it, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature, trees, cliff, floating island, cave, water, sky, hanging roots below"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1536
+height = 640
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "361f1b006b6c0a562f406cc90d02666ae2ba1f27e0359b12eecbdbce64d47e17"
+seed = "3355926940784176620"
+gpu_seconds = 20.733
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a single wide raised mound of forest earth, a long nearly flat mossy grass top with small glowing flowers, both ends sloping down in gentle rounded earthen banks with exposed roots and mossy stones, its foot spreading wide and flat at the bottom edge, seen straight from the side, the whole mound in frame with space around it, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature, trees, cliff, floating island, cave, water, sky, hanging roots below"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1536
+height = 640
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "ee4b4d984214d3b9f9084657bf6ee30e40d0af83eb59868ce31fe626349b88d1"
+seed = "16200034074257195124"
+gpu_seconds = 20.863
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a single wide raised mound of forest earth, a long nearly flat mossy grass top with small glowing flowers, both ends sloping down in gentle rounded earthen banks with exposed roots and mossy stones, its foot spreading wide and flat at the bottom edge, seen straight from the side, the whole mound in frame with space around it, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature, trees, cliff, floating island, cave, water, sky, hanging roots below"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)", "birefnet.safetensors 9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154 MIT (read 2026-11-10)"]
+width = 1536
+height = 640
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "01a8d5e8fe6c2228fad3f52ed28d7e7047664f000f3429c850600385f3712faf"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 83567460.0
+lightness_low = 0.14287351045314628
+lightness_high = 0.7069980204424311
+chroma_high = 0.17405062106580485
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.21472287179722824
+findings = ["fail palette.share_within: 0.215 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.max_chroma: chroma reaches 0.174, above `palette.max_chroma`, 0.156"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "01a8d5e8fe6c2228fad3f52ed28d7e7047664f000f3429c850600385f3712faf"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+masters_hash = "cb6c548ac2fc4284"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "01a8d5e8fe6c2228fad3f52ed28d7e7047664f000f3429c850600385f3712faf"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.011670331968926662
+compared = 0.8996565018559154
+lightness = 0.20212217711949607
+distance = 0.21660900733168734
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "01a8d5e8fe6c2228fad3f52ed28d7e7047664f000f3429c850600385f3712faf"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 328672.0
+box_width = 1536.0
+box_height = 290.0
+fill = 0.7378591954022988
+feet_line = 579.0
+edge_touch = 0.01609935602575897
+stray = 6.693603349235712e-5
+pieces = 4.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 640", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "01a8d5e8fe6c2228fad3f52ed28d7e7047664f000f3429c850600385f3712faf"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.7688210227272727
+cast_hash = "b6e6cdb516fac196"
+nearest = "bt-far-trees-4.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "01a8d5e8fe6c2228fad3f52ed28d7e7047664f000f3429c850600385f3712faf"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.285301469195624
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "01e8e115acb0a52f71a892d1ccf2c9f808ec0563056e43bc299454ec8da6cafd"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 72878766.0
+lightness_low = 0.12397959004762316
+lightness_high = 0.7778929807635849
+chroma_high = 0.1613934927427096
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.2387899926845633
+findings = ["fail palette.share_within: 0.239 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.max_chroma: chroma reaches 0.161, above `palette.max_chroma`, 0.156"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "01e8e115acb0a52f71a892d1ccf2c9f808ec0563056e43bc299454ec8da6cafd"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+masters_hash = "cb6c548ac2fc4284"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "01e8e115acb0a52f71a892d1ccf2c9f808ec0563056e43bc299454ec8da6cafd"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.012526501889452958
+compared = 0.9759879331723839
+lightness = 0.14809128301223667
+distance = 0.16113925796762346
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "01e8e115acb0a52f71a892d1ccf2c9f808ec0563056e43bc299454ec8da6cafd"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 286866.0
+box_width = 1494.0
+box_height = 310.0
+fill = 0.6193937038476487
+feet_line = 552.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 640", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "01e8e115acb0a52f71a892d1ccf2c9f808ec0563056e43bc299454ec8da6cafd"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.7035366411714715
+cast_hash = "b6e6cdb516fac196"
+nearest = "bt-far-trees-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "01e8e115acb0a52f71a892d1ccf2c9f808ec0563056e43bc299454ec8da6cafd"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.30497598709376883
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "916663ed726e0a4d0cd3ec5c0d37c48c4dca1e694d9caeceab5a39e67db53787"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 66996439.0
+lightness_low = 0.16224711740846978
+lightness_high = 0.7269945399471224
+chroma_high = 0.17865362464263448
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.13484894324010266
+findings = ["fail palette.share_within: 0.135 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.max_chroma: chroma reaches 0.179, above `palette.max_chroma`, 0.156"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "916663ed726e0a4d0cd3ec5c0d37c48c4dca1e694d9caeceab5a39e67db53787"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+masters_hash = "cb6c548ac2fc4284"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "916663ed726e0a4d0cd3ec5c0d37c48c4dca1e694d9caeceab5a39e67db53787"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.01335300820988411
+compared = 0.9408598664884128
+lightness = 0.13472608961962318
+distance = 0.15600314010631713
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "916663ed726e0a4d0cd3ec5c0d37c48c4dca1e694d9caeceab5a39e67db53787"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 263784.0
+box_width = 1396.0
+box_height = 250.0
+fill = 0.7558280802292263
+feet_line = 524.0
+edge_touch = 0.0
+stray = 7.581960998392624e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 640", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "916663ed726e0a4d0cd3ec5c0d37c48c4dca1e694d9caeceab5a39e67db53787"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6613162118780096
+cast_hash = "b6e6cdb516fac196"
+nearest = "bt-far-trees-4.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "916663ed726e0a4d0cd3ec5c0d37c48c4dca1e694d9caeceab5a39e67db53787"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.3191481760592105
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "2fc64d3789b08e9cdb09e273cada27a089890a0db677877e20d4929e7e308040"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 67477854.0
+lightness_low = 0.1521269406208127
+lightness_high = 0.8795491893000156
+chroma_high = 0.19065388185465187
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.25474455663631507
+findings = ["fail palette.share_within: 0.255 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.880, above `palette.lightness_range`, 0.119 to 0.867", "fail palette.max_chroma: chroma reaches 0.191, above `palette.max_chroma`, 0.156"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "2fc64d3789b08e9cdb09e273cada27a089890a0db677877e20d4929e7e308040"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+masters_hash = "cb6c548ac2fc4284"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "2fc64d3789b08e9cdb09e273cada27a089890a0db677877e20d4929e7e308040"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.0160826987769943
+compared = 0.8829101035176083
+lightness = 0.21159151578901844
+distance = 0.22182889338374928
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "2fc64d3789b08e9cdb09e273cada27a089890a0db677877e20d4929e7e308040"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 265656.0
+box_width = 1404.0
+box_height = 283.0
+fill = 0.668599559058923
+feet_line = 524.0
+edge_touch = 0.0
+stray = 0.0003613695907489385
+pieces = 16.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 640", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "2fc64d3789b08e9cdb09e273cada27a089890a0db677877e20d4929e7e308040"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.7016163993311451
+cast_hash = "b6e6cdb516fac196"
+nearest = "bt-far-trees-4.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "2fc64d3789b08e9cdb09e273cada27a089890a0db677877e20d4929e7e308040"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.29066793285418285
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "361f1b006b6c0a562f406cc90d02666ae2ba1f27e0359b12eecbdbce64d47e17"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 64037425.0
+lightness_low = 0.15105725876037296
+lightness_high = 0.7766058392811278
+chroma_high = 0.1733956302850888
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.10936378219455264
+findings = ["fail palette.share_within: 0.109 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.max_chroma: chroma reaches 0.173, above `palette.max_chroma`, 0.156"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "361f1b006b6c0a562f406cc90d02666ae2ba1f27e0359b12eecbdbce64d47e17"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+masters_hash = "cb6c548ac2fc4284"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "361f1b006b6c0a562f406cc90d02666ae2ba1f27e0359b12eecbdbce64d47e17"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.011257604439903698
+compared = 0.9955736376902462
+lightness = 0.16461401927461372
+distance = 0.17184960325668847
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "361f1b006b6c0a562f406cc90d02666ae2ba1f27e0359b12eecbdbce64d47e17"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 252209.0
+box_width = 1517.0
+box_height = 212.0
+fill = 0.7842222111665278
+feet_line = 509.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 640", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "361f1b006b6c0a562f406cc90d02666ae2ba1f27e0359b12eecbdbce64d47e17"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.5472822665267576
+cast_hash = "b6e6cdb516fac196"
+nearest = "bt-far-trees-4.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "361f1b006b6c0a562f406cc90d02666ae2ba1f27e0359b12eecbdbce64d47e17"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.32924200158696953
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "ee4b4d984214d3b9f9084657bf6ee30e40d0af83eb59868ce31fe626349b88d1"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 96605050.0
+lightness_low = 0.07668521230937149
+lightness_high = 0.5961442817831479
+chroma_high = 0.15199894518030865
+pure_black = 9.999477253000749e-6
+pure_white = 0.0
+share_within = 0.16798505875210457
+findings = ["fail palette.share_within: 0.168 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes down to 0.077, below `palette.lightness_range`, 0.119 to 0.867", "fail palette.no_pure_black: 0.00% of the image is pure black (#000000), which `palette.no_pure_black` rules out"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "ee4b4d984214d3b9f9084657bf6ee30e40d0af83eb59868ce31fe626349b88d1"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+masters_hash = "cb6c548ac2fc4284"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "ee4b4d984214d3b9f9084657bf6ee30e40d0af83eb59868ce31fe626349b88d1"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.009564292963980661
+compared = 0.99104397489499
+lightness = 0.18673552859912862
+distance = 0.19260956475765043
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "ee4b4d984214d3b9f9084657bf6ee30e40d0af83eb59868ce31fe626349b88d1"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 380407.0
+box_width = 1467.0
+box_height = 354.0
+fill = 0.7325126415799182
+feet_line = 582.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 640", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "ee4b4d984214d3b9f9084657bf6ee30e40d0af83eb59868ce31fe626349b88d1"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.8080486792974693
+cast_hash = "b6e6cdb516fac196"
+nearest = "bt-far-trees-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "ee4b4d984214d3b9f9084657bf6ee30e40d0af83eb59868ce31fe626349b88d1"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2145520137515551
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+master = "bt-mound-1.png"
+why = "a long level mossy top (about 900 wide), banks of roots and stones sloping down both ends, a flat base that sits on the floor: its left bank rises gently to 112 above the floor then steepens for the last 90, the walkable slope and short step to jump the owner chose; take 0 dips in the middle, take 5's sides are too steep to walk"

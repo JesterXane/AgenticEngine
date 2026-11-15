@@ -1,0 +1,27 @@
+# The bar test's raised mound, the piece of land the thorn-beetle patrols (docs/design/bar-test.md,
+# step 6; DECISIONS.md, 2026-11-15, "trees rooted behind the floor, a painted mound for the
+# ledge"): painted as one piece so its sides slope into the forest floor. The builder picks one; it
+# is cut as a paper card and its collision follows its outline.
+format = 1
+id = "bt-mound"
+kind = "image"
+class = "backdrop"
+place = "dusk-forest"
+route = "model"
+brief = "A raised earth mound seen from the side: a wide, nearly flat grassy top, sloping earthen sides with roots and stones, its foot spreading into the forest floor."
+seed = 3601
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft glowing dusk light, side-on 2D game art, a side view of a single wide raised mound of forest earth, a long nearly flat mossy grass top with small glowing flowers, both ends sloping down in gentle rounded earthen banks with exposed roots and mossy stones, its foot spreading wide and flat at the bottom edge, seen straight from the side, the whole mound in frame with space around it, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, people, characters, animals, signature, trees, cliff, floating island, cave, water, sky, hanging roots below"
+width = 1536
+height = 640
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }

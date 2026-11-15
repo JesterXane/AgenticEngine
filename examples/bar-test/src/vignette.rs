@@ -43,8 +43,17 @@ pub const VIEW: (f64, f64) = (1920.0, 1080.0);
 pub const WIDTH: f64 = 5760.0;
 /// The forest floor's top.
 pub const FLOOR: f64 = 900.0;
-/// The raised ledge the beetle patrols: x, top, width (it stands on the floor).
-pub const LEDGE: (f64, f64, f64) = (2300.0, 720.0, 1100.0);
+/// The mound the beetle patrols (`DECISIONS.md`, 2026-11-15, "a painted mound for the ledge"):
+/// its picture's left edge, and how far below the floor's grass line its base sits (the floor's
+/// edge overlaps its foot, so it grows out of the ground).
+pub const MOUND_X: f64 = 2150.0;
+const MOUND_SINK: f64 = 20.0;
+/// Its picture's base row (its earth's flat bottom).
+const MOUND_BASE: f64 = 507.0;
+/// The steepest rise a walk climbs (per unit run); steeper is a step to jump.
+const WALKABLE: f64 = 0.8;
+/// Seconds a jump is still allowed after walking off an edge (coyote time).
+const COYOTE: f64 = 0.1;
 /// Where the wanderer may go no further right: before the giant.
 pub const END: f64 = 4870.0;
 
@@ -66,7 +75,8 @@ const SKY_LAYER: i32 = -400;
 const FAR_LAYER: i32 = -200;
 const MID_LAYER: i32 = -100;
 const GROUND_LAYER: i32 = 0;
-const LEDGE_LAYER: i32 = 5;
+/// The mound stands just behind the floor, which overlaps its foot.
+const MOUND_LAYER: i32 = -2;
 const HERO_LAYER: i32 = 40;
 const NEAR_LAYER: i32 = 150;
 
@@ -87,10 +97,8 @@ const WHITE: TextureId = TextureId(TEXTURES + 8);
 const GRAIN: TextureId = TextureId(TEXTURES + 9);
 const PAGES: TextureId = TextureId(TEXTURES + 10);
 const GUTTER: TextureId = TextureId(TEXTURES + 11);
-/// The ledge: its piece cut from ground-4 before it is made paper, so its cut ends take the rim.
-const LEDGE_PIECE: TextureId = TextureId(TEXTURES + 12);
-/// The clear columns either side of the ledge's piece, room for its rim.
-const LEDGE_PAD: u32 = 6;
+/// The mound's picture.
+const MOUND: TextureId = TextureId(TEXTURES + 12);
 /// The ground strips' grass lines (the walk surface) in their 1344 by 768 pictures.
 const GROUND_GRASS: f64 = 290.0;
 const LEDGE_GRASS: f64 = 306.0;
@@ -142,17 +150,9 @@ pub struct Solid {
     pub size: (f64, f64),
 }
 
-/// The level's solids: the floor, the ledge, and walls at the start and before the giant.
+/// The level's walls: at the start and before the giant. The ground is a height map ([`Ground`]).
 pub fn solids() -> Vec<Solid> {
     vec![
-        Solid {
-            at: (-200.0, FLOOR),
-            size: (WIDTH + 400.0, 400.0),
-        },
-        Solid {
-            at: (LEDGE.0, LEDGE.1),
-            size: (LEDGE.2, FLOOR - LEDGE.1),
-        },
         Solid {
             at: (-200.0, -1000.0),
             size: (200.0, 2000.0),
@@ -162,6 +162,72 @@ pub fn solids() -> Vec<Solid> {
             size: (400.0, 2000.0),
         },
     ]
+}
+
+/// The ground: the floor, and the mound's top read from its picture, a height a world pixel.
+pub struct Ground {
+    /// The ground's y from x 0, one a pixel; past either end, the floor.
+    surface: Vec<f64>,
+    /// The mound's level top, where the beetle walks: its first and last x.
+    pub top: (f64, f64),
+}
+
+impl Ground {
+    /// The floor, with the mound's outline: each column's first opaque row (its grass), smoothed
+    /// over 15 pixels so a tuft isn't a step.
+    pub fn new() -> Result<Ground, String> {
+        let image = Image::decode_png(MOUND_PNG)?;
+        let (w, h) = image.size();
+        let alpha = image.rgba();
+        let top_y = FLOOR + MOUND_SINK - MOUND_BASE;
+        let rows: Vec<Option<f64>> = (0..w)
+            .map(|x| {
+                (0..h)
+                    .find(|&y| alpha[((y * w + x) * 4 + 3) as usize] > 128)
+                    .map(f64::from)
+            })
+            .collect();
+        let mut surface = vec![FLOOR; WIDTH as usize + 1];
+        let half = 7i64;
+        for x in 0..i64::from(w) {
+            let near: Vec<f64> = (x - half..=x + half)
+                .filter_map(|i| rows.get(usize::try_from(i).ok()?).copied().flatten())
+                .collect();
+            if near.is_empty() || rows[x as usize].is_none() {
+                continue;
+            }
+            let at = (MOUND_X as i64 + x) as usize;
+            if at < surface.len() {
+                let mean = near.iter().sum::<f64>() / near.len() as f64;
+                surface[at] = (top_y + mean).min(FLOOR);
+            }
+        }
+        // The level top: where the mound is within 30 of its highest.
+        let highest = surface.iter().copied().fold(FLOOR, f64::min);
+        let level: Vec<usize> = (0..surface.len())
+            .filter(|&x| surface[x] <= highest + 30.0)
+            .collect();
+        let top = (
+            level.first().copied().unwrap_or(0) as f64,
+            level.last().copied().unwrap_or(0) as f64,
+        );
+        Ok(Ground { surface, top })
+    }
+
+    /// The ground's y at `x`.
+    pub fn at(&self, x: f64) -> f64 {
+        let i = x.round();
+        if i < 0.0 || i as usize >= self.surface.len() {
+            return FLOOR;
+        }
+        self.surface[i as usize]
+    }
+
+    /// The highest ground (least y) under `from` to `to`.
+    pub fn under(&self, from: f64, to: f64) -> f64 {
+        let (a, b) = (from.floor().max(0.0) as usize, to.ceil().max(0.0) as usize);
+        (a..=b).map(|x| self.at(x as f64)).fold(FLOOR, f64::min)
+    }
 }
 
 /// Whether two boxes (top-left, size) overlap; touching doesn't count.
@@ -233,6 +299,8 @@ pub struct Hero {
     pub pos: (f64, f64),
     pub vel: (f64, f64),
     pub on_ground: bool,
+    /// Seconds left in which a jump is still allowed after leaving the ground.
+    coyote: f64,
     /// 1 facing right, −1 left.
     pub facing: f64,
     player: Player,
@@ -268,21 +336,22 @@ pub struct Beetle {
 }
 
 impl Beetle {
-    fn new() -> Beetle {
+    fn new(ground: &Ground) -> Beetle {
         Beetle {
-            x: LEDGE.0 + LEDGE.2 * 0.6,
+            x: ground.top.0 + (ground.top.1 - ground.top.0) * 0.6,
             facing: -1.0,
             patrol: 0.0,
             turning: None,
         }
     }
 
-    /// Its body's box (top-left, size): the shell and belly, not the thorns' tips or the legs.
-    pub fn body(&self) -> ((f64, f64), (f64, f64)) {
+    /// Its body's box (top-left, size) standing on `ground`: the shell and belly, not the thorns'
+    /// tips or the legs.
+    pub fn body(&self, ground: &Ground) -> ((f64, f64), (f64, f64)) {
         (
             (
                 self.x - BEETLE_BOX.0 * 0.5,
-                LEDGE.1 - BEETLE_BOX.1 - BEETLE_LIFT,
+                ground.at(self.x) - BEETLE_BOX.1 - BEETLE_LIFT,
             ),
             BEETLE_BOX,
         )
@@ -384,6 +453,8 @@ pub struct Vignette {
     /// Seconds since the last life was lost, until the restart.
     over: Option<f64>,
     solids: Vec<Solid>,
+    /// The floor and the mound.
+    pub ground: Ground,
     w_skeleton: Skeleton,
     w_clips: [BoneClip; 4],
     w_timing: [Clip<(), ()>; 4],
@@ -418,6 +489,9 @@ pub struct Vignette {
     /// Seconds played (real time).
     pub time: f64,
 }
+
+/// How far in from its box's sides the wanderer stands on the ground (its boots, not its cloak).
+const FOOTING: f64 = 10.0;
 
 /// Where the wanderer starts: a little in from the left, on the floor.
 const START: (f64, f64) = (240.0, FLOOR - HERO_SIZE.1);
@@ -460,6 +534,7 @@ fn hero_at_start(skeleton: &Skeleton) -> Hero {
         pos: START,
         vel: (0.0, 0.0),
         on_ground: true,
+        coyote: COYOTE,
         facing: 1.0,
         player: Player::new(wanderer::IDLE),
         left: skeleton.setup_pose(),
@@ -590,12 +665,13 @@ impl Vignette {
             scene,
             camera,
             hero,
-            beetle: Beetle::new(),
+            beetle: Beetle::new(&Ground::new().expect("the mound's picture decodes")),
             lives: LIVES,
             clock: ScaledClock::new(),
             safe: None,
             over: None,
             solids: solids(),
+            ground: Ground::new().expect("the mound's picture decodes"),
             w_clips: wanderer::bone_clips(),
             w_timing: wanderer::timing(),
             w_skeleton,
@@ -627,7 +703,7 @@ impl Vignette {
     /// ledge, the camera on the wanderer; everything placed without blending (a cut).
     pub fn restart(&mut self) {
         self.hero = hero_at_start(&self.w_skeleton);
-        self.beetle = Beetle::new();
+        self.beetle = Beetle::new(&self.ground);
         self.lives = LIVES;
         self.clock = ScaledClock::new();
         self.safe = None;
@@ -695,17 +771,49 @@ impl Vignette {
             if run != 0.0 {
                 hero.facing = run.signum();
             }
-            if jump && hero.on_ground {
+            if jump && (hero.on_ground || hero.coyote > 0.0) {
                 hero.vel.1 = -JUMP;
                 hero.on_ground = false;
+                hero.coyote = 0.0;
             }
             hero.vel.1 += GRAVITY * dt;
+            // Along: the walls stop it; the ground ahead it walks up where the rise is walkable,
+            // else that is a step it must jump.
             let dx = hero.vel.0 * dt;
+            let from = hero.pos.0;
             move_axis(&self.solids, &mut hero.pos, &mut hero.vel, HERO_SIZE, 0, dx);
-            let falling = hero.vel.1 > 0.0;
+            let feet = hero.pos.1 + HERO_SIZE.1;
+            let ahead = self
+                .ground
+                .under(hero.pos.0 + FOOTING, hero.pos.0 + HERO_SIZE.0 - FOOTING);
+            if ahead < feet - 0.5 {
+                let rise = feet - ahead;
+                if hero.on_ground && rise <= dx.abs() * WALKABLE + 1.0 {
+                    hero.pos.1 = ahead - HERO_SIZE.1;
+                } else {
+                    hero.pos.0 = from;
+                    hero.vel.0 = 0.0;
+                }
+            }
+            // Up and down: it lands on the ground, and stays on it down a walkable slope.
+            let feet = hero.pos.1 + HERO_SIZE.1;
+            let below = self
+                .ground
+                .under(hero.pos.0 + FOOTING, hero.pos.0 + HERO_SIZE.0 - FOOTING);
             let dy = hero.vel.1 * dt;
-            let hit = move_axis(&self.solids, &mut hero.pos, &mut hero.vel, HERO_SIZE, 1, dy);
-            hero.on_ground = hit && falling;
+            let descent = (hero.vel.0 * dt).abs() * WALKABLE + 2.0;
+            if hero.vel.1 >= 0.0
+                && (feet + dy >= below || (hero.on_ground && below - feet <= descent))
+            {
+                hero.pos.1 = below - HERO_SIZE.1;
+                hero.vel.1 = 0.0;
+                hero.on_ground = true;
+                hero.coyote = COYOTE;
+            } else {
+                hero.pos.1 += dy;
+                hero.on_ground = false;
+                hero.coyote = (hero.coyote - dt).max(0.0);
+            }
         }
         self.step_beetle(dt);
 
@@ -716,7 +824,7 @@ impl Vignette {
                 self.safe = None;
             }
         }
-        let (body, size) = self.beetle.body();
+        let (body, size) = self.beetle.body(&self.ground);
         let inset = (self.hero.pos.0 + TOUCH_INSET, self.hero.pos.1 + TOUCH_INSET);
         let inset_size = (
             HERO_SIZE.0 - 2.0 * TOUCH_INSET,
@@ -844,7 +952,10 @@ impl Vignette {
         }
         beetle.patrol += dt * BEETLE_RATE;
         beetle.x += beetle.facing * thorn_beetle::PATROL_SPEED * BEETLE_SCALE * BEETLE_RATE * dt;
-        let (low, high) = (LEDGE.0 + BEETLE_MARGIN, LEDGE.0 + LEDGE.2 - BEETLE_MARGIN);
+        let (low, high) = (
+            self.ground.top.0 + BEETLE_MARGIN,
+            self.ground.top.1 - BEETLE_MARGIN,
+        );
         if (beetle.facing > 0.0 && beetle.x >= high) || (beetle.facing < 0.0 && beetle.x <= low) {
             beetle.x = beetle.x.clamp(low, high);
             beetle.turning = Some(0.0);
@@ -951,7 +1062,7 @@ impl Vignette {
         scene.set_visible(self.shadows[0].root, shown);
 
         let beetle = &self.beetle;
-        let mut root = Transform::at(beetle.x, LEDGE.1);
+        let mut root = Transform::at(beetle.x, self.ground.at(beetle.x));
         root.scale = (BEETLE_SCALE * beetle.facing, BEETLE_SCALE);
         let pose = match beetle.turning {
             Some(t) => {
@@ -1144,8 +1255,12 @@ impl Default for Vignette {
     }
 }
 
+/// The mound's picture, and its size.
+const MOUND_PNG: &[u8] = art!("masters/backdrop/bt-mound-1.png");
+const MOUND_SIZE: (f64, f64) = (1536.0, 640.0);
+
 /// The backdrop's pictures: (texture, file). All are 1344 by 768.
-const PICTURES: [(TextureId, &[u8]); 8] = [
+const PICTURES: [(TextureId, &[u8]); 9] = [
     (GROUND, art!("masters/backdrop/bt-ground-2.png")),
     (LEDGE_ART, art!("masters/backdrop/bt-ground-4.png")),
     (SKY, art!("masters/backdrop/bt-sky-2.png")),
@@ -1154,6 +1269,7 @@ const PICTURES: [(TextureId, &[u8]); 8] = [
     (MID_B, art!("masters/backdrop/bt-mid-trees-2.png")),
     (NEAR_A, art!("masters/backdrop/bt-near-foliage-3.png")),
     (NEAR_B, art!("masters/backdrop/bt-near-foliage-1.png")),
+    (MOUND, MOUND_PNG),
 ];
 const PICTURE: (f64, f64) = (1344.0, 768.0);
 
@@ -1445,7 +1561,7 @@ fn placed(at: (f64, f64), scale: f64, mirror: bool) -> Transform {
 /// The pictures cut as paper (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), each with its
 /// shadow `PAPER_SHADOW` past its texture: all but the sky and the far trees, whose soft top
 /// would take a hard rim.
-const PAPERED: [TextureId; 7] = [GROUND, LEDGE_ART, LEDGE_PIECE, MID_A, MID_B, NEAR_A, NEAR_B];
+const PAPERED: [TextureId; 7] = [GROUND, LEDGE_ART, MOUND, MID_A, MID_B, NEAR_A, NEAR_B];
 const PAPER_SHADOW: u32 = 100;
 /// The backdrop's paper rim, in its pictures' pixels (they show at about their own size).
 const BACKDROP_RIM: u32 = 3;
@@ -1612,7 +1728,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         let (texture, sx, sy, sw, sh) = TRUNKS[k % TRUNKS.len()];
         let hinge = (
             from + (to - from) * (k as f64 + 0.5) / count as f64,
-            card_y(885.0, s),
+            card_y(930.0, s),
         );
         let (node, shadow) = add_card(
             scene,
@@ -1640,7 +1756,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             grass: LEDGE_GRASS,
             tint: Color::linear(0.62, 0.68, 0.88, 1.0),
         },
-        870.0,
+        915.0,
         0.9,
     );
 
@@ -1658,15 +1774,13 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             ),
         );
     }
+    // The mound, just behind the floor, its base below the floor's grass line.
+    let (mw, mh) = MOUND_SIZE;
     add_card(
         scene,
-        LEDGE_LAYER,
-        sprite(
-            LEDGE_PIECE,
-            (0.0, 0.0, LEDGE.2 + 2.0 * f64::from(LEDGE_PAD), h),
-            (0.0, 0.0),
-        ),
-        Transform::at(LEDGE.0 - f64::from(LEDGE_PAD), LEDGE.1 - LEDGE_GRASS),
+        MOUND_LAYER,
+        sprite(MOUND, (0.0, 0.0, mw, mh), (0.0, 0.0)),
+        Transform::at(MOUND_X, FLOOR + MOUND_SINK - MOUND_BASE),
     );
 
     // The ferns' card, in front.
@@ -1724,28 +1838,6 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             FAR => fade(&image, |_, y| ramp((y - 175.0) / 150.0))?,
             _ => image,
         };
-        if id == LEDGE_ART {
-            // The ledge's piece: the middle of the strip, cut out with clear columns either side
-            // for its rim, then made paper.
-            let (w, h) = image.size();
-            let x0 = (w - LEDGE.2 as u32) / 2;
-            let row = (LEDGE.2 as u32 * 4) as usize;
-            let pad = vec![0u8; (LEDGE_PAD * 4) as usize];
-            let mut piece = Vec::with_capacity((row + pad.len() * 2) * h as usize);
-            for y in 0..h {
-                let from = ((y * w + x0) * 4) as usize;
-                piece.extend_from_slice(&pad);
-                piece.extend_from_slice(&image.rgba()[from..from + row]);
-                piece.extend_from_slice(&pad);
-            }
-            let size = (LEDGE.2 as u32 + 2 * LEDGE_PAD, h);
-            let paper = cutout::paper(&Image::new(size, piece)?, BACKDROP_RIM)?;
-            atlas.add(
-                TextureId(LEDGE_PIECE.0 + PAPER_SHADOW),
-                cutout::shadow(&paper)?,
-            );
-            atlas.add(LEDGE_PIECE, paper);
-        }
         let image = if PAPERED.contains(&id) {
             let paper = cutout::paper(&image, BACKDROP_RIM)?;
             atlas.add(TextureId(id.0 + PAPER_SHADOW), cutout::shadow(&paper)?);

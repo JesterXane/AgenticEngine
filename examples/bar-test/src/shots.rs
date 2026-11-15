@@ -245,9 +245,9 @@ mod native {
         let size = ((VIEW.0 * 0.5) as u32, (VIEW.1 * 0.5) as u32);
         let frames = format!("{folder}/frames");
         let (jumps, name): (&[u32], &str) = if lose {
-            (&[350], "lose")
+            (&[392], "lose")
         } else {
-            (&[70, 350, 470, 640], "play")
+            (&[70, 392, 520, 690], "play")
         };
         for step in 0..1200u32 {
             if step == 10 {
@@ -256,7 +256,7 @@ mod native {
                     repeat: false,
                 });
             }
-            if (lose && step == 400) || (!lose && step == 830) {
+            if (lose && step == 440) || (!lose && step == 830) {
                 map.handle(InputEvent::KeyUp {
                     key: Key::ArrowRight,
                 });
