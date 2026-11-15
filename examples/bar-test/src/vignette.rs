@@ -87,6 +87,10 @@ const WHITE: TextureId = TextureId(TEXTURES + 8);
 const GRAIN: TextureId = TextureId(TEXTURES + 9);
 const PAGES: TextureId = TextureId(TEXTURES + 10);
 const GUTTER: TextureId = TextureId(TEXTURES + 11);
+/// The ledge: its piece cut from ground-4 before it is made paper, so its cut ends take the rim.
+const LEDGE_PIECE: TextureId = TextureId(TEXTURES + 12);
+/// The clear columns either side of the ledge's piece, room for its rim.
+const LEDGE_PAD: u32 = 6;
 /// The ground strips' grass lines (the walk surface) in their 1344 by 768 pictures.
 const GROUND_GRASS: f64 = 290.0;
 const LEDGE_GRASS: f64 = 306.0;
@@ -1363,6 +1367,10 @@ fn book(scene: &mut Scene) {
     );
 }
 
+/// Where on the ferns' card the first clump may stand (its hinge): its left edge then meets the
+/// book's edge as the camera starts.
+const FERN_START: f64 = 700.0;
+
 /// How far in from a screen edge a piece of scenery takes to fold up (screen pixels), and how
 /// flat it lies before (a sliver, so it never vanishes outright).
 const FOLD_BAND: f64 = 300.0;
@@ -1437,7 +1445,7 @@ fn placed(at: (f64, f64), scale: f64, mirror: bool) -> Transform {
 /// The pictures cut as paper (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), each with its
 /// shadow `PAPER_SHADOW` past its texture: all but the sky and the far trees, whose soft top
 /// would take a hard rim.
-const PAPERED: [TextureId; 6] = [GROUND, LEDGE_ART, MID_A, MID_B, NEAR_A, NEAR_B];
+const PAPERED: [TextureId; 7] = [GROUND, LEDGE_ART, LEDGE_PIECE, MID_A, MID_B, NEAR_A, NEAR_B];
 const PAPER_SHADOW: u32 = 100;
 /// The backdrop's paper rim, in its pictures' pixels (they show at about their own size).
 const BACKDROP_RIM: u32 = 3;
@@ -1654,17 +1662,20 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         scene,
         LEDGE_LAYER,
         sprite(
-            LEDGE_ART,
-            ((w - LEDGE.2) * 0.5, 0.0, LEDGE.2, h),
+            LEDGE_PIECE,
+            (0.0, 0.0, LEDGE.2 + 2.0 * f64::from(LEDGE_PAD), h),
             (0.0, 0.0),
         ),
-        Transform::at(LEDGE.0, LEDGE.1 - LEDGE_GRASS),
+        Transform::at(LEDGE.0 - f64::from(LEDGE_PAD), LEDGE.1 - LEDGE_GRASS),
     );
 
     // The ferns' card, in front.
     let s = card_scale(NEAR_DEPTH);
     let scale = 1.0 / s;
     let (from, to) = card_span(s, 0.0);
+    // Kept inside the page: a clump left of this would hang past the book's edge when the
+    // camera is at the start (the edge shows at 0.23 of the camera's x on this card).
+    let from = from.max(FERN_START);
     let clumps = 7;
     for k in 0..clumps {
         let (texture, foot) = if k % 2 == 0 {
@@ -1713,6 +1724,28 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             FAR => fade(&image, |_, y| ramp((y - 175.0) / 150.0))?,
             _ => image,
         };
+        if id == LEDGE_ART {
+            // The ledge's piece: the middle of the strip, cut out with clear columns either side
+            // for its rim, then made paper.
+            let (w, h) = image.size();
+            let x0 = (w - LEDGE.2 as u32) / 2;
+            let row = (LEDGE.2 as u32 * 4) as usize;
+            let pad = vec![0u8; (LEDGE_PAD * 4) as usize];
+            let mut piece = Vec::with_capacity((row + pad.len() * 2) * h as usize);
+            for y in 0..h {
+                let from = ((y * w + x0) * 4) as usize;
+                piece.extend_from_slice(&pad);
+                piece.extend_from_slice(&image.rgba()[from..from + row]);
+                piece.extend_from_slice(&pad);
+            }
+            let size = (LEDGE.2 as u32 + 2 * LEDGE_PAD, h);
+            let paper = cutout::paper(&Image::new(size, piece)?, BACKDROP_RIM)?;
+            atlas.add(
+                TextureId(LEDGE_PIECE.0 + PAPER_SHADOW),
+                cutout::shadow(&paper)?,
+            );
+            atlas.add(LEDGE_PIECE, paper);
+        }
         let image = if PAPERED.contains(&id) {
             let paper = cutout::paper(&image, BACKDROP_RIM)?;
             atlas.add(TextureId(id.0 + PAPER_SHADOW), cutout::shadow(&paper)?);
