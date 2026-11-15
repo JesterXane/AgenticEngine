@@ -74,6 +74,21 @@ impl Ui {
         self.composition = Composition::default();
     }
 
+    /// What a text field shows: its text, with what the input method is composing put in at
+    /// the caret while it is being edited.
+    pub(crate) fn shown_field_text(&self, id: WidgetId) -> String {
+        let text = self.field_text(id).unwrap_or("");
+        match self.editing.filter(|e| e.id == id) {
+            Some(editing) if !self.composition.text.is_empty() => {
+                let mut shown: String = text.chars().take(editing.caret).collect();
+                shown.push_str(&self.composition.text);
+                shown.extend(text.chars().skip(editing.caret));
+                shown
+            }
+            _ => text.to_string(),
+        }
+    }
+
     pub(crate) fn begin_editing(&mut self, id: WidgetId) {
         let caret = self.field_text(id).map_or(0, |t| t.chars().count());
         self.editing = Some(Editing { id, caret });

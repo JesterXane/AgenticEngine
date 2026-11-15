@@ -86,7 +86,9 @@ impl Ui {
                 TextAlign::Center,
                 false,
             ),
-            Kind::TextField { text, look, .. } => (look.text, text.clone(), TextAlign::Left, false),
+            Kind::TextField { look, .. } => {
+                (look.text, self.shown_field_text(id), TextAlign::Left, false)
+            }
             _ => return None,
         })
     }

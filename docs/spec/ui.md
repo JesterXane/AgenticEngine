@@ -58,8 +58,15 @@ Step 3:
 - **Drawing:** the field's panel is its `Spec::background`; its text is drawn left-aligned in its content box in `look.text`; the caret is `look.caret` stretched to `caret_width` by one line's height, just after the text before it, shown only while the field is edited (always one scene piece, so editing never rebuilds the screen).
 - **Replays:** each field's text is in the UI's `StateHash`, and the edited field, its caret and the composition while one is edited, so a scripted name replays to the same hashes. A UI with no text field, never edited, hashes as before (the three M1 replay goldens held, run 2026-11-15).
 
+Step 5, the composition (**Decided** 2026-11-15, `DECISIONS.md`, "Track G, text input as built, and the web keyboard", answer 3: inline at the caret, underlined, like native fields; the field's behaviours of step 3 confirmed as built, answer 4):
+- **Shown inline:** while a field is edited, what the input method is composing is drawn in its text at the caret (the text node's string is the text before the caret, the composition, then the rest), and is not in `Ui::field_text` until it is committed.
+- **Underlined:** `TextFieldLook` gains `underline` (a sprite) and `underline_height`; the underline is stretched from the composition's start to its end, its bottom on the line's bottom.
+- **The caret** sits inside the composition where the input method puts it (its caret's start), and is hidden while the input method hides it (winit's `Ime::Preedit` with no cursor, "the cursor should be hidden", winit-core 0.31.0-beta.4 `src/event.rs`).
+- Natively on Windows this is the only place a composition shows: winit hides the system's own composition window (winit-win32 0.31.0-beta.4, `src/event_loop.rs`, `WM_IME_SETCONTEXT` clears `ISC_SHOWUICOMPOSITIONWINDOW`).
+
 Mine, not asked:
-- **The look comes with the field** (`TextFieldLook { text, caret, caret_width }`), not in `Theme`, so the themes games already build (harvest-1621's, minds-village's) don't change.
+- **The underline is always a second scene piece,** shown only while something is composed, so composing never rebuilds the screen.
+- **The look comes with the field** (`TextFieldLook { text, caret, caret_width, underline, underline_height }`), not in `Theme`, so the themes games already build (harvest-1621's, minds-village's) don't change.
 - **The caret starts at the end** on a click or tap, wherever it lands; it doesn't move to the pressed character.
 - **Editing ends on any press outside the field,** on the press, not the release; the press goes on to what it landed on.
 - **Fitted size:** a fitted field is as wide as its text plus the caret and one line tall; a game gives it a width.
@@ -67,10 +74,9 @@ Mine, not asked:
 - **The caret is solid:** it doesn't blink.
 
 Not built:
-- **Showing the composition** (what an input method is composing, before it is typed): the field keeps it (`Ui::composition`) but doesn't draw it; how it shows is a question for the owner. Natively on Windows winit hides the system's own composition window (winit-win32 0.31.0-beta.4, `src/event_loop.rs`, `WM_IME_SETCONTEXT` clears `ISC_SHOWUICOMPOSITIONWINDOW`), so until it is drawn, Japanese or Chinese input shows nothing until it is committed.
 - A placeholder, selection, clipboard, scrolling text wider than the field (`Ui::overflows` lists it), a blinking caret.
 
-Tests: `tests/text_field.rs` (22, written first): focus and starting by click, tap and confirm; typing at the caret, the editing keys, the max length and the filter; text ignored when not editing; each way editing ends; the game's start, stop and set; the composition; the hash and a scripted replay; the caret drawn only while editing, at the text's start and end; the caret in `Ui::sources`. Run 2026-11-15, natively and as Wasm in Node: 22 of 22. Run the same day to check nothing moved: `navigation.rs` 24, `pointer.rs` 16, `slot_screen.rs` 6 (natively and in Node, the three replay goldens unchanged), and natively `widgets.rs` 10, `draw.rs` 10, `layout.rs` 18, `loading.rs` 4, `touch.rs` 17, `gutter.rs` 6. `pixels.rs` and `browser.rs` were not run (no text field is in them).
+Tests: `tests/text_field.rs` (22, written first): focus and starting by click, tap and confirm; typing at the caret, the editing keys, the max length and the filter; text ignored when not editing; each way editing ends; the game's start, stop and set; the composition; the hash and a scripted replay; the caret drawn only while editing, at the text's start and end; the caret in `Ui::sources`. Run 2026-11-15, natively and as Wasm in Node: 22 of 22. Run the same day to check nothing moved: `navigation.rs` 24, `pointer.rs` 16, `slot_screen.rs` 6 (natively and in Node, the three replay goldens unchanged), and natively `widgets.rs` 10, `draw.rs` 10, `layout.rs` 18, `loading.rs` 4, `touch.rs` 17, `gutter.rs` 6. `pixels.rs` and `browser.rs` were not run (no text field is in them). Step 5 added four cases (the composition drawn inline at the caret and underlined, its caret inside it or hidden, the underline at the line's bottom, nothing drawn for a field not being edited, the underline in `Ui::sources`), written first; run 2026-11-15 natively and as Wasm in Node: 26 of 26. The composition's drawing touches no pixel scene, so `pixels.rs` was not run for it.
 
 ## On-screen touch controls (track G, M2)
 

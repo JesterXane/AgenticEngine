@@ -22,6 +22,8 @@ fn look() -> TextFieldLook {
         text: text(12.0),
         caret: sprite(2, 3),
         caret_width: 1.0,
+        underline: sprite(3, 3),
+        underline_height: 1.0,
     }
 }
 
@@ -458,4 +460,137 @@ fn the_caret_is_drawn_only_while_editing_after_the_text_before_it() {
 fn the_caret_is_in_the_ui_sources() {
     let (ui, _, _) = field_screen(name_field());
     assert!(ui.sources().contains(&(ATLAS, sprite(2, 3).source)));
+}
+
+// The composition (owner's answer, 2026-11-15, "Track G, text input as built, and the web
+// keyboard", 3): what the input method is composing shows inline at the caret, underlined, like
+// native fields, before it is typed.
+
+/// The underline's sprite in a frame, as (x, width).
+fn underline(scene: &Scene) -> Option<(f64, f64)> {
+    let source = sprite(3, 3).source;
+    frame(scene)
+        .screen
+        .items
+        .iter()
+        .find(|item| matches!(item.visual, Visual::Sprite(s) if s.source == source))
+        .map(|item| (item.transform.m[4], item.transform.m[0]))
+}
+
+/// The x a text's end reaches in the field's content box (which starts at 12), measured as the
+/// field measures it.
+fn end_of(text_before: &str) -> f64 {
+    let fonts = fonts();
+    let spec = engine_ui::Fonts::spec(
+        &look().text,
+        text_before,
+        1.0,
+        engine_ui::TextAlign::Left,
+        None,
+    );
+    let m = fonts.measure(&spec);
+    12.0 + m.ink_right.max(m.width)
+}
+
+fn composing(text: &str, caret: Option<(u32, u32)>) -> Vec<InputEvent> {
+    let mut events = vec![InputEvent::ComposeClear];
+    events.extend(text.chars().map(|ch| InputEvent::ComposeChar { ch }));
+    if let Some((start, end)) = caret {
+        events.push(InputEvent::ComposeCaret { start, end });
+    }
+    events
+}
+
+#[test]
+fn the_composition_is_drawn_inline_at_the_caret_and_underlined() {
+    let fonts = fonts();
+    let (mut ui, field, _, mut map) = editing(name_field().text("Ann"));
+    let mut scene = Scene::new();
+    step(
+        &mut ui,
+        &mut map,
+        &fonts,
+        &[edit(TextEdit::Home), edit(TextEdit::Right)],
+    );
+    let changes = ui.sync(&mut scene, &fonts);
+    assert!(changes.set.iter().any(|(_, s)| s.string == "Ann"));
+    assert_eq!(underline(&scene), None, "nothing composed: no underline");
+
+    step(&mut ui, &mut map, &fonts, &composing("ka", Some((1, 1))));
+    let changes = ui.sync(&mut scene, &fonts);
+    assert!(
+        changes.set.iter().any(|(_, s)| s.string == "Akann"),
+        "the composition sits at the caret: {changes:?}"
+    );
+    assert_eq!(ui.field_text(field), Some("Ann"), "it isn't typed yet");
+    let (x, width) = underline(&scene).expect("the composition is underlined");
+    assert!((x - end_of("A")).abs() < 1e-6, "from its start: {x}");
+    assert!(
+        (x + width - end_of("Aka")).abs() < 1e-6,
+        "to its end: {}",
+        x + width
+    );
+    let caret = caret_x(&scene).expect("the caret shows inside the composition");
+    assert!((caret - (end_of("Ak") - 0.5)).abs() < 1e-6, "{caret}");
+
+    // A composition with its caret hidden hides the field's caret too (winit's `Preedit` docs).
+    step(&mut ui, &mut map, &fonts, &composing("ka", None));
+    ui.sync(&mut scene, &fonts);
+    assert_eq!(caret_x(&scene), None);
+    assert!(underline(&scene).is_some());
+
+    // Committed, it is typed and the underline goes.
+    let mut commit = vec![InputEvent::ComposeClear];
+    commit.push(InputEvent::Text { ch: 'か' });
+    step(&mut ui, &mut map, &fonts, &commit);
+    let changes = ui.sync(&mut scene, &fonts);
+    assert_eq!(ui.field_text(field), Some("Aかnn"));
+    assert!(changes.set.iter().any(|(_, s)| s.string == "Aかnn"));
+    assert_eq!(underline(&scene), None);
+    assert!(caret_x(&scene).is_some());
+}
+
+#[test]
+fn the_underline_sits_at_the_bottom_of_the_line() {
+    let fonts = fonts();
+    let (mut ui, _, _, mut map) = editing(name_field());
+    let mut scene = Scene::new();
+    step(&mut ui, &mut map, &fonts, &composing("ka", Some((2, 2))));
+    ui.sync(&mut scene, &fonts);
+    let frame = frame(&scene);
+    let source = sprite(3, 3).source;
+    let caret_source = sprite(2, 3).source;
+    let find = |source| {
+        frame
+            .screen
+            .items
+            .iter()
+            .find(|item| matches!(item.visual, Visual::Sprite(s) if s.source == source))
+            .map(|item| (item.transform.m[5], item.transform.m[3]))
+            .unwrap()
+    };
+    let (line_y, line_h) = find(source);
+    let (caret_y, caret_h) = find(caret_source);
+    assert!((line_h - 1.0).abs() < 1e-9, "underline_height tall");
+    assert!(
+        (line_y + line_h - (caret_y + caret_h)).abs() < 1e-6,
+        "its bottom on the line's bottom, where the caret ends"
+    );
+}
+
+#[test]
+fn a_composition_on_a_field_not_being_edited_isnt_drawn() {
+    let fonts = fonts();
+    let (mut ui, _, _) = field_screen(name_field().text("Ann"));
+    let mut scene = Scene::new();
+    step(&mut ui, &mut map(), &fonts, &composing("ka", Some((2, 2))));
+    let changes = ui.sync(&mut scene, &fonts);
+    assert!(changes.set.iter().any(|(_, s)| s.string == "Ann"));
+    assert_eq!(underline(&scene), None);
+}
+
+#[test]
+fn the_underline_is_in_the_ui_sources() {
+    let (ui, _, _) = field_screen(name_field());
+    assert!(ui.sources().contains(&(ATLAS, sprite(3, 3).source)));
 }

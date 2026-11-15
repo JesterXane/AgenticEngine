@@ -769,6 +769,7 @@ impl Ui {
             }
             if let Kind::TextField { look, .. } = &node.spec.kind {
                 sources.push((look.caret.texture, look.caret.source));
+                sources.push((look.underline.texture, look.underline.source));
             }
             if let Some(background) = &node.spec.background {
                 sources.push((background.texture, background.source));
