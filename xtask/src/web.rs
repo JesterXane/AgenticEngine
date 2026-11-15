@@ -354,9 +354,9 @@ pub fn package_itch(cargo: &str, root: &Path) -> Result<(PathBuf, usize), String
     Ok((out, zip.len()))
 }
 
-/// Builds `package`'s web demo: its library as release WebAssembly, then wasm-bindgen's web
-/// bindings next to its page (`examples/<package>/web/index.html`). Returns the final `.wasm`.
-pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, String> {
+/// Whether the installed wasm-bindgen CLI is [`WASM_BINDGEN_VERSION`], which the crate in
+/// `Cargo.lock` must match: the engine's, or an outside game's.
+pub fn check_wasm_bindgen_cli() -> Result<(), String> {
     let version = run("wasm-bindgen", &["--version"])?;
     if version.trim() != format!("wasm-bindgen {WASM_BINDGEN_VERSION}") {
         return Err(format!(
@@ -364,6 +364,13 @@ pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, St
             version.trim()
         ));
     }
+    Ok(())
+}
+
+/// Builds `package`'s web demo: its library as release WebAssembly, then wasm-bindgen's web
+/// bindings next to its page (`examples/<package>/web/index.html`). Returns the final `.wasm`.
+pub fn build_demo(cargo: &str, root: &Path, package: &str) -> Result<PathBuf, String> {
+    check_wasm_bindgen_cli()?;
     run(
         cargo,
         &[

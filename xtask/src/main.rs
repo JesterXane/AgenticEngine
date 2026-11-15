@@ -11,7 +11,7 @@ mod comfy_runner;
 mod font;
 // `package-game` (track G, packaging a game outside the engine), built step by step; the task
 // that runs it comes in step E8.
-#[cfg_attr(not(test), expect(dead_code, reason = "the package-game task comes in step E8"))]
+#[expect(dead_code, reason = "the package-game task comes in step E8")]
 mod game_package;
 mod gi_reference;
 mod http;
