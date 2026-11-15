@@ -63,12 +63,15 @@ impl Actor {
 
 /// Every kind of event, with the one actor it belongs to. `cut` traces a derived master: a part
 /// cut from a kept master along an outline (`DECISIONS.md`, 2026-11-13, "The part cutter fits M15
-/// as derived masters").
-const KINDS: [(&str, Actor); 9] = [
+/// as derived masters"). `picked` is the builder's choice of a variant where the owner handed the
+/// choice over (`DECISIONS.md`, 2026-11-15, "M15: the builder may pick fills"): it makes a master
+/// as a keep does, and says it was the builder's and why.
+const KINDS: [(&str, Actor); 10] = [
     ("generated", Actor::Tool),
     ("cut", Actor::Tool),
     ("shown", Actor::Tool),
     ("critic", Actor::Agent),
+    ("picked", Actor::Agent),
     ("selected", Actor::Owner),
     ("rejected", Actor::Owner),
     ("note", Actor::Owner),
@@ -870,6 +873,33 @@ impl Shown<'_> {
         } else {
             String::new()
         }
+    }
+}
+
+/// A `picked` event: the builder chose a variant as the asset's master, the owner having handed
+/// that choice over, and says why.
+#[derive(Clone, Copy, Debug)]
+pub struct Picked<'a> {
+    pub date: Date,
+    /// The variant's number.
+    pub variant: u32,
+    /// The master it was copied to, `<id>-<n>.<ending>` beside the class's masters.
+    pub master: &'a str,
+    /// Why this one: what the builder looked at and saw.
+    pub why: &'a str,
+}
+
+impl Picked<'_> {
+    /// The event's text, ready for [`append`].
+    pub fn event(&self) -> String {
+        format!(
+            "[[event]]\nkind = \"picked\"\nactor = \"{}\"\ndate = \"{}\"\nvariant = {}\nmaster = {}\nwhy = {}\n",
+            Actor::Agent.name(),
+            self.date,
+            self.variant,
+            doc::quote(self.master),
+            doc::quote(self.why)
+        )
     }
 }
 

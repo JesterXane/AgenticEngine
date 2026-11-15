@@ -292,7 +292,7 @@ fn a_log_is_read_strictly() {
     ));
     assert_eq!(
         message,
-        "unknown event kind `painted` (one of generated, shown, critic, selected, rejected, note, override, changed)"
+        "unknown event kind `painted` (one of generated, cut, shown, critic, picked, selected, rejected, note, override, changed)"
     );
     let (_, message) = refusal(&event(
         "kind = \"shown\"\nactor = \"robot\"\ndate = \"2026-11-10\"\n",

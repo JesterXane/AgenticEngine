@@ -733,7 +733,8 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
                             .events
                             .iter()
                             .filter(|e| {
-                                e.kind == "selected" && e.integer("variant") == Some(variant)
+                                (e.kind == "selected" || e.kind == "picked")
+                                    && e.integer("variant") == Some(variant)
                             })
                             .find_map(|e| e.text("master").map(str::to_owned));
                         let name = already.unwrap_or_else(|| {
@@ -835,6 +836,103 @@ pub fn finish(art: &Art, ready: &Ready, marks: &[Marked], date: Date) -> Result<
         tally: history(art, &ready.sheet, &ready.recipes)?.rows,
         masters,
     })
+}
+
+/// The builder's pick of variant `variant` of recipe `id` as a master, where the owner handed the
+/// choice over (`cargo xtask asset-pick`; `DECISIONS.md`, 2026-11-15, "M15: the builder may pick
+/// fills"). Like a keep, it copies the variant's file byte for byte to
+/// `masters/<class>/<id>-<n>.<ending>`, numbered on from the recipe's highest master, and copies
+/// the log beside the masters; its event is `picked`, the agent's, with `why`. Returns the
+/// master's name.
+///
+/// Refused: a recipe drawn in code (its seed is chosen on a sheet), an empty `why`, a variant the
+/// log has no file for or whose file no longer hashes to what was generated, and a variant
+/// already kept, picked or rejected. Nothing is written until everything is checked, and the
+/// master is written first, as a new file.
+pub fn pick(art: &Art, id: &str, variant: u32, why: &str, date: Date) -> Result<String, String> {
+    if why.trim().is_empty() {
+        return Err("a pick says why it was picked".into());
+    }
+    let loaded = load(art).map_err(|problems| problems.join("\n"))?;
+    let recipe = loaded
+        .recipes
+        .iter()
+        .map(|(_, recipe)| recipe)
+        .find(|recipe| recipe.id == id)
+        .ok_or_else(|| format!("no recipe has the id `{id}`"))?;
+    if recipe.code().is_some() {
+        return Err(format!(
+            "`{id}` is drawn in code: its seed is chosen on a contact sheet, not picked"
+        ));
+    }
+    let path = art.log(id);
+    let text = read_text(&path)?;
+    let log = Log::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let number = i64::from(variant);
+    if let Some(done) = log.events.iter().find(|e| {
+        matches!(e.kind.as_str(), "selected" | "picked" | "rejected")
+            && e.integer("variant") == Some(number)
+    }) {
+        return Err(format!(
+            "variant {variant} of `{id}` was already {} ({}); nothing was written",
+            if done.kind == "rejected" {
+                "rejected"
+            } else {
+                "made a master"
+            },
+            done.text("master").unwrap_or("by the owner")
+        ));
+    }
+    let generated = log
+        .events
+        .iter()
+        .find(|e| e.kind == "generated" && e.integer("variant") == Some(number))
+        .ok_or_else(|| format!("{} has no generated variant {variant}", path.display()))?;
+    let file = generated
+        .text("file")
+        .ok_or_else(|| format!("{}: variant {variant} names no file", path.display()))?;
+    let source = art.variants(id).join(file);
+    let bytes = std::fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let hash = hex_digest(&bytes);
+    if generated.text("sha256") != Some(hash.as_str()) {
+        return Err(format!(
+            "{}: this isn't the file its log says was generated (the log has {}, the file is {hash}); nothing was written",
+            source.display(),
+            generated.text("sha256").unwrap_or("no hash")
+        ));
+    }
+    let master_dir = art.master_dir(&recipe.class);
+    let ending = file.rsplit_once('.').map_or("png", |(_, e)| e);
+    let name = format!("{id}-{}.{ending}", next_master(&master_dir, id, &log));
+    let picked = provenance::Picked {
+        date,
+        variant,
+        master: &name,
+        why: why.trim(),
+    };
+    let text = provenance::append(&text, &picked.event());
+    let beside = art.master_log(&recipe.class, id);
+    if beside.is_file() && !text.starts_with(&read_text(&beside)?) {
+        return Err(format!(
+            "{} isn't the start of {}: a log only grows, so one of them was changed by hand; nothing was written",
+            beside.display(),
+            path.display()
+        ));
+    }
+    let master = master_dir.join(&name);
+    std::fs::create_dir_all(&master_dir)
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&master)
+        })
+        .and_then(|mut out| out.write_all(&bytes))
+        .map_err(|e| format!("{}: {e}; nothing was written", master.display()))?;
+    for log_path in [&beside, &path] {
+        std::fs::write(log_path, &text).map_err(|e| format!("{}: {e}", log_path.display()))?;
+    }
+    Ok(name)
 }
 
 /// What the server is asked for.
@@ -1782,6 +1880,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pick_makes_a_master_the_masters_check_takes_and_says_it_was_the_builders() {
+        let art = open_art("pick");
+        let date = Date::parse("2026-11-15").unwrap();
+        let name = pick(&art, "test-bottle", 2, "the darkest knee", date).unwrap();
+        assert_eq!(name, "test-bottle-1.png");
+        let log = log_of(&art, "test-bottle");
+        let picked = log.events.iter().find(|e| e.kind == "picked").unwrap();
+        assert_eq!(picked.actor, provenance::Actor::Agent);
+        assert_eq!(picked.integer("variant"), Some(2));
+        assert_eq!(picked.text("why"), Some("the darkest knee"));
+        assert_eq!(
+            std::fs::read(art.master_dir("prop").join(&name)).unwrap(),
+            std::fs::read(art.variants("test-bottle").join("v002.png")).unwrap()
+        );
+        assert_eq!(
+            std::fs::read_to_string(art.master_log("prop", "test-bottle")).unwrap(),
+            std::fs::read_to_string(art.log("test-bottle")).unwrap()
+        );
+        // The masters check takes it as a master.
+        assert_eq!(load(&art).unwrap().keepers.len(), 1);
+        // The same variant again, or a pick that says nothing, is refused.
+        assert!(pick(&art, "test-bottle", 2, "again", date).is_err());
+        assert!(pick(&art, "test-bottle", 3, "  ", date).is_err());
+        assert!(pick(&art, "test-bottle", 9, "none such", date).is_err());
+        // A later keep of the owner's of the same variant names the same master.
+        let ready = only_sheet(&art);
+        let tile = ready
+            .tiles
+            .iter()
+            .position(|t| t.recipe == "test-bottle" && t.variant == 2)
+            .unwrap();
+        let done = finish(&art, &ready, &[mark(tile, Some(Mark::Keep), "")], date).unwrap();
+        assert_eq!(done.masters, [name]);
+    }
+
+    #[test]
     fn a_folders_sheets_are_read_with_their_tiles() {
         let art = art("read");
         let loaded = load(&art).unwrap();
@@ -1979,15 +2113,20 @@ mod tests {
         // The logs now say the sheet is scored, with the same tally, and it can't be done twice.
         let again = sheets(&art, &load(&art).unwrap()).unwrap().remove(0);
         assert_eq!(again.finished, Some(rows));
-        assert!(again.tiles.is_empty(), "nothing waits");
+        // Each recipe's fourth variant, past the three a round shows, waits for round 2.
+        let waiting: Vec<u32> = again.tiles.iter().map(|t| t.variant).collect();
+        assert_eq!(waiting, [3, 3]);
         assert_eq!(again.round, 2);
-        assert_eq!(
-            finish(&art, &again, &[], date).unwrap_err(),
-            "nothing on this sheet is waiting to be scored"
-        );
         assert_eq!(
             finish(&art, &ready, &marks, date).unwrap_err(),
             "this sheet is already scored"
+        );
+        finish(&art, &again, &[], date).unwrap();
+        let last = sheets(&art, &load(&art).unwrap()).unwrap().remove(0);
+        assert!(last.tiles.is_empty(), "nothing waits");
+        assert_eq!(
+            finish(&art, &last, &[], date).unwrap_err(),
+            "nothing on this sheet is waiting to be scored"
         );
     }
 

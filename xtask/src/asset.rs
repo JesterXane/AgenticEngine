@@ -251,8 +251,9 @@ type MasterLogs = Vec<(PathBuf, Option<Log>)>;
 ///
 /// A kept master is `masters/<class>/<id>-<number>.png`; `<id>.prov.toml` beside it reads as
 /// that asset's log; the log has a `selected` event, which only the owner's click on the contact
-/// sheet writes, naming the file; and the file's bytes still hash to what a `generated` event of
-/// the kept variant recorded. So a file copied in by hand, or changed after it was kept, isn't one.
+/// sheet writes, or a `picked` event, which only `asset-pick` writes, naming the file; and the
+/// file's bytes still hash to what a `generated` event of the kept variant recorded. So a file
+/// copied in by hand, or changed after it was kept, isn't one.
 fn kept_master(
     art: &Art,
     class: &str,
@@ -335,13 +336,15 @@ fn kept_master(
         }
         return Some(hash);
     }
+    // The owner's keep, or the builder's pick where the owner handed the choice over
+    // (`DECISIONS.md`, 2026-11-15, "M15: the builder may pick fills"); either names the file.
     let Some(keep) = log
         .events
         .iter()
-        .find(|e| e.kind == "selected" && e.text("master") == Some(&*name))
+        .find(|e| (e.kind == "selected" || e.kind == "picked") && e.text("master") == Some(&*name))
     else {
         return fault(format!(
-            "no keep of the owner's in {log_name} names this file; only a keep on the contact sheet makes a master"
+            "no keep of the owner's or pick in {log_name} names this file; only a keep on the contact sheet or `asset-pick` makes a master"
         ));
     };
     let hash = hex_digest(bytes);
@@ -2655,7 +2658,7 @@ pub(crate) mod tests {
         let has = |part: &str| problems.iter().any(|p| p.contains(part));
         assert!(
             has(
-                "test-bottle-2.png: no keep of the owner's in test-bottle.prov.toml names this file; only a keep on the contact sheet makes a master"
+                "test-bottle-2.png: no keep of the owner's or pick in test-bottle.prov.toml names this file; only a keep on the contact sheet or `asset-pick` makes a master"
             ),
             "{problems:#?}"
         );
