@@ -82,6 +82,11 @@ const NEAR_A: TextureId = TextureId(TEXTURES + 6);
 const NEAR_B: TextureId = TextureId(TEXTURES + 7);
 /// A small white picture, tinted for the fade.
 const WHITE: TextureId = TextureId(TEXTURES + 8);
+/// The book (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), drawn at load: the paper's grain
+/// over the whole view, the stack of pages at the level's start, the gutter's shadow at its end.
+const GRAIN: TextureId = TextureId(TEXTURES + 9);
+const PAGES: TextureId = TextureId(TEXTURES + 10);
+const GUTTER: TextureId = TextureId(TEXTURES + 11);
 /// The ground strips' grass lines (the walk surface) in their 1344 by 768 pictures.
 const GROUND_GRASS: f64 = 290.0;
 const LEDGE_GRASS: f64 = 306.0;
@@ -432,7 +437,7 @@ fn camera_rig() -> CameraRig {
             ..AxisRig::default()
         },
         bounds: Some(Bounds {
-            min: (0.0, 0.0),
+            min: (-MARGIN, 0.0),
             max: (WIDTH, VIEW.1),
         }),
         ..CameraRig::default()
@@ -462,6 +467,7 @@ impl Vignette {
     pub fn new() -> Vignette {
         let mut scene = Scene::new();
         let cards = backdrop(&mut scene);
+        book(&mut scene);
         let w_skeleton = wanderer::skeleton();
         let w_rig = add_rig(
             &mut scene,
@@ -1183,6 +1189,180 @@ fn card_span(s: f64, margin: f64) -> (f64, f64) {
     (half - half / s - margin, WIDTH - half + half / s + margin)
 }
 
+/// How far left of the level the camera may see: the book's edge, past the page.
+const MARGIN: f64 = 260.0;
+/// Where the book folds: the right edge the view reaches with the wanderer at the end wall (the
+/// giant's tail sinks into the gutter's shadow).
+const FOLD_X: f64 = 5575.0;
+/// The page edge's width (its stack of pages), and the gutter's.
+const PAGE_EDGE: f64 = 28.0;
+const GUTTER_WIDTH: f64 = 360.0;
+/// Over the cards and the playfield, under the ferns: the book's edge and its gutter.
+const BOOK_LAYER: i32 = 95;
+/// The grain's layer on the screen: over the HUD, under the fade.
+const GRAIN_LAYER: i32 = 90;
+/// The grain's picture's size (stretched over the view), and how strong it lies.
+const GRAIN_SIZE: (u32, u32) = (1024, 576);
+const GRAIN_ALPHA: f32 = 0.05;
+
+/// A hash of `(x, y, seed)` to 0..1, for the paper's procedural pictures.
+fn noise(x: u32, y: u32, seed: u32) -> f64 {
+    let mut h = x
+        .wrapping_mul(0x8da6_b343)
+        .wrapping_add(y.wrapping_mul(0xd816_3841))
+        .wrapping_add(seed.wrapping_mul(0xcb1a_b31f));
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x5bd1_e995);
+    h ^= h >> 15;
+    f64::from(h & 0xffff) / 65535.0
+}
+
+/// Smooth noise: `noise` at the corners of `cell`-pixel cells, eased between them.
+fn smooth(x: u32, y: u32, cell: u32, seed: u32) -> f64 {
+    let (cx, cy) = (x / cell, y / cell);
+    let (fx, fy) = (
+        ramp(f64::from(x % cell) / f64::from(cell)),
+        ramp(f64::from(y % cell) / f64::from(cell)),
+    );
+    let at = |i: u32, j: u32| noise(cx + i, cy + j, seed);
+    let top = at(0, 0) + (at(1, 0) - at(0, 0)) * fx;
+    let bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * fx;
+    top + (bottom - top) * fy
+}
+
+/// The paper's grain: a fine tooth over a broad mottling, light and dark, mostly clear.
+fn grain() -> Result<Image, String> {
+    let (w, h) = GRAIN_SIZE;
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let tooth = smooth(x, y, 2, 1) - 0.5;
+            let mottle = smooth(x, y, 24, 5) - 0.5;
+            let v = tooth * 0.9 + mottle * 0.25;
+            let (shade, a) = if v >= 0.0 {
+                (250u8, (v * 255.0).min(255.0) as u8)
+            } else {
+                (60u8, (-v * 255.0).min(255.0) as u8)
+            };
+            rgba.extend([shade, shade.saturating_sub(12), shade.saturating_sub(30), a]);
+        }
+    }
+    Image::new((w, h), rgba)
+}
+
+/// The stack of pages at the book's edge: cream, ruled with fine darker page lines, 8 wide.
+fn pages() -> Result<Image, String> {
+    let (w, h) = (PAGE_EDGE as u32, 8u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for _ in 0..h {
+        for x in 0..w {
+            let line = x % 4 == 3 || noise(x, 0, 11) > 0.85;
+            let (r, g, b) = if line {
+                (170, 155, 128)
+            } else {
+                (236, 226, 200)
+            };
+            rgba.extend([r, g, b, 255]);
+        }
+    }
+    Image::new((w, h), rgba)
+}
+
+/// The gutter: a shadow deepening toward the book's fold (the picture's right), clear at its left.
+fn gutter() -> Result<Image, String> {
+    let w = 64u32;
+    let mut rgba = Vec::with_capacity((w * 4 * 4) as usize);
+    for _ in 0..4 {
+        for x in 0..w {
+            let t = f64::from(x) / f64::from(w - 1);
+            rgba.extend([10, 12, 22, (engine_core::math::pow(t, 1.4) * 245.0) as u8]);
+        }
+    }
+    Image::new((w, 4), rgba)
+}
+
+/// The book's edge at the level's start: past the page, the dark of the table; at the page's
+/// edge, its stack of pages. Its gutter at the level's end. And the paper's grain over the view.
+fn book(scene: &mut Scene) {
+    let tall = VIEW.1 + 200.0;
+    let table = Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 1.0,
+            y: 1.0,
+            width: 2.0,
+            height: 2.0,
+        },
+        size: (MARGIN + 400.0, tall),
+        anchor: (1.0, 0.0),
+        tint: Color::srgb8(8, 10, 18, 255),
+    });
+    let edge = scene.add(
+        Pass::World,
+        None,
+        BOOK_LAYER,
+        table,
+        Transform::at(-PAGE_EDGE, -100.0),
+    );
+    scene.set_lit(edge, 0.0);
+    let pages = scene.add(
+        Pass::World,
+        None,
+        BOOK_LAYER,
+        Visual::Sprite(Sprite {
+            texture: PAGES,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: PAGE_EDGE,
+                height: 8.0,
+            },
+            size: (PAGE_EDGE, tall),
+            anchor: (1.0, 0.0),
+            tint: Color::WHITE,
+        }),
+        Transform::at(0.0, -100.0),
+    );
+    scene.set_lit(pages, 0.0);
+    let fold = scene.add(
+        Pass::World,
+        None,
+        BOOK_LAYER,
+        Visual::Sprite(Sprite {
+            texture: GUTTER,
+            source: Rect {
+                x: 0.0,
+                y: 1.0,
+                width: 64.0,
+                height: 2.0,
+            },
+            size: (GUTTER_WIDTH, tall),
+            anchor: (1.0, 0.0),
+            tint: Color::WHITE,
+        }),
+        Transform::at(FOLD_X, -100.0),
+    );
+    scene.set_lit(fold, 0.0);
+    scene.add(
+        Pass::Screen,
+        None,
+        GRAIN_LAYER,
+        Visual::Sprite(Sprite {
+            texture: GRAIN,
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(GRAIN_SIZE.0),
+                height: f64::from(GRAIN_SIZE.1),
+            },
+            size: VIEW,
+            anchor: (0.0, 0.0),
+            tint: Color::linear(1.0, 1.0, 1.0, GRAIN_ALPHA),
+        }),
+        Transform::IDENTITY,
+    );
+}
+
 /// How far in from a screen edge a piece of scenery takes to fold up (screen pixels), and how
 /// flat it lies before (a sliver, so it never vanishes outright).
 const FOLD_BAND: f64 = 300.0;
@@ -1543,6 +1723,9 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         atlas.add(id, image);
     }
     atlas.add(WHITE, Image::new((4, 4), vec![255; 64])?);
+    atlas.add(GRAIN, grain()?);
+    atlas.add(PAGES, pages()?);
+    atlas.add(GUTTER, gutter()?);
     renderer.load_atlas(gpu, &atlas)?;
     renderer.set_groups(groups())?;
     Ok(())
