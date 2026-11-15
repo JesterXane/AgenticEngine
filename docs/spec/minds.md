@@ -2101,7 +2101,13 @@ A game adds `catch_moods.in_set(feelings).after("settle_feelings")`, **without t
 
 **Tests:** `tests/script.rs` (4): the stage list; the first pass, every claim of its ten captions; the second pass, every claim of its seven; and the script playing the same twice. `tests/show.rs` (26): four new for the lines (drawn while an act lasts and gone after, by measured steps; none for a talk; the colours; the layer), the two tint tests moved to the new threshold, and the two heat tests reading the mill's own wash. `tests/host.rs` (4): one new, a stage of the second pass played from its own beginning. `tests/village.rs` (17): the fear fading under fast-forward now asks that nobody fears the mill and that its mean is under a third of the wolf's height (0.07 against 0.29), where it asked for under 0.02. The tool that takes the web stills has the seventeen stages; its own test was updated and not run.
 
-**Still to do for build 10:** the native stills, the web stills, the demo checklist and an independent review, and the demo document.
+**The panel has to fit, and at first it didn't.** The first stills taken with the data showed an open villager's panel running off the bottom of the screen: the long form of a view was about 45 rows once wrapped, and the showcase's column has room for 30. Fixed before any review:
+- **`MindView::brief()`** (`inspect`) is a short form: the trait and the traits on one row; only the places felt about; the three it is fondest of and the three whose strongest believed mood is highest (`BRIEFLY_LISTED`), each list with a count of the rest; a belief's row gives only the moods believed at 0.05 or more and the needs believed under half met, or "calm, in want of nothing"; every memory, without its place; what it knows and how many it perceives on one row; and the latest choice alone. The long form, `lines()`, is unchanged, and the JSON has everything.
+- **`MindOverlay::set_brief(true)`** (`engine-minds-overlay`) has the panel show it. The showcase does.
+- **`Showcase::panel_bottom()`** says where the open panel ends. `tests/show.rs` opens each of the fifty in turn two game minutes in and checks every panel ends on the screen (the fullest within a hundred pixels of the bottom), and `tests/script.rs` checks it at each still with a villager open.
+- Tests: `tests/inspect.rs` 25 (2 new, the short form row for row, and of a mind with little); the overlay 30 (1 new); `tests/show.rs` 27 (1 new). Mine, not asked: what the short form keeps and drops.
+
+**Still to do for build 10:** the native stills again, the web stills, the demo checklist and an independent review, and the demo document.
 
 ## Open
 

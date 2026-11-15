@@ -63,6 +63,10 @@ pub const RELATIONSHIPS_LISTED: usize = 6;
 /// unrefreshed, which are the ones that may be out of date.
 pub const BELIEFS_LISTED: usize = 5;
 
+/// How many relationships and how many beliefs the short form of a view lists
+/// ([`MindView::brief`]).
+pub const BRIEFLY_LISTED: usize = 3;
+
 /// What an NPC believes of someone: how they were when it last saw or heard, as of now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BeliefView {
@@ -620,6 +624,172 @@ impl MindView {
             }
         }
         lines
+    }
+
+    /// The view in short rows, for a panel that has to fit a screen: about thirty rows of at
+    /// most sixty or so characters for a mind that holds everything it can. Against
+    /// [`lines`](MindView::lines):
+    ///
+    /// - the trait and the traits share a row;
+    /// - only the places it feels something about are listed;
+    /// - of its relationships, the three it is fondest of ([`BRIEFLY_LISTED`]), and a count of
+    ///   the rest;
+    /// - of its beliefs, the three whose strongest believed mood is highest, each with the
+    ///   moods believed at 0.05 or more and the needs believed under half met, and a count of
+    ///   the rest;
+    /// - every memory, without its place;
+    /// - what it knows and how many it perceives on one row;
+    /// - its latest choice alone, without the candidates it was chosen from.
+    pub fn brief(&self) -> Vec<String> {
+        let listed = |values: &[(String, f32)]| -> String {
+            values
+                .iter()
+                .map(|(name, value)| format!("{name} {value:.2}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // The first rows are the long form's: who and where, what it is doing, its pace.
+        let head = 1 + usize::from(self.doing.is_some()) + usize::from(self.pace.is_some());
+        let mut rows: Vec<String> = self.lines().into_iter().take(head).collect();
+        match &self.temperament {
+            Some((name, group)) => {
+                let mut row = if group.is_empty() {
+                    format!("trait: {name}")
+                } else {
+                    format!("trait: {name} ({group})")
+                };
+                if !self.traits.is_empty() {
+                    row.push_str("; ");
+                    row.push_str(&listed(&self.traits));
+                }
+                rows.push(row);
+            }
+            None if !self.traits.is_empty() => {
+                rows.push(format!("traits: {}", listed(&self.traits)))
+            }
+            None => {}
+        }
+        for (label, values) in [("drives", &self.drives), ("moods", &self.moods)] {
+            if !values.is_empty() {
+                rows.push(format!("{label}: {}", listed(values)));
+            }
+        }
+        let felt: Vec<String> = self
+            .places
+            .iter()
+            .filter(|place| place.feeling.abs() >= 0.005)
+            .map(|place| format!("{} {:+.2}", place.name, place.feeling))
+            .collect();
+        if !felt.is_empty() {
+            rows.push(format!("places: {}", felt.join(", ")));
+        }
+        if !self.relationships.is_empty() {
+            rows.push("relationships:".to_owned());
+            // The fondest first; among equals the more trusted, and then in the order held.
+            let mut fondest: Vec<&RelationshipView> = self.relationships.iter().collect();
+            fondest.sort_by(|a, b| {
+                (b.regard.affection, b.regard.trust)
+                    .partial_cmp(&(a.regard.affection, a.regard.trust))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            for relationship in fondest.into_iter().take(BRIEFLY_LISTED) {
+                let regard = relationship.regard;
+                rows.push(format!(
+                    "  {}: trust {:.2}, affection {:.2}, fear {:.2}",
+                    relationship.who, regard.trust, regard.affection, regard.fear
+                ));
+            }
+            if self.relationships.len() > BRIEFLY_LISTED {
+                rows.push(format!(
+                    "  and {} more",
+                    self.relationships.len() - BRIEFLY_LISTED
+                ));
+            }
+        }
+        if !self.beliefs.is_empty() {
+            rows.push("beliefs:".to_owned());
+            // Those believed most stirred first; among equals, in the order held.
+            let stirred = |belief: &BeliefView| -> f32 {
+                belief
+                    .moods
+                    .iter()
+                    .map(|(_, level)| *level)
+                    .fold(0.0, f32::max)
+            };
+            let mut most: Vec<&BeliefView> = self.beliefs.iter().collect();
+            most.sort_by(|a, b| stirred(b).total_cmp(&stirred(a)));
+            for belief in most.into_iter().take(BRIEFLY_LISTED) {
+                let pick =
+                    |values: &[(String, f32)], keep: &dyn Fn(f32) -> bool| -> Vec<(String, f32)> {
+                        values
+                            .iter()
+                            .filter(|(_, value)| keep(*value))
+                            .cloned()
+                            .collect()
+                    };
+                let moods = pick(&belief.moods, &|level| level >= 0.05);
+                let needs = pick(&belief.needs, &|met| met < 0.5);
+                let believed = match (moods.is_empty(), needs.is_empty()) {
+                    (true, true) => "calm, in want of nothing".to_owned(),
+                    (false, true) => listed(&moods),
+                    (true, false) => listed(&needs),
+                    (false, false) => format!("{}; {}", listed(&moods), listed(&needs)),
+                };
+                rows.push(format!(
+                    "  {}, seen {:.0} s ago: {believed}",
+                    belief.who, belief.since
+                ));
+            }
+            if self.beliefs.len() > BRIEFLY_LISTED {
+                rows.push(format!(
+                    "  and {} more",
+                    self.beliefs.len() - BRIEFLY_LISTED
+                ));
+            }
+        }
+        if !self.episodes.is_empty() {
+            rows.push("episodes:".to_owned());
+            for episode in &self.episodes {
+                let about = episode
+                    .who
+                    .as_ref()
+                    .map_or_else(String::new, |who| format!(" about {who}"));
+                rows.push(format!(
+                    "  {}{about}: felt {:+.2}, intensity {:.2}",
+                    episode.what, episode.felt, episode.intensity
+                ));
+            }
+        }
+        let perceived = match self.perceives.len() {
+            0 => "perceives nobody".to_owned(),
+            count => format!("perceives {count}"),
+        };
+        match self.known {
+            Some((count, of)) => {
+                let share = if of == 0 {
+                    0.0
+                } else {
+                    count as f32 / of as f32
+                };
+                rows.push(format!(
+                    "knows: {count} of {of} ({}); {perceived}",
+                    percent(share)
+                ));
+            }
+            None if !self.perceives.is_empty() => rows.push(perceived),
+            None => {}
+        }
+        // The trace lists the newest choice first.
+        if let Some(choice) = self.choices.first() {
+            rows.push(format!(
+                "last choice, at {:.1} s: {} {} (of {})",
+                choice.when,
+                choice.chose,
+                percent(choice.chance),
+                choice.candidates
+            ));
+        }
+        rows
     }
 
     /// The view as JSON, for an agent: every field, with `null` for one that is absent.

@@ -41,6 +41,8 @@ pub struct MindOverlay {
     heatmap: Heatmap,
     open: Option<Entity>,
     heat: HeatOf,
+    /// Whether the panel shows the short form of a view.
+    brief: bool,
 }
 
 impl MindOverlay {
@@ -51,6 +53,7 @@ impl MindOverlay {
             heatmap,
             open: None,
             heat: HeatOf::default(),
+            brief: false,
         }
     }
 
@@ -75,6 +78,17 @@ impl MindOverlay {
     /// Switches whose feelings the heatmap shows.
     pub fn set_heat(&mut self, heat: HeatOf) {
         self.heat = heat;
+    }
+
+    /// Whether the panel shows the short form of a view.
+    pub fn is_brief(&self) -> bool {
+        self.brief
+    }
+
+    /// Has the panel show the short form of a view ([`MindView::brief`]), which fits a screen
+    /// for a mind that holds everything it can, or the long form again.
+    pub fn set_brief(&mut self, brief: bool) {
+        self.brief = brief;
     }
 
     /// The open NPC's view, if one is open and still there.
@@ -122,7 +136,11 @@ impl MindOverlay {
     /// and a map to tint.
     pub fn lines(&self, world: &World) -> Vec<String> {
         let view = self.view(world);
-        let mut lines = view.as_ref().map(MindView::lines).unwrap_or_default();
+        let mut lines = match (&view, self.brief) {
+            (Some(view), true) => view.brief(),
+            (Some(view), false) => view.lines(),
+            (None, _) => Vec::new(),
+        };
         if world.resource::<RegionRects>().is_none() {
             let title = match &view {
                 Some(view) if self.showing_open(Some(view)) => {

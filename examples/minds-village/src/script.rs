@@ -81,7 +81,7 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "06-an-elders-mind",
-        caption: "Giles, an elder who saw the wolf, in the inspector: the pace the showcase's data gives elders (moods, fears of places and memories fade at half pace), his trait, his feelings, the first six of those he has a regard for, the five beliefs he has gone longest without refreshing, what he remembers, what he knows, his last choices and their chances. With a villager open the wash shows his own feeling about each place.",
+        caption: "Giles, an elder who saw the wolf, in the inspector: the pace the showcase's data gives elders (moods, fears of places and memories fade at half pace), his trait, his feelings, the three villagers he is fondest of and the three he believes most stirred (with a count of the rest), every memory he holds, how much he knows and how many he perceives, and his latest choice with its chance. With a villager open the wash shows his own feeling about each place.",
         acts: &[Act::Open("giles")],
         steps: 2,
     },

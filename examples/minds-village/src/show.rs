@@ -485,6 +485,8 @@ pub struct Showcase {
     ui: Ui,
     fonts: Fonts,
     overlay: MindOverlay,
+    /// The inspector's panel, which the overlay fills.
+    panel: MindPanel,
     buttons: [(WidgetId, Control); 7],
     dots: Vec<NodeId>,
     /// The figure each of those nodes is drawn as.
@@ -747,7 +749,8 @@ impl Showcase {
             },
         );
         ui.open(screen);
-        let overlay = MindOverlay::new(
+        // The short form of a view: the long one runs off the screen for a mind that is full.
+        let mut overlay = MindOverlay::new(
             panel,
             Heatmap::new(
                 SpriteStyle {
@@ -758,6 +761,7 @@ impl Showcase {
                 HEAT_LAYER,
             ),
         );
+        overlay.set_brief(true);
 
         let mut showcase = Showcase {
             village,
@@ -765,6 +769,7 @@ impl Showcase {
             ui,
             fonts,
             overlay,
+            panel,
             buttons,
             dots,
             figures,
@@ -815,6 +820,14 @@ impl Showcase {
     pub fn button_centre(&self, control: Control) -> (f64, f64) {
         let rect = self.ui.rect(self.widget(control));
         (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+    }
+
+    /// Where the open villager's panel ends, in logical pixels down the screen, as it was last
+    /// laid out. Nothing with nobody open.
+    pub fn panel_bottom(&self) -> Option<f64> {
+        self.open?;
+        let rect = self.ui.rect(self.panel.widget());
+        Some(rect.y + rect.height)
     }
 
     /// Does what a button does.

@@ -155,6 +155,16 @@ fn lines(showcase: &Showcase) -> Vec<(String, String, ActKind)> {
     lines
 }
 
+/// The open villager's panel ends on the screen: 1080 logical pixels down.
+fn on_the_screen(showcase: &Showcase) {
+    let bottom = showcase.panel_bottom().expect("a villager is open");
+    assert!(
+        bottom <= 1080.0,
+        "{:?}'s panel ends at {bottom}",
+        showcase.opened()
+    );
+}
+
 fn line(from: &str, to: &str, kind: ActKind) -> (String, String, ActKind) {
     (from.to_owned(), to.to_owned(), kind)
 }
@@ -311,6 +321,7 @@ fn the_first_pass_plays_the_wolfs_story() {
     // 3 and 4, two witnesses of two traits. The event's fright is 0.9.
     play_to(&mut showcase, 2);
     assert_eq!(showcase.opened(), Some("winifred"));
+    on_the_screen(&showcase);
     assert_eq!(
         showcase.village().trait_of(named(&showcase, "winifred")),
         Some("unreserved")
@@ -328,6 +339,7 @@ fn the_first_pass_plays_the_wolfs_story() {
 
     play_to(&mut showcase, 3);
     assert_eq!(showcase.opened(), Some("patience"));
+    on_the_screen(&showcase);
     assert_eq!(
         showcase.village().trait_of(named(&showcase, "patience")),
         Some("needy")
@@ -380,8 +392,9 @@ fn the_first_pass_plays_the_wolfs_story() {
     // rest.
     let panel = inspect(showcase.village().world(), giles.entity)
         .unwrap()
-        .lines();
-    for title in ["relationships:", "beliefs:", "episodes:", "choices:"] {
+        .brief();
+    assert!(panel.iter().any(|row| row.starts_with("last choice, at ")));
+    for title in ["relationships:", "beliefs:", "episodes:"] {
         assert!(
             panel.iter().any(|row| row == title),
             "no {title} in {panel:#?}"
@@ -393,10 +406,11 @@ fn the_first_pass_plays_the_wolfs_story() {
         "{panel:#?}"
     );
     assert!(
-        panel.len() <= 40,
+        panel.len() <= 30,
         "the panel has to fit: {} rows",
         panel.len()
     );
+    on_the_screen(&showcase);
 
     // 7, the long way round. The still is six game minutes after the attack. Traffic through
     // the mill takes a few minutes to stop, so what the still claims is measured over its last
@@ -446,6 +460,7 @@ fn the_first_pass_plays_the_wolfs_story() {
     play_to(&mut showcase, 7);
     assert_eq!(showcase.village().speed(), 120);
     assert_eq!(showcase.opened(), Some("isabel"));
+    on_the_screen(&showcase);
     for rate in [Rate::MemoriesFade, Rate::Vividness] {
         let (isabel, peter) = (
             multiplier(&showcase, "isabel", rate),
@@ -469,6 +484,7 @@ fn the_first_pass_plays_the_wolfs_story() {
 
     play_to(&mut showcase, 8);
     assert_eq!(showcase.opened(), Some("peter"));
+    on_the_screen(&showcase);
     // He no longer remembers the wolf at all, and she still does.
     assert_eq!(memory(&showcase, "peter"), 0.0);
     assert!(memory(&showcase, "isabel") > 0.15);
@@ -530,6 +546,7 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     // 12, an onlooker.
     play_noting(&mut showcase, 11, &mut begun);
     assert_eq!(showcase.opened(), Some("matthew"));
+    on_the_screen(&showcase);
     assert!(lines(&showcase).is_empty(), "the quarrel is done");
     assert!(remembers(&showcase, "matthew", "saw_quarrel", "thomas").is_some());
     assert!(remembers(&showcase, "matthew", "saw_set_on", "martha").is_some());
@@ -611,6 +628,7 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     // 14, a tale.
     play_noting(&mut showcase, 13, &mut begun);
     assert_eq!(showcase.opened(), Some("dorothy"));
+    on_the_screen(&showcase);
     assert_eq!(at(&showcase, "dorothy"), "smithy");
     assert!(remembers(&showcase, "dorothy", "heard_quarrel", "thomas").is_some());
     assert!(remembers(&showcase, "dorothy", "heard_kindness", "matthew").is_some());
@@ -684,7 +702,8 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     assert_eq!(at(&showcase, "bess"), "market");
     let panel = inspect(showcase.village().world(), named(&showcase, "bess"))
         .unwrap()
-        .lines();
+        .brief();
+    on_the_screen(&showcase);
     let of_peter = panel
         .iter()
         .find(|row| row.starts_with("  peter, seen "))

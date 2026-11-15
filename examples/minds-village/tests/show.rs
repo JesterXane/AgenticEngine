@@ -829,3 +829,32 @@ fn the_lines_are_above_the_figures_and_under_the_ring() {
         assert!(ACTS_LAYER > DOTS_LAYER && ACTS_LAYER < RING_LAYER);
     };
 }
+
+/// The open villager's panel ends on the screen, whoever is open. With acts between villagers
+/// a mind soon holds thirty relationships, sixteen beliefs and eight memories, and the long
+/// form of its view ran off the bottom of the first stills taken with them; the showcase's
+/// panel shows the short form (Living Minds Phase 1 step 2d, build 10).
+#[test]
+fn an_open_villagers_panel_ends_on_the_screen() {
+    let mut showcase = Showcase::new(1);
+    assert_eq!(showcase.panel_bottom(), None, "nobody is open");
+    // Two game minutes at eight times speed, by when minds are full.
+    showcase.act(Control::Speed);
+    steps(&mut showcase, 900);
+    let names: Vec<String> = showcase
+        .village()
+        .villagers()
+        .iter()
+        .map(|villager| villager.name.clone())
+        .collect();
+    let mut tallest: f64 = 0.0;
+    for name in &names {
+        assert!(showcase.open_named(name));
+        steps(&mut showcase, 2);
+        let bottom = showcase.panel_bottom().expect("someone is open");
+        assert!(bottom <= 1080.0, "{name}'s panel ends at {bottom}");
+        tallest = tallest.max(bottom);
+    }
+    // And it is a panel worth the room: the fullest comes within a hundred pixels of the bottom.
+    assert!(tallest > 980.0, "{tallest}");
+}

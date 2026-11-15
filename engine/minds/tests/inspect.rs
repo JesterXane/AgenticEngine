@@ -810,3 +810,219 @@ fn in_words_a_long_view_lists_a_few_and_counts_the_rest() {
     };
     assert_eq!((count("relationships"), count("beliefs")), (9, 8));
 }
+
+// --- the short form ---
+
+/// Bess, as the showcase's panel has to show her: a child comforting someone, who has a regard
+/// for five, holds five beliefs and eight memories, and perceives sixteen.
+fn a_full_mind() -> engine_minds::inspect::MindView {
+    use engine_minds::inspect::{
+        BeliefView, ChoiceView, EpisodeView, MindView, PlaceView, RelationshipView,
+    };
+    let entity = World::new().spawn((Whereabouts(MARKET),));
+    let named = |values: &[(&str, f32)]| -> Vec<(String, f32)> {
+        values
+            .iter()
+            .map(|&(name, value)| (name.to_owned(), value))
+            .collect()
+    };
+    let regard = |who: &str, trust: f32, affection: f32| RelationshipView {
+        who: who.to_owned(),
+        regard: Regard {
+            trust,
+            affection,
+            fear: 0.0,
+        },
+    };
+    let belief = |who: &str, since: f64, afraid: f32, fed: f32| BeliefView {
+        who: who.to_owned(),
+        since,
+        moods: named(&[("afraid", afraid), ("cheerful", 0.02)]),
+        needs: named(&[
+            ("fed", fed),
+            ("rested", 0.9),
+            ("busy", 0.8),
+            ("company", 0.7),
+        ]),
+    };
+    MindView {
+        entity,
+        name: "bess".to_owned(),
+        region: Some("market".to_owned()),
+        tier: Some(engine_minds::tiers::Tier::Near),
+        asleep: false,
+        now: 253.0,
+        pace: Some(engine_minds::pace::Pace::new(1.0, 2.0, 2.0, 2.0)),
+        temperament: Some(("self-denying".to_owned(), "temperament".to_owned())),
+        doing: Some("comfort with peter, since 250.5 s".to_owned()),
+        outcome: None,
+        drives: named(&[
+            ("fed", 0.68),
+            ("rested", 0.68),
+            ("busy", 0.83),
+            ("company", 0.99),
+        ]),
+        moods: named(&[("afraid", 0.02), ("cheerful", 0.37)]),
+        traits: named(&[("bold", 0.2), ("sociable", 0.5)]),
+        places: vec![
+            PlaceView {
+                region: MARKET,
+                name: "market".to_owned(),
+                feeling: 0.25,
+            },
+            PlaceView {
+                region: MILL,
+                name: "mill".to_owned(),
+                feeling: -0.13,
+            },
+            PlaceView {
+                region: FORD,
+                name: "ford".to_owned(),
+                feeling: 0.0,
+            },
+        ],
+        relationships: vec![
+            regard("edith", 0.21, 0.16),
+            regard("bridget", 0.45, 0.44),
+            regard("anne", 0.11, 0.09),
+            regard("wat", 0.28, 0.24),
+            regard("walter", 0.16, 0.11),
+        ],
+        beliefs: vec![
+            belief("isaac", 6.0, 0.05, 0.93),
+            belief("anne", 3.0, 0.04, 0.22),
+            belief("peter", 3.0, 0.96, 0.43),
+            belief("john", 3.0, 0.0, 0.95),
+            belief("simon", 3.0, 0.3, 0.67),
+        ],
+        episodes: (0..8)
+            .map(|index| EpisodeView {
+                what: if index == 0 {
+                    "heard_kindness"
+                } else {
+                    "saw_kindness"
+                }
+                .to_owned(),
+                place: "market".to_owned(),
+                who: Some(if index == 0 { "matthew" } else { "ellen" }.to_owned()),
+                felt: 0.05,
+                intensity: 0.2,
+            })
+            .collect(),
+        known: Some((27, 76)),
+        perceives: (0..16).map(|index| format!("villager{index}")).collect(),
+        // Newest first, as the trace lists them.
+        choices: vec![
+            ChoiceView {
+                when: 250.5,
+                chose: "comfort with peter".to_owned(),
+                chance: 0.87,
+                likeliest: named(&[("comfort with peter", 0.87), ("talk with anne", 0.05)]),
+                candidates: 30,
+            },
+            ChoiceView {
+                when: 240.1,
+                chose: "idle".to_owned(),
+                chance: 0.5,
+                likeliest: named(&[("idle", 0.5), ("talk with anne", 0.3)]),
+                candidates: 12,
+            },
+        ],
+    }
+}
+
+/// The short form is for a panel that has to fit a screen: a row a fact, the three it is
+/// fondest of and the three it believes most stirred, every memory, and counts for the rest.
+#[test]
+fn the_short_form_fits_a_panel() {
+    let view = a_full_mind();
+    let brief = view.brief();
+    assert_eq!(
+        brief,
+        [
+            "bess, in market, near, awake",
+            "doing: comfort with peter, since 250.5 s",
+            "pace: drives x1.00, moods x2.00, places x2.00, memories x2.00",
+            "trait: self-denying (temperament); bold 0.20, sociable 0.50",
+            "drives: fed 0.68, rested 0.68, busy 0.83, company 0.99",
+            "moods: afraid 0.02, cheerful 0.37",
+            "places: market +0.25, mill -0.13",
+            "relationships:",
+            "  bridget: trust 0.45, affection 0.44, fear 0.00",
+            "  wat: trust 0.28, affection 0.24, fear 0.00",
+            "  edith: trust 0.21, affection 0.16, fear 0.00",
+            "  and 2 more",
+            "beliefs:",
+            "  peter, seen 3 s ago: afraid 0.96; fed 0.43",
+            "  simon, seen 3 s ago: afraid 0.30",
+            "  isaac, seen 6 s ago: afraid 0.05",
+            "  and 2 more",
+            "episodes:",
+            "  heard_kindness about matthew: felt +0.05, intensity 0.20",
+            "  saw_kindness about ellen: felt +0.05, intensity 0.20",
+            "  saw_kindness about ellen: felt +0.05, intensity 0.20",
+            "  saw_kindness about ellen: felt +0.05, intensity 0.20",
+            "  saw_kindness about ellen: felt +0.05, intensity 0.20",
+            "  saw_kindness about ellen: felt +0.05, intensity 0.20",
+            "  saw_kindness about ellen: felt +0.05, intensity 0.20",
+            "  saw_kindness about ellen: felt +0.05, intensity 0.20",
+            "knows: 27 of 76 (36%); perceives 16",
+            "last choice, at 250.5 s: comfort with peter 87% (of 30)",
+        ]
+    );
+    // Thirty rows of sixty-two characters fit the showcase's panel.
+    assert!(brief.len() <= 30);
+    assert!(brief.iter().all(|row| row.len() <= 62), "{brief:#?}");
+    assert!(brief.iter().all(|row| row.is_ascii()));
+    // The long form still has everything it had.
+    assert!(view.lines().len() > brief.len());
+}
+
+/// What the short form does with a mind that has little: nothing is counted that isn't there.
+#[test]
+fn the_short_form_of_a_mind_with_little() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let brief = inspect(&world, ada).unwrap().brief();
+    assert_eq!(brief, ["ada, in market, no tier, awake"]);
+    // Someone believed calm and in want of nothing, and a memory about nobody.
+    let mut view = a_full_mind();
+    view.relationships.truncate(3);
+    view.beliefs.truncate(4);
+    view.beliefs.remove(2);
+    view.beliefs[0].moods[0].1 = 0.0;
+    view.episodes.truncate(1);
+    view.episodes[0].who = None;
+    view.perceives.clear();
+    view.temperament = None;
+    view.choices.clear();
+    let brief = view.brief();
+    assert!(
+        brief.contains(&"traits: bold 0.20, sociable 0.50".to_owned()),
+        "{brief:#?}"
+    );
+    assert!(
+        brief.contains(&"  john, seen 3 s ago: calm, in want of nothing".to_owned()),
+        "{brief:#?}"
+    );
+    assert!(
+        brief.contains(&"  anne, seen 3 s ago: fed 0.22".to_owned()),
+        "{brief:#?}"
+    );
+    assert!(
+        brief.contains(&"  heard_kindness: felt +0.05, intensity 0.20".to_owned()),
+        "{brief:#?}"
+    );
+    assert!(
+        brief.contains(&"knows: 27 of 76 (36%); perceives nobody".to_owned()),
+        "{brief:#?}"
+    );
+    assert!(
+        !brief.iter().any(|row| row.starts_with("  and ")),
+        "{brief:#?}"
+    );
+    assert!(
+        !brief.iter().any(|row| row.starts_with("last choice")),
+        "{brief:#?}"
+    );
+}

@@ -366,3 +366,21 @@ fn an_open_npc_that_is_gone_is_closed() {
         "{lines:#?}"
     );
 }
+
+/// A game whose panel has to fit a screen asks for the short form of a view (Living Minds
+/// Phase 1 step 2d, build 10).
+#[test]
+fn a_brief_overlay_shows_the_short_form() {
+    let (mut world, ada, _bo) = village();
+    // With a map to tint, so the panel is the view and nothing else.
+    world.insert_resource(rects());
+    let (_ui, mut overlay) = overlay();
+    assert!(!overlay.is_brief());
+    overlay.open(ada);
+    overlay.set_brief(true);
+    assert!(overlay.is_brief());
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(overlay.lines(&world), view.brief());
+    overlay.set_brief(false);
+    assert_eq!(overlay.lines(&world), view.lines());
+}
