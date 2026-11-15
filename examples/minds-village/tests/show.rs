@@ -11,8 +11,9 @@ use minds_village::plan::region_rect;
 use minds_village::region_art::keeps;
 use minds_village::show::{
     ACTS_LAYER, ActKind, Action, CASINGS_LAYER, Control, DOTS_LAYER, FIGURES_TEXTURE, HEAT_LAYER,
-    REGIONS_LAYER, RING_LAYER, ROADS_LAYER, SHADOWS_LAYER, SHADOWS_TEXTURE, SPEEDS, STRIPS_LAYER,
-    Showcase, act_color, casing_color, dot_color, figure_cell, region_texture,
+    REGIONS_LAYER, RING_EDGE_LAYER, RING_LAYER, ROADS_LAYER, SHADOWS_LAYER, SHADOWS_TEXTURE,
+    SPEEDS, STRIPS_LAYER, Showcase, act_color, casing_color, dot_color, figure_cell,
+    region_texture,
 };
 use minds_village::sim::Figure;
 #[cfg(target_arch = "wasm32")]
@@ -886,6 +887,55 @@ fn the_lines_are_above_the_figures_and_under_the_ring() {
     const {
         assert!(ACTS_LAYER > DOTS_LAYER && ACTS_LAYER < RING_LAYER);
     };
+}
+
+/// The ring is pale (241, 235, 192 as drawn), and on a pale picture it was nearly lost: the
+/// second review of build 10's stills found its left arc almost invisible on cloud and on
+/// grass. So it has a dark ring under it, a little larger, that shows as an edge round it.
+#[test]
+fn the_ring_has_a_dark_edge_under_it() {
+    const {
+        assert!(RING_EDGE_LAYER > ACTS_LAYER && RING_EDGE_LAYER < RING_LAYER);
+    };
+    let mut showcase = Showcase::new(1);
+    step(&mut showcase);
+    assert!(on_layer(&drawn(showcase.scene()), RING_EDGE_LAYER).is_empty());
+    assert!(showcase.open_named("martha"));
+    step(&mut showcase);
+    // The ring and its edge are shown when the showcase next syncs its texts.
+    showcase.sync();
+    let sprite = |layer: i32| -> (f64, f64, engine_render::color::Color, (f64, f64)) {
+        let frame = showcase.scene().frame(1.0, (1920.0, 1080.0));
+        let found = frame
+            .world
+            .items
+            .iter()
+            .find_map(|item| match &item.visual {
+                engine_render::scene::Visual::Sprite(sprite) if item.layer == layer => {
+                    Some((sprite.size.0, sprite.size.1, sprite.tint, sprite.anchor))
+                }
+                _ => None,
+            });
+        found.expect("a sprite on the layer")
+    };
+    let (ring, edge) = (sprite(RING_LAYER), sprite(RING_EDGE_LAYER));
+    // Six pixels wider and taller, about the same middle, and dark.
+    assert!((edge.0 - ring.0 - 6.0).abs() < 0.01 && (edge.1 - ring.1 - 6.0).abs() < 0.01);
+    assert_eq!(edge.3, ring.3);
+    assert!(edge.2.r < 0.1 && edge.2.g < 0.1 && edge.2.b < 0.1 && edge.2.a > 0.8);
+    // Drawn at the same place as the ring.
+    let frame = drawn(showcase.scene());
+    let place = |layer: i32| -> String {
+        let line = on_layer(&frame, layer)[0];
+        let at = line.find(" at (").expect("a place");
+        line[at..line[at..].find(')').unwrap() + at + 1].to_owned()
+    };
+    assert_eq!(place(RING_EDGE_LAYER), place(RING_LAYER));
+    // And gone with it.
+    showcase.act(Control::Close);
+    step(&mut showcase);
+    showcase.sync();
+    assert!(on_layer(&drawn(showcase.scene()), RING_EDGE_LAYER).is_empty());
 }
 
 /// A red line on a wash of fear, or a green one on a wash of liking, is nearly the wash's own

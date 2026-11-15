@@ -56,9 +56,11 @@ pub const CASINGS_LAYER: i32 = 6;
 /// A line between two villagers for as long as one does something to the other, above the
 /// figures so a crowd can't hide it.
 pub const ACTS_LAYER: i32 = 7;
+/// A dark ring under the ring, a little larger, so the pale ring reads on a pale picture.
+pub const RING_EDGE_LAYER: i32 = 8;
 /// The ring round the open villager, above every figure so a crowd can't hide it.
-pub const RING_LAYER: i32 = 8;
-const LABELS_LAYER: i32 = 9;
+pub const RING_LAYER: i32 = 9;
+const LABELS_LAYER: i32 = 10;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
 
@@ -518,6 +520,8 @@ pub struct Showcase {
     /// Each villager's shadow, which goes where its figure goes.
     shadows: Vec<NodeId>,
     ring: NodeId,
+    /// The ring's dark edge, placed with it.
+    ring_edge: NodeId,
     /// The nodes the lines for acts between villagers are drawn with, [`MAX_ACT_LINES`] of
     /// them, each hidden while it has no act to show.
     lines: Vec<NodeId>,
@@ -562,6 +566,23 @@ fn ring_sprite() -> Visual {
         size: (58.0, 66.0),
         anchor: (0.5, 0.5),
         tint: Color::linear(1.0, 0.95, 0.6, 1.0),
+    })
+}
+
+/// The ring's dark edge: the same ring, six pixels wider and taller and near black, drawn
+/// under it, so three pixels of it show all round.
+fn ring_edge_sprite() -> Visual {
+    Visual::Sprite(Sprite {
+        texture: RING,
+        source: Source {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 64.0,
+        },
+        size: (64.0, 72.0),
+        anchor: (0.5, 0.5),
+        tint: casing_color(),
     })
 }
 
@@ -667,6 +688,14 @@ impl Showcase {
             Transform::IDENTITY,
         );
         scene.set_visible(ring, false);
+        let ring_edge = scene.add(
+            Pass::World,
+            None,
+            RING_EDGE_LAYER,
+            ring_edge_sprite(),
+            Transform::IDENTITY,
+        );
+        scene.set_visible(ring_edge, false);
         let casings: Vec<NodeId> = (0..MAX_ACT_LINES)
             .map(|_| {
                 let node = scene.add(
@@ -814,6 +843,7 @@ impl Showcase {
             figures,
             shadows,
             ring,
+            ring_edge,
             lines,
             casings,
             open: None,
@@ -1006,6 +1036,7 @@ impl Showcase {
             let mut nodes = vec![(self.dots[at], y), (self.shadows[at], y)];
             if self.open == Some(at) {
                 nodes.push((self.ring, y - FIGURE.1 / 2.0));
+                nodes.push((self.ring_edge, y - FIGURE.1 / 2.0));
             }
             for (node, y) in nodes {
                 if at_once {
@@ -1179,6 +1210,7 @@ impl Showcase {
             );
         }
         self.scene.set_visible(self.ring, self.open.is_some());
+        self.scene.set_visible(self.ring_edge, self.open.is_some());
 
         let changes = self.ui.sync(&mut self.scene, &self.fonts);
         let mut texts = Texts {

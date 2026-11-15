@@ -78,6 +78,36 @@ fn walking(showcase: &Showcase, name: &str) -> Option<(String, f32)> {
         .map(|(next, along)| (village.regions()[usize::from(next.0)].clone(), along))
 }
 
+/// The place whose picture a villager's figure stands in as it is drawn, or none if it is on a
+/// road between two. A walker goes from its spot in one picture to where the road leaves it,
+/// along the road, and on to its spot in the next, so it is inside a picture for much of a walk.
+fn drawn_in(showcase: &Showcase, name: &str) -> Option<String> {
+    use minds_village::plan::{dot_position, region_rect};
+    let village = showcase.village();
+    let index = village
+        .villagers()
+        .iter()
+        .position(|villager| villager.name == name)
+        .expect("a villager of that name");
+    let place = village.place(named(showcase, name));
+    let rect = |region: engine_minds::geography::RegionId| {
+        region_rect(&village.regions()[usize::from(region.0)]).expect("a rectangle")
+    };
+    let (x, y) = dot_position(
+        rect(place.region),
+        place.toward.map(|(next, along)| (rect(next), along)),
+        index,
+    );
+    village
+        .regions()
+        .iter()
+        .find(|region| {
+            let held = region_rect(region).expect("a rectangle");
+            x >= held.x && x <= held.x + held.width && y >= held.y && y <= held.y + held.height
+        })
+        .cloned()
+}
+
 /// Those walking to a region now, by name.
 fn walking_to(showcase: &Showcase, region: &str) -> Vec<String> {
     showcase
@@ -309,6 +339,7 @@ fn the_first_pass_plays_the_wolfs_story() {
     let (to, along) = walking(&showcase, "tabitha").expect("tabitha is walking");
     assert_eq!(to, "market");
     assert!((0.4..0.7).contains(&along), "{along}");
+    assert_eq!(drawn_in(&showcase, "tabitha").as_deref(), Some("market"));
     assert_eq!(at(&showcase, "isabel"), "mill");
     assert!(walking(&showcase, "isabel").is_none());
     let now = lines(&showcase);
@@ -428,6 +459,7 @@ fn the_first_pass_plays_the_wolfs_story() {
     assert_eq!(at(&showcase, "margery"), "mill");
     assert!(walking(&showcase, "margery").is_none());
     assert_eq!(at(&showcase, "hugh"), "mill");
+    assert_eq!(drawn_in(&showcase, "hugh").as_deref(), Some("market"));
     assert_eq!(
         walking(&showcase, "hugh").expect("hugh is walking").0,
         "market"
@@ -538,6 +570,7 @@ fn the_first_pass_plays_the_wolfs_story() {
     assert!(those_at(&showcase, "ford").is_empty());
     assert_eq!(walking_to(&showcase, "ford"), ["isaac"]);
     assert_eq!(at(&showcase, "isaac"), "farm");
+    assert_eq!(drawn_in(&showcase, "isaac").as_deref(), Some("farm"));
     assert_eq!(
         lines(&showcase),
         [line("luke", "hester", ActKind::Kindness)]
@@ -573,8 +606,10 @@ fn the_first_pass_plays_the_wolfs_story() {
     assert_eq!(afraid(&showcase), 0);
     let hers = mill_feeling(&showcase, "isabel");
     assert!((hers + 0.16).abs() < 0.005, "the caption's -0.16: {hers}");
-    // She is on the road from the market to the green, halfway along.
+    // She has set off for the green and is halfway through the walk, which so far has taken
+    // her across the market to its edge: her figure is still inside the market's picture.
     assert_eq!(at(&showcase, "isabel"), "market");
+    assert_eq!(drawn_in(&showcase, "isabel").as_deref(), Some("market"));
     let (next, along) = showcase
         .village()
         .place(named(&showcase, "isabel"))
@@ -625,6 +660,12 @@ fn the_first_pass_plays_the_wolfs_story() {
     assert_eq!(standing, ["joan", "oliver"]);
     assert_eq!(leaving, ["dorothy", "luke", "will"]);
     assert_eq!(walking_to(&showcase, "mill"), ["agnes", "edmund", "rose"]);
+    // Of the six walkers, three are drawn on a road and three inside a place's picture.
+    let on_a_road: Vec<&str> = ["dorothy", "luke", "will", "agnes", "edmund", "rose"]
+        .into_iter()
+        .filter(|name| drawn_in(&showcase, name).is_none())
+        .collect();
+    assert_eq!(on_a_road, ["will", "agnes", "edmund"]);
     let before = showcase.village().arrivals(mill);
     for _ in 0..450 {
         showcase.step_alone();
@@ -670,6 +711,10 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     }
     assert_eq!(standing, ["clement", "martha", "matthew", "thomas"]);
     assert_eq!(leaving, ["alice", "kit", "oliver"]);
+    // Kit is still inside the mill's picture; Alice and Oliver are in the next one's already.
+    assert_eq!(drawn_in(&showcase, "kit").as_deref(), Some("mill"));
+    assert_eq!(drawn_in(&showcase, "alice").as_deref(), Some("farm"));
+    assert_eq!(drawn_in(&showcase, "oliver").as_deref(), Some("market"));
     // The thirteenth caption: Ellen set on Giles at the farm before this, with sixteen others
     // there.
     let ellen_on_giles = begun
@@ -762,6 +807,14 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     let (next, along) = ellen.toward.expect("ellen is walking");
     assert_eq!(showcase.village().regions()[usize::from(next.0)], "mill");
     assert!(along > 0.7, "most of the way there: {along}");
+    assert_eq!(drawn_in(&showcase, "ellen").as_deref(), Some("mill"));
+    // The clock: 0:00:59 at the twelfth still and 0:01:20 here, twenty-one seconds on.
+    assert_eq!(showcase.village().steps(), 600);
+    assert!(
+        showcase.status().starts_with("0:01:20 game time"),
+        "{}",
+        showcase.status()
+    );
     // A word of peace needs the quarrel to have been seen: Francis saw Ellen's.
     assert!(
         remembers(&showcase, "francis", "saw_quarrel", "ellen").is_some()
@@ -784,6 +837,22 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
         ("matthew", "martha", ActKind::Kindness)
     );
     assert!(first.0 < 75, "ten game seconds are 75 steps: {first:?}");
+
+    // The fourteenth caption: the "nan" among Dorothy's beliefs is a villager, a child.
+    assert!(
+        showcase
+            .village()
+            .villagers()
+            .iter()
+            .any(|villager| villager.name == "nan" && villager.figure == Figure::Child)
+    );
+    let dorothy = inspect(showcase.village().world(), named(&showcase, "dorothy"))
+        .unwrap()
+        .brief();
+    assert!(
+        dorothy.iter().any(|row| row.starts_with("  nan, seen ")),
+        "{dorothy:#?}"
+    );
 
     // 15, making up, at the moment of the first still. On the way, once Francis has done (his
     // word takes 8 game seconds, to step 625): Ellen is at the mill and it came to nothing,
@@ -880,7 +949,23 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     assert_eq!(at(&showcase, "peter"), "market");
     let came_in = mood(&showcase, "peter", AFRAID);
     assert!(came_in > 0.985, "as afraid as a villager can be: {came_in}");
-    for _ in 7..45 {
+    // Bess first sees him at the twenty-fifth step, 3.3 game seconds after the wolf, and her
+    // belief of him then is what her panel still nearly says at the seventeenth still.
+    let believed = |showcase: &Showcase| -> Option<String> {
+        inspect(showcase.village().world(), named(showcase, "bess"))
+            .unwrap()
+            .lines()
+            .into_iter()
+            .find(|row| row.starts_with("  peter, seen "))
+    };
+    for _ in 7..24 {
+        showcase.step_alone();
+    }
+    assert_eq!(believed(&showcase), None);
+    showcase.step_alone();
+    let first = believed(&showcase).expect("bess has seen peter");
+    assert!(first.contains("afraid 0.97"), "{first}");
+    for _ in 25..45 {
         showcase.step_alone();
     }
     assert_eq!(at(&showcase, "peter"), "market");
@@ -930,6 +1015,19 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     assert!((of_the_mill + 0.96).abs() < 0.005, "{of_the_mill}");
     // And a tenth villager fears the mill by now, who was told.
     assert_eq!(afraid(&showcase), 10);
+    // Bess is a child, and her panel gives a child's pace.
+    let bess = showcase
+        .village()
+        .villagers()
+        .iter()
+        .find(|villager| villager.name == "bess")
+        .unwrap();
+    assert_eq!(bess.figure, Figure::Child);
+    panel_has(
+        &showcase,
+        "bess",
+        "pace: drives x1.00, moods x2.00, places x2.00, memories x2.00",
+    );
 }
 
 #[test]
