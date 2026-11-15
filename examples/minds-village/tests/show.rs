@@ -704,6 +704,10 @@ fn the_notes_under_the_map_say_what_the_picture_cannot() {
     steps(&mut showcase, 900);
     let [legend, arrived, open] = showcase.notes();
     assert!(legend.contains("redder") && legend.contains("heatmap") && legend.contains("ring"));
+    // The wash is not only red any more: kindness makes a place liked (Nov 14).
+    assert!(legend.contains("red fear, green liking"), "{legend}");
+    // And the third note says what a line between two villagers is.
+    const LINES: &str = " A line joins two villagers while one does something to the other: red a quarrel, green a kindness, blue making peace.";
     let mill = showcase.village().region("mill");
     let ford = showcase.village().region("ford");
     let (before_mill, before_ford) = (
@@ -729,13 +733,19 @@ fn the_notes_under_the_map_say_what_the_picture_cannot() {
             showcase.village().arrivals(ford) - before_ford
         )
     );
-    assert_eq!(open, "Nobody is open.");
+    assert_eq!(open, format!("Nobody is open.{LINES}"));
 
     showcase.act(Control::Next);
-    assert_eq!(showcase.notes()[2], "Open: alice, an elder.");
+    assert_eq!(
+        showcase.notes()[2],
+        format!("Open: alice, an elder.{LINES}")
+    );
     showcase.act(Control::Next);
     showcase.act(Control::Ill);
-    assert_eq!(showcase.notes()[2], "Open: agnes, a woman, ill.");
+    assert_eq!(
+        showcase.notes()[2],
+        format!("Open: agnes, a woman, ill.{LINES}")
+    );
     // And they are on the screen.
     steps(&mut showcase, 2);
     let shown = strings(&mut showcase);

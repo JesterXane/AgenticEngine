@@ -1057,10 +1057,12 @@ impl Showcase {
     }
 
     /// The three notes under the map: what the picture's marks mean, how many have arrived at
-    /// the mill and at the ford since the village began, and who is open.
+    /// the mill and at the ford since the village began, and who is open, with what a line
+    /// between two villagers is.
     pub fn notes(&self) -> [String; 3] {
-        let legend = "The redder a figure, the more it fears the mill. A red wash on a region is \
-                      the heatmap of fear of that place. The ring marks the open villager."
+        let legend = "The redder a figure, the more it fears the mill. A wash on a region is the \
+                      heatmap of how it is felt about: red fear, green liking. The ring marks \
+                      the open villager."
             .to_owned();
         let mill = engine_minds::geography::RegionId(self.mill as u8);
         let ford = self.village.region("ford");
@@ -1093,6 +1095,11 @@ impl Showcase {
                 format!("Open: {}, {figure}{ill}.", villager.name)
             }
         };
+        // What a line between two villagers is, beside who is open.
+        let open = format!(
+            "{open} A line joins two villagers while one does something to the other: red a \
+             quarrel, green a kindness, blue making peace."
+        );
         [legend, arrived, open]
     }
 
