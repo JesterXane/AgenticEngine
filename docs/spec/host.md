@@ -102,10 +102,26 @@ Not confirmed:
 - That no platform sends a typed character both as a key's `text` and as an `Ime::Commit`. On Windows winit sends a composition's result only as a commit (winit-win32 0.31.0-beta.4, `src/event_loop.rs`, `WM_IME_COMPOSITION`, which does not call `DefWindowProc`, so no `WM_CHAR` follows); macOS and Linux were not read.
 
 Not built:
-- **The web's hidden input** (the phone's keyboard, and the browser's own input methods: winit-web has no IME, its docs say "Web / Orbital: Unsupported"): its place on the page and how it is raised on iOS are design questions for the owner. On the web today, text input gives typed characters from the canvas's key events only.
-- Clipboard paste, selection, word-wise deletion.
+- Selection, word-wise deletion (a phone keyboard's word delete deletes one character), clipboard paste natively (the web's hidden input takes a paste).
 
 Tests: `tests/translate.rs`, the cases from `without_text_input_keys_are_keys_as_before` on, and `tests/text_entry.rs`, written first. Run 2026-11-15, natively and as Wasm in Node: `translate.rs` 24 of 24, `text_entry.rs` 6 of 6. `tests/browser.rs`'s host test (step 4) also has its game want text: a synthetic `keydown` of KeyA on the canvas then types an "a" and presses nothing, and once text is no longer wanted the same key presses again. Run 2026-11-15 in headless Chrome on SwiftShader: the file's 7 pass (not run on WebGPU). The window smoke test (`tests/window.rs`), which goes through the new event path, was not run.
+
+### The web's hidden input (`hidden_input`, steps 7 and 8)
+
+**Decided** (2026-11-15): `DECISIONS.md`, "Track G, text input as built, and the web keyboard": (1) the hidden input sits transparent over the field being edited, so the browser keeps it above the phone's keyboard, its text at least 16 px (smaller and iPhones zoom in: the owner's row says unconfirmed); (2) the game reports its text fields' areas ahead of time (`Game::text_field_areas`), and the canvas's own tap handler focuses the hidden input when a tap lands on one, since iPhones open the keyboard only inside a real tap (WebKit bug 195884). **Not confirmed on a real iPhone:** that iOS 26's Safari opens the keyboard for a focus made in the canvas's `pointerup` or `touchend` handler, and that the page doesn't zoom; neither can be checked without one. winit-web has no input method of its own (its docs: "Web / Orbital: Unsupported"), so on the web the hidden input is also where the browser's own input methods come in.
+
+Step 7, the logic without a page (`hidden_input`, tested natively and in Node):
+- **Placement:** `css_area(device_area, scale_factor, canvas_at)` turns the field's area in the canvas's device pixels into CSS pixels in the page's viewport; `tap_lands(areas, x, y)` says whether a tap lands on a field (`CssArea::contains`, edges as in M1).
+- **Keys on the input** (`key_down(KeyDown { code, key, ctrl, meta, alt, composing, repeat })`, `key_up(code)`): Backspace, Delete, left, right, Home and End are edits, their default stopped so no `beforeinput` repeats them; a key that types is left to `beforeinput`, so input methods and dead keys work; a key an input method is taking ("Process", `isComposing`) and an "Unidentified" one (Android keyboards report keys so) are the browser's; anything else (Enter, Escape, Tab, up, down, function keys, Control and command shortcuts) is a key press for the game, its default stopped except a shortcut's, so paste still pastes. Every release is a key release.
+- **`before_input(input_type, data, composing)`:** `insertText`, `insertFromPaste` and `insertFromDrop` are text; the `delete…Backward` kinds are Backspace and the `delete…Forward` kinds Delete; each is stopped so the input stays empty. The composition kinds (`insertCompositionText`, `deleteCompositionText`, `insertFromComposition`) and anything during a composition are left to the composition events. Anything else is stopped and does nothing.
+- **The composition:** `composition_update(value, selection)` is `ComposeClear`, the input's value as `ComposeChar`s, and its selection (UTF-16 units) as a `ComposeCaret` in characters; `composition_end(data)` is `ComposeClear` then the composed text as `Text`.
+- **`TapFocus`:** the input a tap focused is kept until a step has run (the tap's release starts editing in a step, after the tap); if the game still wants no text then (the tap was a drag), it is let go.
+
+Mine, not asked (step 7):
+- **Edits come from `keydown` where the key is named,** and from `beforeinput` otherwise (phone keyboards), never both: the `keydown`'s stopped default suppresses its `beforeinput`.
+- **A word delete deletes one character**; `insertReplacementText` (autocorrect replacing a word) and `insertLineBreak` do nothing, since the input holds none of the field's text.
+
+Tests: `tests/hidden_input.rs` (13, written first). Run 2026-11-15, natively and as Wasm in Node: 13 of 13.
 
 ## Gamepads
 

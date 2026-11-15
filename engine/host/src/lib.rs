@@ -13,6 +13,7 @@ mod gi_store;
 pub mod gpu_choice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hdr_output;
+pub mod hidden_input;
 pub mod loader;
 pub mod mouse_look;
 pub mod pack;
@@ -24,9 +25,9 @@ pub mod text_entry;
 pub mod translate;
 pub mod unsupported;
 #[cfg(target_arch = "wasm32")]
-mod web_storage;
-#[cfg(target_arch = "wasm32")]
 pub mod web_fetch;
+#[cfg(target_arch = "wasm32")]
+mod web_storage;
 pub mod web_threads;
 
 pub use app::{CANVAS_STYLE, run};
