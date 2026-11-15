@@ -228,7 +228,8 @@ mod native {
 
     /// The vignette (step 6) played by a script, as the window would play it at 60 steps a second,
     /// every third step drawn at half size into `frames/play-<n>.png` (20 a second): walk right,
-    /// a jump on the floor, onto the ledge, a jump along it, off its end, on to the end wall. With
+    /// a jump on the floor, onto the ledge, a jump along it, off its end, on to the end wall, where
+    /// it stands still before the giant for the ending. With
     /// `lose` (into `frames/lose-<n>.png`) it climbs onto the ledge and stands in the beetle's
     /// path until its lives are gone and the vignette restarts.
     fn play(gpu: &Gpu, folder: &str, lose: bool) -> Result<(), String> {
@@ -247,14 +248,14 @@ mod native {
         } else {
             (&[70, 350, 470, 640], "play")
         };
-        for step in 0..900u32 {
+        for step in 0..1200u32 {
             if step == 10 {
                 map.handle(InputEvent::KeyDown {
                     key: Key::ArrowRight,
                     repeat: false,
                 });
             }
-            if lose && step == 400 {
+            if (lose && step == 400) || (!lose && step == 830) {
                 map.handle(InputEvent::KeyUp {
                     key: Key::ArrowRight,
                 });

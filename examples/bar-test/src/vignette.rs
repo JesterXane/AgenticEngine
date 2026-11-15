@@ -8,7 +8,7 @@
 //! scene built once and moved each step so the host interpolates between steps.
 
 use crate::cutout::Rig;
-use crate::{thorn_beetle, wanderer};
+use crate::{forest_giant, thorn_beetle, wanderer};
 use engine_core::animation::{Clip, ClipId, Player, Switch, Transition};
 use engine_core::bone_clip::{BoneClip, animate};
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
@@ -39,7 +39,7 @@ pub const FLOOR: f64 = 900.0;
 /// The raised ledge the beetle patrols: x, top, width (it stands on the floor).
 pub const LEDGE: (f64, f64, f64) = (2300.0, 720.0, 1100.0);
 /// Where the wanderer may go no further right: before the giant.
-pub const END: f64 = 4820.0;
+pub const END: f64 = 4870.0;
 
 /// The wanderer's box (width, height), its rig's scale, and its movement: it runs at `RUN`, and a
 /// jump rises about 240 (twice its height) in 0.38 s.
@@ -73,6 +73,8 @@ const MID_A: TextureId = TextureId(TEXTURES + 4);
 const MID_B: TextureId = TextureId(TEXTURES + 5);
 const NEAR_A: TextureId = TextureId(TEXTURES + 6);
 const NEAR_B: TextureId = TextureId(TEXTURES + 7);
+/// A small white picture, tinted for the fade.
+const WHITE: TextureId = TextureId(TEXTURES + 8);
 /// The ground strips' grass lines (the walk surface) in their 1344 by 768 pictures.
 const GROUND_GRASS: f64 = 290.0;
 const LEDGE_GRASS: f64 = 306.0;
@@ -296,6 +298,45 @@ const TOUCH_INSET: f64 = 8.0;
 const ICON_SCALE: f64 = 0.28;
 const ICON_AT: (f64, f64) = (48.0, 40.0);
 
+/// The forest giant: its rig scale (about 665 long and 457 tall on screen), where its root lies
+/// (facing left, its snout about 85 past the end wall), how far it sinks into the floor, and its
+/// layer behind the wanderer and the beetle.
+pub const GIANT_SCALE: f64 = 0.5;
+pub const GIANT_X: f64 = 5280.0;
+const GIANT_SINK: f64 = 10.0;
+const GIANT_LAYER: i32 = 7;
+/// The giant wakes once the wanderer's feet pass this.
+pub const WAKE_X: f64 = 4100.0;
+/// The ending (`DECISIONS.md`, 2026-11-15): standing still within `NEAR_END` of the end wall
+/// for `STILL_FOR` before the awake giant, it bows (its neck and head lowered a further
+/// `NECK_BOW` and `HEAD_BOW` over `BOW_TIME`), and from `FADE_START` the screen fades to the
+/// night sky over `FADE_TIME`.
+const NEAR_END: f64 = 160.0;
+const STILL_FOR: f64 = 1.0;
+const BOW_TIME: f64 = 1.5;
+const NECK_BOW: f64 = 0.15;
+const HEAD_BOW: f64 = 0.3;
+const FADE_START: f64 = 2.0;
+const FADE_TIME: f64 = 2.0;
+/// The fade in after a start or a restart, and the fade's layer over everything.
+const FADE_IN: f64 = 0.6;
+const FADE_LAYER: i32 = 100;
+
+/// Where the giant is in its waking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waking {
+    Asleep,
+    Waking,
+    Awake,
+}
+
+/// The forest giant: its waking, seconds into it, and its pose this step.
+pub struct Giant {
+    pub waking: Waking,
+    t: f64,
+    pose: Pose,
+}
+
 /// The game's state and its scene.
 pub struct Vignette {
     pub scene: Scene,
@@ -319,6 +360,18 @@ pub struct Vignette {
     b_rig: RigNodes,
     /// The lantern icons, one a life.
     icons: Vec<NodeId>,
+    g_skeleton: Skeleton,
+    g_clips: [BoneClip; 3],
+    g_rig: RigNodes,
+    pub giant: Giant,
+    /// Seconds the wanderer has stood still before the awake giant.
+    near: f64,
+    /// Seconds since the ending began.
+    pub ending: Option<f64>,
+    /// Seconds since the start or the last restart.
+    since: f64,
+    /// The full-screen fade.
+    fade: NodeId,
     /// Seconds played (real time).
     pub time: f64,
 }
@@ -394,6 +447,33 @@ impl Vignette {
             &[&thorn_beetle::RIG.skin()],
         );
         let icons = (0..LIVES).map(|i| add_icon(&mut scene, i)).collect();
+        let g_skeleton = forest_giant::RIG.skeleton();
+        let g_rig = add_rig(
+            &mut scene,
+            Pass::World,
+            None,
+            GIANT_LAYER,
+            Transform::IDENTITY,
+            &g_skeleton,
+        );
+        add_slots(
+            &mut scene,
+            &g_rig,
+            &forest_giant::RIG.slots(),
+            &[&forest_giant::RIG.skin()],
+        );
+        let fade = scene.add(
+            Pass::Screen,
+            None,
+            FADE_LAYER,
+            fade_visual(1.0),
+            Transform::IDENTITY,
+        );
+        let giant = Giant {
+            waking: Waking::Asleep,
+            t: 0.0,
+            pose: g_skeleton.setup_pose(),
+        };
         let hero = hero_at_start(&w_skeleton);
         let camera = Camera::new(camera_rig(), hero.center());
         let mut vignette = Vignette {
@@ -414,6 +494,14 @@ impl Vignette {
             b_skeleton,
             b_rig,
             icons,
+            g_clips: forest_giant::bone_clips(),
+            g_skeleton,
+            g_rig,
+            giant,
+            near: 0.0,
+            ending: None,
+            since: 0.0,
+            fade,
             time: 0.0,
         };
         vignette.restart();
@@ -429,6 +517,14 @@ impl Vignette {
         self.clock = ScaledClock::new();
         self.safe = None;
         self.over = None;
+        self.giant = Giant {
+            waking: Waking::Asleep,
+            t: 0.0,
+            pose: self.g_skeleton.setup_pose(),
+        };
+        self.near = 0.0;
+        self.ending = None;
+        self.since = 0.0;
         self.camera = Camera::new(camera_rig(), self.hero.center());
         self.scene.teleport_view(View::from_camera(&self.camera));
         self.place(true);
@@ -456,6 +552,10 @@ impl Vignette {
     /// scene.
     pub fn step(&mut self, input: &InputFrame<Action>) {
         self.time += STEP;
+        self.since += STEP;
+        if let Some(ending) = &mut self.ending {
+            *ending += STEP;
+        }
         // Scaled seconds: a hit's hit-stop slows everything but the clock itself.
         let dt = self.clock.advance(STEP);
         if let Some(over) = &mut self.over {
@@ -465,7 +565,7 @@ impl Vignette {
                 return;
             }
         }
-        let playing = self.over.is_none();
+        let playing = self.over.is_none() && self.ending.is_none();
         let held = |action| playing && input.held(action);
         let run =
             f64::from(u8::from(held(Action::Right))) - f64::from(u8::from(held(Action::Left)));
@@ -514,6 +614,23 @@ impl Vignette {
                 self.over = Some(0.0);
             }
         }
+
+        // The ending: standing still near the end wall before the awake giant.
+        let near = self.hero.pos.0 + HERO_SIZE.0 >= END - NEAR_END;
+        if playing
+            && self.giant.waking == Waking::Awake
+            && self.hero.on_ground
+            && run == 0.0
+            && near
+        {
+            self.near += STEP;
+            if self.near >= STILL_FOR {
+                self.ending = Some(0.0);
+            }
+        } else {
+            self.near = 0.0;
+        }
+        self.step_giant(dt);
 
         // The wanderer's clip: the jump while airborne, the land as it touches down, else the
         // walk or the idle.
@@ -580,9 +697,71 @@ impl Vignette {
         }
     }
 
+    /// The giant's step: asleep until the wanderer passes `WAKE_X`, then waking, then awake; its
+    /// head following the wanderer's from part way through its waking (through
+    /// `forest_giant::follow`, worked as if it faced right: the root unmirrored and the target
+    /// mirrored about it), and bowing in the ending.
+    fn step_giant(&mut self, dt: f64) {
+        let wake_len = forest_giant::CLIPS[forest_giant::WAKE.0 as usize].1;
+        let giant = &mut self.giant;
+        giant.t += dt;
+        match giant.waking {
+            Waking::Asleep if self.hero.feet().0 > WAKE_X => {
+                giant.waking = Waking::Waking;
+                giant.t = 0.0;
+            }
+            Waking::Waking if giant.t >= wake_len => {
+                giant.waking = Waking::Awake;
+                giant.t = 0.0;
+            }
+            _ => {}
+        }
+        let length = |clip: ClipId| forest_giant::CLIPS[clip.0 as usize].1;
+        let (clip, time, look) = match giant.waking {
+            Waking::Asleep => (
+                forest_giant::SLEEP,
+                giant.t % length(forest_giant::SLEEP),
+                0.0,
+            ),
+            Waking::Waking => (forest_giant::WAKE, giant.t, ramp((giant.t - 0.8) / 1.0)),
+            Waking::Awake => (
+                forest_giant::AWAKE,
+                giant.t % length(forest_giant::AWAKE),
+                1.0,
+            ),
+        };
+        let mut pose = forest_giant::pose_at(&self.g_skeleton, &self.g_clips, clip, time);
+        if look > 0.0 {
+            let mut root = Transform::at(GIANT_X, FLOOR + GIANT_SINK);
+            root.scale = (GIANT_SCALE, GIANT_SCALE);
+            let head = (self.hero.center().0, self.hero.pos.1 + 20.0);
+            let target = (2.0 * GIANT_X - head.0, head.1);
+            forest_giant::follow(&self.g_skeleton, &mut pose, root.matrix(), target, look);
+        }
+        if let Some(ending) = self.ending {
+            let bow = ramp(ending / BOW_TIME);
+            pose.local[forest_giant::RIG.index("neck")].rotation += NECK_BOW * bow;
+            pose.local[forest_giant::RIG.index("head")].rotation += HEAD_BOW * bow;
+        }
+        giant.pose = pose;
+    }
+
+    /// How dark the fade is: in from the night sky at a start, out to it as the last life goes
+    /// or as the ending finishes.
+    pub fn fade(&self) -> f64 {
+        if let Some(ending) = self.ending {
+            ramp((ending - FADE_START) / FADE_TIME)
+        } else if let Some(over) = self.over {
+            ramp(over / OVER_TIME)
+        } else {
+            1.0 - ramp(self.since / FADE_IN)
+        }
+    }
+
     /// Moves every moving thing's nodes to where the state has it: blended from the last step, or
     /// placed outright on a `cut`.
     fn place(&mut self, cut: bool) {
+        let fade = self.fade();
         let scene = &mut self.scene;
         let set = |scene: &mut Scene, node, t| {
             if cut {
@@ -626,12 +805,36 @@ impl Vignette {
         for (i, icon) in self.icons.iter().enumerate() {
             scene.set_visible(*icon, (i as u32) < self.lives);
         }
+        let mut root = Transform::at(GIANT_X, FLOOR + GIANT_SINK);
+        root.scale = (-GIANT_SCALE, GIANT_SCALE);
+        set(scene, self.g_rig.root, root);
+        for (node, local) in self.g_rig.bones.iter().zip(&self.giant.pose.local) {
+            set(scene, *node, *local);
+        }
+        scene.set_visual(self.fade, fade_visual(fade));
+        scene.set_visible(self.fade, fade > 0.0);
     }
 
     /// Whether the land clip has played through.
     fn landed(&self) -> bool {
         self.hero.player.time() >= wanderer::CLIPS[wanderer::LAND.0 as usize].1
     }
+}
+
+/// The fade: the night sky's colour over the whole view at `amount` (0 clear, 1 opaque).
+fn fade_visual(amount: f64) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 1.0,
+            y: 1.0,
+            width: 2.0,
+            height: 2.0,
+        },
+        size: VIEW,
+        anchor: (0.0, 0.0),
+        tint: Color::srgb8(4, 11, 23, (amount.clamp(0.0, 1.0) * 255.0).round() as u8),
+    })
 }
 
 /// A life's lantern icon on the screen: the wanderer's own lantern part, small, top-left.
@@ -833,7 +1036,7 @@ fn backdrop(scene: &mut Scene) {
 /// Loads every picture the vignette draws, and its layer groups: the wanderer's parts and the
 /// backdrop.
 pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
-    let rigs: [&Rig; 2] = [&wanderer::RIG, &thorn_beetle::RIG];
+    let rigs: [&Rig; 3] = [&wanderer::RIG, &thorn_beetle::RIG, &forest_giant::RIG];
     let mut atlas = AtlasBuilder::default();
     for rig in rigs {
         rig.add_to(&mut atlas)?;
@@ -853,6 +1056,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         };
         atlas.add(id, image);
     }
+    atlas.add(WHITE, Image::new((4, 4), vec![255; 64])?);
     renderer.load_atlas(gpu, &atlas)?;
     renderer.set_groups(groups())?;
     Ok(())
