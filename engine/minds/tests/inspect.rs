@@ -739,3 +739,74 @@ fn a_perceived_player_is_called_a_player() {
     );
     assert!(view.perceives.contains(&"bakery".to_owned()));
 }
+
+// --- a long view, in words ---
+
+/// A mind that knows many people: in words the view lists the first six it holds a regard for
+/// and the five beliefs longest unrefreshed, and counts the rest. As JSON it has them all.
+#[test]
+fn in_words_a_long_view_lists_a_few_and_counts_the_rest() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let mut relationships = Relationships::default();
+    let mut beliefs = Beliefs::default();
+    for index in 0..9u32 {
+        let other = world.spawn((Whereabouts(MARKET),));
+        relationships.set(
+            other,
+            Regard {
+                trust: 0.1 * (index + 1) as f32,
+                affection: 0.0,
+                fear: 0.0,
+            },
+        );
+    }
+    // Eight beliefs, of numbers 100 to 107, seen at 10, 20, ... 80 seconds.
+    for index in 0..8u32 {
+        let who = engine_minds::known::EntityNumber(100 + index);
+        let when = f64::from(10 * (index + 1));
+        beliefs.see(&[(who, Shown::NOTHING)], when, &BeliefRates::STILL);
+        beliefs.see(&[], when, &BeliefRates::STILL);
+    }
+    world.insert(ada, relationships);
+    world.insert(ada, beliefs);
+    set_time(&mut world, 100.0);
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!((view.relationships.len(), view.beliefs.len()), (9, 8));
+    let lines = view.lines();
+    let after = |title: &str| -> Vec<&String> {
+        let at = lines.iter().position(|line| line == title).unwrap();
+        lines[at + 1..]
+            .iter()
+            .take_while(|line| line.starts_with("  "))
+            .collect()
+    };
+    let listed = after("relationships:");
+    assert_eq!(listed.len(), 7, "{listed:#?}");
+    assert!(listed[0].contains("trust 0.10") && listed[5].contains("trust 0.60"));
+    assert_eq!(listed[6], "  and 3 more");
+    let believed = after("beliefs:");
+    assert_eq!(believed.len(), 6, "{believed:#?}");
+    // The one seen longest ago first: number 100, 90 seconds ago; then 80, 70, 60 and 50.
+    assert!(
+        believed[0].starts_with("  number 100, seen 90 s ago"),
+        "{}",
+        believed[0]
+    );
+    assert!(
+        believed[4].starts_with("  number 104, seen 50 s ago"),
+        "{}",
+        believed[4]
+    );
+    assert_eq!(believed[5], "  and 3 more");
+    // Nothing is left out of the JSON.
+    let parsed = json::parse(&view.to_json()).unwrap();
+    let count = |key: &str| {
+        parsed
+            .get(key)
+            .and_then(|held| held.as_array())
+            .unwrap()
+            .len()
+    };
+    assert_eq!((count("relationships"), count("beliefs")), (9, 8));
+}

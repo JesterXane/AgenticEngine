@@ -2043,6 +2043,7 @@ A game adds `catch_moods.in_set(feelings).after("settle_feelings")`, **without t
 - **In words** (`lines()`), under `beliefs:`, a row a person: `  bo, seen 96 s ago: afraid 0.60; fed 0.40`, moods before the semicolon and needs after.
 - **As JSON** (`to_json()`), `beliefs` is an array of `{ who, seen_seconds_ago, moods, needs }`.
 - The rates come from the feelings document in the world; with no `beliefs` section there nothing fades.
+- **In words a long view lists a few and counts the rest** (mine, not asked): the first six relationships it holds (`RELATIONSHIPS_LISTED`) and the five beliefs longest unrefreshed (`BELIEFS_LISTED`), stalest first, each followed by `  and N more`. A mind holds up to 32 relationships and 16 beliefs, and the overlay's panel is as tall as its lines; measured in the showcase village with the new data, a villager holds about 30 relationships within ten game minutes, where it held 3. The JSON leaves nothing out. One more test (`in_words_a_long_view_lists_a_few_and_counts_the_rest`), 23 in `tests/inspect.rs`.
 
 **Tests** (`tests/inspect.rs`, 3 new, 22 in all): a belief listed by name with its age, its mood and its need, in words and as JSON; the same belief a half-life of the mood later, half as strong, the need unchanged; and a mind without the part listing none. The JSON test now expects the `beliefs` key. They did not build before the field existed.
 

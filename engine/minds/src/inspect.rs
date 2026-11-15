@@ -55,6 +55,14 @@ pub struct RelationshipView {
     pub regard: Regard,
 }
 
+/// How many relationships a view lists in words before it counts the rest. A mind holds up to
+/// 32, and since Nov 14 every act seen opens one.
+pub const RELATIONSHIPS_LISTED: usize = 6;
+
+/// How many beliefs a view lists in words before it counts the rest: the ones longest
+/// unrefreshed, which are the ones that may be out of date.
+pub const BELIEFS_LISTED: usize = 5;
+
 /// What an NPC believes of someone: how they were when it last saw or heard, as of now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BeliefView {
@@ -527,17 +535,26 @@ impl MindView {
         }
         if !self.relationships.is_empty() {
             lines.push("relationships:".to_owned());
-            for relationship in &self.relationships {
+            for relationship in self.relationships.iter().take(RELATIONSHIPS_LISTED) {
                 let regard = relationship.regard;
                 lines.push(format!(
                     "  {}: trust {:.2}, affection {:.2}, fear {:.2}",
                     relationship.who, regard.trust, regard.affection, regard.fear
                 ));
             }
+            if self.relationships.len() > RELATIONSHIPS_LISTED {
+                lines.push(format!(
+                    "  and {} more",
+                    self.relationships.len() - RELATIONSHIPS_LISTED
+                ));
+            }
         }
         if !self.beliefs.is_empty() {
             lines.push("beliefs:".to_owned());
-            for belief in &self.beliefs {
+            // The longest unrefreshed first; among equals, in the order held.
+            let mut stalest: Vec<&BeliefView> = self.beliefs.iter().collect();
+            stalest.sort_by(|a, b| b.since.total_cmp(&a.since));
+            for belief in stalest.into_iter().take(BELIEFS_LISTED) {
                 let listed = |values: &[(String, f32)]| -> String {
                     values
                         .iter()
@@ -551,6 +568,12 @@ impl MindView {
                     belief.since,
                     listed(&belief.moods),
                     listed(&belief.needs)
+                ));
+            }
+            if self.beliefs.len() > BELIEFS_LISTED {
+                lines.push(format!(
+                    "  and {} more",
+                    self.beliefs.len() - BELIEFS_LISTED
                 ));
             }
         }
