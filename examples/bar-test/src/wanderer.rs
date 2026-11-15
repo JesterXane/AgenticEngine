@@ -42,6 +42,7 @@ pub const PARTS: [Part; 9] = [
         scale: 1,
         picture: art!("masters/character/bt-wanderer-body-fill-5.png"),
         mask: art!("rigs/wanderer-body.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "cape",
@@ -51,6 +52,7 @@ pub const PARTS: [Part; 9] = [
         scale: 2,
         picture: art!("masters/character/bt-wanderer-cape-fill-1.png"),
         mask: art!("rigs/wanderer-cape.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "far-boot",
@@ -60,6 +62,7 @@ pub const PARTS: [Part; 9] = [
         scale: 5,
         picture: art!("masters/character/bt-wanderer-far-boot-fill-1.png"),
         mask: art!("rigs/wanderer-far-boot.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "near-boot",
@@ -69,6 +72,7 @@ pub const PARTS: [Part; 9] = [
         scale: 4,
         picture: art!("masters/character/bt-wanderer-near-boot-fill-7.png"),
         mask: art!("rigs/wanderer-near-boot.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "hood",
@@ -78,6 +82,7 @@ pub const PARTS: [Part; 9] = [
         scale: 3,
         picture: art!("masters/character/bt-wanderer-hood-fill-1.png"),
         mask: art!("rigs/wanderer-hood.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "face",
@@ -87,6 +92,7 @@ pub const PARTS: [Part; 9] = [
         scale: 6,
         picture: art!("masters/character/wanderer-face-1.png"),
         mask: art!("rigs/wanderer-face.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "far-hand",
@@ -96,6 +102,7 @@ pub const PARTS: [Part; 9] = [
         scale: 8,
         picture: art!("masters/character/wanderer-far-hand-1.png"),
         mask: art!("rigs/wanderer-far-hand.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "near-hand",
@@ -105,6 +112,7 @@ pub const PARTS: [Part; 9] = [
         scale: 8,
         picture: art!("masters/character/bt-wanderer-near-hand-fill-2.png"),
         mask: art!("rigs/wanderer-near-hand.mask.png"),
+        key_ground: false,
     },
     Part {
         id: "lantern",
@@ -114,6 +122,7 @@ pub const PARTS: [Part; 9] = [
         scale: 5,
         picture: art!("masters/character/wanderer-lantern-1.png"),
         mask: art!("rigs/wanderer-lantern.mask.png"),
+        key_ground: false,
     },
 ];
 

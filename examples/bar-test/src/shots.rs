@@ -87,6 +87,7 @@ mod native {
         match std::env::args().nth(2).as_deref() {
             Some("play") => return play(&gpu, &folder, false),
             Some("lose") => return play(&gpu, &folder, true),
+            Some("figure") => return figure(&gpu, &folder),
             _ => {}
         }
         let mut renderer = Renderer::with_samples(&gpu, 4)?;
@@ -280,6 +281,67 @@ mod native {
             }
         }
         println!("{frames}/{name}-*");
+        Ok(())
+    }
+
+    /// The rebuilt wanderer's body (`figure`) at 30 frames a second into `frames/figure-<n>.png`:
+    /// standing a second, walking two seconds at the vignette's run speed, a jump with its landing,
+    /// and a second's stand.
+    fn figure(gpu: &Gpu, folder: &str) -> Result<(), String> {
+        use bar_test::figure::{self, Motion, RIG};
+        const TILE: (f64, f64) = (300.0, 440.0);
+        const SCALE: f64 = 0.36;
+        let size = (TILE.0 as u32, TILE.1 as u32);
+        let mut renderer = Renderer::with_samples(gpu, 4)?;
+        renderer.set_hdr(gpu, false)?;
+        RIG.load(gpu, &mut renderer)?;
+        let skeleton = RIG.skeleton();
+        let mut scene = Scene::new();
+        let mut at = Transform::at(TILE.0 * 0.5, TILE.1 - 24.0);
+        at.scale = (SCALE, SCALE);
+        let rig = add_rig(&mut scene, Pass::World, None, 1, at, &skeleton);
+        add_slots(&mut scene, &rig, &RIG.slots(), &[&RIG.skin()]);
+        scene.teleport_view(View::new((TILE.0 * 0.5, TILE.1 * 0.5), 1.0));
+        // The vignette's run speed (200 a second at its scale of 0.137) in master pixels.
+        let speed = 200.0 / 0.137;
+        let frames = format!("{folder}/frames");
+        let (mut travelled, mut walking) = (0.0, 0.0);
+        for i in 0..165u32 {
+            let t = f64::from(i) / 30.0;
+            let moving = (1.0..3.0).contains(&t);
+            walking = if moving {
+                (walking + 0.2_f64).min(1.0)
+            } else {
+                (walking - 0.2_f64).max(0.0)
+            };
+            if moving {
+                travelled += speed / 30.0;
+            }
+            let airborne = (3.3..3.9).contains(&t).then_some(t - 3.3);
+            let landing = if (3.9..4.3).contains(&t) {
+                1.0 - (t - 3.9) / 0.4
+            } else {
+                0.0
+            };
+            let lift = airborne.map_or(0.0, |a| 4.0 * 220.0 * (a / 0.6) * (1.0 - a / 0.6));
+            let motion = Motion {
+                travelled,
+                walking,
+                airborne,
+                landing,
+                time: t,
+            };
+            let pose = figure::pose(&skeleton, &motion);
+            for (node, local) in rig.bones.iter().zip(&pose.local) {
+                scene.teleport(*node, *local);
+            }
+            let mut root = at;
+            root.translation.1 -= lift * SCALE;
+            scene.teleport(rig.root, root);
+            let rgba = shoot(gpu, &mut renderer, &mut scene, size)?;
+            save(&format!("{frames}/figure-{i:03}.png"), size, rgba)?;
+        }
+        println!("{frames}/figure-*");
         Ok(())
     }
 

@@ -2,6 +2,7 @@
 //! dusk forest, its art generated through M15 and its characters cut-out bone rigs.
 
 pub mod cutout;
+pub mod figure;
 pub mod forest_giant;
 pub mod thorn_beetle;
 pub mod vignette;

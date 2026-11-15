@@ -45,6 +45,7 @@ macro_rules! part {
                 $id,
                 ".mask.png"
             )),
+            key_ground: false,
         }
     };
 }

@@ -35,6 +35,9 @@ pub struct Part {
     pub scale: u32,
     pub picture: &'static [u8],
     pub mask: &'static [u8],
+    /// Whether to key out the grey its fill painted round it: for a part painted whole (all
+    /// hidden), where the model set the part on the grey ground inside its outline.
+    pub key_ground: bool,
 }
 
 /// A bone with no picture of its own: a joint between parts (the wanderer's thighs, under its
@@ -388,6 +391,17 @@ pub fn shadow(image: &Image) -> Result<Image, String> {
     Image::new((sw as u32, sh as u32), out)
 }
 
+/// `a` with the painted ground keyed out: a neutral mid grey (little chroma, lightness near the
+/// ground's) goes clear, fading back in as the colour leaves it.
+fn keyed(rgb: [u8; 3], a: u8) -> u8 {
+    let [r, g, b] = rgb.map(f64::from);
+    let chroma = r.max(g).max(b) - r.min(g).min(b);
+    let mean = (r + g + b) / 3.0;
+    let grey = (1.0 - (chroma - 20.0) / 20.0).clamp(0.0, 1.0)
+        * (1.0 - ((mean - 128.0).abs() - 45.0) / 25.0).clamp(0.0, 1.0);
+    (f64::from(a) * (1.0 - grey)).round() as u8
+}
+
 /// A part's picture at the master's scale: each pixel the mean of its `scale`-square block in
 /// the kept picture; its alpha the silhouette mask's where the kept picture has the pixel (a hole
 /// left unpainted stays clear); a soft edge's colour unmixed from the grey it was cut onto.
@@ -424,13 +438,15 @@ pub fn picture(part: &Part) -> Result<Image, String> {
                 continue;
             }
             let af = f64::from(a) / 255.0;
+            let mut rgb = [0u8; 3];
             for c in 0..3 {
                 let v = f64::from(sum[c]) / f64::from(n);
                 // Composited as v = s·a + g·(1 − a) when cut; solve for s.
                 let s = (v - GROUND[c] * (1.0 - af)) / af;
-                out.push(s.round().clamp(0.0, 255.0) as u8);
+                rgb[c] = s.round().clamp(0.0, 255.0) as u8;
             }
-            out.push(a);
+            out.extend(rgb);
+            out.push(if part.key_ground { keyed(rgb, a) } else { a });
         }
     }
     Image::new((w, h), out)
