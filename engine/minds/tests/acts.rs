@@ -652,3 +652,81 @@ fn comforting_world_only() -> (World, Schedule) {
         ] }"#,
     )
 }
+
+// --- on a map: an act lands if the two are within a step (the walkable village, map build 4;
+// decided Nov 15, `DECISIONS.md`, "map builds 3 and 4": a villager walks up to the one it acts
+// on, and open country is no place) ---
+
+use engine_map::Map;
+use engine_minds::standing::{Eyes, Ground, Standing};
+
+/// Ten cells by six of grass: home is the west half, away the east.
+fn halves() -> Ground {
+    let rows = |row: &str| {
+        (0..6)
+            .map(|_| format!("\"{row}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let map = Map::parse(&format!(
+        r#"{{ "tile": 32,
+             "grounds": [ {{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }} ],
+             "ground": [{}],
+             "areas": [ {{ "name": "home", "letter": "h" }}, {{ "name": "away", "letter": "a" }} ],
+             "area": [{}] }}"#,
+        rows("gggggggggg"),
+        rows("hhhhhaaaaa")
+    ))
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let eyes = Eyes {
+        degrees: 120.0,
+        reach: 12.0,
+        near: 2.0,
+    };
+    let mut ground = Ground::from_map(&map, &geography(), eyes).unwrap();
+    ground.set_speed(2.0).unwrap();
+    ground
+}
+
+/// The comforting pair on the map, Ada at `hers` and Bob at `his`, facing each other.
+fn comforting_on_map(hers: (f32, f32), his: (f32, f32)) -> (World, Schedule, Entity, Entity) {
+    let (mut world, schedule, ada, bob) = comforting();
+    world.insert_resource(Census::with_ground(halves()));
+    world.insert(ada, Standing::new(hers, (his.0 - hers.0, his.1 - hers.1)));
+    world.insert(bob, Standing::new(his, (hers.0 - his.0, hers.1 - his.1)));
+    (world, schedule, ada, bob)
+}
+
+#[test]
+fn on_a_map_an_act_lands_on_one_beside_it_in_another_place() {
+    // Ada at the east edge of home, Bob a step east of her, in away.
+    let (mut world, mut schedule, ada, bob) = comforting_on_map((4.5, 2.5), (5.5, 2.5));
+    world.get_mut::<Whereabouts>(bob).unwrap().0 = AWAY;
+    play(&mut world, &mut schedule, 1, 4);
+    assert_eq!(acting(&world, ada), Some((COMFORT, bob)));
+    play(&mut world, &mut schedule, 5, 12);
+    // Comforted, though the two are in different places.
+    assert!(
+        close(mood(&world, bob, AFRAID), 0.3),
+        "{}",
+        mood(&world, bob, AFRAID)
+    );
+    assert!(close(drive(&world, ada, COMPANY), 0.7));
+}
+
+#[test]
+fn on_a_map_an_act_comes_to_nothing_if_the_other_has_walked_off() {
+    let (mut world, mut schedule, ada, bob) = comforting_on_map((1.5, 2.5), (2.5, 2.5));
+    play(&mut world, &mut schedule, 1, 4);
+    assert_eq!(acting(&world, ada), Some((COMFORT, bob)));
+    // Bob walks three tiles off half way through, and is still at home.
+    world.get_mut::<Standing>(bob).unwrap().stand((4.5, 4.5));
+    play(&mut world, &mut schedule, 5, 12);
+    assert!(
+        close(mood(&world, bob, AFRAID), 0.6),
+        "{}",
+        mood(&world, bob, AFRAID)
+    );
+    assert!(close(drive(&world, ada, COMPANY), 0.5));
+    assert_eq!(regard(&world, bob, ada), Regard::default());
+}

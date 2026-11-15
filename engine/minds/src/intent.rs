@@ -598,7 +598,9 @@ type Landed<'a> = (
 );
 
 /// Lands every act that finished and reaches the one it was done to (decided Nov 14,
-/// `DECISIONS.md`, "organic events, build 2"), **only if the two are still in the same region**:
+/// `DECISIONS.md`, "organic events, build 2"), **only if the two are still together**: in the same region, or on a map (both standing
+/// somewhere, and the census has the ground) the doer within a step of the other, whatever place
+/// each is in (decided Nov 15, `DECISIONS.md`, "map builds 3 and 4"):
 ///
 /// - the doer takes the affordance's own effects, and its regard for the other changes by
 ///   `regard.mine`;
@@ -619,32 +621,49 @@ type Landed<'a> = (
     reason = "a system's parameters say what it touches, and the ECS allows eight"
 )]
 pub fn land_acts(
-    time: Res<GameTime>,
+    (time, census): (Res<GameTime>, Res<Census>),
     affordances: Res<Affordances>,
     schema: Res<FeelingsSchema>,
     mut acted: MessageReader<Acted>,
     mut lived: MessageWriter<Lived>,
     mut seen: MessageWriter<Seen>,
-    places: Query<(Entity, &Whereabouts, Option<&WorldNumber>)>,
+    places: Query<(
+        Entity,
+        &Whereabouts,
+        Option<&WorldNumber>,
+        Option<&Standing>,
+    )>,
     mut npcs: Query<Landed<'_>>,
 ) {
+    // Still together: on a map, the doer within a step of the other (as `walk` brought it);
+    // otherwise in the same region.
+    let together = |doer: &Whereabouts,
+                    target: &Whereabouts,
+                    doer_stands: Option<&Standing>,
+                    target_stands: Option<&Standing>| {
+        match (census.ground(), doer_stands, target_stands) {
+            (Some(ground), Some(mine), Some(theirs)) => {
+                ground.within_reach(mine.at(), ground.footprint(theirs.at()))
+            }
+            _ => doer.0 == target.0,
+        }
+    };
     let now = time.seconds;
     // Each act whose two are still together, with where, and each one's number if it has one.
     let landing: Vec<(Acted, RegionId, [Option<EntityNumber>; 2])> = acted
         .read()
         .filter_map(|act| match (places.get(act.doer), places.get(act.target)) {
-            (Some((_, doer, doer_number)), Some((_, target, target_number)))
-                if doer.0 == target.0 =>
-            {
-                Some((
-                    *act,
-                    doer.0,
-                    [
-                        doer_number.map(|number| number.0),
-                        target_number.map(|number| number.0),
-                    ],
-                ))
-            }
+            (
+                Some((_, doer, doer_number, doer_stands)),
+                Some((_, target, target_number, target_stands)),
+            ) if together(doer, target, doer_stands, target_stands) => Some((
+                *act,
+                doer.0,
+                [
+                    doer_number.map(|number| number.0),
+                    target_number.map(|number| number.0),
+                ],
+            )),
             _ => None,
         })
         .collect();

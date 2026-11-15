@@ -2269,9 +2269,17 @@ A mind with no standing catches and joins in by its region as before.
 **Mine, not asked (say if any should be otherwise):**
 - **The way is found once, when the walk begins.** If the other moves meanwhile, the walker goes to where they were and, if they are then out of reach, walks again.
 - **A cell beside a thing is not yet kept for one user:** two may walk to the same cell. Stepping round each other (decided Nov 15) is a later part; until it comes, "as many as fit round it" is not enforced.
-- **An act's landing (`land_acts`) still goes by region:** both must be in the same region when it ends. Next, it goes by reach.
+- **An act's landing went by region at first;** since the fourth part it goes by reach (below).
 
 **Tests** (`tests/approach.rs`, 5): walking up to the one comforted, stopping beside him facing him, and the comfort's eight seconds counted from arrival; eating from the cell beside a stall; starting at once when already beside; an act on someone fenced in failing; and an act on something with no standing running on time. Three failed before the code; the last two pin what must not change. The first run of the code stopped walkers as soon as their cell touched the other's, short of the cell's middle; the tests caught it and it was fixed. `tests/on_map.rs`'s village test changed with the rule: a mind not on a journey is checked against its region only where it stands in a named place, since walking up crosses open country.
+
+## The walkable village, map build 4, fourth part: an act lands by reach (`land_acts`)
+
+On a map (the census has the ground, and both stand somewhere) an act that ends lands only if the doer is still within a step of the other: beside them, as `walk` brought it, whatever named place each is in. Someone who walked off half way through is not reached, though still in the same place. Otherwise the two must be in the same region, as before. `land_acts` now reads the census, with the game time, as one grouped parameter.
+
+**Where it lands, for memories and witnesses, is still the doer's region.** Witnesses by sight come next.
+
+**Tests** (`tests/acts.rs`, 2 more, 14): an act landing on one beside the doer in another place, and coming to nothing when the other walked three tiles off and stayed in the same place. Both failed before the code.
 
 ## Open
 
