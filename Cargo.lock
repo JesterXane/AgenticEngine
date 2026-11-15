@@ -2959,6 +2959,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-map"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-minds"
 version = "0.1.0"
 dependencies = [
