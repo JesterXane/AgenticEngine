@@ -8,6 +8,7 @@ pub mod batch;
 pub mod bloom;
 pub mod color;
 pub mod coverage;
+pub mod default_font;
 pub mod distortion;
 pub mod finish;
 pub mod first_person;
