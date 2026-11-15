@@ -2309,6 +2309,23 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 
 **Tests:** `tests/walking.rs` 3 more (9): a way round a taken cell and ending on the next free one; two walkers to one place stopping on different cells; a walker's way going round one standing in the fence's gap. `tests/approach.rs` 2 more (7): stopping beside the other on a free cell; and an act on a well with every cell round it taken failing. The walking tests' worlds now take the census before `walk`, as the full schedule does. The four behaviour tests were checked by running them with the avoidance switched off: all four failed, and passed with it on.
 
+## The walkable village, map build 4, seventh part: hearing (`events::hear`)
+
+**Decided** Nov 15 (`DECISIONS.md`: "map build 3, where a mind stands", loud things heard within a distance, less through walls, telling that and roughly where but never who, and turning the hearer to look; "trees block sight, what is loud", a quarrel and the wolf's attack to about 20 tiles, 12 through walls, each kind saying in the data whether it is loud; "what hearing does", about half the mood, no memory, and loud things wake those who hear them).
+
+- **An event kind may be loud:** `"loud": { "tiles": 20, "through_walls": 12 }` in the events document (`EventKind::loud`, `Loud`). `tiles` is above 0; `through_walls` from 0 to `tiles`. An act is loud when the kind it is seen as is.
+- **An event may say where it happened:** `Happened::spot`, `at_spot`. `onlook` gives the events it sends the doer's spot (`Seen::at`, from `land_acts`). Chance events have none yet (next part).
+- **Seen, on a map:** an event with a spot is taken by the awake minds whose eyes see the spot; by no sleeper (`Happened::reaches` takes the ground now; `witness` reads the census for it, grouped with the game time).
+- **`hear`**, a new system after `witness`: for a loud event with a spot, a mind with a standing that doesn't take it by sight and is within hearing (`tiles` when nothing that can't be seen through stands between, `through_walls` when something does) turns to face the spot and takes `HEARD_SHARE` (0.5) of its moods, as its temperament takes moods; a sleeper among them wakes. No place feeling, no memory, nothing of who. Off a map it does nothing. `setup::add_systems`: twenty-six systems, `hear` the twelfth.
+
+**Mine, not asked (say if any should be otherwise):**
+- **The key is `loud`, on the event kind,** so an act's loudness is its sight's kind's.
+- **Whatever stops the eyes also muffles sound,** trees included: there is one test of "between" for both.
+- **A sleeper woken by a sound also takes the half mood.**
+- **Hearing is from where the doer stood**, for an act.
+
+**Tests** (`tests/hearing.rs`, 8): loudness read from the events document, and five problems in it reported; one who hears turning to look and taking half the fright; ten tiles through a house heard and fourteen not, and twenty-two in the open not; one who sees it taking it whole and not hearing it as well; a quiet thing not heard; a loud thing waking a sleeper and a quiet one not; and nothing heard off a map. `tests/onlookers.rs` 1 more (14): with the quarrel's sight loud, those at home with their backs turned hear it, turn to it, take half its mood and think no less of Ada, while Fay who saw it takes it whole. It was checked by running it with the spot taken off `onlook`'s events: it failed, and passes with it. Three test worlds that schedule `witness` (`events.rs`, `mood_on_events.rs`, `onlookers.rs`) now hold an empty census, which `witness` reads. `tests/events.rs`'s every-problem test used `loud` as its unknown key; it now uses `noisy`. `tests/setup.rs` counts twenty-six systems.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

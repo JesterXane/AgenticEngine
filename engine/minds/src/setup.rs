@@ -31,7 +31,7 @@ use crate::decisions::{
 };
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
-use crate::events::{EventKinds, witness};
+use crate::events::{EventKinds, hear, witness};
 use crate::feelings::{GameTime, newborn, settle_feelings};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
@@ -546,7 +546,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 25] = [
+pub const SYSTEMS: [&str; 26] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -558,6 +558,7 @@ pub const SYSTEMS: [&str; 25] = [
     "show_minds",
     "tier",
     "witness",
+    "hear",
     "remember",
     "perceive",
     "believe",
@@ -609,7 +610,9 @@ pub fn add_systems(schedule: &mut Schedule) {
     schedule.add(show_minds.in_set(SENSES_SET).after("take_census"));
     schedule.add(tier.in_set(SENSES_SET).after("show_minds"));
     schedule.add(witness.in_set(SENSES_SET).after("tier"));
-    schedule.add(remember.in_set(Part::Episodes.set_name()).after("witness"));
+    // Loud things heard on a map (decided Nov 15), every step: no tick rates.
+    schedule.add(hear.in_set(SENSES_SET).after("witness"));
+    schedule.add(remember.in_set(Part::Episodes.set_name()).after("hear"));
     schedule.add(
         perceive
             .in_set(SENSES_SET)

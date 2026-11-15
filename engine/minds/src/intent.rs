@@ -582,6 +582,8 @@ pub struct Seen {
     pub regard: Regard,
     /// How much more a witness takes it for being fond of the one it was done to.
     pub sides: f32,
+    /// Where on the map the doer stood, in a world on a map: where it is seen and heard from.
+    pub at: Option<(f32, f32)>,
 }
 
 /// An NPC as an act lands on it. Naming `Asleep` reaches sleepers.
@@ -743,6 +745,9 @@ pub fn land_acts(
                             fear: sight.regard.fear * kept,
                         },
                         sides: sight.sides,
+                        at: places
+                            .get(act.doer)
+                            .and_then(|(_, _, _, stands)| stands.map(Standing::at)),
                     });
                 }
                 if is_doer {
@@ -811,6 +816,9 @@ pub fn onlook(
     for sight in &seen {
         if let Some(kind) = sight.what {
             let mut event = Happened::of_kind(kind, sight.region).apart_from(sight.by, sight.to);
+            if let Some(spot) = sight.at {
+                event = event.at_spot(spot);
+            }
             if let Some(about) = sight.about {
                 event = event.about(about);
             }
@@ -819,6 +827,9 @@ pub fn onlook(
         // And who it was done to, as a memory of its own.
         if let Some(kind) = sight.what_to {
             let mut event = Happened::of_kind(kind, sight.region).apart_from(sight.by, sight.to);
+            if let Some(spot) = sight.at {
+                event = event.at_spot(spot);
+            }
             if let Some(about) = sight.about_to {
                 event = event.about(about);
             }

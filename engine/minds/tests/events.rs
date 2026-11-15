@@ -123,7 +123,7 @@ fn every_problem_in_an_events_document_is_reported_at_once() {
             "events": [
                 { "name": "wolf_attack", "place_feeling": -1.5 },
                 { "name": "wolf_attack" },
-                { "name": "fair", "moods": { "bold": 0.2, "afraid": 3 }, "makes_known": "yes", "loud": true }
+                { "name": "fair", "moods": { "bold": 0.2, "afraid": 3 }, "makes_known": "yes", "noisy": true }
             ]
         }"#,
         &feelings(),
@@ -146,7 +146,8 @@ fn every_problem_in_an_events_document_is_reported_at_once() {
         has(&errors, "events[2].makes_known", "true or false"),
         "{errors:?}"
     );
-    assert!(has(&errors, "events[2].loud", "unknown"), "{errors:?}");
+    // An unknown key. Until Nov 15 the test used `loud`, which hearing then made a key.
+    assert!(has(&errors, "events[2].noisy", "unknown"), "{errors:?}");
     assert_eq!(errors.len(), 6, "{:#?}", report(&errors));
     assert!(errors.iter().all(|error| error.document == "events"));
 }
@@ -173,6 +174,8 @@ fn world() -> (World, Schedule) {
     world.insert_resource(geography());
     world.insert_resource(numbers());
     world.insert_resource(feelings());
+    // Since hearing (Nov 15) `witness` reads the census, for the ground of a world on a map.
+    world.insert_resource(engine_minds::senses::Census::default());
     let mut schedule = Schedule::new();
     schedule.add(witness.in_set(SENSES_SET));
     schedule.build(&mut world).unwrap();

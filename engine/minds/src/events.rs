@@ -25,8 +25,8 @@ use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Regard;
-use crate::senses::Percepts;
-use crate::standing::Standing;
+use crate::senses::{Census, Percepts};
+use crate::standing::{Ground, Standing};
 use crate::temperament::{self, Rate, Temperament};
 use crate::tiers::Roused;
 
@@ -97,6 +97,18 @@ pub struct EventKind {
     /// For a kind that is heard: the change to a hearer's regard for the one it is about,
     /// before the hearer's belief in the teller, the teller's slant and the hearer's own bend.
     pub heard: Regard,
+    /// How far it carries, for a kind that is loud (decided Nov 15, `DECISIONS.md`, "trees block
+    /// sight, what is loud"); nothing for a quiet one. [`hear`] reads it on a map.
+    pub loud: Option<Loud>,
+}
+
+/// How far a loud thing is heard: `tiles` in the open, `through_walls` when something that can't
+/// be seen through stands between. The events document's `"loud": { "tiles": 20,
+/// "through_walls": 12 }`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loud {
+    pub tiles: f32,
+    pub through_walls: f32,
 }
 
 /// The events document. A resource.
@@ -216,6 +228,7 @@ fn read_kind(
             "chance",
             "told_as",
             "heard",
+            "loud",
         ],
     );
     let name = report
@@ -294,6 +307,10 @@ fn read_kind(
         None => Some(Regard::default()),
         Some(value) => read_heard(report, &join(path, "heard"), value),
     };
+    let loud = match member(entry, "loud") {
+        None => Some(None),
+        Some(value) => read_loud(report, &join(path, "loud"), value).map(Some),
+    };
     Some((
         EventKind {
             name: name?,
@@ -307,9 +324,48 @@ fn read_kind(
             chance: chance?,
             told_as: None,
             heard: heard?,
+            loud: loud?,
         },
         told_as?,
     ))
+}
+
+/// Reads a kind's `loud`: how far it is heard in the open, above 0, and through walls, from 0 to
+/// as far as in the open.
+fn read_loud(report: &mut Report, path: &str, value: &Json) -> Option<Loud> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["tiles", "through_walls"]);
+    let tiles = report.required(path, written, "tiles").and_then(|value| {
+        let tiles = number(value).filter(|tiles| *tiles > 0.0 && tiles.is_finite());
+        if tiles.is_none() {
+            report.error(
+                join(path, "tiles"),
+                format!("has to be a number above 0, and is {}", value.to_text()),
+            );
+        }
+        tiles
+    });
+    let through_walls = report
+        .required(path, written, "through_walls")
+        .and_then(|value| {
+            let far = number(value).filter(|far| {
+                *far >= 0.0 && far.is_finite() && tiles.is_none_or(|tiles| *far <= tiles)
+            });
+            if far.is_none() {
+                report.error(
+                    join(path, "through_walls"),
+                    format!(
+                        "has to be a number from 0 to as far as `tiles`, and is {}",
+                        value.to_text()
+                    ),
+                );
+            }
+            far
+        });
+    Some(Loud {
+        tiles: tiles? as f32,
+        through_walls: through_walls? as f32,
+    })
 }
 
 /// Reads a kind's `heard`: the change to a hearer's regard for the one it is about.
@@ -421,6 +477,8 @@ pub struct Happened {
     /// Up to two entities the event passes by, though they are there: the two an act was
     /// between, who take the act itself and are not its witnesses.
     pub apart: [Option<Entity>; 2],
+    /// Where on the map it happened, in a world on a map; nothing elsewhere.
+    pub spot: Option<(f32, f32)>,
 }
 
 impl Happened {
@@ -439,20 +497,35 @@ impl Happened {
     /// walkable village, map build 4): an act between two is taken, on a map, by the awake
     /// minds that perceive either of the two, wherever they are (decided Nov 15, a mind knows
     /// only what its eyes see); everything else, and everyone off a map or asleep, by region.
+    ///
+    /// An event with a spot, on the `ground` of a world on a map, is taken by the awake minds
+    /// whose eyes see the spot, and by no sleeper: on a map sleepers wake by hearing ([`hear`]).
     pub fn reaches(
         &self,
         here: RegionId,
         standing: Option<&Standing>,
         asleep: bool,
         percepts: Option<&Percepts>,
+        ground: Option<&Ground>,
     ) -> bool {
         let between = self.apart.iter().any(Option::is_some);
         match (standing, percepts) {
             (Some(_), Some(percepts)) if between && !asleep => percepts
                 .iter()
                 .any(|percept| self.apart.contains(&Some(percept.entity))),
-            _ => self.region == here,
+            _ => match (ground, standing, self.spot) {
+                (Some(ground), Some(standing), Some(spot)) => {
+                    !asleep && ground.sees(standing, spot)
+                }
+                _ => self.region == here,
+            },
         }
+    }
+
+    /// Says where on the map it happened.
+    pub fn at_spot(mut self, spot: (f32, f32)) -> Happened {
+        self.spot = Some(spot);
+        self
     }
 
     /// An event of a kind from the events document.
@@ -463,6 +536,7 @@ impl Happened {
             kind: Some(kind),
             extra: Witnessing::default(),
             apart: [None; 2],
+            spot: None,
         }
     }
 
@@ -474,6 +548,7 @@ impl Happened {
             kind: None,
             extra: effects,
             apart: [None; 2],
+            spot: None,
         }
     }
 
@@ -535,7 +610,7 @@ type Witness<'a> = (
     reason = "a system's parameters say what it touches, and the ECS allows eight"
 )]
 pub fn witness(
-    time: Res<GameTime>,
+    (time, census): (Res<GameTime>, Res<Census>),
     kinds: Res<EventKinds>,
     geography: Res<Geography>,
     numbers: Res<EntityNumbers>,
@@ -570,7 +645,7 @@ pub fn witness(
         )| {
             let mut roused = false;
             for (event, effects) in &events {
-                if !event.reaches(whereabouts.0, standing, asleep, percepts)
+                if !event.reaches(whereabouts.0, standing, asleep, percepts, census.ground())
                     || event.passes_by(entity)
                 {
                     continue;
@@ -639,6 +714,131 @@ pub fn witness(
                     }
                     if let Some(about) = event.about {
                         known.learn(about);
+                    }
+                }
+            }
+        },
+    );
+}
+
+/// A mind as it may hear: where it stands and is, what it perceives, whether it sleeps, and the
+/// feelings a heard thing touches.
+type Hearer<'a> = (
+    Entity,
+    &'a Whereabouts,
+    &'a mut Standing,
+    Option<&'a Percepts>,
+    Has<Asleep>,
+    Option<&'a mut Moods>,
+    (
+        Option<&'a mut SettledAt>,
+        Option<&'a Pace>,
+        Option<&'a mut Drives>,
+    ),
+    Option<&'a Temperament>,
+);
+
+/// The share of a loud thing's mood that one who hears it and doesn't see it takes (decided
+/// Nov 15, `DECISIONS.md`, "what hearing does": about half).
+pub const HEARD_SHARE: f32 = 0.5;
+
+/// Hearing, on a map (decided Nov 15, `DECISIONS.md`, "map build 3, where a mind stands" and
+/// "what hearing does"). For every [`Happened`] event of a [`Loud`] kind that has a spot, every
+/// mind with a [`Standing`] that doesn't take it by sight ([`Happened::reaches`]) and is within
+/// its hearing (its `tiles` when nothing that can't be seen through stands between, its
+/// `through_walls` when something does) turns to face the spot and takes [`HEARD_SHARE`] of the
+/// event's moods, as its temperament takes moods; and a sleeper among them wakes. It takes no
+/// place feeling and no memory, and learns nothing of who.
+///
+/// A game adds it to a step phase as `hear.in_set(SENSES_SET).after("witness")`, **without tick
+/// rates**. It needs the [`GameTime`], [`Census`], [`EventKinds`] and [`FeelingsSchema`]
+/// resources. In a world with no map it does nothing.
+pub fn hear(
+    (time, census): (Res<GameTime>, Res<Census>),
+    kinds: Res<EventKinds>,
+    schema: Res<FeelingsSchema>,
+    mut happened: MessageReader<Happened>,
+    mut commands: Commands,
+    mut npcs: Query<Hearer<'_>>,
+) {
+    let Some(ground) = census.ground() else {
+        happened.read().for_each(drop);
+        return;
+    };
+    // The loud events with a spot, with how far each carries and its moods.
+    let loud: Vec<(Happened, Loud, Witnessing)> = happened
+        .read()
+        .filter_map(|event| {
+            let loud = event.kind.and_then(|kind| kinds.get(kind))?.loud?;
+            event.spot?;
+            Some((*event, loud, event.effects(&kinds)))
+        })
+        .collect();
+    if loud.is_empty() {
+        return;
+    }
+    let now = time.seconds;
+    npcs.for_each(
+        |(
+            entity,
+            whereabouts,
+            standing,
+            percepts,
+            asleep,
+            mut moods,
+            (mut settled, pace, mut drives),
+            temperament,
+        )| {
+            let mut roused = false;
+            for (event, carries, effects) in &loud {
+                let Some(spot) = event.spot else {
+                    continue;
+                };
+                if event.passes_by(entity)
+                    || event.reaches(
+                        whereabouts.0,
+                        Some(&*standing),
+                        asleep,
+                        percepts,
+                        Some(ground),
+                    )
+                {
+                    continue;
+                }
+                let at = standing.at();
+                let (across, down) = (spot.0 - at.0, spot.1 - at.1);
+                let far = engine_core::math::sqrt(f64::from(across * across + down * down)) as f32;
+                let reach = if ground.clear_between(at, spot) {
+                    carries.tiles
+                } else {
+                    carries.through_walls
+                };
+                if far > reach {
+                    continue;
+                }
+                standing.face((across, down));
+                if asleep && !roused {
+                    commands.signal(entity, Roused);
+                    roused = true;
+                }
+                if effects.moods.iter().any(|&change| change != 0.0)
+                    && let Some(moods) = moods.as_deref_mut()
+                {
+                    if let Some(settled) = settled.as_deref_mut() {
+                        settle_to(
+                            now,
+                            &schema,
+                            pace.copied().unwrap_or_default(),
+                            settled,
+                            drives.as_deref_mut(),
+                            Some(&mut *moods),
+                        );
+                    }
+                    let swing = temperament::of(temperament, Rate::MoodSwing);
+                    for (index, &change) in effects.moods.iter().enumerate() {
+                        if change != 0.0 {
+                            moods.add(index, change * HEARD_SHARE * swing);
+                        }
                     }
                 }
             }

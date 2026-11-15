@@ -16,7 +16,7 @@ use engine_minds::decisions::{
 };
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy};
 use engine_minds::episodes::{Episode, EpisodeSettings, Episodes, remember, remember_acts};
-use engine_minds::events::{EventKindId, EventKinds, Happened, witness};
+use engine_minds::events::{EventKindId, EventKinds, Happened, hear, witness};
 use engine_minds::feelings::{Drives, GameTime, Moods, SettledAt};
 use engine_minds::geography::{Geography, RegionId};
 use engine_minds::known::{EntityNumber, EntityNumbers, WorldNumber};
@@ -248,6 +248,8 @@ fn an_event_can_pass_two_by() {
     world.insert_resource(EntityNumbers::new(&geography, &schema, &start));
     world.insert_resource(geography);
     world.insert_resource(feelings());
+    // Since hearing (Nov 15) `witness` reads the census, for the ground of a world on a map.
+    world.insert_resource(engine_minds::senses::Census::default());
     let mut schedule = Schedule::new();
     schedule.add(witness.in_set(SENSES_SET));
     schedule.build(&mut world).unwrap();
@@ -293,7 +295,8 @@ fn world(acts: &str, onlooking: bool) -> (World, Schedule) {
     schedule.add(take_census.in_set(SENSES_SET).after("finish_on_time"));
     schedule.add(show_minds.in_set(SENSES_SET).after("take_census"));
     schedule.add(witness.in_set(SENSES_SET).after("show_minds"));
-    schedule.add(remember.in_set(Part::Episodes.set_name()).after("witness"));
+    schedule.add(hear.in_set(SENSES_SET).after("witness"));
+    schedule.add(remember.in_set(Part::Episodes.set_name()).after("hear"));
     schedule.add(perceive.in_set(SENSES_SET).after("remember"));
     schedule.add(act.in_set(decisions).after("perceive"));
     schedule.add(land_acts.in_set(decisions).after("act"));
@@ -610,4 +613,32 @@ fn on_a_map_those_who_see_a_quarrel_take_it_wherever_they_are_and_nobody_else() 
             0.5
         ));
     }
+}
+
+/// Heard, not seen (decided Nov 15, `DECISIONS.md`, "what hearing does"): with the quarrel's sight
+/// loud, those at home with their backs turned hear it, turn to it and take half its mood, and
+/// think no less of Ada, whom they didn't see; Fay, who saw it, takes it whole.
+#[test]
+fn on_a_map_those_who_hear_a_loud_quarrel_turn_to_it_and_take_half_its_mood() {
+    let (mut world, mut schedule, [ada, _, cat, dan, fay]) = a_quarrel_on_a_map();
+    let loud = VILLAGE_SIGHTS.replace(
+        r#""salience": 0.3 },"#,
+        r#""salience": 0.3, "loud": { "tiles": 20, "through_walls": 12 } },"#,
+    );
+    world.insert_resource(EventKinds::parse(&loud, &feelings()).unwrap());
+    play(&mut world, &mut schedule, 1, 12);
+    let cheerful = |npc: Entity| world.get::<Moods>(npc).unwrap().get(CHEERFUL);
+    for hearer in [cat, dan] {
+        assert!(close(cheerful(hearer), 0.475), "{}", cheerful(hearer));
+        assert!(close(regard(&world, hearer, ada).trust, 0.5));
+        assert!(memories(&world, hearer).is_empty());
+        // Facing where Ada stood.
+        let standing = world.get::<Standing>(hearer).unwrap();
+        let (at, (fx, fy)) = (standing.at(), standing.facing());
+        let (wx, wy) = (3.5 - at.0, 2.5 - at.1);
+        let along =
+            (fx * wx + fy * wy) / engine_core::math::sqrt(f64::from(wx * wx + wy * wy)) as f32;
+        assert!(along > 0.999, "{at:?} faces {fx}, {fy}");
+    }
+    assert!(close(cheerful(fay), 0.45), "{}", cheerful(fay));
 }

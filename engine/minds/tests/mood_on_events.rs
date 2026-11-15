@@ -74,6 +74,8 @@ fn world() -> (World, Schedule) {
     world.insert_resource(EntityNumbers::new(&geography, &schema, &start));
     world.insert_resource(geography);
     world.insert_resource(feelings());
+    // Since hearing (Nov 15) `witness` reads the census, for the ground of a world on a map.
+    world.insert_resource(engine_minds::senses::Census::default());
     let mut schedule = Schedule::new();
     schedule.add(witness.in_set(SENSES_SET));
     schedule.build(&mut world).unwrap();
