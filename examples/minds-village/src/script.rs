@@ -124,7 +124,7 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "13-a-word-of-peace",
-        caption: "Twenty game seconds on. Two blue lines: at the mill Matthew is having a word with Martha, and at the farm Francis with Ellen, who set on Giles there forty seconds ago in front of sixteen others. A word of peace is only possible for someone who saw the quarrel. The two red lines at the orchard are Anne and Hugh, alone there and each quarrelling with the other.",
+        caption: "Twenty game seconds on. Two blue lines. The short one, at the mill, is Matthew having a word with Martha. The long one is Francis, at the farm, who saw Ellen set on Giles there some forty seconds ago in front of sixteen others and has begun a word with her; but she is already on the road to the mill, and an act lands only if the two are still in one place when it is done, so his will come to nothing. A word of peace is only possible for someone who saw the quarrel. The red at the orchard is Anne and Hugh, alone there and each quarrelling with the other.",
         acts: &[Act::Press(Control::Close)],
         steps: 155,
     },

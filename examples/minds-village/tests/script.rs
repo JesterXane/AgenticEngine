@@ -617,8 +617,13 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     );
     assert_eq!(those_at(&showcase, "orchard"), ["anne", "hugh"]);
     assert_eq!(at(&showcase, "francis"), "farm");
-    assert_eq!(at(&showcase, "ellen"), "farm");
     assert_eq!(at(&showcase, "matthew"), "mill");
+    assert_eq!(at(&showcase, "martha"), "mill");
+    // Ellen is already on the road from the farm to the mill, most of the way along it.
+    let ellen = showcase.village().place(named(&showcase, "ellen"));
+    let (next, along) = ellen.toward.expect("ellen is walking");
+    assert_eq!(showcase.village().regions()[usize::from(next.0)], "mill");
+    assert!(along > 0.5, "{along}");
     // A word of peace needs the quarrel to have been seen: Francis saw Ellen's.
     assert!(
         remembers(&showcase, "francis", "saw_quarrel", "ellen").is_some()
@@ -642,8 +647,31 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     );
     assert!(first.0 < 75, "ten game seconds are 75 steps: {first:?}");
 
-    // 15, making up, at the moment of the first still.
-    play_noting(&mut showcase, 14, &mut begun);
+    // 15, making up, at the moment of the first still. On the way, once Francis has done (his
+    // word takes 8 game seconds, to step 625): Ellen is at the mill and it came to nothing,
+    // as the thirteenth caption says. Neither remembers a word between them.
+    for &act in STAGES[14].acts {
+        perform(&mut showcase, act);
+    }
+    for _ in 0..40 {
+        showcase.step_alone();
+    }
+    assert_eq!(showcase.village().steps(), 650);
+    assert_eq!(at(&showcase, "ellen"), "mill");
+    assert_eq!(at(&showcase, "francis"), "farm");
+    assert!(remembers(&showcase, "ellen", "was_urged", "francis").is_none());
+    assert!(remembers(&showcase, "francis", "had_a_word", "ellen").is_none());
+    // Where Martha, who was still at the mill when Matthew had done (step 642), was urged.
+    assert!(remembers(&showcase, "martha", "was_urged", "matthew").is_some());
+    for _ in 40..STAGES[14].steps {
+        let before = lines(&showcase);
+        showcase.step_alone();
+        for now in lines(&showcase) {
+            if !before.contains(&now) {
+                begun.push((showcase.village().steps(), now.0, now.1, now.2));
+            }
+        }
+    }
     assert_eq!(showcase.village().steps(), 1_800);
     assert!(lines(&showcase).contains(&line("martha", "thomas", ActKind::Peace)));
     assert_eq!(at(&showcase, "martha"), "green");
