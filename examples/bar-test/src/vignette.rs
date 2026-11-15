@@ -7,13 +7,14 @@
 //! the ground), scaled to a 1920 by 1080 view; the game is a plain struct stepped at 60 Hz, its
 //! scene built once and moved each step so the host interpolates between steps.
 
-use crate::cutout::Rig;
+use crate::cutout::{self, Rig};
 use crate::{forest_giant, thorn_beetle, wanderer};
 use engine_core::animation::{Clip, ClipId, Player, Switch, Transition};
 use engine_core::bone_clip::{BoneClip, animate};
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
 use engine_core::scaled_clock::ScaledClock;
 use engine_core::skeleton::{Pose, Skeleton};
+use engine_core::slots::Slot;
 use engine_core::timeline::Playhead;
 use engine_host::{Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, Button, InputFrame, Key, PadButton, PadSlot};
@@ -29,7 +30,7 @@ use engine_render::light::{Light, PointLight};
 use engine_render::particles::{Emitter, Spawn};
 use engine_render::ramp::LayerRamp;
 use engine_render::renderer::Renderer;
-use engine_render::rig::{RigNodes, add_rig, add_slots};
+use engine_render::rig::{RigNodes, Skin, add_rig, add_slots};
 use engine_render::scene::{NodeId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::spectacle::{Impact, Place, impact};
 use engine_render::transform::Transform;
@@ -66,7 +67,7 @@ const FAR_LAYER: i32 = -200;
 const MID_LAYER: i32 = -100;
 const GROUND_LAYER: i32 = 0;
 const LEDGE_LAYER: i32 = 5;
-const HERO_LAYER: i32 = 10;
+const HERO_LAYER: i32 = 40;
 const NEAR_LAYER: i32 = 150;
 
 /// The backdrop's textures, and the first id they use.
@@ -287,7 +288,7 @@ const BEETLE_RATE: f64 = 2.5;
 const BEETLE_MARGIN: f64 = 140.0;
 const BEETLE_BOX: (f64, f64) = (124.0, 66.0);
 const BEETLE_LIFT: f64 = 14.0;
-const BEETLE_LAYER: i32 = 8;
+const BEETLE_LAYER: i32 = 30;
 
 /// Lives, the hit-stop (seconds, time scale) and the safe time after a hit, and the hop a hit gives
 /// (half a jump): the sample game's, at this scale.
@@ -310,7 +311,7 @@ const ICON_AT: (f64, f64) = (48.0, 40.0);
 pub const GIANT_SCALE: f64 = 0.5;
 pub const GIANT_X: f64 = 5280.0;
 const GIANT_SINK: f64 = 10.0;
-const GIANT_LAYER: i32 = 7;
+const GIANT_LAYER: i32 = 20;
 /// The giant wakes once the wanderer's feet pass this.
 pub const WAKE_X: f64 = 4100.0;
 /// The ending (`DECISIONS.md`, 2026-11-15): standing still within `NEAR_END` of the end wall
@@ -343,7 +344,7 @@ const FLOWERS: (f64, f64) = (-120.0, -170.0);
 /// The beetle's thorn light, from its body's pivot.
 const THORNS: (f64, f64) = (0.0, -230.0);
 /// Drifting motes: their layer, just in front of the playfield's characters.
-const MOTE_LAYER: i32 = 12;
+const MOTE_LAYER: i32 = 50;
 
 /// Where the giant is in its waking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,6 +382,10 @@ pub struct Vignette {
     b_skeleton: Skeleton,
     b_clips: [BoneClip; 3],
     b_rig: RigNodes,
+    /// The characters' rims and shadows: copies of each rig behind it (the wanderer's, the
+    /// beetle's, the giant's).
+    rims: [RigNodes; 3],
+    shadows: [RigNodes; 3],
     /// The lantern icons, one a life.
     icons: Vec<NodeId>,
     g_skeleton: Skeleton,
@@ -497,6 +502,42 @@ impl Vignette {
             &forest_giant::RIG.slots(),
             &[&forest_giant::RIG.skin()],
         );
+        // A copy of a rig behind it in `skin`: its rim (unlit, a muted cream) or its shadow.
+        let copy = |scene: &mut Scene,
+                    skeleton: &Skeleton,
+                    slots: &[Slot],
+                    skin: &Skin,
+                    layer: i32,
+                    lit: bool| {
+            let nodes = add_rig(
+                scene,
+                Pass::World,
+                None,
+                layer,
+                Transform::IDENTITY,
+                skeleton,
+            );
+            let sprites = add_slots(scene, &nodes, slots, &[skin]);
+            if !lit {
+                for (_, node, _) in sprites.slots.iter().flatten() {
+                    scene.set_lit(*node, 0.0);
+                }
+            }
+            nodes
+        };
+        let rigs: [(&Rig, &Skeleton, i32); 3] = [
+            (&wanderer::RIG, &w_skeleton, HERO_LAYER),
+            (&thorn_beetle::RIG, &b_skeleton, BEETLE_LAYER),
+            (&forest_giant::RIG, &g_skeleton, GIANT_LAYER),
+        ];
+        let rims = rigs.map(|(rig, skeleton, layer)| {
+            let skin = rig.rim_skin(rim_tint());
+            copy(&mut scene, skeleton, &rig.slots(), &skin, layer - 1, false)
+        });
+        let shadows = rigs.map(|(rig, skeleton, layer)| {
+            let skin = rig.shadow_skin(shadow_tint());
+            copy(&mut scene, skeleton, &rig.slots(), &skin, layer - 2, true)
+        });
         let fade = scene.add(
             Pass::Screen,
             None,
@@ -551,6 +592,8 @@ impl Vignette {
             b_clips: thorn_beetle::bone_clips(),
             b_skeleton,
             b_rig,
+            rims,
+            shadows,
             icons,
             g_clips: forest_giant::bone_clips(),
             g_skeleton,
@@ -869,24 +912,35 @@ impl Vignette {
                 scene.set_transform(node, t);
             }
         };
+        // A rig and its rim and shadow copies posed together, the shadow fallen down and right.
+        let pose_rig = |scene: &mut Scene, rigs: [&RigNodes; 3], root: Transform, pose: &Pose| {
+            let mut fallen = root;
+            fallen.translation.0 += FIGURE_SHADOW.0;
+            fallen.translation.1 += FIGURE_SHADOW.1;
+            for (rig, at) in rigs.into_iter().zip([root, root, fallen]) {
+                set(scene, rig.root, at);
+                for (node, local) in rig.bones.iter().zip(&pose.local) {
+                    set(scene, *node, *local);
+                }
+            }
+        };
         let feet = self.hero.feet();
         let mut root = Transform::at(feet.0, feet.1);
         root.scale = (HERO_SCALE * self.hero.facing, HERO_SCALE);
-        set(scene, self.w_rig.root, root);
-        for (node, local) in self.w_rig.bones.iter().zip(&self.hero.pose.local) {
-            set(scene, *node, *local);
-        }
+        let rigs = [&self.w_rig, &self.rims[0], &self.shadows[0]];
+        pose_rig(scene, rigs, root, &self.hero.pose);
         // Blinks five times a second of scaled time while safe.
         let shown = self
             .safe
             .as_ref()
             .is_none_or(|safe| (safe.total() * 10.0).floor() as i64 % 2 == 0);
         scene.set_visible(self.w_rig.root, shown);
+        scene.set_visible(self.rims[0].root, shown);
+        scene.set_visible(self.shadows[0].root, shown);
 
         let beetle = &self.beetle;
         let mut root = Transform::at(beetle.x, LEDGE.1);
         root.scale = (BEETLE_SCALE * beetle.facing, BEETLE_SCALE);
-        set(scene, self.b_rig.root, root);
         let pose = match beetle.turning {
             Some(t) => {
                 thorn_beetle::pose_at(&self.b_skeleton, &self.b_clips, thorn_beetle::TURN, t)
@@ -898,18 +952,19 @@ impl Vignette {
                 beetle.patrol % thorn_beetle::CLIPS[thorn_beetle::PATROL.0 as usize].1,
             ),
         };
-        for (node, local) in self.b_rig.bones.iter().zip(&pose.local) {
-            set(scene, *node, *local);
-        }
+        pose_rig(
+            scene,
+            [&self.b_rig, &self.rims[1], &self.shadows[1]],
+            root,
+            &pose,
+        );
         for (i, icon) in self.icons.iter().enumerate() {
             scene.set_visible(*icon, (i as u32) < self.lives);
         }
         let mut root = Transform::at(GIANT_X, FLOOR + GIANT_SINK);
         root.scale = (-GIANT_SCALE, GIANT_SCALE);
-        set(scene, self.g_rig.root, root);
-        for (node, local) in self.g_rig.bones.iter().zip(&self.giant.pose.local) {
-            set(scene, *node, *local);
-        }
+        let rigs = [&self.g_rig, &self.rims[2], &self.shadows[2]];
+        pose_rig(scene, rigs, root, &self.giant.pose);
         scene.set_visual(self.fade, fade_visual(fade));
         scene.set_visible(self.fade, fade > 0.0);
     }
@@ -1107,6 +1162,7 @@ fn card_span(s: f64, margin: f64) -> (f64, f64) {
 /// sprite's scale, its card's scale, and its half width (card units); whether it folds up into view.
 pub struct Card {
     pub node: NodeId,
+    pub shadow: Option<NodeId>,
     pub hinge: (f64, f64),
     pub scale: f64,
     pub card: f64,
@@ -1168,6 +1224,73 @@ fn placed(at: (f64, f64), scale: f64, mirror: bool) -> Transform {
     t
 }
 
+/// The pictures cut as paper (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), each with its
+/// shadow `PAPER_SHADOW` past its texture: all but the sky and the far trees, whose soft top
+/// would take a hard rim.
+const PAPERED: [TextureId; 6] = [GROUND, LEDGE_ART, MID_A, MID_B, NEAR_A, NEAR_B];
+const PAPER_SHADOW: u32 = 100;
+/// The backdrop's paper rim, in its pictures' pixels (they show at about their own size).
+const BACKDROP_RIM: u32 = 3;
+/// Each rig's paper rim, in its master's pixels: about 2 on screen at its scale.
+const RIMS: [u32; 3] = [14, 12, 5];
+/// A shadow's tint, and how far down and right it falls on screen: the scenery's and the
+/// characters'.
+const SHADOW: (f32, f32) = (0.02, 0.65);
+const CARD_SHADOW: (f64, f64) = (26.0, 18.0);
+const FIGURE_SHADOW: (f64, f64) = (12.0, 8.0);
+
+/// The characters' rims: a muted cream, unlit, that sits in the dusk.
+fn rim_tint() -> Color {
+    Color::linear(0.5, 0.46, 0.38, 1.0)
+}
+
+fn shadow_tint() -> Color {
+    Color::linear(0.0, 0.0, SHADOW.0, SHADOW.1)
+}
+
+/// The scale of the card `layer` is on.
+fn scale_of(layer: i32) -> f64 {
+    if (FAR_LAYER - 30..=FAR_LAYER + 30).contains(&layer) {
+        card_scale(FAR_DEPTH)
+    } else if (MID_LAYER - 30..=MID_LAYER + 30).contains(&layer) {
+        card_scale(MID_DEPTH)
+    } else if (NEAR_LAYER - 30..=NEAR_LAYER + 30).contains(&layer) {
+        card_scale(NEAR_DEPTH)
+    } else {
+        1.0
+    }
+}
+
+/// Adds `visual` at `at` on `layer`; a paper picture's shadow goes first, a layer behind it,
+/// fallen `CARD_SHADOW` down and right on screen.
+fn add_card(
+    scene: &mut Scene,
+    layer: i32,
+    visual: Visual,
+    at: Transform,
+) -> (NodeId, Option<NodeId>) {
+    let shadow = match &visual {
+        Visual::Sprite(sprite) if PAPERED.contains(&sprite.texture) => {
+            let s = scale_of(layer);
+            let mut shade = *sprite;
+            shade.texture = TextureId(sprite.texture.0 + PAPER_SHADOW);
+            shade.source = Rect {
+                x: sprite.source.x * 0.5,
+                y: sprite.source.y * 0.5,
+                width: sprite.source.width * 0.5,
+                height: sprite.source.height * 0.5,
+            };
+            shade.tint = shadow_tint();
+            let mut fallen = at;
+            fallen.translation.0 += CARD_SHADOW.0 / s;
+            fallen.translation.1 += CARD_SHADOW.1 / s;
+            Some(scene.add(Pass::World, None, layer - 1, Visual::Sprite(shade), fallen))
+        }
+        _ => None,
+    };
+    (scene.add(Pass::World, None, layer, visual, at), shadow)
+}
+
 /// A ground picture for a card's base: its texture, its grass line (rows down its picture), and its
 /// tint.
 struct Strip {
@@ -1191,9 +1314,8 @@ fn ground_strip(scene: &mut Scene, layer: i32, s: f64, strip: Strip, screen_gras
     let mut x = from;
     let mut i = 0;
     while x < to {
-        scene.add(
-            Pass::World,
-            None,
+        add_card(
+            scene,
             layer,
             sprite_tinted(texture, (0.0, 0.0, w, h), (0.5, 0.0), tint),
             placed((x, top), scale, i % 2 == 1),
@@ -1219,13 +1341,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
     let mut sky = Transform::at(0.0, 313.0);
     let cover = (VIEW.0 / w).max(VIEW.1 / h) * 1.05;
     sky.scale = (cover, cover);
-    scene.add(
-        Pass::World,
-        None,
-        SKY_LAYER,
-        sprite(SKY, full, (0.5, 0.5)),
-        sky,
-    );
+    add_card(scene, SKY_LAYER, sprite(SKY, full, (0.5, 0.5)), sky);
 
     // The far card: tree tiles standing on their ground.
     let s = card_scale(FAR_DEPTH);
@@ -1236,15 +1352,15 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
     while x < to {
         // Hinged at the band's foot (row 575 of the picture), shown at y 905.
         let hinge = (x, card_y(905.0, s));
-        let node = scene.add(
-            Pass::World,
-            None,
+        let (node, shadow) = add_card(
+            scene,
             FAR_LAYER,
             sprite(FAR, full, (0.5, 575.0 / h)),
             placed(hinge, scale, i % 2 == 1),
         );
         cards.push(Card {
             node,
+            shadow,
             hinge,
             scale,
             card: s,
@@ -1279,15 +1395,15 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             from + (to - from) * (k as f64 + 0.5) / count as f64,
             card_y(885.0, s),
         );
-        let node = scene.add(
-            Pass::World,
-            None,
+        let (node, shadow) = add_card(
+            scene,
             MID_LAYER,
             sprite(texture, (sx, sy, sw, sh), (0.5, 1.0)),
             placed(hinge, scale, k % 2 == 1),
         );
         cards.push(Card {
             node,
+            shadow,
             hinge,
             scale,
             card: s,
@@ -1312,9 +1428,8 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
     // The playfield: the floor and the ledge.
     let tiles = (WIDTH / w).ceil() as usize + 1;
     for i in 0..tiles {
-        scene.add(
-            Pass::World,
-            None,
+        add_card(
+            scene,
             GROUND_LAYER,
             sprite(GROUND, full, (0.5, 0.0)),
             placed(
@@ -1324,9 +1439,8 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             ),
         );
     }
-    scene.add(
-        Pass::World,
-        None,
+    add_card(
+        scene,
         LEDGE_LAYER,
         sprite(
             LEDGE_ART,
@@ -1352,15 +1466,15 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             from + (to - from) * (k as f64 + 0.3) / clumps as f64,
             card_y(foot, s),
         );
-        let node = scene.add(
-            Pass::World,
-            None,
+        let (node, shadow) = add_card(
+            scene,
             NEAR_LAYER,
             sprite(texture, full, (0.5, 1.0)),
             placed(hinge, scale, k % 3 == 1),
         );
         cards.push(Card {
             node,
+            shadow,
             hinge,
             scale,
             card: s,
@@ -1377,8 +1491,8 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
 pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     let rigs: [&Rig; 3] = [&wanderer::RIG, &thorn_beetle::RIG, &forest_giant::RIG];
     let mut atlas = AtlasBuilder::default();
-    for rig in rigs {
-        rig.add_to(&mut atlas)?;
+    for (rig, rim) in rigs.into_iter().zip(RIMS) {
+        rig.add_paper_to(&mut atlas, rim)?;
     }
     for (id, png) in PICTURES {
         let image = Image::decode_png(png)?;
@@ -1387,6 +1501,13 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             // 150 rows, so the trees rise out of the sky.
             FAR => fade(&image, |_, y| ramp((y - 175.0) / 150.0))?,
             _ => image,
+        };
+        let image = if PAPERED.contains(&id) {
+            let paper = cutout::paper(&image, BACKDROP_RIM)?;
+            atlas.add(TextureId(id.0 + PAPER_SHADOW), cutout::shadow(&paper)?);
+            paper
+        } else {
+            image
         };
         atlas.add(id, image);
     }

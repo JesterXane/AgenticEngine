@@ -185,6 +185,52 @@ impl Rig {
         }
     }
 
+    /// Adds the parts' pictures to `atlas` with what makes the rig a paper puppet (`DECISIONS.md`,
+    /// 2026-11-15, "a pop-up book look"): each part's silhouette grown by `rim_px` pixels
+    /// ([`rim`]), `RIMS` past its texture, and its shadow ([`shadow`]), `SHADOWS` past it. Drawn as
+    /// copies of the rig behind it, the rims show only round the whole figure, as if it were cut in
+    /// one piece.
+    pub fn add_paper_to(&self, atlas: &mut AtlasBuilder, rim_px: u32) -> Result<(), String> {
+        for (i, part) in self.parts.iter().enumerate() {
+            let image = picture(part)?;
+            let grown = rim(&image, rim_px)?;
+            atlas.add(
+                TextureId(self.textures + SHADOWS + i as u32),
+                shadow(&grown)?,
+            );
+            atlas.add(TextureId(self.textures + RIMS + i as u32), grown);
+            atlas.add(TextureId(self.textures + i as u32), image);
+        }
+        Ok(())
+    }
+
+    /// The parts' rims, as [`Rig::skin`] places their pictures, tinted `tint`: for a copy of the
+    /// rig drawn just behind it.
+    pub fn rim_skin(&self, tint: Color) -> Skin {
+        self.copy_skin("rim", RIMS, 1.0, tint)
+    }
+
+    /// The parts' shadows, as [`Rig::skin`] places their pictures, tinted `tint`: for a copy of the
+    /// rig drawn behind its rim.
+    pub fn shadow_skin(&self, tint: Color) -> Skin {
+        self.copy_skin("shadow", SHADOWS, 0.5, tint)
+    }
+
+    /// [`Rig::skin`] with each texture `offset` on, read at `resolution` of the part's size.
+    fn copy_skin(&self, what: &str, offset: u32, resolution: f64, tint: Color) -> Skin {
+        let mut skin = self.skin();
+        for entry in &mut skin.entries {
+            if let Visual::Sprite(sprite) = &mut entry.visual {
+                sprite.texture = TextureId(sprite.texture.0 + offset);
+                sprite.source.width *= resolution;
+                sprite.source.height *= resolution;
+                sprite.tint = tint;
+            }
+        }
+        skin.name = format!("{} {what}", self.name);
+        skin
+    }
+
     /// Adds the parts' pictures to `atlas`.
     pub fn add_to(&self, atlas: &mut AtlasBuilder) -> Result<(), String> {
         for (i, part) in self.parts.iter().enumerate() {
@@ -235,6 +281,111 @@ pub fn track<T: Clone + Lerp>(keys: Vec<(f64, T)>) -> Option<Track<T>> {
             })
             .collect(),
     ))
+}
+
+/// How far past a part's texture its rim's and its shadow's are.
+pub const RIMS: u32 = 25;
+pub const SHADOWS: u32 = 50;
+/// The paper's colour: a warm cream.
+const PAPER: [f64; 3] = [236.0, 226.0, 200.0];
+
+/// Each pixel's greatest alpha within `r` (a square) of it.
+fn grown(alpha: &[u8], (w, h): (u32, u32), r: u32) -> Vec<u8> {
+    let (w, h, r) = (w as usize, h as usize, r as usize);
+    let mut across = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (a, b) = (x.saturating_sub(r), (x + r).min(w - 1));
+            across[y * w + x] = (a..=b).map(|i| alpha[y * w + i]).max().unwrap_or(0);
+        }
+    }
+    let mut out = vec![0u8; w * h];
+    for y in 0..h {
+        let (a, b) = (y.saturating_sub(r), (y + r).min(h - 1));
+        for x in 0..w {
+            out[y * w + x] = (a..=b).map(|j| across[j * w + x]).max().unwrap_or(0);
+        }
+    }
+    out
+}
+
+/// `image` (straight alpha) as a paper cut-out: over a cream rim, its silhouette grown by `r`
+/// pixels.
+pub fn paper(image: &Image, r: u32) -> Result<Image, String> {
+    let (w, h) = image.size();
+    let src = image.rgba();
+    let alpha: Vec<u8> = src.chunks(4).map(|p| p[3]).collect();
+    let rim = grown(&alpha, (w, h), r);
+    let mut out = Vec::with_capacity(src.len());
+    for (p, &c) in src.chunks(4).zip(&rim) {
+        let a = f64::from(p[3]) / 255.0;
+        let c = f64::from(c) / 255.0;
+        let out_a = a + c * (1.0 - a);
+        if out_a <= 0.0 {
+            out.extend([0, 0, 0, 0]);
+            continue;
+        }
+        for k in 0..3 {
+            let v = (f64::from(p[k]) * a + PAPER[k] * c * (1.0 - a)) / out_a;
+            out.push(v.round().clamp(0.0, 255.0) as u8);
+        }
+        out.push((out_a * 255.0).round() as u8);
+    }
+    Image::new((w, h), out)
+}
+
+/// `image`'s silhouette grown by `r` pixels, in white, to be tinted and drawn behind it.
+pub fn rim(image: &Image, r: u32) -> Result<Image, String> {
+    let (w, h) = image.size();
+    let alpha: Vec<u8> = image.rgba().chunks(4).map(|p| p[3]).collect();
+    let out = grown(&alpha, (w, h), r)
+        .into_iter()
+        .flat_map(|a| [255, 255, 255, a])
+        .collect();
+    Image::new((w, h), out)
+}
+
+/// A soft shadow of `image`: white, its alpha `image`'s at half size, blurred (a box blur of 4,
+/// three times), to be tinted dark and drawn behind it at its size.
+pub fn shadow(image: &Image) -> Result<Image, String> {
+    let (w, h) = image.size();
+    let (sw, sh) = (w.div_ceil(2), h.div_ceil(2));
+    let src = image.rgba();
+    let mut a = vec![0f64; (sw * sh) as usize];
+    for y in 0..sh {
+        for x in 0..sw {
+            let mut sum = 0.0;
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (px, py) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
+                sum += f64::from(src[((py * w + px) * 4 + 3) as usize]);
+            }
+            a[(y * sw + x) as usize] = sum / 4.0;
+        }
+    }
+    let (sw, sh) = (sw as usize, sh as usize);
+    let r = 4usize;
+    for _ in 0..3 {
+        let mut across = vec![0f64; sw * sh];
+        for y in 0..sh {
+            for x in 0..sw {
+                let (lo, hi) = (x.saturating_sub(r), (x + r).min(sw - 1));
+                across[y * sw + x] =
+                    (lo..=hi).map(|i| a[y * sw + i]).sum::<f64>() / (2 * r + 1) as f64;
+            }
+        }
+        for y in 0..sh {
+            let (lo, hi) = (y.saturating_sub(r), (y + r).min(sh - 1));
+            for x in 0..sw {
+                a[y * sw + x] =
+                    (lo..=hi).map(|j| across[j * sw + x]).sum::<f64>() / (2 * r + 1) as f64;
+            }
+        }
+    }
+    let out = a
+        .iter()
+        .flat_map(|&v| [255, 255, 255, v.round().clamp(0.0, 255.0) as u8])
+        .collect();
+    Image::new((sw as u32, sh as u32), out)
 }
 
 /// A part's picture at the master's scale: each pixel the mean of its `scale`-square block in
