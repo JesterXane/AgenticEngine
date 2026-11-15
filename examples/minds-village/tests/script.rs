@@ -211,7 +211,10 @@ fn the_stages_are_numbered_in_order_and_each_says_what_it_shows() {
     }
     assert_eq!(STAGES[1].acts, [Act::Press(Control::Wolf)]);
     assert_eq!(STAGES[0].steps, 1_800);
-    assert_eq!(STAGES[15].acts, [Act::Press(Control::Wolf)]);
+    assert_eq!(
+        STAGES[15].acts,
+        [Act::Press(Control::Close), Act::Press(Control::Wolf)]
+    );
     let before_it: u64 = STAGES[SECOND_PASS..15]
         .iter()
         .map(|stage| stage.steps)
@@ -474,6 +477,15 @@ fn the_first_pass_plays_the_wolfs_story() {
     }
     let ill = memory(&showcase, "isabel");
     assert!((ill - 0.19).abs() < 0.01, "the caption's 0.19: {ill}");
+    // She is on the road from the market to the green, halfway along.
+    assert_eq!(at(&showcase, "isabel"), "market");
+    let (next, along) = showcase
+        .village()
+        .place(named(&showcase, "isabel"))
+        .toward
+        .expect("isabel is walking");
+    assert_eq!(showcase.village().regions()[usize::from(next.0)], "green");
+    assert!((along - 0.5).abs() < 0.1, "{along}");
     assert_eq!(afraid(&showcase), 0, "nobody fears the mill any more");
     assert_eq!(soured(&showcase), 50, "fifty like it a little less");
     let wash_an_hour_on = showcase.village().village_feeling(mill).unwrap();
@@ -675,6 +687,40 @@ fn the_second_pass_plays_what_the_villagers_do_to_each_other() {
     assert_eq!(showcase.village().steps(), 1_800);
     assert!(lines(&showcase).contains(&line("martha", "thomas", ActKind::Peace)));
     assert_eq!(at(&showcase, "martha"), "green");
+    // Martha is open, and her panel says what the caption quotes from it.
+    assert_eq!(showcase.opened(), Some("martha"));
+    on_the_screen(&showcase);
+    let panel = inspect(showcase.village().world(), named(&showcase, "martha"))
+        .unwrap()
+        .brief();
+    for row in [
+        "doing: make_up with thomas, since 239.2 s",
+        "  was_wronged about thomas: felt -0.35, intensity 0.61",
+        "  was_urged about matthew: felt +0.00, intensity 0.46",
+        "last choice, at 239.2 s: make_up with thomas 3% (of 39)",
+    ] {
+        assert!(
+            panel.iter().any(|held| held == row),
+            "no {row:?} in {panel:#?}"
+        );
+    }
+    assert!(
+        panel
+            .iter()
+            .any(|row| row.starts_with("  comforted about matthew:")),
+        "{panel:#?}"
+    );
+    // The one she is fondest of is listed first.
+    let fondest = panel
+        .iter()
+        .position(|row| row == "relationships:")
+        .unwrap()
+        + 1;
+    assert!(
+        panel[fondest].starts_with("  matthew: "),
+        "{}",
+        panel[fondest]
+    );
     // Three minutes after he set on her, and after two words from Matthew.
     let started = |from: &str, to: &str, kind: ActKind| -> Vec<u64> {
         begun

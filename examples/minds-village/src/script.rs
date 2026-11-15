@@ -93,7 +93,7 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "08-an-ill-witness-an-hour-on",
-        caption: "A game hour of fast-forward later. Isabel saw the wolf and was made ill with the button six game seconds after, so everything of hers fades at half pace: she still remembers the wolf, at an intensity of 0.19. Nobody fears the mill any more, though its wash is still faintly red: fifty like it a little less than they did.",
+        caption: "A game hour of fast-forward later. Isabel saw the wolf and was made ill with the button six game seconds after, so everything of hers fades at half pace: she still remembers the wolf, at an intensity of 0.19. Nobody fears the mill any more, though its wash is still faintly red: fifty like it a little less than they did. Her ring is on the road north of the market: she is halfway to the green, and a villager on a road is still counted in the place it left.",
         acts: &[Act::Press(Control::Speed), Act::Open("isabel")],
         steps: 1_800,
     },
@@ -136,14 +136,14 @@ pub const STAGES: [Stage; 17] = [
     },
     Stage {
         name: "15-making-up",
-        caption: "Four game minutes in, the moment of the first still. The blue line at the green is Martha making up with Thomas, three minutes after he set on her and after two words from Matthew. Making up is only possible for two who remember a quarrel between them, and it clears that memory from both. Nothing brought them together: each chose.",
-        acts: &[Act::Press(Control::Close)],
+        caption: "Four game minutes in, the moment of the first still, with Martha open. The blue line at the green is Martha making up with Thomas, three minutes after he set on her and after two words from Matthew. Her panel says what she brings to it: she remembers being wronged by Thomas (\"was_wronged\", at 0.61) and being urged by Matthew (\"was_urged\", at 0.46), who has also comforted her and is the villager she is fondest of. Making up is only possible for two who remember a quarrel between them, and it clears that memory from both. Nothing brought them together and nothing made her: the panel's last row gives this choice a chance of 3% among the 39 things open to her.",
+        acts: &[Act::Open("martha")],
         steps: 1_190,
     },
     Stage {
         name: "16-kindness-after-the-wolf",
         caption: "Ten game seconds after the wolf. Peter saw it and came into the market 0.92 afraid; eight villagers are comforting him at once, the green lines. Comfort is drawn by the other's fear, and each comfort takes 0.3 off it. Moods also catch between those together, slowly: the others in the market who saw no wolf are no more than 0.06 afraid so far.",
-        acts: &[Act::Press(Control::Wolf)],
+        acts: &[Act::Press(Control::Close), Act::Press(Control::Wolf)],
         steps: 75,
     },
     Stage {
