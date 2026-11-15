@@ -62,6 +62,9 @@ pub struct Ground {
     pub letter: char,
     /// Whether it can be walked on.
     pub walk: bool,
+    /// Whether the eyes pass over it: true unless the document says `"see_through": false`
+    /// (decided Nov 15, "trees block sight").
+    pub see_through: bool,
     /// Where it ranks among the grounds, for picking edges: the higher is cut against the
     /// lower.
     pub rank: u8,
@@ -405,7 +408,11 @@ impl Map {
                         report.error(path, format!("has to be an object, and is {}", item.kind()));
                         continue;
                     };
-                    report.keys(&path, entry, &["name", "letter", "walk", "rank"]);
+                    report.keys(
+                        &path,
+                        entry,
+                        &["name", "letter", "walk", "rank", "see_through"],
+                    );
                     let need = |report: &mut Report, key: &str| {
                         let found = member(entry, key);
                         if found.is_none() {
@@ -427,6 +434,19 @@ impl Map {
                         }
                         flag
                     });
+                    let see_through = match member(entry, "see_through") {
+                        None => Some(true),
+                        Some(value) => {
+                            let flag = value.as_bool();
+                            if flag.is_none() {
+                                report.error(
+                                    join(&path, "see_through"),
+                                    format!("has to be true or false, and is {}", value.to_text()),
+                                );
+                            }
+                            flag
+                        }
+                    };
                     let rank = need(&mut report, "rank")
                         .and_then(|value| report.whole(&join(&path, "rank"), value, 0, 255));
                     let name = name.filter(|name| {
@@ -449,13 +469,14 @@ impl Map {
                         }
                         !taken
                     });
-                    if let (Some(name), Some(letter), Some(walk), Some(rank)) =
-                        (name, letter, walk, rank)
+                    if let (Some(name), Some(letter), Some(walk), Some(rank), Some(see_through)) =
+                        (name, letter, walk, rank, see_through)
                     {
                         grounds.push(Ground {
                             name,
                             letter,
                             walk,
+                            see_through,
                             rank: rank as u8,
                         });
                     }
@@ -705,11 +726,17 @@ impl Map {
         ));
         for (at, ground) in self.grounds.iter().enumerate() {
             out.push_str(&format!(
-                "    {{ \"name\": {}, \"letter\": {}, \"walk\": {}, \"rank\": {} }}{}\n",
+                "    {{ \"name\": {}, \"letter\": {}, \"walk\": {}, \"rank\": {}{} }}{}\n",
                 json::quote(&ground.name),
                 json::quote(&ground.letter.to_string()),
                 ground.walk,
                 ground.rank,
+                // Written only where it isn't the usual.
+                if ground.see_through {
+                    ""
+                } else {
+                    ", \"see_through\": false"
+                },
                 if at + 1 < self.grounds.len() { "," } else { "" }
             ));
         }
@@ -851,6 +878,17 @@ impl Map {
         self.ground_at(x, y)
             .is_some_and(|ground| self.grounds[usize::from(ground)].walk)
             && !self
+                .things
+                .iter()
+                .any(|thing| thing.solid && thing.covers(x, y))
+    }
+
+    /// Whether a cell stops the eyes: its ground can't be seen through, or a solid thing
+    /// stands on it. Off the map nothing is there to.
+    pub fn blocks_sight(&self, x: u32, y: u32) -> bool {
+        self.ground_at(x, y)
+            .is_some_and(|ground| !self.grounds[usize::from(ground)].see_through)
+            || self
                 .things
                 .iter()
                 .any(|thing| thing.solid && thing.covers(x, y))

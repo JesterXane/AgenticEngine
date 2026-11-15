@@ -6,7 +6,7 @@
     { "name": "orchard", "letter": "o", "walk": true, "rank": 1 },
     { "name": "path", "letter": "p", "walk": true, "rank": 2 },
     { "name": "cobbles", "letter": "c", "walk": true, "rank": 3 },
-    { "name": "trees", "letter": "t", "walk": false, "rank": 4 },
+    { "name": "trees", "letter": "t", "walk": false, "rank": 4, "see_through": false },
     { "name": "water", "letter": "w", "walk": false, "rank": 5 },
     { "name": "ford", "letter": "s", "walk": true, "rank": 6 },
     { "name": "bridge", "letter": "b", "walk": true, "rank": 7 }

@@ -12,12 +12,18 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// Forty cells by thirty of grass: the mill's yard in the north-west with a mill house in it
 /// (cells 6 to 9, rows 5 to 7), a pond (cells 18 to 21, rows 20 to 23), a market in the east,
-/// and a bench in it that isn't solid. Written out as a map document.
+/// a bench in it that isn't solid, and a wood in the south-west (cells 2 to 5, rows 25 to 28),
+/// which can't be seen through. Written out as a map document.
 fn map() -> Map {
     let mut rows = vec![vec!['g'; 40]; 30];
     for row in rows.iter_mut().skip(20).take(4) {
         for cell in row.iter_mut().skip(18).take(4) {
             *cell = 'w';
+        }
+    }
+    for row in rows.iter_mut().skip(25).take(4) {
+        for cell in row.iter_mut().skip(2).take(4) {
+            *cell = 't';
         }
     }
     let mut areas = vec![vec!['.'; 40]; 30];
@@ -38,7 +44,9 @@ fn map() -> Map {
     let text = format!(
         r#"{{ "tile": 32,
              "grounds": [ {{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }},
-                          {{ "name": "water", "letter": "w", "walk": false, "rank": 1 }} ],
+                          {{ "name": "water", "letter": "w", "walk": false, "rank": 1 }},
+                          {{ "name": "trees", "letter": "t", "walk": false, "rank": 2,
+                             "see_through": false }} ],
              "ground": [{}],
              "areas": [ {{ "name": "mill", "letter": "m" }}, {{ "name": "market", "letter": "k" }} ],
              "area": [{}],
@@ -239,4 +247,24 @@ fn a_standing_keeps_its_facing_a_unit_long() {
     // A new standing told to face nowhere faces south.
     assert_eq!(standing((1.0, 1.0), (0.0, 0.0)).facing(), SOUTH);
     assert_eq!(slanted.at(), (1.0, 1.0));
+}
+
+/// Trees block sight (decided Nov 15, `DECISIONS.md`, "trees block sight").
+#[test]
+fn a_wood_blocks_the_eyes() {
+    let ground = ground();
+    assert!(!ground.walkable(3, 26));
+    // Looking east along row 26 from the map's west edge, across the wood.
+    let who = standing((0.5, 26.5), EAST);
+    assert!(!ground.sees(&who, (8.5, 26.5)), "beyond the wood");
+    assert!(!ground.sees(&who, (4.5, 26.5)), "deep in it");
+    assert!(
+        ground.sees(&who, (2.5, 26.5)),
+        "its edge, the cell looked at"
+    );
+    // A row north of it the way east is clear.
+    assert!(ground.sees(&standing((0.5, 24.5), EAST), (8.5, 24.5)));
+    // Water, which can't be walked on either, is still seen across (the pond, above).
+    let shore = standing((16.5, 21.5), EAST);
+    assert!(ground.sees(&shore, (23.5, 21.5)));
 }

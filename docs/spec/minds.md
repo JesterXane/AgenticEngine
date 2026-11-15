@@ -2182,18 +2182,18 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 - **`Ground`** is a game's map (`docs/spec/map.md`) as the minds read it, a resource in a world that has one. `Ground::from_map(map, geography, eyes)` matches the map's named places to the geography's regions by name, and is refused if the map marks a place the geography has no region for, or the eyes make no sense.
   - `place_at(spot)` is the named place a spot is in, **or none** in open country and off the map.
   - `walkable(x, y)` is whether a cell can be walked on, as the map says.
-  - `clear_between(from, to)` is whether nothing blocks the eyes between two spots. Solid things block; water and what isn't solid do not. The cells the two spots are in don't count.
+  - `clear_between(from, to)` is whether nothing blocks the eyes between two spots. What can't be seen through blocks: a solid thing, and a ground that says `"see_through": false` (trees, decided Nov 15). Water and what isn't solid do not. The cells the two spots are in don't count.
   - `sees(who, spot)`: the spot is within `near`, or within `reach` and half of `degrees` either side of the way `who` faces; and the way is clear. Being close does not see through a wall.
   - `sees_thing(who, at, size)`: a thing is seen when its nearest point is, since a solid thing's middle is behind its own wall.
 
 **Mine, not asked (say if any should be otherwise):**
-- **Only solid things block the eyes.** The woods' trees are a ground a villager can't walk on, and the map has no word yet for a ground that can't be seen through, so today a mind sees through a wood. A flag on a ground would change that.
+- **Trees block the eyes** since Nov 15 (`DECISIONS.md`, "trees block sight"): `Ground` takes what blocks from the map's `blocks_sight` (`docs/spec/map.md`).
 - **A line of sight is tried every fifth of a tile** along the straight line between the two spots.
 - **`engine-minds` depends on `engine-map`,** which depends only on `engine-core`.
 
 **Not built:** a mind being given a standing when a world is built; its named place following from where it stands; perceiving by the eyes in place of by the region; walking a path; hearing; breaking off part-way.
 
-**Tests** (`tests/standing.rs`, 8): a spot's named place, and none in open country and off the map; a map whose place the geography lacks, and four sets of eyes that make no sense, refused; where the ground can be walked; the cone at fifty and seventy degrees either side, its reach, and what is behind; who is close by, whichever way the eyes face; a building blocking where a pond and a bench do not, and not seen through from close by; a thing seen by its near side; and a standing's facing kept a unit long. They did not build before the code existed.
+**Tests** (`tests/standing.rs`, 9; the ninth, a wood blocking the eyes where the pond does not, added with trees blocking sight): a spot's named place, and none in open country and off the map; a map whose place the geography lacks, and four sets of eyes that make no sense, refused; where the ground can be walked; the cone at fifty and seventy degrees either side, its reach, and what is behind; who is close by, whichever way the eyes face; a building blocking where a pond and a bench do not, and not seen through from close by; a thing seen by its near side; and a standing's facing kept a unit long. They did not build before the code existed.
 
 ## Open
 

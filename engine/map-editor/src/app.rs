@@ -865,9 +865,14 @@ impl App {
         {
             None => "pointer off the map".to_owned(),
             Some((x, y)) => {
-                let ground = map
-                    .ground_at(x, y)
-                    .map_or("?", |ground| &map.grounds()[usize::from(ground)].name);
+                let ground = map.ground_at(x, y).map_or("?".to_owned(), |ground| {
+                    let ground = &map.grounds()[usize::from(ground)];
+                    if ground.see_through {
+                        ground.name.clone()
+                    } else {
+                        format!("{}, can't be seen through", ground.name)
+                    }
+                });
                 let place = map
                     .area_at(x, y)
                     .map_or("no place", |area| &map.areas()[usize::from(area)].name);

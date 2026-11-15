@@ -129,6 +129,15 @@ fn each_candidate_is_the_size_the_owner_chose_with_the_nine_places() {
             .filter(|thing| thing.kind == "house")
             .count();
         assert_eq!(houses, 15, "{name}");
+        // Trees block sight (decided Nov 15); every other ground is seen across.
+        for ground in map.grounds() {
+            assert_eq!(
+                ground.see_through,
+                ground.name != "trees",
+                "{name}: {}",
+                ground.name
+            );
+        }
     }
 }
 

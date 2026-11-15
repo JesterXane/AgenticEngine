@@ -23,11 +23,13 @@ fn map() -> Map {
              "grounds": [
                { "name": "grass", "letter": "g", "walk": true, "rank": 0 },
                { "name": "path", "letter": "p", "walk": true, "rank": 1 },
-               { "name": "water", "letter": "w", "walk": false, "rank": 2 }
+               { "name": "water", "letter": "w", "walk": false, "rank": 2 },
+               { "name": "trees", "letter": "t", "walk": false, "rank": 3, "see_through": false }
              ],
              "fill": "grass",
              "steps": [
                { "do": "rect", "ground": "water", "at": [30, 20], "size": [4, 4] },
+               { "do": "rect", "ground": "trees", "at": [36, 2], "size": [2, 2] },
                { "do": "area", "name": "mill", "at": [2, 2], "size": [6, 5] },
                { "do": "thing", "kind": "house", "at": [3, 3], "size": [4, 3] }
              ] }"#,
@@ -451,4 +453,18 @@ fn hidden_layers_are_not_drawn() {
     ]);
     assert!(desk.app.view().zoom() < 0.5);
     assert_eq!(desk.on_layer(GRID_LAYER), 0);
+}
+
+/// Trees block sight (decided Nov 15, `DECISIONS.md`, "trees block sight"), and the editor says
+/// so of the cell under the pointer.
+#[test]
+fn the_status_says_when_a_cell_cannot_be_seen_through() {
+    let mut desk = Desk::new();
+    desk.step(&[Desk::moved(desk.app.cell_centre(36, 2))]);
+    assert_eq!(
+        desk.app.status()[1],
+        "cell 36, 2: trees, can't be seen through, no place"
+    );
+    desk.step(&[Desk::moved(desk.app.cell_centre(20, 20))]);
+    assert_eq!(desk.app.status()[1], "cell 20, 20: grass, no place");
 }

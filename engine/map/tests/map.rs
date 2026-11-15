@@ -311,12 +311,14 @@ fn a_new_map_is_all_its_first_ground() {
             letter: 'g',
             walk: true,
             rank: 0,
+            see_through: true,
         },
         Ground {
             name: "water".into(),
             letter: 'w',
             walk: false,
             rank: 1,
+            see_through: true,
         },
     ];
     let map = Map::new(256, 192, 32, grounds).unwrap();
@@ -336,13 +338,54 @@ fn a_new_map_is_all_its_first_ground() {
             letter: 'g',
             walk: true,
             rank: 0,
+            see_through: true,
         },
         Ground {
             name: "b".into(),
             letter: 'g',
             walk: true,
             rank: 0,
+            see_through: true,
         },
     ];
     assert!(Map::new(4, 4, 32, same).is_err());
+}
+
+// --- what the eyes can't pass ---
+
+/// Trees block sight (decided Nov 15, `DECISIONS.md`, "trees block sight"): a ground may say it
+/// can't be seen through. It can be seen through unless it says so.
+#[test]
+fn a_ground_may_say_it_cannot_be_seen_through() {
+    let text = r#"{ "tile": 32,
+      "grounds": [
+        { "name": "grass", "letter": "g", "walk": true, "rank": 0 },
+        { "name": "trees", "letter": "t", "walk": false, "rank": 1, "see_through": false },
+        { "name": "reeds", "letter": "r", "walk": false, "rank": 2, "see_through": true }
+      ],
+      "ground": ["gtr", "ggg"],
+      "things": [ { "name": "shed", "kind": "house", "at": [0, 1] },
+                  { "name": "mat", "kind": "mat", "at": [1, 1], "solid": false } ] }"#;
+    let map = Map::parse(text).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert!(map.grounds()[0].see_through);
+    assert!(!map.grounds()[1].see_through);
+    assert!(map.grounds()[2].see_through);
+    // What blocks the eyes: ground that can't be seen through, and a solid thing.
+    assert!(!map.blocks_sight(0, 0), "grass");
+    assert!(map.blocks_sight(1, 0), "trees");
+    assert!(
+        !map.blocks_sight(2, 0),
+        "reeds can't be walked on and can be seen through"
+    );
+    assert!(map.blocks_sight(0, 1), "the shed");
+    assert!(!map.blocks_sight(1, 1), "a mat");
+    assert!(!map.blocks_sight(5, 5), "off the map nothing is there");
+    // Written out, only a ground that can't be seen through says so, and it reads back.
+    let written = map.to_text();
+    assert_eq!(written.matches("see_through").count(), 1, "{written}");
+    assert_eq!(Map::parse(&written).unwrap(), map);
+    // Anything but true or false is a problem at its path.
+    let bad = text.replace(r#""see_through": false"#, r#""see_through": "no""#);
+    let errors = Map::parse(&bad).unwrap_err();
+    assert!(has(&errors, "grounds[1].see_through"), "{errors:#?}");
 }

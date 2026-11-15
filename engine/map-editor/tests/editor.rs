@@ -20,18 +20,21 @@ fn grounds() -> Vec<Ground> {
             letter: 'g',
             walk: true,
             rank: 0,
+            see_through: true,
         },
         Ground {
             name: "path".into(),
             letter: 'p',
             walk: true,
             rank: 1,
+            see_through: true,
         },
         Ground {
             name: "water".into(),
             letter: 'w',
             walk: false,
             rank: 2,
+            see_through: true,
         },
     ]
 }

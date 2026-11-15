@@ -7,7 +7,8 @@
 //!   belongs to, which is one of the geography's regions **or none**: open country is no place.
 //!   It says where a mind can walk. And it says what a mind's eyes can see from where it stands.
 //! - [`Eyes`] are how wide and how far every mind sees: a cone ahead out to a reach, and a
-//!   small distance all round. Solid things block them; water and what isn't solid do not.
+//!   small distance all round. What can't be seen through blocks them: a solid thing, and a
+//!   ground such as trees that says so. Water and what isn't solid do not.
 //!
 //! Nothing here moves a mind or changes what it perceives yet: those come next, and read this.
 
@@ -87,7 +88,8 @@ pub struct Ground {
     rows: u32,
     /// Whether each cell can be walked on.
     open: Vec<bool>,
-    /// Whether each cell blocks the eyes: a solid thing stands on it.
+    /// Whether each cell blocks the eyes: its ground can't be seen through, or a solid thing
+    /// stands on it.
     opaque: Vec<bool>,
     /// The region each cell belongs to, or [`NOWHERE`].
     place: Vec<u8>,
@@ -129,23 +131,17 @@ impl Ground {
         let count = map.cols() as usize * map.rows() as usize;
         let (mut open, mut opaque, mut place) = (
             Vec::with_capacity(count),
-            vec![false; count],
+            Vec::with_capacity(count),
             Vec::with_capacity(count),
         );
         for y in 0..map.rows() {
             for x in 0..map.cols() {
                 open.push(map.walkable(x, y));
+                opaque.push(map.blocks_sight(x, y));
                 place.push(
                     map.area_at(x, y)
                         .map_or(NOWHERE, |area| regions[usize::from(area)]),
                 );
-            }
-        }
-        for thing in map.things().iter().filter(|thing| thing.solid) {
-            for y in thing.at.1..thing.at.1 + thing.size.1 {
-                for x in thing.at.0..thing.at.0 + thing.size.0 {
-                    opaque[y as usize * map.cols() as usize + x as usize] = true;
-                }
             }
         }
         Ok(Ground {
