@@ -1,0 +1,16 @@
+[package]
+name = "engine-map-editor"
+version = "0.1.0"
+description = "The map editor: its logic as a headless library, and the window program on it (the walkable village)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Decided Nov 15 (`DECISIONS.md`, "the map editor's first version and home"): the full tool, a
+# native program in the repository built with the engine's own window, renderer and UI. Its
+# logic is this library, which has no window and is tested directly (`CLAUDE.md`, rule 5).
+[dependencies]
+engine-map = { path = "../map" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
