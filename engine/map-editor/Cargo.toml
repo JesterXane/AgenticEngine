@@ -10,7 +10,13 @@ publish.workspace = true
 # native program in the repository built with the engine's own window, renderer and UI. Its
 # logic is this library, which has no window and is tested directly (`CLAUDE.md`, rule 5).
 [dependencies]
+# JSON for the assistant's plans, and the engine's own sine for a ragged edge that comes out the
+# same everywhere.
+engine-core = { path = "../core" }
 engine-map = { path = "../map" }
+# Writing a picture as a PNG, for the sheet of candidate maps; later the scene the window draws.
+# Without runtime text, as the other tools take it.
+engine-render = { path = "../render", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

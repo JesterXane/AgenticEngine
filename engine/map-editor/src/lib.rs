@@ -9,6 +9,8 @@
 
 use engine_map::{Map, Thing};
 
+pub mod plan;
+
 /// The most strokes kept to undo.
 pub const MOST_UNDO: usize = 100;
 
@@ -273,6 +275,28 @@ impl Editor {
         let name = thing.name.clone();
         self.map.add_thing(thing)?;
         Ok(name)
+    }
+
+    /// Puts a thing down under a name of its own (a game's name for it). Refused where it
+    /// wouldn't fit or the name is taken.
+    pub fn place_named(
+        &mut self,
+        name: &str,
+        kind: &str,
+        at: (u32, u32),
+        size: (u32, u32),
+        solid: bool,
+    ) -> Result<(), String> {
+        let thing = Thing {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            at,
+            size,
+            solid,
+        };
+        self.map.clone().add_thing(thing.clone())?;
+        self.touch();
+        self.map.add_thing(thing).map(|_| ())
     }
 
     /// The thing under a cell, to pick it up by.
