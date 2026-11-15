@@ -910,7 +910,7 @@ pub fn package_game(engine: &Path, game: &Path, release: bool) -> Result<Package
     for stage in stages(release) {
         match stage {
             Stage::ShipGate => gate = ship_gate(&package.art_dir(game))?,
-            Stage::Checklist => warnings = checklist(game, &package.art_dir(game), release)?,
+            Stage::Checklist => warnings = checklist(game, release)?,
             Stage::ReleasePin => commit = Some(release_pin(engine, game)?),
             Stage::Build => build = Some(build_game(engine, game)?),
             Stage::Packs => {
@@ -968,8 +968,9 @@ pub fn package_game(engine: &Path, game: &Path, release: bool) -> Result<Package
 /// The release checklist, in the game's folder (Q7 (a)).
 pub const CHECKLIST_FILE: &str = "release-checklist.toml";
 
-/// The owner's approved copy of the disclosure draft, beside it in the art folder.
-pub const APPROVED_DISCLOSURE: &str = "disclosure.md";
+/// The owner's approved copy of the disclosure draft (`disclosure.draft.md`, which the ship
+/// gate writes in the art folder), at the game's root (the owner, Nov 15).
+pub const APPROVED_DISCLOSURE: &str = "DISCLOSURE.md";
 
 /// One line of the release checklist: what the owner confirms, and the date they did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1097,7 +1098,7 @@ pub fn checklist_findings(checklist: Option<&str>, approved_disclosure: bool) ->
     }
     if !approved_disclosure {
         findings.push(format!(
-            "the disclosure draft has no approved copy: the owner edits disclosure.draft.md and approves it as {APPROVED_DISCLOSURE} beside it"
+            "the disclosure draft has no approved copy: the owner edits the art folder's disclosure.draft.md and approves it as {APPROVED_DISCLOSURE} at the game's root"
         ));
     }
     findings
@@ -1105,9 +1106,9 @@ pub fn checklist_findings(checklist: Option<&str>, approved_disclosure: bool) ->
 
 /// The checklist for a package: a release stops on any finding; a draft carries them as
 /// warnings.
-pub fn checklist(game: &Path, art: &Path, release: bool) -> Result<Vec<String>, String> {
+pub fn checklist(game: &Path, release: bool) -> Result<Vec<String>, String> {
     let text = std::fs::read_to_string(game.join(CHECKLIST_FILE)).ok();
-    let approved = std::fs::metadata(art.join(APPROVED_DISCLOSURE)).is_ok_and(|m| m.len() > 0);
+    let approved = std::fs::metadata(game.join(APPROVED_DISCLOSURE)).is_ok_and(|m| m.len() > 0);
     let findings = checklist_findings(text.as_deref(), approved);
     if release && !findings.is_empty() {
         return Err(format!(
@@ -2222,9 +2223,9 @@ files = ["data/strings.txt"]
         let _ = std::fs::remove_dir_all(&game);
         let art = game.join("art");
         std::fs::create_dir_all(&art).unwrap();
-        let warnings = checklist(&game, &art, false).unwrap();
+        let warnings = checklist(&game, false).unwrap();
         assert_eq!(warnings.len(), 2, "{warnings:?}");
-        let error = checklist(&game, &art, true).unwrap_err();
+        let error = checklist(&game, true).unwrap_err();
         assert!(
             error.starts_with("the release checklist stops the release:"),
             "{error}"
@@ -2234,8 +2235,24 @@ files = ["data/strings.txt"]
             "format = 1\n\n[[item]]\nid = \"a\"\ntext = \"A\"\nconfirmed = \"2026-11-20\"\n",
         )
         .unwrap();
+        // The owner's answer, Nov 15: the approved copy is DISCLOSURE.md at the game's root; one
+        // left in the art folder doesn't count.
+        assert_eq!(APPROVED_DISCLOSURE, "DISCLOSURE.md");
+        std::fs::write(art.join("disclosure.md"), "Made with code.\n").unwrap();
         std::fs::write(art.join(APPROVED_DISCLOSURE), "Made with code.\n").unwrap();
-        assert_eq!(checklist(&game, &art, true), Ok(vec![]));
+        let error = checklist(&game, true).unwrap_err();
+        assert!(error.contains("no approved copy"), "{error}");
+        assert!(
+            error.contains("DISCLOSURE.md at the game's root"),
+            "{error}"
+        );
+        std::fs::write(game.join(APPROVED_DISCLOSURE), "").unwrap();
+        assert!(
+            checklist(&game, true).is_err(),
+            "an empty copy isn't approved"
+        );
+        std::fs::write(game.join(APPROVED_DISCLOSURE), "Made with code.\n").unwrap();
+        assert_eq!(checklist(&game, true), Ok(vec![]));
         let _ = std::fs::remove_dir_all(&game);
     }
 
