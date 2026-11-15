@@ -12,7 +12,7 @@
 //!
 //! Nothing here moves a mind or changes what it perceives yet: those come next, and read this.
 
-use engine_behavior::path::{NavGrid, StepCosts, WALL, astar};
+use engine_behavior::path::{Graph, NavGrid, StepCosts, WALL, astar};
 use engine_core::math::{acos, sqrt};
 use engine_ecs::component::Component;
 use engine_map::Map;
@@ -187,7 +187,6 @@ impl Ground {
         self.rows
     }
 
-    /// How the minds' eyes see.
     /// How fast minds walk on it, in tiles a game second.
     pub fn speed(&self) -> f32 {
         self.speed
@@ -205,10 +204,6 @@ impl Ground {
         Ok(())
     }
 
-    /// The way from a spot to the nearest open cell of a named place: the spot, then the middle
-    /// of each cell on a shortest path over open cells (stepping diagonally but never across a
-    /// corner), ending in the middle of that cell. Nothing if the spot isn't on open ground, the
-    /// place has no open cell, or there is no way.
     /// The cells something standing at `spot` takes up: the solid thing's whole rectangle when
     /// the spot is inside one, and otherwise the spot's own cell. A corner cell and a size.
     pub fn footprint(&self, spot: (f32, f32)) -> ((u32, u32), (u32, u32)) {
@@ -240,26 +235,48 @@ impl Ground {
         Self::beside((from.0.floor() as i64, from.1.floor() as i64), footprint)
     }
 
-    /// The way from a spot to the nearest open cell beside a footprint, as [`path_to`] gives
-    /// it; just the spot when it is beside it already. Nothing if no open cell beside it can be
-    /// reached.
+    /// The way from a spot to the nearest open cell beside a footprint that isn't `taken`, as
+    /// [`path_to`] gives it; just the spot when it is beside it already. Nothing if no such cell
+    /// can be reached.
     ///
     /// [`path_to`]: Ground::path_to
     pub fn path_beside(
         &self,
         from: (f32, f32),
         footprint: ((u32, u32), (u32, u32)),
+        taken: &[(u32, u32)],
     ) -> Option<Vec<(f32, f32)>> {
         if self.within_reach(from, footprint) {
             return Some(vec![from]);
         }
-        self.path_where(from, |cell| Self::beside(cell, footprint))
+        self.path_where(from, taken, |cell| Self::beside(cell, footprint))
     }
 
-    /// The way from a spot to the nearest open cell for which `goal` holds.
+    /// The way from a spot to the nearest open cell of a named place that isn't `taken`: the
+    /// spot, then the middle of each cell on a shortest path over open cells that goes round the
+    /// taken ones (stepping diagonally but never across a corner), ending in the middle of that
+    /// cell; the first in reading order among the nearest. Nothing if the spot isn't on open
+    /// ground, the place has no free open cell, or there is no way.
+    ///
+    /// `taken` are the cells others stand on or are bound for (decided Nov 15, villagers step
+    /// round one another and don't stop on an occupied cell).
+    pub fn path_to(
+        &self,
+        from: (f32, f32),
+        place: RegionId,
+        taken: &[(u32, u32)],
+    ) -> Option<Vec<(f32, f32)>> {
+        let cols = self.cols as usize;
+        self.path_where(from, taken, |(x, y)| {
+            self.place[y as usize * cols + x as usize] == place.0
+        })
+    }
+
+    /// The way from a spot to the nearest open cell, not taken, for which `goal` holds.
     fn path_where(
         &self,
         from: (f32, f32),
+        taken: &[(u32, u32)],
         goal: impl Fn((i64, i64)) -> bool,
     ) -> Option<Vec<(f32, f32)>> {
         let start = self.cell(from)?;
@@ -267,11 +284,19 @@ impl Ground {
             return None;
         }
         let cols = self.cols as usize;
+        let mut blocked: Vec<u32> = taken
+            .iter()
+            .filter(|&&(x, y)| x < self.cols && y < self.rows)
+            .map(|&(x, y)| y * self.cols + x)
+            .filter(|&node| node as usize != start)
+            .collect();
+        blocked.sort_unstable();
+        blocked.dedup();
         let (fx, fy) = ((start % cols) as i64, (start / cols) as i64);
         let mut best: Option<(i64, usize)> = None;
         for cell in 0..self.open.len() {
             let (x, y) = ((cell % cols) as i64, (cell / cols) as i64);
-            if !self.open[cell] || !goal((x, y)) {
+            if !self.open[cell] || !goal((x, y)) || blocked.binary_search(&(cell as u32)).is_ok() {
                 continue;
             }
             let far = (x - fx) * (x - fx) + (y - fy) * (y - fy);
@@ -280,7 +305,11 @@ impl Ground {
             }
         }
         let (_, end) = best?;
-        let found = astar(&self.nav, start as u32, end as u32, self.cols * self.rows).ok()?;
+        let around = Around {
+            nav: &self.nav,
+            blocked: &blocked,
+        };
+        let found = astar(&around, start as u32, end as u32, self.cols * self.rows).ok()?;
         let middle = |node: u32| {
             let (x, y) = self.nav.cell(node);
             (x as f32 + 0.5, y as f32 + 0.5)
@@ -293,44 +322,7 @@ impl Ground {
         Some(way)
     }
 
-    pub fn path_to(&self, from: (f32, f32), place: RegionId) -> Option<Vec<(f32, f32)>> {
-        let start = self.cell(from)?;
-        if !self.open[start] {
-            return None;
-        }
-        let (fx, fy) = (
-            (start % self.cols as usize) as i64,
-            (start / self.cols as usize) as i64,
-        );
-        // The nearest open cell of the place; the first in reading order among the nearest.
-        let mut goal: Option<(i64, usize)> = None;
-        for (cell, &held) in self.place.iter().enumerate() {
-            if held != place.0 || !self.open[cell] {
-                continue;
-            }
-            let (x, y) = (
-                (cell % self.cols as usize) as i64,
-                (cell / self.cols as usize) as i64,
-            );
-            let far = (x - fx) * (x - fx) + (y - fy) * (y - fy);
-            if goal.is_none_or(|(best, _)| far < best) {
-                goal = Some((far, cell));
-            }
-        }
-        let (_, goal) = goal?;
-        let found = astar(&self.nav, start as u32, goal as u32, self.cols * self.rows).ok()?;
-        let middle = |node: u32| {
-            let (x, y) = self.nav.cell(node);
-            (x as f32 + 0.5, y as f32 + 0.5)
-        };
-        let mut way = vec![from];
-        way.extend(found.nodes.iter().skip(1).map(|&node| middle(node)));
-        if found.nodes.len() == 1 {
-            way.push(middle(found.nodes[0]));
-        }
-        Some(way)
-    }
-
+    /// How the minds' eyes see.
     pub fn eyes(&self) -> Eyes {
         self.eyes
     }
@@ -423,5 +415,39 @@ impl Ground {
     /// is seen.
     pub fn sees_thing(&self, who: &Standing, at: (u32, u32), size: (u32, u32)) -> bool {
         self.sees_spot(who, Self::nearest(who, at, size))
+    }
+}
+
+/// The map's path grid with some cells kept clear of: those others stand on or are bound for.
+struct Around<'a> {
+    nav: &'a NavGrid,
+    /// Sorted.
+    blocked: &'a [u32],
+}
+
+impl Graph for Around<'_> {
+    fn node_count(&self) -> u32 {
+        self.nav.node_count()
+    }
+
+    fn neighbors(&self, node: u32, out: &mut Vec<(u32, u32)>) {
+        let from = out.len();
+        self.nav.neighbors(node, out);
+        let mut keep = from;
+        for at in from..out.len() {
+            if self.blocked.binary_search(&out[at].0).is_err() {
+                out[keep] = out[at];
+                keep += 1;
+            }
+        }
+        out.truncate(keep);
+    }
+
+    fn heuristic(&self, from: u32, to: u32) -> u32 {
+        self.nav.heuristic(from, to)
+    }
+
+    fn passable(&self, node: u32) -> bool {
+        self.nav.passable(node)
     }
 }

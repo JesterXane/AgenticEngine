@@ -15,7 +15,7 @@ use engine_minds::decisions::{Doing, Intent, Outcome, finish_on_time};
 use engine_minds::feelings::GameTime;
 use engine_minds::geography::{Geography, RegionId};
 use engine_minds::places::Whereabouts;
-use engine_minds::senses::Census;
+use engine_minds::senses::{Census, SENSES_SET, take_census};
 use engine_minds::standing::{Eyes, Ground, Standing};
 use engine_minds::walking::{Walking, walk};
 #[cfg(target_arch = "wasm32")]
@@ -96,7 +96,8 @@ fn world(walled_market: bool) -> (World, Schedule) {
     );
     let decisions = Part::Decisions.set_name();
     let mut schedule = Schedule::new();
-    schedule.add(walk.in_set(decisions));
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(walk.in_set(decisions).after("take_census"));
     schedule.add(finish_on_time.in_set(decisions).after("walk"));
     schedule
         .build(&mut world)
@@ -151,7 +152,9 @@ fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
 #[test]
 fn the_way_to_a_place_goes_round_what_cannot_be_walked() {
     let ground = ground(false);
-    let way = ground.path_to(START, MARKET).expect("a way to the market");
+    let way = ground
+        .path_to(START, MARKET, &[])
+        .expect("a way to the market");
     // It starts where the walker stands and ends in the middle of the market's nearest open
     // cell, which is cell 20 of the walker's row.
     assert_eq!(way.first(), Some(&START));
@@ -168,7 +171,7 @@ fn the_way_to_a_place_goes_round_what_cannot_be_walked() {
     let length: f32 = way.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
     assert!((Walking::length_of(&way) - length).abs() < 1.0e-4);
     // Where nothing is open there is no way.
-    assert_eq!(self::ground(true).path_to(START, MARKET), None);
+    assert_eq!(self::ground(true).path_to(START, MARKET, &[]), None);
 }
 
 // --- the walk ---
@@ -260,7 +263,8 @@ fn without_a_ground_nobody_walks() {
     );
     let decisions = Part::Decisions.set_name();
     let mut schedule = Schedule::new();
-    schedule.add(walk.in_set(decisions));
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(walk.in_set(decisions).after("take_census"));
     schedule.add(finish_on_time.in_set(decisions).after("walk"));
     schedule.build(&mut world).unwrap();
     let walker = world.spawn((
@@ -277,5 +281,74 @@ fn without_a_ground_nobody_walks() {
     assert_eq!(
         world.get::<Intent>(walker).unwrap().outcome(),
         Some(Outcome::Done)
+    );
+}
+
+// --- stepping round each other (decided Nov 15, `DECISIONS.md`, "map builds 3 and 4":
+// villagers steer round one another and don't stop on an occupied cell) ---
+
+#[test]
+fn a_way_goes_round_taken_cells_and_ends_on_a_free_one() {
+    let ground = ground(false);
+    // Someone stands three cells along the walker's row.
+    let way = ground.path_to(START, MARKET, &[(7, 5)]).unwrap();
+    assert!(
+        way.iter().all(|&(x, y)| (x as u32, y as u32) != (7, 5)),
+        "{way:?}"
+    );
+    // With the market's nearest cell taken, the way ends on the next nearest, the first of
+    // the two in reading order.
+    let way = ground.path_to(START, MARKET, &[(20, 5)]).unwrap();
+    assert_eq!(way.last(), Some(&(20.5, 4.5)));
+}
+
+/// A walker at a spot, setting off for the market at game time 0.
+fn walker_at(world: &mut World, at: (f32, f32)) -> Entity {
+    let entity = world.spawn((
+        Whereabouts(MILL),
+        Standing::new(at, (0.0, 1.0)),
+        Walking::default(),
+    ));
+    world.insert(
+        entity,
+        Intent::new(Doing::Going {
+            to: MARKET,
+            next: MARKET,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    );
+    entity
+}
+
+#[test]
+fn two_walkers_to_one_place_stop_on_different_cells() {
+    let (mut world, mut schedule) = world(false);
+    // Side by side, so the market's nearest cell is the same for both.
+    let ada = walker_at(&mut world, (4.5, 5.5));
+    let bob = walker_at(&mut world, (5.5, 5.5));
+    play_to(&mut world, &mut schedule, 20.0);
+    for walker in [ada, bob] {
+        assert_eq!(
+            world.get::<Intent>(walker).unwrap().outcome(),
+            Some(Outcome::Done)
+        );
+    }
+    assert_ne!(at(&world, ada), at(&world, bob));
+}
+
+#[test]
+fn a_walker_goes_round_one_standing_in_its_way() {
+    let (mut world, mut schedule) = world(false);
+    // Cid stands in the gap at the fence's foot, the nearer of its two cells.
+    let cid = world.spawn((Whereabouts(MILL), Standing::new((14.5, 10.5), (0.0, 1.0))));
+    let walker = walker(&mut world);
+    play_to(&mut world, &mut schedule, 0.1);
+    let way = world.get::<Walking>(walker).unwrap().way().to_vec();
+    let cids = at(&world, cid);
+    assert!(
+        way.iter()
+            .all(|&(x, y)| (x as u32, y as u32) != (cids.0 as u32, cids.1 as u32)),
+        "{way:?}"
     );
 }

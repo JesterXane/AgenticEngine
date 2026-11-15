@@ -33,7 +33,7 @@ fn geography() -> Geography {
 }
 
 /// Thirty cells by twelve of grass, all of it the mill. A stall stands at cells 20 to 22, rows
-/// 4 and 5; and, walled, a ring of fence round cell 10 of row 5 keeps anyone from it.
+/// 4 and 5, and a well at cell 25 of row 9; and, walled, a ring of fence round cell 10 of row 5 keeps anyone from it.
 fn map(ring: bool) -> Map {
     let rows = |row: String| {
         (0..12)
@@ -55,7 +55,8 @@ fn map(ring: bool) -> Map {
              "ground": [{}],
              "areas": [ {{ "name": "mill", "letter": "m" }} ],
              "area": [{}],
-             "things": [ {{ "name": "bakery", "kind": "stall", "at": [20, 4], "size": [3, 2] }}{fence} ] }}"#,
+             "things": [ {{ "name": "bakery", "kind": "stall", "at": [20, 4], "size": [3, 2] }},
+                         {{ "name": "well", "kind": "well", "at": [25, 9] }}{fence} ] }}"#,
         rows("g".repeat(30)),
         rows("m".repeat(30))
     );
@@ -221,5 +222,45 @@ fn an_act_on_something_with_no_standing_runs_on_time_as_before() {
     let ada = doer(&mut world, (4.5, 5.5), COMFORT, ghost);
     play_to(&mut world, &mut schedule, 8.1);
     assert_eq!(outcome(&world, ada), Some(Outcome::Done));
+    assert_eq!(at(&world, ada), (4.5, 5.5));
+}
+
+// --- stepping round each other (decided Nov 15: no two stop on one cell; a thing is used by as
+// many as fit round it, and one who finds no room chooses again) ---
+
+#[test]
+fn a_mind_stops_beside_the_other_on_a_cell_nobody_stands_on() {
+    let (mut world, mut schedule) = world(false);
+    let bob = bystander(&mut world, (10.5, 5.5));
+    // Cid already stands on the cell beside Bob nearest Ada.
+    let cid = bystander(&mut world, (9.5, 5.5));
+    let ada = doer(&mut world, (4.5, 5.5), COMFORT, bob);
+    play_to(&mut world, &mut schedule, 4.0);
+    let hers = at(&world, ada);
+    assert_ne!(hers, at(&world, cid));
+    // Beside Bob all the same, on the nearest free cell: the first in reading order of the two.
+    assert_eq!(hers, (9.5, 4.5));
+}
+
+#[test]
+fn one_who_finds_no_room_round_a_thing_does_not_go() {
+    let (mut world, mut schedule) = world(false);
+    // The well stands at its own cell; all eight round it are taken.
+    let well = bystander(&mut world, (25.5, 9.5));
+    for (x, y) in [
+        (24, 8),
+        (25, 8),
+        (26, 8),
+        (24, 9),
+        (26, 9),
+        (24, 10),
+        (25, 10),
+        (26, 10),
+    ] {
+        bystander(&mut world, (x as f32 + 0.5, y as f32 + 0.5));
+    }
+    let ada = doer(&mut world, (4.5, 5.5), EAT, well);
+    play_to(&mut world, &mut schedule, 0.2);
+    assert_eq!(outcome(&world, ada), Some(Outcome::Failed));
     assert_eq!(at(&world, ada), (4.5, 5.5));
 }

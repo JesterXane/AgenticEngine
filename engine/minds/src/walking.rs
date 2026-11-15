@@ -94,6 +94,7 @@ impl Walking {
 
 /// A mind that walks.
 type Walker<'a> = (
+    Entity,
     &'a mut Intent,
     &'a mut Standing,
     &'a mut Walking,
@@ -104,7 +105,8 @@ type Walker<'a> = (
 ///
 /// A game adds it to a step phase, in the decisions set, after `hold` and before
 /// `finish_on_time`, and **without tick rates**: where a walker stands is wanted every step. It
-/// needs the [`GameTime`] and [`Census`] resources. In a world with no map it does nothing.
+/// needs the [`GameTime`] and [`Census`] resources, and reads where everyone stands from the census as
+/// [`take_census`](crate::senses::take_census) last took it: in `setup::add_systems`, a step before. In a world with no map it does nothing.
 pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_>>) {
     let Some(ground) = census.ground() else {
         return;
@@ -113,7 +115,32 @@ pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_
     if !now.is_finite() || ground.speed() <= 0.0 {
         return;
     }
-    minds.for_each(|(intent, standing, walking, whereabouts)| {
+    // The cells others stand on, and those walkers are bound for: no two stop on one cell, and
+    // a way goes round those standing in it (decided Nov 15). Each mind is kept with its own, so
+    // that it doesn't keep clear of itself.
+    let cell = |spot: (f32, f32)| (spot.0.max(0.0) as u32, spot.1.max(0.0) as u32);
+    let mut taken: Vec<(Entity, (u32, u32))> = census
+        .all()
+        .iter()
+        .filter_map(|present| {
+            census
+                .standing_of(present.entity)
+                .map(|stands| (present.entity, cell(stands.at())))
+        })
+        .collect();
+    minds.for_each(|(entity, _, _, walking, _)| {
+        if let Some(&end) = walking.way.last() {
+            taken.push((entity, cell(end)));
+        }
+    });
+    let others = |taken: &[(Entity, (u32, u32))], me: Entity| -> Vec<(u32, u32)> {
+        taken
+            .iter()
+            .filter(|(who, _)| *who != me)
+            .map(|&(_, at)| at)
+            .collect()
+    };
+    minds.for_each(|(entity, intent, standing, walking, whereabouts)| {
         if intent.outcome().is_some() {
             return;
         }
@@ -133,13 +160,16 @@ pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_
                 return;
             }
             if !on_its_way {
-                let Some(way) = ground.path_beside(mine, footprint) else {
+                let Some(way) = ground.path_beside(mine, footprint, &others(&taken, entity)) else {
                     walking.clear();
                     intent.report(Outcome::Failed);
                     return;
                 };
                 walking.clear();
                 walking.up_to = Some(target);
+                if let Some(&end) = way.last() {
+                    taken.push((entity, cell(end)));
+                }
                 walking.way = way;
                 // The act has not begun while it walks: from when it was chosen.
                 walking.moved_at = since;
@@ -168,8 +198,11 @@ pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_
         };
         // A new leg: find its way, or fail it.
         if walking.to != Some(next) || walking.way.is_empty() {
-            match ground.path_to(standing.at(), next) {
+            match ground.path_to(standing.at(), next, &others(&taken, entity)) {
                 Some(way) => {
+                    if let Some(&end) = way.last() {
+                        taken.push((entity, cell(end)));
+                    }
                     walking.to = Some(next);
                     walking.way = way;
                 }

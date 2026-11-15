@@ -2241,7 +2241,7 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 - **A leg ends at the next place's open cell nearest the walker,** the first in reading order among the nearest. Journeys to a thing or a person, and a free cell beside a thing, come with the next parts.
 - **For now a walker counts as in the place it left until it gets to the next,** as before maps. The owner's "in no place" for open country is not built yet: rather than give a mind a region meaning "none" (which would cut the decided limit of 256 regions to 255), the systems where a place matters will go by the map and the eyes one by one, in the parts after this.
 - **What a journey costs when a mind weighs it is still the geography's link cost,** not the length of the walk.
-- **Walkers pass through each other.** Stepping round each other (decided Nov 15) comes later.
+- **Walkers passed through each other at first;** since the sixth part they step round (below).
 
 **Tests** (`tests/walking.rs`, 6): the way round a fence to the market's nearest cell, on open ground, of the length of its steps, and none when the market is walled off; two tiles in the first second, facing the way, still counted in the mill and not moved by the timer; arriving when the way is walked, then in the market and standing still; a leg with no way failing; a pace that makes no sense refused; and without a map the timer moving a mind on time. `tests/on_map.rs` has one more (7): the showcase village on its kept map walks for a game minute, never off open ground, each mind not on its way standing in its region, and at least five having gone some way. They did not build before the code existed. `tests/setup.rs` counts twenty-five systems.
 
@@ -2268,7 +2268,7 @@ A mind with no standing catches and joins in by its region as before.
 
 **Mine, not asked (say if any should be otherwise):**
 - **The way is found once, when the walk begins.** If the other moves meanwhile, the walker goes to where they were and, if they are then out of reach, walks again.
-- **A cell beside a thing is not yet kept for one user:** two may walk to the same cell. Stepping round each other (decided Nov 15) is a later part; until it comes, "as many as fit round it" is not enforced.
+- **A cell beside a thing was not kept for one user at first;** since the sixth part it is (below).
 - **An act's landing went by region at first;** since the fourth part it goes by reach (below).
 
 **Tests** (`tests/approach.rs`, 5): walking up to the one comforted, stopping beside him facing him, and the comfort's eight seconds counted from arrival; eating from the cell beside a stall; starting at once when already beside; an act on someone fenced in failing; and an act on something with no standing running on time. Three failed before the code; the last two pin what must not change. The first run of the code stopped walkers as soon as their cell touched the other's, short of the cell's middle; the tests caught it and it was fixed. `tests/on_map.rs`'s village test changed with the rule: a mind not on a journey is checked against its region only where it stands in a named place, since walking up crosses open country.
@@ -2293,6 +2293,21 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 - **Where a witnessed act happened, for the place feeling and the memory, is still the doer's region,** even when the two stood in open country. Open country as no place for feelings and memories is a later part.
 
 **Tests** (`tests/onlookers.rs`, 1 more, 13): on a map a quarrel is taken, in regard, mood and memory, by the one in the other place who saw it, and by neither of the two at home with their backs turned. It failed before the code.
+
+## The walkable village, map build 4, sixth part: stepping round each other (`walking`, `standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map builds 3 and 4": "They step round each other"; and a thing is used "beside it, as many as fit round it"). On a map:
+
+- **No two stop on one cell.** A way ends on the nearest open cell that nobody stands on and no other walker is bound for: of the next place on a journey, or beside the one acted on. If none is left beside a thing or a person, the act fails and the mind chooses again (the owner's "or chooses again").
+- **A way goes round those standing in it.** The cells others stand on when the way is found are kept clear of, as walls are, through a view of the path grid (`Around`) that drops them; the grid itself is never rebuilt.
+- `Ground::path_to(from, place, taken)` and `path_beside(from, footprint, taken)` take the cells to keep clear of. `walk` gathers them: every counted entity's cell from the census, and the cell each walker is bound for, adding each new way's end as it is found, so that walkers setting off in the same step don't pick the same cell. A mind never keeps clear of itself.
+
+**Mine, not asked (say if any should be otherwise):**
+- **The way is found once, when it begins.** Someone who steps into it afterwards is walked through; a walker who arrives at a cell someone else has since stopped on still stops there. Steering round others while on the move, and the jam watch the owner asked for, come with the showcase on the map, where they can be seen and measured.
+- **`walk` reads where everyone stood a step before** (the census is taken later in the step); on a world's first step it sees nobody.
+- **Things a mind acts on that stand inside a solid footprint** (a stall) take no cell of their own: their cells are walls already.
+
+**Tests:** `tests/walking.rs` 3 more (9): a way round a taken cell and ending on the next free one; two walkers to one place stopping on different cells; a walker's way going round one standing in the fence's gap. `tests/approach.rs` 2 more (7): stopping beside the other on a free cell; and an act on a well with every cell round it taken failing. The walking tests' worlds now take the census before `walk`, as the full schedule does. The four behaviour tests were checked by running them with the avoidance switched off: all four failed, and passed with it on.
 
 ## Open
 
