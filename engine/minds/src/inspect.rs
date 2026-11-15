@@ -19,6 +19,7 @@ use engine_ecs::signal::Asleep;
 use engine_ecs::world::World;
 
 use crate::affordances::Affordances;
+use crate::beliefs::Beliefs;
 use crate::catalogue::Catalogue;
 use crate::data::FeelingsSchema;
 use crate::decisions::{Choice, Doing, Intent, Outcome};
@@ -52,6 +53,18 @@ pub struct PlaceView {
 pub struct RelationshipView {
     pub who: String,
     pub regard: Regard,
+}
+
+/// What an NPC believes of someone: how they were when it last saw or heard, as of now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BeliefView {
+    pub who: String,
+    /// Game seconds since the sighting the belief rests on.
+    pub since: f64,
+    /// Each mood it believes them to feel, by name, as it has faded since.
+    pub moods: Vec<(String, f32)>,
+    /// How well it believes each of their needs to be met, by name.
+    pub needs: Vec<(String, f32)>,
 }
 
 /// Something an NPC remembers.
@@ -107,6 +120,8 @@ pub struct MindView {
     /// The regions it knows, or with no record of what it knows, the ones it has a feeling about.
     pub places: Vec<PlaceView>,
     pub relationships: Vec<RelationshipView>,
+    /// What it believes of others, for an NPC with the beliefs part.
+    pub beliefs: Vec<BeliefView>,
     pub episodes: Vec<EpisodeView>,
     /// How many of the world's entities it knows, and how many there are.
     pub known: Option<(usize, usize)>,
@@ -275,6 +290,37 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
         }
     }
 
+    // What it believes of others, as of now. A belief of someone in sight is shown as stored.
+    let beliefs = match (
+        world.get::<Beliefs>(npc),
+        world.resource::<FeelingsSchema>(),
+    ) {
+        (Some(held), Some(schema)) => {
+            let rates = schema.belief_rates().unwrap_or_default();
+            held.iter()
+                .filter_map(|belief| {
+                    let believed = held.of(belief.who(), now, &rates)?;
+                    let named = |names: &[crate::data::Fading], values: &[f32]| {
+                        names
+                            .iter()
+                            .zip(values)
+                            .map(|(fading, &value)| (fading.name.clone(), value))
+                            .collect()
+                    };
+                    Some(BeliefView {
+                        who: names
+                            .number(belief.who())
+                            .unwrap_or_else(|| format!("number {}", belief.who().0)),
+                        since: (now - belief.seen()).max(0.0),
+                        moods: named(schema.moods(), &believed.moods),
+                        needs: named(schema.drives(), &believed.drives),
+                    })
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+
     let relationships = world
         .get::<Relationships>(npc)
         .map(|held| {
@@ -355,6 +401,7 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
         traits,
         places,
         relationships,
+        beliefs,
         episodes,
         known: known
             .zip(numbers)
@@ -488,6 +535,25 @@ impl MindView {
                 ));
             }
         }
+        if !self.beliefs.is_empty() {
+            lines.push("beliefs:".to_owned());
+            for belief in &self.beliefs {
+                let listed = |values: &[(String, f32)]| -> String {
+                    values
+                        .iter()
+                        .map(|(name, value)| format!("{name} {value:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                lines.push(format!(
+                    "  {}, seen {:.0} s ago: {}; {}",
+                    belief.who,
+                    belief.since,
+                    listed(&belief.moods),
+                    listed(&belief.needs)
+                ));
+            }
+        }
         if !self.episodes.is_empty() {
             lines.push("episodes:".to_owned());
             for episode in &self.episodes {
@@ -556,6 +622,18 @@ impl MindView {
                     ("trust", number(f64::from(regard.trust))),
                     ("affection", number(f64::from(regard.affection))),
                     ("fear", number(f64::from(regard.fear))),
+                ])
+            })
+            .collect();
+        let beliefs = self
+            .beliefs
+            .iter()
+            .map(|belief| {
+                object([
+                    ("who", text(&belief.who)),
+                    ("seen_seconds_ago", number(belief.since)),
+                    ("moods", named(&belief.moods)),
+                    ("needs", named(&belief.needs)),
                 ])
             })
             .collect();
@@ -628,6 +706,7 @@ impl MindView {
             ("traits", named(&self.traits)),
             ("places", Json::Array(places)),
             ("relationships", Json::Array(relationships)),
+            ("beliefs", Json::Array(beliefs)),
             ("episodes", Json::Array(episodes)),
             (
                 "known",

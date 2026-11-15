@@ -8,6 +8,7 @@ use engine_ecs::schedule::{IntoSystem, Schedule};
 use engine_ecs::world::World;
 use engine_minds::Part;
 use engine_minds::affordances::{AffordanceId, Affordances};
+use engine_minds::beliefs::{BeliefRates, Beliefs};
 use engine_minds::data::{FeelingsSchema, KindId, WorldSchema};
 use engine_minds::decisions::{Candidate, Choice, DecisionSettings, Intent, chances, decide};
 use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy};
@@ -19,7 +20,7 @@ use engine_minds::inspect::{INSPECTOR_SET, VillageFeelings, inspect, survey_plac
 use engine_minds::known::{EntityNumbers, KnownEntities, WorldNumber};
 use engine_minds::places::{PlaceFeelings, Whereabouts};
 use engine_minds::relationships::{Regard, Relationships};
-use engine_minds::senses::{Census, Kind, Percepts, SENSES_SET, perceive, take_census};
+use engine_minds::senses::{Census, Kind, Percepts, SENSES_SET, Shown, perceive, take_census};
 use engine_minds::start::StartState;
 use engine_minds::tiers::MindTier;
 use engine_minds::trace::ChoiceTrace;
@@ -480,6 +481,88 @@ fn a_view_reads_as_lines_of_text() {
     );
 }
 
+// --- beliefs ---
+
+/// Ada, who saw Bo 0.6 afraid and 0.4 fed at ten seconds, and not since.
+fn ada_who_saw_bo(world: &mut World) -> Entity {
+    let ada = ada(world);
+    let mut shown = Shown::NOTHING;
+    shown.moods[0] = 0.6;
+    shown.drives[0] = 0.4;
+    let mut beliefs = Beliefs::default();
+    beliefs.see(&[(named("bo").0, shown)], 10.0, &BeliefRates::STILL);
+    beliefs.see(&[], 10.0, &BeliefRates::STILL);
+    world.insert(ada, beliefs);
+    ada
+}
+
+#[test]
+fn the_view_lists_what_the_npc_believes_of_others() {
+    let mut world = world();
+    let ada = ada_who_saw_bo(&mut world);
+    set_time(&mut world, 106.0);
+    let view = inspect(&world, ada).unwrap();
+    assert_eq!(view.beliefs.len(), 1);
+    let of_bo = &view.beliefs[0];
+    assert_eq!(of_bo.who, "bo");
+    assert_eq!(of_bo.since, 96.0);
+    assert_eq!(of_bo.moods.len(), 1);
+    assert_eq!(of_bo.moods[0].0, "afraid");
+    assert!(close(of_bo.moods[0].1, 0.6));
+    assert_eq!(of_bo.needs[0].0, "fed");
+    assert!(close(of_bo.needs[0].1, 0.4));
+    // In words, and as JSON.
+    let lines = view.lines();
+    let at = lines.iter().position(|line| line == "beliefs:").unwrap();
+    assert_eq!(lines[at + 1], "  bo, seen 96 s ago: afraid 0.60; fed 0.40");
+    let parsed = json::parse(&view.to_json()).unwrap();
+    let beliefs = parsed
+        .get("beliefs")
+        .and_then(|held| held.as_array())
+        .unwrap();
+    assert_eq!(beliefs.len(), 1);
+    assert_eq!(
+        beliefs[0].get("who").and_then(|who| who.as_str()),
+        Some("bo")
+    );
+    assert_eq!(
+        beliefs[0]
+            .get("seen_seconds_ago")
+            .and_then(|ago| ago.as_u64()),
+        Some(96)
+    );
+}
+
+#[test]
+fn a_believed_mood_is_shown_as_it_has_faded() {
+    // The same, in a world whose fear has a half-life of 96 seconds and whose minds hold
+    // beliefs: a half-life after the sighting, half as afraid.
+    let mut world = world();
+    world.insert_resource(
+        FeelingsSchema::parse(
+            r#"{ "drives": [ { "name": "fed", "half_life_seconds": 1000 } ],
+                 "moods": [ { "name": "afraid", "half_life_seconds": 96 } ],
+                 "traits": ["bold"],
+                 "beliefs": { "linger_half_seconds": 30 } }"#,
+        )
+        .unwrap(),
+    );
+    let ada = ada_who_saw_bo(&mut world);
+    set_time(&mut world, 106.0);
+    let view = inspect(&world, ada).unwrap();
+    assert!(close(view.beliefs[0].moods[0].1, 0.3));
+    assert!(close(view.beliefs[0].needs[0].1, 0.4));
+}
+
+#[test]
+fn a_mind_without_the_part_has_no_beliefs_to_list() {
+    let mut world = world();
+    let ada = ada(&mut world);
+    let view = inspect(&world, ada).unwrap();
+    assert!(view.beliefs.is_empty());
+    assert!(!view.lines().iter().any(|line| line == "beliefs:"));
+}
+
 #[test]
 fn a_view_reads_as_json() {
     let (mut world, mut schedule, ada, _bakery) = deciding_world();
@@ -523,6 +606,7 @@ fn a_view_reads_as_json() {
         "traits",
         "places",
         "relationships",
+        "beliefs",
         "episodes",
         "perceives",
     ] {
