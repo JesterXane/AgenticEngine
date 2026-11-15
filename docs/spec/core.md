@@ -340,6 +340,15 @@ Tests: `tests/aim_look.rs` (step 7: lock-on off by default, a still view stays s
 - **My details:** bones have uniform positive scale and no shear (a flip mirrors the bend); the bend is in world terms; a forearm whose origin isn't on its upper bone's x axis is allowed for.
 - Tests (`engine/core/tests/ik.rs`, run Nov 12 at 3c-A's gate, passing): reachable targets met within 1e-9 with the joint kept, out of reach pointing straight, the bend's side, mix 0 bit for bit and 0.5 halfway, aim under a turned parent, constraints in order reproducing themselves; FABRIK meeting a reachable target with lengths and root kept, stretching straight out of reach, and keeping its joint limits; FABRIK and CCD both reaching a set of reachable targets; CCD keeping its limits and leaving the chain alone with no passes; a musket aimed while walking pointing at its target on all 600 steps and replaying bit for bit. In `engine-render`'s `tests/rig.rs`, the drawn muzzle sits where the world pose puts it.
 
+## Secondary motion (`secondary`, Nov 15)
+
+`DECISIONS.md`, 2026-11-15, "the wanderer rebuilt as a rigged body with simulated clothing": springy bone chains for cloth, hoods, capes, hair, tails and hanging things, run after the clip and IK each fixed step.
+
+- **`Chain::new(skeleton, bones, tip, Settings)`**: bones each a child of the one before, a tip in the last bone's frame; `with_colliders` adds circles on bones the points are kept out of.
+- **`Chain::step(skeleton, pose, root, dt, wind)`**: Verlet points at each joint after the first and the tip: carried motion less `damping`, gravity and `wind` × the wind setting, a `stiffness` pull toward the animated joints; `iterations` passes restoring the animated segment lengths from the pinned root and pushing points out of colliders; then each bone turned toward its next point in its parent's frame (so a mirrored rig moves the same in the world), within `limit` of its animated rotation.
+- **`Chain::reset`** starts it at rest on the next pose, for a cut.
+- `Settings::default()` is cloth: stiffness 0.08, damping 0.12, gravity 2000 down, wind 1, 4 passes, within a right angle.
+
 ## The beat grid (3d step 3, Nov 12)
 
 `engine/core/src/beat_grid.rs`; `DECISIONS.md`, "3d's remaining parts, the design questions" (Q4: beats predicted from the grid); checklist trait 30.

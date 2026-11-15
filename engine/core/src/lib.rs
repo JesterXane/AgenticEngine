@@ -16,6 +16,7 @@ pub mod math;
 pub mod rng;
 pub mod scaled_clock;
 pub mod scene;
+pub mod secondary;
 pub mod sha256;
 pub mod shake;
 pub mod skeleton;
