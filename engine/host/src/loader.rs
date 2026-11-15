@@ -17,17 +17,32 @@
 //!   that won't decode fails its group without retrying (fetching it again won't help).
 //! - **Progress:** bytes received against the packs' sizes, then files decoded
 //!   ([`Progress`]). Optional groups failing don't block the game ([`Loader::blocking_failure`]).
+//! - **Sizes:** a pack's size is given when the game is built, or, when the game is compiled
+//!   before its packs are made, learned from the pack's own index (track G, packaging a game
+//!   outside the engine, Q6 (a)): from its first bytes ([`Loader::fetch_head`]), or at the latest
+//!   when it arrives whole. Until then its bytes count toward nothing.
 
-use crate::pack::Pack;
+use crate::pack::{Pack, read_index};
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_platform::timing::Clock;
 use std::collections::VecDeque;
 
-/// A pack file in a group, and its size in bytes (known when it is built), for progress.
+/// A pack file in a group, and its size in bytes for progress: known when it is built, or 0 to
+/// learn it from the pack's index ([`PackSpec::size_from_index`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackSpec {
     pub file: String,
     pub size: u64,
+}
+
+impl PackSpec {
+    /// A pack whose size the loader learns from its index as its first bytes arrive.
+    pub fn size_from_index(file: &str) -> PackSpec {
+        PackSpec {
+            file: file.to_owned(),
+            size: 0,
+        }
+    }
 }
 
 /// A named group of packs. An optional group that fails doesn't block the game.
@@ -124,6 +139,18 @@ struct PackData {
     spec: PackSpec,
     state: PackState,
     failures: u32,
+    /// The size from the pack's index, for a pack built without one.
+    learned: Option<u64>,
+}
+
+impl PackData {
+    /// Its size for progress, once known.
+    fn size(&self) -> Option<u64> {
+        match self.spec.size {
+            0 => self.learned,
+            given => Some(given),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -153,6 +180,7 @@ impl Loader {
                         spec: p.clone(),
                         state: PackState::Waiting,
                         failures: 0,
+                        learned: None,
                     })
                     .collect(),
                 spec,
@@ -244,6 +272,23 @@ impl Loader {
         }
     }
 
+    /// The first bytes of a pack being fetched (all of them so far). Once they hold the pack's
+    /// index, a pack built without a size takes its size from it. Returns whether the pack's
+    /// size is known, so the fetcher can stop reporting heads. Bytes that aren't a pack teach
+    /// nothing; the whole download fails when it arrives.
+    pub fn fetch_head(&mut self, file: &str, head: &[u8]) -> bool {
+        let Some(pack) = self.pack_mut(file) else {
+            return false;
+        };
+        if pack.size().is_none()
+            && matches!(pack.state, PackState::Fetching { .. })
+            && let Ok(index) = read_index(head)
+        {
+            pack.learned = Some(index.total);
+        }
+        pack.size().is_some()
+    }
+
     /// A pack arrived whole. One that isn't a pack, or is cut short, counts as a failure.
     pub fn fetch_done(&mut self, file: &str, bytes: Vec<u8>, now_ns: u64) {
         match Pack::parse(bytes) {
@@ -251,6 +296,9 @@ impl Loader {
                 if let Some(data) = self.pack_mut(file)
                     && matches!(data.state, PackState::Fetching { .. })
                 {
+                    if data.size().is_none() {
+                        data.learned = Some(pack.index().total);
+                    }
                     data.state = PackState::Decoding {
                         pack: Box::new(pack),
                         verified: 0,
@@ -435,18 +483,22 @@ impl Loader {
         };
         let mut progress = Progress::default();
         for pack in &self.groups[g].packs {
-            progress.total += pack.spec.size;
+            // A pack whose size isn't known yet counts toward nothing.
+            let Some(size) = pack.size() else {
+                continue;
+            };
+            progress.total += size;
             match &pack.state {
                 PackState::Fetching { received } => progress.received += received,
                 PackState::Decoding {
                     pack: p, decoded, ..
                 } => {
-                    progress.received += pack.spec.size;
+                    progress.received += size;
                     progress.decoded += *decoded as u64;
                     progress.to_decode += p.index().entries.len() as u64;
                 }
                 PackState::Ready { pack: p } => {
-                    progress.received += pack.spec.size;
+                    progress.received += size;
                     let n = p.index().entries.len() as u64;
                     progress.decoded += n;
                     progress.to_decode += n;
@@ -517,6 +569,12 @@ impl StateHash for Loader {
                         5u8.hash_state(hasher);
                         error.as_bytes().to_vec().hash_state(hasher);
                     }
+                }
+                // A size learned from the pack's index, written only once there is one, so a
+                // load whose sizes were all given hashes as it did before sizes could be learned.
+                if let Some(learned) = pack.learned {
+                    6u8.hash_state(hasher);
+                    learned.hash_state(hasher);
                 }
             }
         }
