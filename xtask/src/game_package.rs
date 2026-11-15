@@ -753,6 +753,19 @@ pub fn write_packs(
     Ok(written)
 }
 
+// ---------------------------------------------------------------------------------------------
+// The ship gate first (step E7): `asset-ship-check` on the game's art folder, every run, and any
+// finding stops packaging (`DECISIONS.md`, 2026-11-10, Q35; 2026-11-12, "Track G, M15 checking
+// code-drawn assets": "packaging for a store refuses each of these once it reads the game's
+// art"). When clean, the gate writes the disclosure draft beside the art for the owner (Q37).
+// ---------------------------------------------------------------------------------------------
+
+/// Runs the ship gate on `art`; any finding stops packaging, and the error lists them all.
+pub fn ship_gate(art: &Path) -> Result<String, String> {
+    crate::asset::ship_check(&crate::asset::Art::new(art))
+        .map_err(|findings| format!("the ship gate stops packaging:\n{findings}"))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1281,5 +1294,72 @@ files = ["data/strings.txt"]
         let error = pack_contents(&game, &pack, &game.join("target/atlases")).unwrap_err();
         assert!(error.contains("nowhere.txt"), "{error}");
         let _ = std::fs::remove_dir_all(&game);
+    }
+
+    // The ship gate first (step E7), on M15's own art fixtures.
+
+    #[test]
+    fn a_clean_art_folder_passes_the_gate_and_gets_its_disclosure_draft() {
+        use crate::asset::tests::{BOTTLE, art, kept_log, put};
+        use crate::comfy_runner::tests::VIEW_PNG;
+        let art = art("package-gate-clean");
+        // The test lamp is drawn in code with no log yet, which the gate refuses: without it,
+        // the folder holds one kept master with the owner's pick.
+        std::fs::remove_file(art.recipes().join("prop/test-lamp.recipe.toml")).unwrap();
+        put(&art, "masters/prop/test-bottle-1.png", VIEW_PNG);
+        put(
+            &art,
+            "masters/prop/test-bottle.prov.toml",
+            kept_log(BOTTLE, VIEW_PNG, "test-bottle-1.png").as_bytes(),
+        );
+        let said = ship_gate(&art.root).unwrap();
+        assert!(said.contains("ready to ship"), "{said}");
+        assert!(art.root.join("disclosure.draft.md").is_file());
+        let _ = std::fs::remove_dir_all(&art.root);
+    }
+
+    #[test]
+    fn a_master_without_the_owners_pick_stops_packaging() {
+        use crate::asset::tests::{BOTTLE, art, kept_log, put};
+        use crate::comfy_runner::tests::VIEW_PNG;
+        let art = art("package-gate-no-pick");
+        std::fs::remove_file(art.recipes().join("prop/test-lamp.recipe.toml")).unwrap();
+        put(&art, "masters/prop/test-bottle-1.png", VIEW_PNG);
+        // The log as the run left it: generated, but never selected by the owner.
+        let kept = kept_log(BOTTLE, VIEW_PNG, "test-bottle-1.png");
+        let unpicked = &kept[..kept.rfind("[[event]]").unwrap()];
+        put(
+            &art,
+            "masters/prop/test-bottle.prov.toml",
+            unpicked.as_bytes(),
+        );
+        let error = ship_gate(&art.root).unwrap_err();
+        assert!(
+            error.starts_with("the ship gate stops packaging:\n"),
+            "{error}"
+        );
+        assert!(error.contains("stop this art from shipping"), "{error}");
+        assert!(!art.root.join("disclosure.draft.md").exists());
+        let _ = std::fs::remove_dir_all(&art.root);
+    }
+
+    #[test]
+    fn a_code_drawn_asset_with_no_log_stops_packaging() {
+        let art = crate::asset::tests::art("package-gate-code");
+        let error = ship_gate(&art.root).unwrap_err();
+        assert!(
+            error.contains("`test-lamp` is drawn in code and has no log yet"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(&art.root);
+    }
+
+    #[test]
+    fn a_missing_art_folder_stops_packaging() {
+        let error = ship_gate(Path::new("/no/such/game/art")).unwrap_err();
+        assert!(
+            error.starts_with("the ship gate stops packaging:"),
+            "{error}"
+        );
     }
 }
