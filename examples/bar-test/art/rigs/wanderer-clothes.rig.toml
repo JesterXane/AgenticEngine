@@ -1,0 +1,66 @@
+# The rebuilt wanderer's clothes (DECISIONS.md, 2026-11-15, "the wanderer rebuilt as a rigged body
+# with simulated clothing"): cut from the builder's pick of the dressed picture, painted over the
+# base body in the same pose, and hung on bones of the body's rig (parents named here are the
+# body's: torso, head, near-forearm, far-forearm). The cloak and the cape are bands on bone chains
+# that the engine's secondary motion swings; each lower band runs up under the one above, so a bend
+# shows painted cloth. Outlines and pivots are in the master's pixels (768 by 1024); parts are
+# listed front to back.
+format = 1
+id = "wanderer-clothes"
+master = "masters/character/bt-wanderer-dressed-1.png"
+master_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+class = "character"
+
+[[part]]
+id = "near-hand"
+parent = "near-forearm"
+pivot = [395, 594]
+outline = [[368, 590], [412, 590], [420, 600], [421, 650], [410, 662], [378, 660], [368, 640]]
+
+[[part]]
+id = "far-hand"
+parent = "far-forearm"
+pivot = [446, 545]
+outline = [[430, 540], [460, 540], [462, 575], [452, 592], [432, 590], [428, 560]]
+
+[[part]]
+id = "lantern"
+parent = "far-hand"
+pivot = [448, 575]
+outline = [[428, 572], [468, 568], [478, 600], [480, 690], [472, 708], [432, 708], [428, 690], [426, 600]]
+
+[[part]]
+id = "hood"
+parent = "head"
+pivot = [360, 240]
+outline = [[296, 44], [445, 44], [456, 56], [440, 64], [405, 64], [394, 80], [390, 110], [387, 160], [386, 250], [394, 262], [340, 258], [300, 242], [284, 238], [288, 200], [279, 188], [276, 110], [284, 68]]
+
+[[part]]
+id = "cape-upper"
+parent = "torso"
+pivot = [300, 252]
+outline = [[280, 236], [330, 246], [380, 258], [405, 260], [442, 250], [458, 262], [460, 335], [440, 330], [418, 300], [398, 288], [360, 282], [322, 285], [305, 305], [302, 470], [240, 470], [246, 400], [254, 330], [252, 290], [262, 255]]
+
+[[part]]
+id = "cape-lower"
+parent = "cape-upper"
+pivot = [272, 450]
+outline = [[244, 430], [304, 430], [300, 600], [294, 800], [298, 846], [220, 846], [224, 800], [234, 600]]
+
+[[part]]
+id = "cloak-top"
+parent = "torso"
+pivot = [370, 268]
+outline = [[300, 262], [340, 260], [398, 262], [445, 262], [466, 300], [476, 420], [478, 480], [300, 480]]
+
+[[part]]
+id = "cloak-mid"
+parent = "cloak-top"
+pivot = [370, 465]
+outline = [[296, 450], [480, 450], [482, 700], [292, 700]]
+
+[[part]]
+id = "cloak-hem"
+parent = "cloak-mid"
+pivot = [365, 685]
+outline = [[290, 670], [484, 670], [484, 800], [432, 806], [426, 874], [258, 876], [238, 846], [240, 800]]

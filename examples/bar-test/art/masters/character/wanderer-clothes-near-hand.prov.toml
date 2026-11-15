@@ -1,0 +1,26 @@
+format = 1
+asset = "wanderer-clothes-near-hand"
+recipe_hash = "c1dff6a0b347dd1d"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-near-hand-1.png"
+sha256 = "fcb859529f91dd1c2608c4873fa2a47f793e1b92de5d9bc085a0f7050e8ab5f3"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "near-hand"
+crop = [352, 574, 85, 104]
+scale = 8
+outline = [[368, 590], [412, 590], [420, 600], [421, 650], [410, 662], [378, 660], [368, 640]]
+extend = []

@@ -1,0 +1,41 @@
+format = 1
+asset = "wanderer-clothes-lantern"
+recipe_hash = "c1dff6a0b347dd1d"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-lantern-1.png"
+sha256 = "82ec369f0451e408cef3f803bc3ce579ca0e735dbb64df9b355db5ef4db49781"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "lantern"
+crop = [404, 530, 100, 211]
+scale = 4
+outline = [[425, 546], [490, 546], [492, 600], [486, 725], [425, 725], [420, 600]]
+extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-lantern-2.png"
+sha256 = "549b7049b21b8fbbd5aae3681cd7b45cae84f364a3c8a0e640c750945522733d"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "lantern"
+crop = [410, 552, 86, 172]
+scale = 5
+outline = [[428, 572], [468, 568], [478, 600], [480, 690], [472, 708], [432, 708], [428, 690], [426, 600]]
+extend = []

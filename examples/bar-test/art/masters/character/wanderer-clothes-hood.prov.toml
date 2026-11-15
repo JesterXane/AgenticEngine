@@ -1,0 +1,26 @@
+format = 1
+asset = "wanderer-clothes-hood"
+recipe_hash = "c1dff6a0b347dd1d"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-hood-1.png"
+sha256 = "380df0732b7526671ef2ff9dfef234982c7b4160757e3588c61f4227cbe15ea4"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "hood"
+crop = [262, 31, 203, 247]
+scale = 4
+outline = [[296, 44], [445, 44], [456, 56], [440, 64], [405, 64], [394, 80], [390, 110], [387, 160], [386, 250], [394, 262], [340, 258], [300, 242], [284, 238], [288, 200], [279, 188], [276, 110], [284, 68]]
+extend = []

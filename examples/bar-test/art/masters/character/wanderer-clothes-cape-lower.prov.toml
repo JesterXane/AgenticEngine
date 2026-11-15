@@ -1,0 +1,26 @@
+format = 1
+asset = "wanderer-clothes-cape-lower"
+recipe_hash = "c1dff6a0b347dd1d"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-cape-lower-1.png"
+sha256 = "8032713f108b62fe9700b2b1faf73c9b2a9c594262b8965f2704c7ab2e2bd1e2"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "cape-lower"
+crop = [209, 414, 111, 448]
+scale = 2
+outline = [[244, 430], [304, 430], [300, 600], [294, 800], [298, 846], [220, 846], [224, 800], [234, 600]]
+extend = []

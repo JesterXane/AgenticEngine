@@ -1,0 +1,41 @@
+format = 1
+asset = "wanderer-clothes-cloak-mid"
+recipe_hash = "c1dff6a0b347dd1d"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-cloak-mid-1.png"
+sha256 = "ff4b273b2d77d8f31429cf4c6c8379e30cec678235d4731fb3d03f98101f96bc"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "cloak-mid"
+crop = [276, 434, 222, 282]
+scale = 3
+outline = [[296, 450], [480, 450], [482, 700], [292, 700]]
+extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-cloak-mid-2.png"
+sha256 = "784be5d5942bcc9d7408d3b84dd1c294b85f6bf311a0d3ae795d1c2c81868a58"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "cloak-mid"
+crop = [276, 434, 222, 282]
+scale = 3
+outline = [[296, 450], [480, 450], [482, 700], [292, 700]]
+extend = []

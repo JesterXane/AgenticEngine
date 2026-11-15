@@ -1,0 +1,29 @@
+# The rebuilt wanderer dressed (docs/design/bar-test.md, step 6; DECISIONS.md, 2026-11-15, "the
+# wanderer rebuilt as a rigged body with simulated clothing"): the picked base body given a hood, a
+# long cloak, a short cape and a lantern, painted over it in the same pose (klein's edit, the body
+# its reference), so each garment can be cut from where the two pictures differ and hung on bones.
+format = 1
+id = "bt-wanderer-dressed"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The base body, exactly as posed, dressed in a hood, a long cloak, a short cape over the shoulders, and holding a small glowing lantern in its near hand."
+seed = 3901
+
+[model]
+workflow = "templates/flux2-klein-base-4b-edit-cutout.api.json"
+workflow_sha256 = "bd1afb57b5ad524b00410ae89592550dd5c2fa913b5c93314fd2b3f80a3ae808"
+reference = "50af442075f2c9a4ef40f6c670a98686bd3cfeec7534fa075985c480ef16fbda"
+prompt = "the same character in exactly the same pose, the same size and the same place in the picture, the same face, hair, hands and shoes, now dressed for travel: a deep blue hooded long cloak hanging from the shoulders to just below the knees, open at the front so the arms, hands and lower legs stay visible, the hood up and loosely framing the face, a short moss green cape over the shoulders on top of the cloak, and a small old brass lantern with a warm glow hanging from the near hand by its handle; luminous hand-painted digital painting, painterly brush strokes, soft cool dusk light, side-on, on a plain flat light grey background"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, different pose, different person, moved, extra limbs, cropped, background scenery, bag, weapon, armour"
+width = 768
+height = 1024
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
+reference = { node = "90", input = "image" }

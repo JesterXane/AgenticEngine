@@ -1,0 +1,26 @@
+format = 1
+asset = "wanderer-clothes-cloak-top"
+recipe_hash = "c1dff6a0b347dd1d"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "wanderer-clothes-cloak-top-1.png"
+sha256 = "2deda0728d3c2d3a040cad49d3f034f3b081a9a048d6643084d4357f9ce58691"
+from = "masters/character/bt-wanderer-dressed-1.png"
+from_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+rig = "wanderer-clothes"
+part = "cloak-top"
+crop = [284, 244, 201, 252]
+scale = 4
+outline = [[300, 262], [340, 260], [398, 262], [445, 262], [466, 300], [476, 420], [478, 480], [300, 480]]
+extend = []

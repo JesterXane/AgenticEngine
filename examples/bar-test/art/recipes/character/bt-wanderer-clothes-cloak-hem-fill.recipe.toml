@@ -1,0 +1,29 @@
+# Paints the hidden region of the rebuilt wanderer's cloak-hem, the area another garment covers in the
+# picked dressed picture (docs/design/bar-test.md, "The part cutter"; DECISIONS.md, 2026-11-15,
+# "the wanderer rebuilt as a rigged body with simulated clothing"). The reference is the cut part;
+# the template keeps its own pixels exactly and repaints its seeded hidden area from step 8 of 20.
+format = 1
+id = "bt-wanderer-clothes-cloak-hem-fill"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The cloak's hem, its top under the middle filled as the cloak."
+seed = 3956
+
+[model]
+workflow = "templates/flux2-klein-base-4b-inpaint.api.json"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+reference = "aa2dd837c876ebf284d36e8e6993c70a31e4a49f01a6a7c3f7c0dfa174bac226"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a deep blue hooded travelling cloak of soft heavy wool, its folds hanging straight down, the cloth continuing smoothly, down to its hem"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, hand, lantern, green, cape, leg"
+width = 832
+height = 720
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
+reference = { node = "90", input = "image" }
