@@ -8,11 +8,13 @@
 //! scene built once and moved each step so the host interpolates between steps.
 
 use crate::cutout::Rig;
-use crate::wanderer;
+use crate::{thorn_beetle, wanderer};
 use engine_core::animation::{Clip, ClipId, Player, Switch, Transition};
 use engine_core::bone_clip::{BoneClip, animate};
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
+use engine_core::scaled_clock::ScaledClock;
 use engine_core::skeleton::{Pose, Skeleton};
+use engine_core::timeline::Playhead;
 use engine_host::{Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, Button, InputFrame, Key, PadButton, PadSlot};
 use engine_platform::viewport::{Fit, Viewport};
@@ -22,8 +24,8 @@ use engine_render::gpu::Gpu;
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
 use engine_render::renderer::Renderer;
-use engine_render::rig::{RigNodes, add_rig, add_slots, sync};
-use engine_render::scene::{Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::rig::{RigNodes, add_rig, add_slots};
+use engine_render::scene::{NodeId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
 use engine_render::transform::Transform;
 
 /// The fixed step.
@@ -235,76 +237,201 @@ impl Hero {
     }
 }
 
+/// The thorn-beetle on the ledge: where it is, which way it faces, and its clips' times.
+pub struct Beetle {
+    /// Its root's x (the ground under its body).
+    pub x: f64,
+    /// 1 facing right, −1 left.
+    pub facing: f64,
+    /// Seconds into its patrol clip (it keeps its phase through a turn).
+    patrol: f64,
+    /// Seconds into a turn, while it turns.
+    turning: Option<f64>,
+}
+
+impl Beetle {
+    fn new() -> Beetle {
+        Beetle {
+            x: LEDGE.0 + LEDGE.2 * 0.6,
+            facing: -1.0,
+            patrol: 0.0,
+            turning: None,
+        }
+    }
+
+    /// Its body's box (top-left, size): the shell and belly, not the thorns' tips or the legs.
+    pub fn body(&self) -> ((f64, f64), (f64, f64)) {
+        (
+            (
+                self.x - BEETLE_BOX.0 * 0.5,
+                LEDGE.1 - BEETLE_BOX.1 - BEETLE_LIFT,
+            ),
+            BEETLE_BOX,
+        )
+    }
+}
+
+/// The beetle's rig scale (about 150 long on screen), how much faster than written its patrol
+/// plays (so it carries it 48 a second), how far in from the ledge's ends it turns, and its body's
+/// box (width, height) and how far that sits above the ledge.
+pub const BEETLE_SCALE: f64 = 0.16;
+const BEETLE_RATE: f64 = 2.5;
+const BEETLE_MARGIN: f64 = 140.0;
+const BEETLE_BOX: (f64, f64) = (124.0, 66.0);
+const BEETLE_LIFT: f64 = 14.0;
+const BEETLE_LAYER: i32 = 8;
+
+/// Lives, the hit-stop (seconds, time scale) and the safe time after a hit, and the hop a hit gives
+/// (half a jump): the sample game's, at this scale.
+pub const LIVES: u32 = 3;
+const HIT_STOP: (f64, f64) = (0.25, 0.1);
+const SAFE_TIME: f64 = 1.0;
+const HURT_HOP: f64 = 630.0;
+/// Seconds from losing the last life to the restart.
+const OVER_TIME: f64 = 1.2;
+/// How far the wanderer's box is drawn in for touching the beetle, so a graze isn't a hit.
+const TOUCH_INSET: f64 = 8.0;
+
+/// The HUD's lantern icons: their size on screen and where the first sits.
+const ICON_SCALE: f64 = 0.28;
+const ICON_AT: (f64, f64) = (48.0, 40.0);
+
 /// The game's state and its scene.
 pub struct Vignette {
     pub scene: Scene,
     pub camera: Camera,
     pub hero: Hero,
+    pub beetle: Beetle,
+    pub lives: u32,
+    /// The scaled clock: a hit's hit-stop slows the world.
+    clock: ScaledClock,
+    /// The safe time after a hit, while it runs.
+    safe: Option<Playhead>,
+    /// Seconds since the last life was lost, until the restart.
+    over: Option<f64>,
     solids: Vec<Solid>,
     w_skeleton: Skeleton,
     w_clips: [BoneClip; 4],
     w_timing: [Clip<(), ()>; 4],
     w_rig: RigNodes,
-    /// Seconds played.
+    b_skeleton: Skeleton,
+    b_clips: [BoneClip; 3],
+    b_rig: RigNodes,
+    /// The lantern icons, one a life.
+    icons: Vec<NodeId>,
+    /// Seconds played (real time).
     pub time: f64,
 }
 
 /// Where the wanderer starts: a little in from the left, on the floor.
 const START: (f64, f64) = (240.0, FLOOR - HERO_SIZE.1);
 
+/// The camera's rig: a window and push zone along x with a spring, the level's bounds.
+fn camera_rig() -> CameraRig {
+    CameraRig {
+        x: AxisRig {
+            window: 120.0,
+            push_zone: 40.0,
+            smoothing: Smoothing::Spring { omega: 6.0 },
+            ..AxisRig::default()
+        },
+        y: AxisRig {
+            window: 200.0,
+            one_sided: OneSided::Both,
+            platform_snap: true,
+            smoothing: Smoothing::Lerp {
+                remaining_after_1s: 0.02,
+            },
+            ..AxisRig::default()
+        },
+        bounds: Some(Bounds {
+            min: (0.0, 0.0),
+            max: (WIDTH, VIEW.1),
+        }),
+        ..CameraRig::default()
+    }
+}
+
+fn hero_at_start(skeleton: &Skeleton) -> Hero {
+    Hero {
+        pos: START,
+        vel: (0.0, 0.0),
+        on_ground: true,
+        facing: 1.0,
+        player: Player::new(wanderer::IDLE),
+        left: skeleton.setup_pose(),
+        pose: skeleton.setup_pose(),
+    }
+}
+
 impl Vignette {
     pub fn new() -> Vignette {
         let mut scene = Scene::new();
         backdrop(&mut scene);
         let w_skeleton = wanderer::skeleton();
-        let mut at = Transform::at(START.0 + HERO_SIZE.0 * 0.5, START.1 + HERO_SIZE.1);
-        at.scale = (HERO_SCALE, HERO_SCALE);
-        let w_rig = add_rig(&mut scene, Pass::World, None, HERO_LAYER, at, &w_skeleton);
+        let w_rig = add_rig(
+            &mut scene,
+            Pass::World,
+            None,
+            HERO_LAYER,
+            Transform::IDENTITY,
+            &w_skeleton,
+        );
         add_slots(&mut scene, &w_rig, &wanderer::slots(), &[&wanderer::skin()]);
-        let rig = CameraRig {
-            x: AxisRig {
-                window: 120.0,
-                push_zone: 40.0,
-                smoothing: Smoothing::Spring { omega: 6.0 },
-                ..AxisRig::default()
-            },
-            y: AxisRig {
-                window: 200.0,
-                one_sided: OneSided::Both,
-                platform_snap: true,
-                smoothing: Smoothing::Lerp {
-                    remaining_after_1s: 0.02,
-                },
-                ..AxisRig::default()
-            },
-            bounds: Some(Bounds {
-                min: (0.0, 0.0),
-                max: (WIDTH, VIEW.1),
-            }),
-            ..CameraRig::default()
-        };
-        let hero = Hero {
-            pos: START,
-            vel: (0.0, 0.0),
-            on_ground: true,
-            facing: 1.0,
-            player: Player::new(wanderer::IDLE),
-            left: w_skeleton.setup_pose(),
-            pose: w_skeleton.setup_pose(),
-        };
-        let camera = Camera::new(rig, hero.center());
-        scene.teleport_view(View::from_camera(&camera));
-        Vignette {
+        let b_skeleton = thorn_beetle::RIG.skeleton();
+        let b_rig = add_rig(
+            &mut scene,
+            Pass::World,
+            None,
+            BEETLE_LAYER,
+            Transform::IDENTITY,
+            &b_skeleton,
+        );
+        add_slots(
+            &mut scene,
+            &b_rig,
+            &thorn_beetle::RIG.slots(),
+            &[&thorn_beetle::RIG.skin()],
+        );
+        let icons = (0..LIVES).map(|i| add_icon(&mut scene, i)).collect();
+        let hero = hero_at_start(&w_skeleton);
+        let camera = Camera::new(camera_rig(), hero.center());
+        let mut vignette = Vignette {
             scene,
             camera,
             hero,
+            beetle: Beetle::new(),
+            lives: LIVES,
+            clock: ScaledClock::new(),
+            safe: None,
+            over: None,
             solids: solids(),
             w_clips: wanderer::bone_clips(),
             w_timing: wanderer::timing(),
             w_skeleton,
             w_rig,
+            b_clips: thorn_beetle::bone_clips(),
+            b_skeleton,
+            b_rig,
+            icons,
             time: 0.0,
-        }
+        };
+        vignette.restart();
+        vignette
+    }
+
+    /// Back to the start: the wanderer on the floor at the left with every life, the beetle on its
+    /// ledge, the camera on the wanderer; everything placed without blending (a cut).
+    pub fn restart(&mut self) {
+        self.hero = hero_at_start(&self.w_skeleton);
+        self.beetle = Beetle::new();
+        self.lives = LIVES;
+        self.clock = ScaledClock::new();
+        self.safe = None;
+        self.over = None;
+        self.camera = Camera::new(camera_rig(), self.hero.center());
+        self.scene.teleport_view(View::from_camera(&self.camera));
+        self.place(true);
     }
 
     /// Plays `clip` on the wanderer, blending from where it is, unless it already plays.
@@ -325,13 +452,24 @@ impl Vignette {
         );
     }
 
-    /// One fixed step: input, movement, the wanderer's clip, the camera, the scene.
+    /// One fixed step: input, movement, the beetle, a touch of it, the clips, the camera, the
+    /// scene.
     pub fn step(&mut self, input: &InputFrame<Action>) {
-        let dt = STEP;
-        self.time += dt;
-        let run = f64::from(u8::from(input.held(Action::Right)))
-            - f64::from(u8::from(input.held(Action::Left)));
-        let jump = input.presses(Action::Jump) > 0;
+        self.time += STEP;
+        // Scaled seconds: a hit's hit-stop slows everything but the clock itself.
+        let dt = self.clock.advance(STEP);
+        if let Some(over) = &mut self.over {
+            *over += STEP;
+            if *over >= OVER_TIME {
+                self.restart();
+                return;
+            }
+        }
+        let playing = self.over.is_none();
+        let held = |action| playing && input.held(action);
+        let run =
+            f64::from(u8::from(held(Action::Right))) - f64::from(u8::from(held(Action::Left)));
+        let jump = playing && input.presses(Action::Jump) > 0;
         let was_on_ground = self.hero.on_ground;
         {
             let hero = &mut self.hero;
@@ -350,6 +488,31 @@ impl Vignette {
             let dy = hero.vel.1 * dt;
             let hit = move_axis(&self.solids, &mut hero.pos, &mut hero.vel, HERO_SIZE, 1, dy);
             hero.on_ground = hit && falling;
+        }
+        self.step_beetle(dt);
+
+        // A touch of the beetle costs a life, outside the safe time.
+        if let Some(safe) = &mut self.safe {
+            safe.advance(dt);
+            if safe.total() >= SAFE_TIME {
+                self.safe = None;
+            }
+        }
+        let (body, size) = self.beetle.body();
+        let inset = (self.hero.pos.0 + TOUCH_INSET, self.hero.pos.1 + TOUCH_INSET);
+        let inset_size = (
+            HERO_SIZE.0 - 2.0 * TOUCH_INSET,
+            HERO_SIZE.1 - 2.0 * TOUCH_INSET,
+        );
+        if playing && self.safe.is_none() && overlaps(inset, inset_size, body, size) {
+            self.lives -= 1;
+            self.clock.hit_stop(HIT_STOP.0, HIT_STOP.1);
+            self.safe = Some(Playhead::once());
+            self.hero.vel.1 = -HURT_HOP;
+            self.hero.on_ground = false;
+            if self.lives == 0 {
+                self.over = Some(0.0);
+            }
         }
 
         // The wanderer's clip: the jump while airborne, the land as it touches down, else the
@@ -390,19 +553,112 @@ impl Vignette {
             }],
             VIEW,
         );
-
         self.scene.begin_step();
         self.scene.set_view(View::from_camera(&self.camera));
-        let mut root = Transform::at(self.hero.feet().0, self.hero.feet().1);
+        self.place(false);
+    }
+
+    /// The beetle's step: along the ledge at its patrol speed, turning (in place, by its turn
+    /// clip) at either end, then on the other way.
+    fn step_beetle(&mut self, dt: f64) {
+        let beetle = &mut self.beetle;
+        let turn = thorn_beetle::CLIPS[thorn_beetle::TURN.0 as usize].1;
+        if let Some(t) = &mut beetle.turning {
+            *t += dt * BEETLE_RATE * 0.5;
+            if *t >= turn {
+                beetle.turning = None;
+                beetle.facing = -beetle.facing;
+            }
+            return;
+        }
+        beetle.patrol += dt * BEETLE_RATE;
+        beetle.x += beetle.facing * thorn_beetle::PATROL_SPEED * BEETLE_SCALE * BEETLE_RATE * dt;
+        let (low, high) = (LEDGE.0 + BEETLE_MARGIN, LEDGE.0 + LEDGE.2 - BEETLE_MARGIN);
+        if (beetle.facing > 0.0 && beetle.x >= high) || (beetle.facing < 0.0 && beetle.x <= low) {
+            beetle.x = beetle.x.clamp(low, high);
+            beetle.turning = Some(0.0);
+        }
+    }
+
+    /// Moves every moving thing's nodes to where the state has it: blended from the last step, or
+    /// placed outright on a `cut`.
+    fn place(&mut self, cut: bool) {
+        let scene = &mut self.scene;
+        let set = |scene: &mut Scene, node, t| {
+            if cut {
+                scene.teleport(node, t);
+            } else {
+                scene.set_transform(node, t);
+            }
+        };
+        let feet = self.hero.feet();
+        let mut root = Transform::at(feet.0, feet.1);
         root.scale = (HERO_SCALE * self.hero.facing, HERO_SCALE);
-        self.scene.set_transform(self.w_rig.root, root);
-        sync(&mut self.scene, &self.w_rig, &self.hero.pose);
+        set(scene, self.w_rig.root, root);
+        for (node, local) in self.w_rig.bones.iter().zip(&self.hero.pose.local) {
+            set(scene, *node, *local);
+        }
+        // Blinks five times a second of scaled time while safe.
+        let shown = self
+            .safe
+            .as_ref()
+            .is_none_or(|safe| (safe.total() * 10.0).floor() as i64 % 2 == 0);
+        scene.set_visible(self.w_rig.root, shown);
+
+        let beetle = &self.beetle;
+        let mut root = Transform::at(beetle.x, LEDGE.1);
+        root.scale = (BEETLE_SCALE * beetle.facing, BEETLE_SCALE);
+        set(scene, self.b_rig.root, root);
+        let pose = match beetle.turning {
+            Some(t) => {
+                thorn_beetle::pose_at(&self.b_skeleton, &self.b_clips, thorn_beetle::TURN, t)
+            }
+            None => thorn_beetle::pose_at(
+                &self.b_skeleton,
+                &self.b_clips,
+                thorn_beetle::PATROL,
+                beetle.patrol % thorn_beetle::CLIPS[thorn_beetle::PATROL.0 as usize].1,
+            ),
+        };
+        for (node, local) in self.b_rig.bones.iter().zip(&pose.local) {
+            set(scene, *node, *local);
+        }
+        for (i, icon) in self.icons.iter().enumerate() {
+            scene.set_visible(*icon, (i as u32) < self.lives);
+        }
     }
 
     /// Whether the land clip has played through.
     fn landed(&self) -> bool {
         self.hero.player.time() >= wanderer::CLIPS[wanderer::LAND.0 as usize].1
     }
+}
+
+/// A life's lantern icon on the screen: the wanderer's own lantern part, small, top-left.
+fn add_icon(scene: &mut Scene, i: u32) -> NodeId {
+    let index = wanderer::RIG.index("lantern");
+    let part = &wanderer::PARTS[index];
+    let (w, h) = (f64::from(part.crop.2), f64::from(part.crop.3));
+    let mut at = Transform::at(ICON_AT.0 + f64::from(i) * w * ICON_SCALE * 1.4, ICON_AT.1);
+    at.scale = (ICON_SCALE, ICON_SCALE);
+    scene.add(
+        Pass::Screen,
+        None,
+        0,
+        Visual::Sprite(Sprite {
+            texture: TextureId(wanderer::TEXTURES + index as u32),
+            source: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: w,
+                height: h,
+            },
+            size: (w, h),
+            anchor: (0.0, 0.0),
+            tint: Color::WHITE,
+        }),
+        at,
+    )
 }
 
 impl Default for Vignette {
@@ -577,7 +833,7 @@ fn backdrop(scene: &mut Scene) {
 /// Loads every picture the vignette draws, and its layer groups: the wanderer's parts and the
 /// backdrop.
 pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
-    let rigs: [&Rig; 1] = [&wanderer::RIG];
+    let rigs: [&Rig; 2] = [&wanderer::RIG, &thorn_beetle::RIG];
     let mut atlas = AtlasBuilder::default();
     for rig in rigs {
         rig.add_to(&mut atlas)?;

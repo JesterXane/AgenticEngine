@@ -83,9 +83,11 @@ mod native {
         std::fs::create_dir_all(format!("{folder}/frames")).map_err(|e| e.to_string())?;
         let gpu = device()?;
         println!("rendering on {}", gpu.adapter.get_info().name);
-        // `play` as the second argument draws only the vignette's scripted playthrough.
-        if std::env::args().nth(2).as_deref() == Some("play") {
-            return play(&gpu, &folder);
+        // `play` or `lose` as the second argument draws only that scripted run of the vignette.
+        match std::env::args().nth(2).as_deref() {
+            Some("play") => return play(&gpu, &folder, false),
+            Some("lose") => return play(&gpu, &folder, true),
+            _ => {}
         }
         let mut renderer = Renderer::with_samples(&gpu, 4)?;
         renderer.set_hdr(&gpu, false)?;
@@ -226,8 +228,10 @@ mod native {
 
     /// The vignette (step 6) played by a script, as the window would play it at 60 steps a second,
     /// every third step drawn at half size into `frames/play-<n>.png` (20 a second): walk right,
-    /// a jump on the floor, onto the ledge, a jump along it, off its end, on to the end wall.
-    fn play(gpu: &Gpu, folder: &str) -> Result<(), String> {
+    /// a jump on the floor, onto the ledge, a jump along it, off its end, on to the end wall. With
+    /// `lose` (into `frames/lose-<n>.png`) it climbs onto the ledge and stands in the beetle's
+    /// path until its lives are gone and the vignette restarts.
+    fn play(gpu: &Gpu, folder: &str, lose: bool) -> Result<(), String> {
         use bar_test::vignette::{self, Action, VIEW, Vignette};
         use engine_platform::input::{ActionMap, InputEvent, Key};
         let mut renderer = Renderer::with_samples(gpu, 4)?;
@@ -238,12 +242,21 @@ mod native {
         let mut game = Vignette::new();
         let size = ((VIEW.0 * 0.5) as u32, (VIEW.1 * 0.5) as u32);
         let frames = format!("{folder}/frames");
-        let jumps = [70, 350, 470, 640];
+        let (jumps, name): (&[u32], &str) = if lose {
+            (&[350], "lose")
+        } else {
+            (&[70, 350, 470, 640], "play")
+        };
         for step in 0..900u32 {
             if step == 10 {
                 map.handle(InputEvent::KeyDown {
                     key: Key::ArrowRight,
                     repeat: false,
+                });
+            }
+            if lose && step == 400 {
+                map.handle(InputEvent::KeyUp {
+                    key: Key::ArrowRight,
                 });
             }
             if jumps.contains(&step) {
@@ -261,10 +274,10 @@ mod native {
                 let frame = game.scene.frame(1.0, VIEW);
                 renderer.render(gpu, &frame, VIEW, &target, vignette::sky());
                 let rgba = block_on(read_rgba(gpu, &target))?;
-                save(&format!("{frames}/play-{:03}.png", step / 3), size, rgba)?;
+                save(&format!("{frames}/{name}-{:03}.png", step / 3), size, rgba)?;
             }
         }
-        println!("{frames}/play-*");
+        println!("{frames}/{name}-*");
         Ok(())
     }
 
