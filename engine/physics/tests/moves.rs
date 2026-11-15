@@ -112,6 +112,7 @@ fn reference_touching_move(
     reference_move(actor, axis, amount, solids)
 }
 
+/// Thorson's move, which [`Touch::Ignored`] keeps.
 #[test]
 fn swept_moves_equal_unit_by_unit_moves_on_seeded_cases() {
     let mut rng = Pcg32::new(83, 1);
@@ -123,9 +124,9 @@ fn swept_moves_equal_unit_by_unit_moves_on_seeded_cases() {
             let amount = (rng.next_f64() - 0.5) * 120.0;
             let axis = rng.below(2) as usize;
             let got = if axis == 0 {
-                swept.move_x(amount, &solids)
+                swept.move_x_with(amount, &solids, Touch::Ignored)
             } else {
-                swept.move_y(amount, &solids)
+                swept.move_y_with(amount, &solids, Touch::Ignored)
             };
             let expected = reference_move(&mut reference, axis, amount, &solids);
             assert_eq!(got, expected, "case {case}, turn {turn}");
@@ -170,7 +171,7 @@ fn touching_moves_equal_the_touching_reference_on_seeded_cases() {
 }
 
 #[test]
-fn ignoring_touch_is_the_plain_move() {
+fn the_plain_move_counts_touch() {
     let mut rng = Pcg32::new(86, 1);
     for case in 0..500 {
         let solids = random_solids(&mut rng);
@@ -181,19 +182,20 @@ fn ignoring_touch_is_the_plain_move() {
             let (a, b) = if turn % 2 == 0 {
                 (
                     plain.move_x(amount, &solids),
-                    with.move_x_with(amount, &solids, Touch::Ignored),
+                    with.move_x_with(amount, &solids, Touch::Hits),
                 )
             } else {
                 (
                     plain.move_y(amount, &solids),
-                    with.move_y_with(amount, &solids, Touch::Ignored),
+                    with.move_y_with(amount, &solids, Touch::Hits),
                 )
             };
             assert_eq!(a, b, "case {case}, turn {turn}");
             assert_eq!(plain, with, "case {case}, turn {turn}");
         }
     }
-    assert_eq!(Touch::default(), Touch::Ignored);
+    // The owner's answer of 2026-11-15: touching and pressing in is a hit by default.
+    assert_eq!(Touch::default(), Touch::Hits);
 }
 
 /// A box from (10, 10) to (18, 18), with a wall touching each side: right (box 0), left (1),
@@ -225,16 +227,16 @@ fn boxed_in() -> (Solids, Actor) {
 /// wall every step: a game reacting to the hit (stopping, turning along the wall) does so on
 /// one side every step and on the other now and then.
 #[test]
-fn the_plain_move_into_a_right_or_far_wall_by_part_of_a_unit_hits_only_as_it_rolls_over() {
+fn thorsons_move_into_a_right_or_far_wall_by_part_of_a_unit_hits_only_as_it_rolls_over() {
     let (solids, start) = boxed_in();
     for (axis, amount, hits) in [(0, 0.3, 3), (0, -0.3, 12), (1, 0.3, 3), (1, -0.3, 12)] {
         let mut actor = start;
         let mut count = 0;
         for _ in 0..12 {
             let got = if axis == 0 {
-                actor.move_x(amount, &solids)
+                actor.move_x_with(amount, &solids, Touch::Ignored)
             } else {
-                actor.move_y(amount, &solids)
+                actor.move_y_with(amount, &solids, Touch::Ignored)
             };
             if got.is_some() {
                 count += 1;
@@ -443,8 +445,13 @@ fn an_actor_inside_a_solid_cant_move_into_it() {
     let mut actor = Actor::new(IVec2::new(40, 40), IVec2::new(8, 8), 0, WALLS);
     assert!(actor.move_x(-5.0, &solids).is_some());
     assert_eq!(actor.pos, IVec2::new(40, 40));
-    // Moves under one unit don't test at all.
-    assert_eq!(actor.move_y(0.5, &solids), None);
+    // A move under one unit tests the next unit too (Touch::Hits, the default since the owner's
+    // answer of 2026-11-15), and inside the solid that is a hit, as a whole unit's move is.
+    // Thorson's move doesn't test it at all.
+    assert!(actor.move_y(0.5, &solids).is_some());
+    assert_eq!(actor.pos, IVec2::new(40, 40));
+    let mut thorson = Actor::new(IVec2::new(40, 40), IVec2::new(8, 8), 0, WALLS);
+    assert_eq!(thorson.move_y_with(0.5, &solids, Touch::Ignored), None);
 }
 
 #[test]

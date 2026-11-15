@@ -24,7 +24,7 @@ use engine_glue::{
     Aware, Body, Crowd, DiceSeed, Drive, Eye, Facing, FixedDt, Heard, Key, Keys, Kind, Moved,
     Obstacle, STEP_NOW, Scenery, SenseKind, SenseKinds, Showing, ShownView, Steering, StepNow,
     Velocity, ViewMargin, Viewer, crowd, direction_views, direction_views_with_margin, flip,
-    move_bodies, move_bodies_touching, show, steer, step_now,
+    move_bodies, show, steer, step_now,
 };
 use engine_physics::{Aabb, Actor, ActorGrid, SolidBox, Solids};
 #[cfg(target_arch = "wasm32")]
@@ -550,8 +550,8 @@ fn with_a_margin_and_no_viewer_nothing_changes() {
 
 /// A body flush against a wall on its `side` (+1 right, -1 left), pushed into it at 18 a
 /// second (0.3 a step), its remainder zeroed on each hit as a game's bump does, for 12 steps,
-/// moved by `move_bodies` or `move_bodies_touching`: the steps its `Moved` says it was stopped.
-fn pressing(side: i32, touching: bool) -> usize {
+/// moved by `move_bodies`: the steps its `Moved` says it was stopped.
+fn pressing(side: i32) -> usize {
     let mut world = World::new();
     world.insert_resource(Keys::default());
     world.insert_resource(FixedDt(DT));
@@ -569,11 +569,7 @@ fn pressing(side: i32, touching: bool) -> usize {
         Moved::default(),
     ));
     let mut phases = Phases::new();
-    if touching {
-        phases.add(Phase::Physics, move_bodies_touching);
-    } else {
-        phases.add(Phase::Physics, move_bodies);
-    }
+    phases.add(Phase::Physics, move_bodies);
     phases.build(&mut world).expect("build");
     let mut stopped = 0;
     for _ in 0..12 {
@@ -587,14 +583,10 @@ fn pressing(side: i32, touching: bool) -> usize {
     stopped
 }
 
+/// With M8's touch the default (the owner's answer of 2026-11-15), `move_bodies` stops a body
+/// pressing on either side every step. Before, on the right only 3 steps in 12.
 #[test]
-fn move_bodies_stops_a_body_pressing_right_only_now_and_then() {
-    assert_eq!(pressing(1, false), 3);
-    assert_eq!(pressing(-1, false), 12);
-}
-
-#[test]
-fn move_bodies_touching_stops_a_body_pressing_on_either_side_every_step() {
-    assert_eq!(pressing(1, true), 12);
-    assert_eq!(pressing(-1, true), 12);
+fn move_bodies_stops_a_body_pressing_on_either_side_every_step() {
+    assert_eq!(pressing(1), 12);
+    assert_eq!(pressing(-1), 12);
 }

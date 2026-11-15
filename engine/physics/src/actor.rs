@@ -17,15 +17,16 @@ pub struct Hit {
 /// ([`Actor::move_x_with`], [`Actor::move_y_with`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Touch {
-    /// No: Thorson's move, which tests only the whole units it moves ([`Actor::move_x`] and
-    /// [`Actor::move_y`]). A box pressing into a wall by part of a unit a step meets it only on
-    /// the steps its remainder rolls over a whole unit, which, the remainder being kept in
-    /// `[0, 1)`, is now and then for a right or far wall and every step for a left or near one.
-    #[default]
+    /// No: Thorson's move, which tests only the whole units it moves. A box pressing into a
+    /// wall by part of a unit a step meets it only on the steps its remainder rolls over a whole
+    /// unit, which, the remainder being kept in `[0, 1)`, is now and then for a right or far
+    /// wall and every step for a left or near one.
     Ignored,
-    /// Yes: the solid met one unit that way is the hit, and the box stays where it is, its
-    /// remainder left to the game as on any hit. Touching and pressing in is then a hit on
-    /// every side, every step (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter").
+    /// Yes, the default and [`Actor::move_x`] and [`Actor::move_y`]'s (the owner's answer,
+    /// `DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"): the solid met one unit that
+    /// way is the hit, and the box stays where it is, its remainder left to the game as on any
+    /// hit. Touching and pressing in is then a hit on every side, every step.
+    #[default]
     Hits,
 }
 
@@ -65,16 +66,18 @@ impl Actor {
 
     /// Moves `amount` units along x (see [`Actor::move_y`]).
     pub fn move_x(&mut self, amount: f64, solids: &Solids) -> Option<Hit> {
-        self.move_axis(0, amount, solids, Touch::Ignored)
+        self.move_axis(0, amount, solids, Touch::Hits)
     }
 
     /// Moves `amount` units along y. The amount is added to the remainder, whose whole part
     /// (by `floor`) is moved, so the remainder stays in `[0, 1)`. The move stops before the
     /// first unit that would overlap a solid on a layer in `mask`, and returns what it met.
     /// The remainder is left as it is on a hit, as in Thorson's article; the game may zero it.
+    /// A move of no whole unit toward a solid the box already touches is a hit on it too
+    /// ([`Touch::Hits`]; [`Actor::move_y_with`] with [`Touch::Ignored`] is Thorson's move).
     /// A move that would push the box past the i32 range stops at its end.
     pub fn move_y(&mut self, amount: f64, solids: &Solids) -> Option<Hit> {
-        self.move_axis(1, amount, solids, Touch::Ignored)
+        self.move_axis(1, amount, solids, Touch::Hits)
     }
 
     /// [`Actor::move_x`], with `touch` saying whether a move of no whole unit toward a solid the
