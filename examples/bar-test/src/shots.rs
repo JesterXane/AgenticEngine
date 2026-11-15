@@ -235,8 +235,9 @@ mod native {
     fn play(gpu: &Gpu, folder: &str, lose: bool) -> Result<(), String> {
         use bar_test::vignette::{self, Action, VIEW, Vignette};
         use engine_platform::input::{ActionMap, InputEvent, Key};
+        // HDR, as the window draws it: the lantern's light and the bloom need it.
         let mut renderer = Renderer::with_samples(gpu, 4)?;
-        renderer.set_hdr(gpu, false)?;
+        renderer.set_hdr(gpu, true)?;
         vignette::load(gpu, &mut renderer)?;
         let mut map: ActionMap<Action> = ActionMap::new();
         vignette::bind(&mut map);

@@ -19,13 +19,19 @@ use engine_host::{Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, Button, InputFrame, Key, PadButton, PadSlot};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::atlas::AtlasBuilder;
+use engine_render::bloom::Bloom;
 use engine_render::color::Color;
+use engine_render::fog::Fog;
 use engine_render::gpu::Gpu;
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
+use engine_render::light::{Light, PointLight};
+use engine_render::particles::{Emitter, Spawn};
+use engine_render::ramp::LayerRamp;
 use engine_render::renderer::Renderer;
 use engine_render::rig::{RigNodes, add_rig, add_slots};
 use engine_render::scene::{NodeId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::spectacle::{Impact, Place, impact};
 use engine_render::transform::Transform;
 
 /// The fixed step.
@@ -322,6 +328,23 @@ const FADE_TIME: f64 = 2.0;
 const FADE_IN: f64 = 0.6;
 const FADE_LAYER: i32 = 100;
 
+/// The light (`docs/design/bar-test.md`, step 6): a dusky blue ambient over the playfield (the
+/// backdrop's layers are left as painted), the lantern's warm light (brighter by `LANTERN_RISE`
+/// as the giant bows), the giant's flowers' soft blue, a faint amber at the beetle's thorns.
+const AMBIENT: (f32, f32, f32) = (0.4, 0.42, 0.6);
+const LANTERN: (f32, f32, f32) = (3.2, 1.9, 0.75);
+const LANTERN_RADIUS: f64 = 380.0;
+const LANTERN_CORE: f64 = 90.0;
+const LANTERN_RISE: f64 = 1.8;
+/// The lantern's glass in its part's bone (master pixels from the lantern's pivot).
+const LANTERN_GLASS: (f64, f64) = (2.0, 94.0);
+/// The giant's flower light, from its body's pivot (master pixels, before the mirror).
+const FLOWERS: (f64, f64) = (-120.0, -170.0);
+/// The beetle's thorn light, from its body's pivot.
+const THORNS: (f64, f64) = (0.0, -230.0);
+/// Drifting motes: their layer, just in front of the playfield's characters.
+const MOTE_LAYER: i32 = 12;
+
 /// Where the giant is in its waking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waking {
@@ -372,6 +395,10 @@ pub struct Vignette {
     since: f64,
     /// The full-screen fade.
     fade: NodeId,
+    /// The lantern's light.
+    lantern: NodeId,
+    /// Sparks from a hit, and the scene time they are gone.
+    sparks: Vec<(NodeId, f64)>,
     /// Seconds played (real time).
     pub time: f64,
 }
@@ -474,6 +501,29 @@ impl Vignette {
             t: 0.0,
             pose: g_skeleton.setup_pose(),
         };
+        let lantern = light(
+            &mut scene,
+            w_rig.bones[wanderer::RIG.index("lantern")],
+            HERO_LAYER,
+            LANTERN_GLASS,
+            lantern_light(0.0),
+        );
+        light(
+            &mut scene,
+            g_rig.bones[forest_giant::RIG.index("body")],
+            GIANT_LAYER,
+            FLOWERS,
+            PointLight::new(Color::linear(0.25, 0.7, 1.0, 1.0), 420.0, 130.0),
+        );
+        light(
+            &mut scene,
+            b_rig.bones[thorn_beetle::RIG.index("body")],
+            BEETLE_LAYER,
+            THORNS,
+            PointLight::new(Color::linear(1.0, 0.5, 0.15, 1.0), 140.0, 50.0),
+        );
+        motes(&mut scene);
+        set_atmosphere(&mut scene);
         let hero = hero_at_start(&w_skeleton);
         let camera = Camera::new(camera_rig(), hero.center());
         let mut vignette = Vignette {
@@ -502,6 +552,8 @@ impl Vignette {
             ending: None,
             since: 0.0,
             fade,
+            lantern,
+            sparks: Vec::new(),
             time: 0.0,
         };
         vignette.restart();
@@ -525,6 +577,9 @@ impl Vignette {
         self.near = 0.0;
         self.ending = None;
         self.since = 0.0;
+        for (node, _) in self.sparks.drain(..) {
+            self.scene.remove(node);
+        }
         self.camera = Camera::new(camera_rig(), self.hero.center());
         self.scene.teleport_view(View::from_camera(&self.camera));
         self.place(true);
@@ -607,6 +662,27 @@ impl Vignette {
         if playing && self.safe.is_none() && overlaps(inset, inset_size, body, size) {
             self.lives -= 1;
             self.clock.hit_stop(HIT_STOP.0, HIT_STOP.1);
+            // Amber sparks off the beetle's thorns where they met.
+            let at = (
+                (self.hero.center().0 + self.beetle.x) * 0.5,
+                body.1 + size.1 * 0.3,
+            );
+            let burst = impact(
+                &mut self.scene,
+                Place::world(at, HERO_LAYER + 1),
+                self.time,
+                &Impact {
+                    seed: 0xbee7_0000 + self.lives,
+                    sparks: 18,
+                    color: Color::linear(2.4, 1.2, 0.35, 1.0),
+                    speed: 420.0,
+                    splat: false,
+                    ..Impact::default()
+                },
+            );
+            if let Some(ends) = burst.ends {
+                self.sparks.push((burst.nodes[0], ends));
+            }
             self.safe = Some(Playhead::once());
             self.hero.vel.1 = -HURT_HOP;
             self.hero.on_ground = false;
@@ -671,7 +747,22 @@ impl Vignette {
             VIEW,
         );
         self.scene.begin_step();
+        self.scene.set_time(self.time);
         self.scene.set_view(View::from_camera(&self.camera));
+        let now = self.time;
+        let scene = &mut self.scene;
+        self.sparks.retain(|&(node, ends)| {
+            let spent = now > ends;
+            if spent {
+                scene.remove(node);
+            }
+            !spent
+        });
+        let bow = self.ending.map_or(0.0, |e| ramp(e / BOW_TIME));
+        self.scene.set_visual(
+            self.lantern,
+            Visual::Light(Light::Point(lantern_light(bow))),
+        );
         self.place(false);
     }
 
@@ -818,6 +909,83 @@ impl Vignette {
     /// Whether the land clip has played through.
     fn landed(&self) -> bool {
         self.hero.player.time() >= wanderer::CLIPS[wanderer::LAND.0 as usize].1
+    }
+}
+
+/// The lantern's light, `rise` (0 to 1) of the way to its brightest in the ending.
+fn lantern_light(rise: f64) -> PointLight {
+    let k = (1.0 + (LANTERN_RISE - 1.0) * rise) as f32;
+    PointLight::new(
+        Color::linear(LANTERN.0 * k, LANTERN.1 * k, LANTERN.2 * k, 1.0),
+        LANTERN_RADIUS * (1.0 + 0.4 * rise),
+        LANTERN_CORE,
+    )
+}
+
+/// A point light under `bone`, at `at` in its frame.
+fn light(scene: &mut Scene, bone: NodeId, layer: i32, at: (f64, f64), light: PointLight) -> NodeId {
+    scene.add(
+        Pass::World,
+        Some(bone),
+        layer,
+        Visual::Light(Light::Point(light)),
+        Transform::at(at.0, at.1),
+    )
+}
+
+/// Glowing motes drifting low over the whole level, pale green, rising a little and swaying.
+fn motes(scene: &mut Scene) {
+    let mut motes = Emitter::new(0x6d07_e500, 60.0, 7.0);
+    motes.spawn = Spawn::Box {
+        size: (WIDTH, 440.0),
+    };
+    motes.life_spread = 0.4;
+    motes.velocity = (0.0, -14.0);
+    motes.spread = std::f64::consts::PI;
+    motes.speed_spread = 0.7;
+    motes.wobble = (16.0, 0.22);
+    motes.size = (7.0, 3.0);
+    motes.color = (
+        Color::linear(0.35, 0.95, 0.45, 0.8),
+        Color::linear(0.0, 0.0, 0.0, 0.0),
+    );
+    motes.glow = true;
+    scene.add(
+        Pass::World,
+        None,
+        MOTE_LAYER,
+        Visual::Particles(motes),
+        Transform::at(WIDTH * 0.5, 690.0),
+    );
+}
+
+/// The scene's ambient light, mist and bloom: the dusky ambient over the playfield's layers; a
+/// blue mist gathering toward the mid trunks' feet; bloom on what the lantern lights past white.
+fn set_atmosphere(scene: &mut Scene) {
+    let ambient = Color::linear(AMBIENT.0, AMBIENT.1, AMBIENT.2, 1.0);
+    let lit = scene.set_lighting(vec![LayerRamp {
+        layers: -50..=99,
+        near: ambient,
+        far: ambient,
+    }]);
+    let mist = Fog {
+        color: Color::srgb8(70, 84, 150, 255),
+        heights: (560.0, 900.0),
+        amounts: (0.0, 0.45),
+        desaturate: 0.2,
+        densities: (0.0, 0.0),
+        ..Fog::NONE
+    };
+    let fogged = scene.set_fog(vec![LayerRamp {
+        layers: MID_LAYER - 30..=MID_LAYER + 30,
+        near: mist,
+        far: mist,
+    }]);
+    let bloomed = scene.set_bloom(Bloom::new(0.45, 1.0));
+    for result in [lit, fogged, bloomed] {
+        if let Err(error) = result {
+            eprintln!("bar-test: {error}");
+        }
     }
 }
 
