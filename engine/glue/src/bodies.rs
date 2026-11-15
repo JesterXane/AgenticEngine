@@ -75,11 +75,18 @@ pub fn move_bodies(
     scenery: Res<Scenery>,
     mut bodies: Query<(&mut Body, &Velocity, Option<&mut Moved>)>,
 ) {
-    let dt = dt.0;
+    move_all(dt.0, &scenery.0, &mut bodies);
+}
+
+fn move_all(
+    dt: f64,
+    solids: &Solids,
+    bodies: &mut Query<(&mut Body, &Velocity, Option<&mut Moved>)>,
+) {
     bodies.for_each(|(body, vel, moved)| {
         let before = body.0.pos;
-        let hit_x = body.0.move_x(vel.0.x * dt, &scenery.0);
-        let hit_y = body.0.move_y(vel.0.y * dt, &scenery.0);
+        let hit_x = body.0.move_x(vel.0.x * dt, solids);
+        let hit_y = body.0.move_y(vel.0.y * dt, solids);
         if let Some(moved) = moved {
             *moved = Moved {
                 before,

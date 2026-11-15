@@ -10,8 +10,8 @@ use engine_behavior::sense::{
     Stature,
 };
 use engine_behavior::steer::{
-    FlockSettings, LeaderSettings, Obstacle as Circle, Vehicle, WanderSettings, avoid_obstacles,
-    flee,
+    FlockSettings, LeaderSettings, Obstacle as Circle, Swerve, Vehicle, WanderSettings,
+    avoid_obstacles, flee,
 };
 use engine_core::vec::{IVec2, Vec2};
 use engine_ecs::entity::Entity;
@@ -67,12 +67,15 @@ fn kinds() -> SenseKinds {
             separation: 0.0,
             alignment: 0.0,
             cohesion: 0.0,
+            separation_fades: false,
         },
         leader: LeaderSettings {
             behind: 0.0,
             slowing_distance: 1.0,
             clear_ahead: 0.0,
             clear_half_width: 0.0,
+            gain: 1.0,
+            swerve: Swerve::Full,
         },
         wander: WanderSettings {
             distance: 0.0,
@@ -85,6 +88,9 @@ fn kinds() -> SenseKinds {
             height: 1.0,
         },
         avoid_seconds: 1.5,
+        contain: None,
+        swerve: Swerve::Full,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     }])
 }
 
@@ -192,6 +198,7 @@ fn steer_puts_the_obstacle_first_in_the_budget_by_the_animals_half_width() {
             center: Vec2::new(300.0, 205.0),
             radius: 30.0,
         }],
+        Swerve::Full,
     ));
     budget.add(flee(pos, &expected, threat));
     let velocity = expected.steer(budget.total(), DT);

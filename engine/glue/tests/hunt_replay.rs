@@ -174,6 +174,8 @@ const HERD: LeaderSettings = LeaderSettings {
     slowing_distance: 150.0,
     clear_ahead: 200.0,
     clear_half_width: 50.0,
+    gain: 1.0,
+    swerve: engine_behavior::steer::Swerve::Full,
 };
 
 /// The plain replay's three kinds, split into the glue's table and the game's own.
@@ -197,6 +199,7 @@ fn kinds() -> (SenseKinds, Vec<GameKind>) {
         separation,
         alignment,
         cohesion,
+        separation_fades: false,
     };
     let wander = |walk: f64| WanderSettings {
         distance: walk * 0.5,
@@ -223,6 +226,9 @@ fn kinds() -> (SenseKinds, Vec<GameKind>) {
         eye_height,
         stature: Stature { base: 0.0, height },
         avoid_seconds: 1.0,
+        contain: None,
+        swerve: engine_behavior::steer::Swerve::Full,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     };
     let table = SenseKinds(vec![
         row(
@@ -592,6 +598,7 @@ fn think(
             follow: (own.herd && key != game.lead_doe).then_some(game.lead_doe),
             wander: intent.0 == Some(Act::Graze),
             hold_still: matches!(intent.0, Some(Act::Watch) | None),
+            stand: false,
         };
     });
 }

@@ -6,7 +6,9 @@ use engine_behavior::sense::{
     AlarmSettings, Alert, Awareness, AwarenessSettings, GroupCalls, HearingSettings, NoiseQueue,
     ScentSettings, SightRays, SightSettings, Snapshot, Stagger, Stature,
 };
-use engine_behavior::steer::{Boid, FlockSettings, LeaderSettings, WanderSettings};
+use engine_behavior::steer::{
+    Boid, Containment, FlockSettings, HeadingSettings, LeaderSettings, Swerve, WanderSettings,
+};
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_ecs::Component;
 use engine_ecs::query::Query;
@@ -139,6 +141,17 @@ pub struct SenseKind {
     pub stature: Stature,
     /// How far ahead, in seconds, it looks for neighbours it might run into.
     pub avoid_seconds: f64,
+    /// How hard it steps aside from the obstacles and neighbours it would run into, in
+    /// [`crate::steer`]. [`Swerve::Full`] (top speed) keeps the behaviour from before the jitter
+    /// fixes. How a herd member steps out of its leader's way is the leader settings' own.
+    pub swerve: Swerve,
+    /// The area it keeps inside, by engine-behavior's `contain`, first in [`crate::steer`]'s
+    /// budget; `None` keeps nowhere, the behaviour from before the jitter fixes.
+    pub contain: Option<Containment>,
+    /// How its heading follows its velocity in [`crate::steer`] (a slowest speed it turns at,
+    /// and a most it turns in a second). [`HeadingSettings::FREE`] keeps the behaviour from
+    /// before the jitter fixes (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter").
+    pub heading: HeadingSettings,
 }
 
 /// The per-kind settings, a row per [`Kind`], which the game fills at start. Not saved, so

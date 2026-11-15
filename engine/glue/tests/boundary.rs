@@ -145,12 +145,15 @@ fn kinds() -> SenseKinds {
             separation: 0.0,
             alignment: 0.0,
             cohesion: 0.0,
+            separation_fades: false,
         },
         leader: LeaderSettings {
             behind: 20.0,
             slowing_distance: 40.0,
             clear_ahead: 0.0,
             clear_half_width: 0.0,
+            gain: 1.0,
+            swerve: engine_behavior::steer::Swerve::Full,
         },
         wander: WanderSettings {
             distance: 0.0,
@@ -163,6 +166,9 @@ fn kinds() -> SenseKinds {
             height: 24.0,
         },
         avoid_seconds: 1.0,
+        contain: None,
+        swerve: engine_behavior::steer::Swerve::Full,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     };
     SenseKinds(vec![row(1.0e6), row(0.0)])
 }
@@ -282,6 +288,7 @@ fn think(
                 top_speed: if chasing { 120.0 } else { 0.0 },
                 follow: chasing.then_some(PLAYER_KEY),
                 hold_still: !chasing,
+                stand: false,
                 ..Drive::default()
             };
             if chasing && before != Some(Act::Chase) {

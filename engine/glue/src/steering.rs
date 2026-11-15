@@ -9,8 +9,8 @@ use engine_behavior::Dice;
 use engine_behavior::path::Steer;
 use engine_behavior::sense::{Eye, Stature, Target, visible_fraction};
 use engine_behavior::steer::{
-    Boid, Obstacle as Circle, Vehicle, Wander, avoid_collisions, avoid_obstacles, flee, flock,
-    follow_leader, match_velocity, wander,
+    Boid, Obstacle as Circle, Vehicle, Wander, avoid_collisions, avoid_obstacles, contain, flee,
+    flock, follow_leader, match_velocity, wander,
 };
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{Vec2, Vec3};
@@ -73,8 +73,15 @@ pub struct Drive {
     pub follow: Option<Key>,
     /// Wander (with a [`Wandering`]).
     pub wander: bool,
-    /// Slow to a stop.
+    /// Slow to a stop, last in the budget, so whatever comes before it (separation, the flock,
+    /// a leader) still moves the animal.
     pub hold_still: bool,
+    /// Stand: brake to a stop with the whole budget and take no other steering at all, so a
+    /// grazing or watching animal stops dead and stays, whatever its flock, leader, path,
+    /// wander, a threat or anything to avoid would ask. Wins over every other field. Off keeps
+    /// the behaviour from before the jitter fixes (`DECISIONS.md`, 2026-11-15, "Track G, the
+    /// animals' jitter"), where `hold_still` came last and its neighbours kept it shuffling.
+    pub stand: bool,
 }
 
 /// The seed every per-entity dice roll uses: wander's here, and a game's trees'.
@@ -211,10 +218,13 @@ type Steered = (
 );
 
 /// For `Phase::PrePhysics`, after the game's `think`: each animal's steering from its
-/// [`Drive`], in the decided budget order (`docs/spec/behavior.md`, steering, M13-Q7 C): avoid
-/// the [`Obstacle`]s ahead (a corridor as wide as its body, the kind's `avoid_seconds` long), then
+/// [`Drive`], in the decided budget order (`docs/spec/behavior.md`, steering, M13-Q7 C): stay
+/// inside the kind's [`SenseKind::contain`](crate::SenseKind) area if it has one, avoid the
+/// [`Obstacle`]s ahead (a corridor as wide as its body, the kind's `avoid_seconds` long), then
 /// its neighbours, keep its distance, flee, then follow its lead animal or flock, then follow its
-/// path (a [`PathSteer`] to move, matched as a velocity), then wander or hold still. Its
+/// path (a [`PathSteer`] to move, matched as a velocity), then wander or hold still. An animal
+/// whose [`Drive::stand`] is set only brakes, with its whole budget. The heading
+/// follows the new velocity as the kind's [`SenseKind::heading`](crate::SenseKind) says. Its
 /// [`Velocity`] is the vehicle's new velocity, for `move_bodies`.
 pub fn steer(
     (now, dt, seed): (Res<StepNow>, Res<FixedDt>, Res<DiceSeed>),
@@ -242,6 +252,12 @@ pub fn steer(
             let car = &mut steering.0;
             let pos = body.middle();
             car.max_speed = drive.top_speed;
+            if drive.stand {
+                let mut budget = car.budget(dt);
+                budget.add(match_velocity(car, Vec2::ZERO));
+                velocity.0 = car.steer_with(budget.total(), dt, &settings.heading);
+                return;
+            }
             let near = settings
                 .flock
                 .nearest(&crowd.0, body.0.layer, me, pos, |key| {
@@ -254,12 +270,16 @@ pub fn steer(
                 .filter(|(key, _)| *key != me)
                 .map(|(_, circle)| *circle)
                 .collect();
+            if let Some(area) = &settings.contain {
+                budget.add(contain(pos, car, area));
+            }
             budget.add(avoid_obstacles(
                 pos,
                 car,
                 body.0.size.x as f64 * 0.5,
                 settings.avoid_seconds,
                 &around,
+                settings.swerve,
             ));
             budget.add(avoid_collisions(
                 pos,
@@ -267,6 +287,7 @@ pub fn steer(
                 &near,
                 body.0.size.x as f64,
                 settings.avoid_seconds,
+                settings.swerve,
             ));
             budget.add(flocking.separation);
             if let Some(threat) = drive.flee_from {
@@ -295,7 +316,7 @@ pub fn steer(
             if drive.hold_still {
                 budget.add(match_velocity(car, Vec2::ZERO));
             }
-            velocity.0 = car.steer(budget.total(), dt);
+            velocity.0 = car.steer_with(budget.total(), dt, &settings.heading);
         },
     );
 }

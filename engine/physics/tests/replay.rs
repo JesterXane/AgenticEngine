@@ -197,18 +197,23 @@ fn run() -> Vec<(u32, u64)> {
 }
 
 // GOLDEN: record on first run (native, then check the wasm build reaches the same values).
+// Recorded again on 2026-11-15, natively and checked on WebAssembly, when M8's moves began to
+// count touch (`Touch::Hits`, the owner's answer, DECISIONS.md, 2026-11-15, "Track G, the
+// animals' jitter"): a move of no whole unit toward a wall a body touches is now a hit, so
+// the wanderers, which turn round on a hit, bounce off a wall they press into a step or more
+// sooner. Step 0 is unchanged; every checkpoint from step 60 on moved.
 const GOLDEN: [u64; 11] = [
     0x55ccb1d26284281b,
-    0xb91c2fab9710af8d,
-    0x8f8d84a5ab174818,
-    0xaa852de7e250d064,
-    0x031f074b73729809,
-    0x04df5679132dbae6,
-    0x5eaabd1eedd449c5,
-    0x2d546727bcf26fd1,
-    0xcf99a3c2a81ac8e0,
-    0x8dd1a3bbe7c33262,
-    0xa5c4f99e898cc1fb,
+    0x26b239e55c503054,
+    0x79845c5e3f9f1a04,
+    0x14c2ff5712f7ba58,
+    0xdb8b687f211d22d5,
+    0x73e006297865ac24,
+    0x43899ad205e64a9c,
+    0x9d87801a813a0bce,
+    0xd75abc8da3521538,
+    0x542a650d83090b1d,
+    0xc006ef8cdadb8e65,
 ];
 
 #[test]

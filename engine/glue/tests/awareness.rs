@@ -87,12 +87,15 @@ fn kind(call_loudness: f64, call_gap_steps: u32) -> SenseKind {
             separation: 1000.0,
             alignment: 0.5,
             cohesion: 0.1,
+            separation_fades: false,
         },
         leader: LeaderSettings {
             behind: 80.0,
             slowing_distance: 150.0,
             clear_ahead: 200.0,
             clear_half_width: 50.0,
+            gain: 1.0,
+            swerve: engine_behavior::steer::Swerve::Full,
         },
         wander: WanderSettings {
             distance: 30.0,
@@ -105,6 +108,9 @@ fn kind(call_loudness: f64, call_gap_steps: u32) -> SenseKind {
             height: 60.0,
         },
         avoid_seconds: 1.0,
+        contain: None,
+        swerve: engine_behavior::steer::Swerve::Full,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     }
 }
 

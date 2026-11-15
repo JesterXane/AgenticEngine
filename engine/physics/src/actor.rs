@@ -13,6 +13,23 @@ pub struct Hit {
     pub solid: SolidRef,
 }
 
+/// Whether a move of no whole unit toward a solid the box already touches counts as a hit
+/// ([`Actor::move_x_with`], [`Actor::move_y_with`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Touch {
+    /// No: Thorson's move, which tests only the whole units it moves. A box pressing into a
+    /// wall by part of a unit a step meets it only on the steps its remainder rolls over a whole
+    /// unit, which, the remainder being kept in `[0, 1)`, is now and then for a right or far
+    /// wall and every step for a left or near one.
+    Ignored,
+    /// Yes, the default and [`Actor::move_x`] and [`Actor::move_y`]'s (the owner's answer,
+    /// `DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"): the solid met one unit that
+    /// way is the hit, and the box stays where it is, its remainder left to the game as on any
+    /// hit. Touching and pressing in is then a hit on every side, every step.
+    #[default]
+    Hits,
+}
+
 /// A moving box, kept as a field of the game's own entity struct.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Actor {
@@ -49,19 +66,39 @@ impl Actor {
 
     /// Moves `amount` units along x (see [`Actor::move_y`]).
     pub fn move_x(&mut self, amount: f64, solids: &Solids) -> Option<Hit> {
-        self.move_axis(0, amount, solids)
+        self.move_axis(0, amount, solids, Touch::Hits)
     }
 
     /// Moves `amount` units along y. The amount is added to the remainder, whose whole part
     /// (by `floor`) is moved, so the remainder stays in `[0, 1)`. The move stops before the
     /// first unit that would overlap a solid on a layer in `mask`, and returns what it met.
     /// The remainder is left as it is on a hit, as in Thorson's article; the game may zero it.
+    /// A move of no whole unit toward a solid the box already touches is a hit on it too
+    /// ([`Touch::Hits`]; [`Actor::move_y_with`] with [`Touch::Ignored`] is Thorson's move).
     /// A move that would push the box past the i32 range stops at its end.
     pub fn move_y(&mut self, amount: f64, solids: &Solids) -> Option<Hit> {
-        self.move_axis(1, amount, solids)
+        self.move_axis(1, amount, solids, Touch::Hits)
     }
 
-    fn move_axis(&mut self, axis: usize, amount: f64, solids: &Solids) -> Option<Hit> {
+    /// [`Actor::move_x`], with `touch` saying whether a move of no whole unit toward a solid the
+    /// box touches is a hit (see [`Touch`]).
+    pub fn move_x_with(&mut self, amount: f64, solids: &Solids, touch: Touch) -> Option<Hit> {
+        self.move_axis(0, amount, solids, touch)
+    }
+
+    /// [`Actor::move_y`], with `touch` saying whether a move of no whole unit toward a solid the
+    /// box touches is a hit (see [`Touch`]).
+    pub fn move_y_with(&mut self, amount: f64, solids: &Solids, touch: Touch) -> Option<Hit> {
+        self.move_axis(1, amount, solids, touch)
+    }
+
+    fn move_axis(
+        &mut self,
+        axis: usize,
+        amount: f64,
+        solids: &Solids,
+        touch: Touch,
+    ) -> Option<Hit> {
         debug_assert!(amount.is_finite(), "a move must be finite: {amount}");
         let remainder = if axis == 0 {
             &mut self.remainder.x
@@ -78,11 +115,17 @@ impl Actor {
         };
         // `as` saturates, and NaN gives 0.
         let n = (units as i64).clamp(i32::MIN as i64 - pos, i32::MAX as i64 - size - pos);
+        let span = Span::of(&self.aabb());
+        if touch == Touch::Hits && units == 0.0 && amount != 0.0 {
+            let sign = if amount > 0.0 { 1 } else { -1 };
+            return solids
+                .first_block(&span, axis, sign, 1, self.mask)
+                .map(|(_, solid)| Hit { solid });
+        }
         if n == 0 {
             return None;
         }
         let sign = n.signum();
-        let span = Span::of(&self.aabb());
         let (moved, hit) = match solids.first_block(&span, axis, sign, n.abs(), self.mask) {
             Some((k, solid)) => ((k - 1) * sign, Some(Hit { solid })),
             None => (n, None),

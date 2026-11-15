@@ -17,6 +17,7 @@
 use engine_core::vec::{IVec2, Vec2};
 use engine_physics::{Aabb, ActorGrid};
 
+use super::avoid::Swerve;
 use super::behaviors::arrive;
 use super::vehicle::Vehicle;
 
@@ -120,6 +121,13 @@ pub struct FlockSettings {
     pub alignment: f64,
     /// Cohesion's weight, on the offset from the member to the neighbours' average position.
     pub cohesion: f64,
+    /// Whether separation fades to nothing at the edge of personal space: each neighbour's push
+    /// is then weighted `1 / distance - 1 / personal_space` instead of `1 / distance`. Off, the
+    /// push is `1 / personal_space` just inside the edge and nothing on it, so a member on the
+    /// edge is pushed off and let go step by step (the jitter harvest-1621's motion log found,
+    /// `DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"). Off keeps the behaviour from
+    /// before.
+    pub separation_fades: bool,
 }
 
 impl FlockSettings {
@@ -163,8 +171,9 @@ impl Flocking {
 /// Flocking steering for a member at `pos` from its neighbours (from [`nearest`]).
 ///
 /// - **Separation** (\[P2\]): for each neighbour inside the personal space, the offset from it to
-///   the member, normalised and weighted by `1 / distance`; the pushes are summed. A neighbour
-///   on the very same spot gives no direction and is left out.
+///   the member, normalised and weighted by `1 / distance` (with
+///   [`FlockSettings::separation_fades`], by `1 / distance - 1 / personal_space`); the pushes
+///   are summed. A neighbour on the very same spot gives no direction and is left out.
 /// - **Alignment** (\[P2\]): the neighbours' average velocity minus the member's own.
 /// - **Cohesion** (\[P1\]): the offset from the member to the neighbours' average position.
 ///
@@ -182,7 +191,11 @@ pub fn flock<K>(
         let away = pos - n.boid.pos;
         let distance = away.length();
         if distance > 0.0 && distance < settings.personal_space {
-            push += away / distance / distance;
+            push += if settings.separation_fades {
+                away / distance * (1.0 / distance - 1.0 / settings.personal_space)
+            } else {
+                away / distance / distance
+            };
         }
         velocity += n.boid.velocity;
         centre += n.boid.pos;
@@ -213,12 +226,28 @@ pub struct LeaderSettings {
     pub clear_ahead: f64,
     /// Half the width of the strip kept clear ahead of it.
     pub clear_half_width: f64,
+    /// The share of arrival's steering a follower asks for each step (1: all of it, the
+    /// behaviour from before the jitter fixes). Arrival asks for the whole change back to its
+    /// desired velocity, so taken in full it cancels whatever a lower behaviour (a wander)
+    /// added the step before and takes the budget, and the step after asks for nothing: the
+    /// lower behaviour then gets all or nothing by turns (`DECISIONS.md`, 2026-11-15, "Track G,
+    /// the animals' jitter"). Below 1, both act a little every step. The step aside out of the
+    /// leader's way is not scaled by it.
+    pub gain: f64,
+    /// How hard a follower steps aside out of the leader's way ([`Swerve::Full`]: at top
+    /// speed, the behaviour from before the jitter fixes).
+    pub swerve: Swerve,
 }
 
 /// Leader following (\[P2\]: "The arrival target is a point offset slightly behind the leader"):
-/// a follower arrives at that point, and a follower that finds itself in the leader's way
-/// steers sideways out of it, at top speed, to the side it is already on (the side of the
-/// leader's own quarter turn, as [`Vehicle::side`], when it is exactly on its line).
+/// a follower arrives at that point (asking for [`LeaderSettings::gain`] of arrival's
+/// steering), and a follower that finds itself in the leader's way
+/// steers sideways out of it, as hard as [`LeaderSettings::swerve`] says, to the side it is
+/// already on (the side of the leader's own quarter turn, as [`Vehicle::side`], when it is
+/// exactly on its line). [`Swerve::Full`] steps aside at top speed. [`Swerve::Eased`] steps
+/// aside by how far it still is from the strip's edge over the time the leader, coming on at
+/// its speed along its heading, takes to reach it, at most top speed; from a leader that isn't
+/// coming on it doesn't step aside but follows.
 /// The paper's followers also use separation, which the game adds from [`flock`], ahead of
 /// this in the budget. A leader with no heading has no "behind" or "ahead": it is followed to
 /// where it stands.
@@ -234,12 +263,22 @@ pub fn follow_leader(
         let offset = pos - leader.pos;
         let ahead = offset.dot(heading);
         let lateral = offset.dot(side);
-        if ahead > 0.0 && ahead <= settings.clear_ahead && lateral.abs() < settings.clear_half_width
-        {
+        // How fast the leader comes on along its heading: an eased step aside is for a leader
+        // that is coming.
+        let coming = leader.velocity.dot(heading);
+        let in_way = ahead > 0.0
+            && ahead <= settings.clear_ahead
+            && lateral.abs() < settings.clear_half_width;
+        if in_way && (settings.swerve == Swerve::Full || coming > 0.0) {
+            let time = if coming > 0.0 { ahead / coming } else { 0.0 };
+            let aside =
+                settings
+                    .swerve
+                    .speed(vehicle, settings.clear_half_width - lateral.abs(), time);
             return if lateral < 0.0 {
-                side * -vehicle.max_speed
+                side * -aside
             } else {
-                side * vehicle.max_speed
+                side * aside
             };
         }
     }
@@ -248,5 +287,5 @@ pub fn follow_leader(
         vehicle,
         leader.pos - heading * settings.behind,
         settings.slowing_distance,
-    )
+    ) * settings.gain
 }
