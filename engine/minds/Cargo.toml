@@ -15,6 +15,8 @@ engine-core = { path = "../core" }
 # Its parts are ECS components and system sets, an exception to track G's ECS-free module crates
 # (`DECISIONS.md`, "Living Minds joins track G").
 engine-ecs = { path = "../ecs" }
+# A game's map, for where a mind stands and what it sees (`src/standing.rs`).
+engine-map = { path = "../map" }
 # Approved Nov 10, pinned exactly (`DECISIONS.md`, "Living Minds joins track G"): OS entropy, and
 # the ChaCha generator every NPC's stream is drawn from.
 getrandom = "=0.4.3"

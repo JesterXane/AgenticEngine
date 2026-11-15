@@ -1,0 +1,246 @@
+//! Where a mind stands, and what its eyes can see (the walkable village, map build 3; decided
+//! Nov 15, `DECISIONS.md`, "map build 3, where a mind stands"; `docs/design/minds-village-map.md`).
+//!
+//! - A [`Standing`] is a position on a game's map, in tiles, and the way its owner faces. A
+//!   component. A world built without a map has none, and its minds go by regions as before.
+//! - A [`Ground`] is the map as the minds read it. A resource. It says which named place a spot
+//!   belongs to, which is one of the geography's regions **or none**: open country is no place.
+//!   It says where a mind can walk. And it says what a mind's eyes can see from where it stands.
+//! - [`Eyes`] are how wide and how far every mind sees: a cone ahead out to a reach, and a
+//!   small distance all round. Solid things block them; water and what isn't solid do not.
+//!
+//! Nothing here moves a mind or changes what it perceives yet: those come next, and read this.
+
+use engine_core::math::{acos, sqrt};
+use engine_ecs::component::Component;
+use engine_map::Map;
+
+use crate::geography::{Geography, RegionId};
+
+/// A cell's place when it belongs to none.
+const NOWHERE: u8 = u8::MAX;
+
+/// How far apart the points tried along a line of sight are, in tiles.
+const LOOK_STEP: f32 = 0.2;
+
+/// Where something stands on the map, in tiles from the map's corner, and the way it faces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Standing {
+    at: (f32, f32),
+    /// A unit long.
+    facing: (f32, f32),
+}
+
+impl Component for Standing {}
+
+/// A direction a unit long, or nothing for one with no length.
+fn unit(way: (f32, f32)) -> Option<(f32, f32)> {
+    let length = sqrt(f64::from(way.0 * way.0 + way.1 * way.1)) as f32;
+    (length.is_finite() && length > 1.0e-6).then(|| (way.0 / length, way.1 / length))
+}
+
+impl Standing {
+    /// Standing at `at`, facing `facing`; south if that is no direction at all.
+    pub fn new(at: (f32, f32), facing: (f32, f32)) -> Standing {
+        Standing {
+            at,
+            facing: unit(facing).unwrap_or((0.0, 1.0)),
+        }
+    }
+
+    /// Where it stands, in tiles.
+    pub fn at(&self) -> (f32, f32) {
+        self.at
+    }
+
+    /// The way it faces, a unit long.
+    pub fn facing(&self) -> (f32, f32) {
+        self.facing
+    }
+
+    /// Moves it to a spot.
+    pub fn stand(&mut self, at: (f32, f32)) {
+        self.at = at;
+    }
+
+    /// Turns it to face a way. A way with no length leaves it facing as it was.
+    pub fn face(&mut self, way: (f32, f32)) {
+        if let Some(way) = unit(way) {
+            self.facing = way;
+        }
+    }
+}
+
+/// How every mind's eyes see: `degrees` of cone ahead out to `reach` tiles, and anything within
+/// `near` tiles whichever way it faces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eyes {
+    pub degrees: f32,
+    pub reach: f32,
+    pub near: f32,
+}
+
+/// A game's map as the minds read it. A resource, in a world that has a map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ground {
+    cols: u32,
+    rows: u32,
+    /// Whether each cell can be walked on.
+    open: Vec<bool>,
+    /// Whether each cell blocks the eyes: a solid thing stands on it.
+    opaque: Vec<bool>,
+    /// The region each cell belongs to, or [`NOWHERE`].
+    place: Vec<u8>,
+    eyes: Eyes,
+}
+
+impl Ground {
+    /// The ground of `map`, its named places matched to `geography`'s regions by name, seen
+    /// with `eyes`. Refused if the map marks a place the geography has no region for, or the
+    /// eyes' width isn't above 0 and at most 360 degrees, or their reach or nearness isn't a
+    /// distance.
+    pub fn from_map(map: &Map, geography: &Geography, eyes: Eyes) -> Result<Ground, String> {
+        if !(eyes.degrees > 0.0 && eyes.degrees <= 360.0) {
+            return Err(format!(
+                "eyes of {} degrees, and they see from above 0 to 360",
+                eyes.degrees
+            ));
+        }
+        if !(eyes.reach >= 0.0
+            && eyes.reach.is_finite()
+            && eyes.near >= 0.0
+            && eyes.near.is_finite())
+        {
+            return Err(format!(
+                "eyes that reach {} tiles and see {} all round, and both are distances",
+                eyes.reach, eyes.near
+            ));
+        }
+        let mut regions = Vec::with_capacity(map.areas().len());
+        for area in map.areas() {
+            let region = geography.region(&area.name).ok_or_else(|| {
+                format!(
+                    "the map marks a place called {:?}, which the geography has no region for",
+                    area.name
+                )
+            })?;
+            regions.push(region.0);
+        }
+        let count = map.cols() as usize * map.rows() as usize;
+        let (mut open, mut opaque, mut place) = (
+            Vec::with_capacity(count),
+            vec![false; count],
+            Vec::with_capacity(count),
+        );
+        for y in 0..map.rows() {
+            for x in 0..map.cols() {
+                open.push(map.walkable(x, y));
+                place.push(
+                    map.area_at(x, y)
+                        .map_or(NOWHERE, |area| regions[usize::from(area)]),
+                );
+            }
+        }
+        for thing in map.things().iter().filter(|thing| thing.solid) {
+            for y in thing.at.1..thing.at.1 + thing.size.1 {
+                for x in thing.at.0..thing.at.0 + thing.size.0 {
+                    opaque[y as usize * map.cols() as usize + x as usize] = true;
+                }
+            }
+        }
+        Ok(Ground {
+            cols: map.cols(),
+            rows: map.rows(),
+            open,
+            opaque,
+            place,
+            eyes,
+        })
+    }
+
+    /// How many cells across.
+    pub fn cols(&self) -> u32 {
+        self.cols
+    }
+
+    /// How many cells down.
+    pub fn rows(&self) -> u32 {
+        self.rows
+    }
+
+    /// How the minds' eyes see.
+    pub fn eyes(&self) -> Eyes {
+        self.eyes
+    }
+
+    /// The cell a spot is in, if it is on the map.
+    fn cell(&self, at: (f32, f32)) -> Option<usize> {
+        if !(at.0 >= 0.0 && at.1 >= 0.0) || at.0 >= self.cols as f32 || at.1 >= self.rows as f32 {
+            return None;
+        }
+        Some(at.1 as usize * self.cols as usize + at.0 as usize)
+    }
+
+    /// The named place a spot is in: one of the geography's regions, or none in open country
+    /// and off the map.
+    pub fn place_at(&self, at: (f32, f32)) -> Option<RegionId> {
+        self.cell(at)
+            .map(|cell| self.place[cell])
+            .filter(|&place| place != NOWHERE)
+            .map(RegionId)
+    }
+
+    /// Whether a cell can be walked on. Off the map nothing can.
+    pub fn walkable(&self, x: u32, y: u32) -> bool {
+        x < self.cols && y < self.rows && self.open[y as usize * self.cols as usize + x as usize]
+    }
+
+    /// Whether nothing blocks the eyes between two spots. The cells the two spots are in don't
+    /// count: a mind sees out of where it stands, and sees the thing it is looking at.
+    pub fn clear_between(&self, from: (f32, f32), to: (f32, f32)) -> bool {
+        let (across, down) = (to.0 - from.0, to.1 - from.1);
+        let far = sqrt(f64::from(across * across + down * down)) as f32;
+        let (first, last) = (self.cell(from), self.cell(to));
+        let steps = (far / LOOK_STEP).ceil() as u32;
+        for step in 1..steps {
+            let along = step as f32 / steps as f32;
+            let spot = (from.0 + across * along, from.1 + down * along);
+            let Some(cell) = self.cell(spot) else {
+                continue;
+            };
+            if self.opaque[cell] && Some(cell) != first && Some(cell) != last {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether `who` can see a spot: it is within the eyes' nearness, or within their reach and
+    /// their cone ahead; and nothing blocks the way.
+    pub fn sees(&self, who: &Standing, what: (f32, f32)) -> bool {
+        let (across, down) = (what.0 - who.at.0, what.1 - who.at.1);
+        let far = sqrt(f64::from(across * across + down * down)) as f32;
+        let in_view = if far <= self.eyes.near {
+            true
+        } else if far <= self.eyes.reach {
+            // The angle between the way it faces and the way to the spot.
+            let along = (across * who.facing.0 + down * who.facing.1) / far;
+            let turn = acos(f64::from(along.clamp(-1.0, 1.0))).to_degrees() as f32;
+            turn <= self.eyes.degrees / 2.0
+        } else {
+            false
+        };
+        in_view && self.clear_between(who.at, what)
+    }
+
+    /// Whether `who` can see a thing that covers `size` cells from the cell `at`: its nearest
+    /// point is in view. A solid thing's middle is behind its own wall; its near side is what
+    /// is seen.
+    pub fn sees_thing(&self, who: &Standing, at: (u32, u32), size: (u32, u32)) -> bool {
+        let nearest = (
+            who.at.0.clamp(at.0 as f32, (at.0 + size.0) as f32 - 0.001),
+            who.at.1.clamp(at.1 as f32, (at.1 + size.1) as f32 - 0.001),
+        );
+        self.sees(who, nearest)
+    }
+}

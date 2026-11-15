@@ -38,6 +38,7 @@ pub mod places;
 pub mod relationships;
 pub mod routes;
 pub mod senses;
+pub mod standing;
 pub mod setup;
 pub mod start;
 pub mod temperament;

@@ -2989,6 +2989,7 @@ dependencies = [
  "engine-behavior",
  "engine-core",
  "engine-ecs",
+ "engine-map",
  "getrandom 0.4.3",
  "rand_chacha 0.10.0",
  "wasm-bindgen-test",

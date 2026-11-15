@@ -2173,6 +2173,28 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 
 **Tests** (`tests/day.rs`, 9, and 1 in `tests/setup.rs`): the section read, and a document without it; nine problems at their paths; time 0 as dawn at the equinox; noon, dusk and midnight of the first day; the sun never moving by more than 0.005 in a game second, through two days and across the turn of the year; half the day light at both equinoxes, two thirds at midsummer and a third at midwinter, counted a second at a time; noon keeping its place while dawn moves; a time that is not a number; and a built world holding the day where its document has one. They did not build before the code existed.
 
+## The walkable village, map build 3, first part: where a mind stands and what its eyes see (`standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands"; `docs/design/minds-village-map.md`): open country between the named places is no place; eyes see 120 degrees ahead to 12 tiles and 2 tiles all round, and walls block. This part is the ground and the eyes. Nothing moves a mind or changes what it perceives yet: the parts after it read this.
+
+- **`Standing`** is a component: a position on a game's map, in tiles from its corner, and the way its owner faces, kept a unit long (`new`, `at`, `facing`, `stand`, `face`). A world built without a map has none, and its minds go by regions as before.
+- **`Eyes { degrees, reach, near }`** is how every mind sees: a cone ahead out to a reach, and a distance all round.
+- **`Ground`** is a game's map (`docs/spec/map.md`) as the minds read it, a resource in a world that has one. `Ground::from_map(map, geography, eyes)` matches the map's named places to the geography's regions by name, and is refused if the map marks a place the geography has no region for, or the eyes make no sense.
+  - `place_at(spot)` is the named place a spot is in, **or none** in open country and off the map.
+  - `walkable(x, y)` is whether a cell can be walked on, as the map says.
+  - `clear_between(from, to)` is whether nothing blocks the eyes between two spots. Solid things block; water and what isn't solid do not. The cells the two spots are in don't count.
+  - `sees(who, spot)`: the spot is within `near`, or within `reach` and half of `degrees` either side of the way `who` faces; and the way is clear. Being close does not see through a wall.
+  - `sees_thing(who, at, size)`: a thing is seen when its nearest point is, since a solid thing's middle is behind its own wall.
+
+**Mine, not asked (say if any should be otherwise):**
+- **Only solid things block the eyes.** The woods' trees are a ground a villager can't walk on, and the map has no word yet for a ground that can't be seen through, so today a mind sees through a wood. A flag on a ground would change that.
+- **A line of sight is tried every fifth of a tile** along the straight line between the two spots.
+- **`engine-minds` depends on `engine-map`,** which depends only on `engine-core`.
+
+**Not built:** a mind being given a standing when a world is built; its named place following from where it stands; perceiving by the eyes in place of by the region; walking a path; hearing; breaking off part-way.
+
+**Tests** (`tests/standing.rs`, 8): a spot's named place, and none in open country and off the map; a map whose place the geography lacks, and four sets of eyes that make no sense, refused; where the ground can be walked; the cone at fifty and seventy degrees either side, its reach, and what is behind; who is close by, whichever way the eyes face; a building blocking where a pond and a bench do not, and not seen through from close by; a thing seen by its near side; and a standing's facing kept a unit long. They did not build before the code existed.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
