@@ -29,6 +29,8 @@ use crate::known::EntityNumber;
 use crate::places::{PlaceFeelings, PlaceTime, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::senses::Census;
+use crate::senses::Percepts;
+use crate::standing::Standing;
 use crate::temperament::{self, Rate, Temperament};
 
 /// How many episodes an NPC holds.
@@ -426,11 +428,14 @@ type Rememberer<'a> = (
     Option<&'a mut PlaceFeelings>,
     Option<&'a mut Relationships>,
     Option<&'a Temperament>,
-    Has<Asleep>,
+    // Whether it sleeps, and on a map where it stands and what it perceives.
+    (Has<Asleep>, Option<&'a Standing>, Option<&'a Percepts>),
 );
 
 /// Offers every [`Happened`] event that has a salience to the episodes of every NPC in its region
-/// that is awake, and of the sleepers too if the event wakes. A displaced episode is folded in.
+/// that is awake (on a map, an act between two to the awake minds that see it:
+/// [`Happened::reaches`]), and of the sleepers too if the event wakes. A displaced episode is
+/// folded in.
 ///
 /// A game adds it to a step phase, in the episodes set, after `witness` and **without tick
 /// rates**: `remember.in_set(Part::Episodes.set_name()).after("witness")`. It needs the
@@ -449,7 +454,7 @@ pub fn remember(
     let now = time.seconds;
     // Each memorable event, as the episode it would make, whether it wakes, and whom it passes
     // by.
-    let events: Vec<(Episode, bool, [Option<Entity>; 2])> = happened
+    let events: Vec<(Episode, bool, [Option<Entity>; 2], Happened)> = happened
         .read()
         .filter_map(|event| {
             let effects = event.effects(&kinds);
@@ -464,6 +469,7 @@ pub fn remember(
                 },
                 effects.wakes,
                 event.apart,
+                *event,
             ))
         })
         .collect();
@@ -528,7 +534,7 @@ pub fn remember_acts(
 /// Offers events to everyone they reach, and what single NPCs lived to each of those, folding
 /// in whatever is pushed out.
 fn offer(
-    events: &[(Episode, bool, [Option<Entity>; 2])],
+    events: &[(Episode, bool, [Option<Entity>; 2], Happened)],
     lived: &[(Entity, Episode)],
     now: f64,
     at: PlaceTime,
@@ -540,7 +546,15 @@ fn offer(
         return;
     }
     npcs.for_each(
-        |(npc, whereabouts, episodes, mut places, mut relationships, temperament, asleep)| {
+        |(
+            npc,
+            whereabouts,
+            episodes,
+            mut places,
+            mut relationships,
+            temperament,
+            (asleep, standing, percepts),
+        )| {
             // How much of a pushed-out memory settles into feeling, for this NPC.
             let residue = temperament::of(temperament, Rate::Residue);
             let folding = EpisodeSettings {
@@ -551,12 +565,12 @@ fn offer(
             // What happened in its region, to everyone there, and then what it alone lived.
             let seen = events
                 .iter()
-                .filter(|(episode, wakes, apart)| {
-                    episode.place == whereabouts.0
+                .filter(|(_, wakes, apart, event)| {
+                    event.reaches(whereabouts.0, standing, asleep, percepts)
                         && (!asleep || *wakes)
                         && !apart.contains(&Some(npc))
                 })
-                .map(|&(episode, _, _)| episode);
+                .map(|&(episode, _, _, _)| episode);
             let own = lived
                 .iter()
                 .filter(|(by, _)| *by == npc)

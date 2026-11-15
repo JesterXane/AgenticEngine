@@ -536,3 +536,78 @@ fn without_the_system_that_looks_on_nobody_sees_an_act() {
         assert!(memories(&world, onlooker).is_empty());
     }
 }
+
+// --- on a map: those who see it (the walkable village; decided Nov 15, `DECISIONS.md`, "map
+// build 3, where a mind stands": a mind knows only what its eyes see) ---
+
+use engine_map::Map;
+use engine_minds::standing::{Eyes, Ground, Standing};
+
+/// Twenty cells by six of grass: home is the west half, away the east.
+fn halves() -> Ground {
+    let rows = |row: String| {
+        (0..6)
+            .map(|_| format!("\"{row}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let map = Map::parse(&format!(
+        r#"{{ "tile": 32,
+             "grounds": [ {{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }} ],
+             "ground": [{}],
+             "areas": [ {{ "name": "home", "letter": "h" }}, {{ "name": "away", "letter": "a" }} ],
+             "area": [{}] }}"#,
+        rows("g".repeat(20)),
+        rows(format!("{}{}", "h".repeat(10), "a".repeat(10)))
+    ))
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let eyes = Eyes {
+        degrees: 120.0,
+        reach: 12.0,
+        near: 2.0,
+    };
+    let mut ground = Ground::from_map(&map, &geography(), eyes).unwrap();
+    ground.set_speed(2.0).unwrap();
+    ground
+}
+
+/// The quarrel on the map. Ada and Bob side by side at home. Cat at home, four tiles off with
+/// her back to them; Dan at home too, behind Cat, looking away; Fay away, eight tiles east of
+/// them, looking their way.
+fn a_quarrel_on_a_map() -> (World, Schedule, [Entity; 5]) {
+    let (mut world, schedule, everyone) = a_quarrel_seen(WELL, true);
+    let [ada, bob, cat, dan, fay] = everyone;
+    world.insert_resource(Census::with_ground(halves()));
+    let east = (1.0, 0.0);
+    let west = (-1.0, 0.0);
+    world.insert(ada, Standing::new((3.5, 2.5), east));
+    world.insert(bob, Standing::new((4.5, 2.5), west));
+    world.insert(cat, Standing::new((0.5, 5.5), west));
+    world.insert(dan, Standing::new((0.5, 0.5), (0.0, -1.0)));
+    world.insert(fay, Standing::new((12.5, 2.5), west));
+    (world, schedule, everyone)
+}
+
+#[test]
+fn on_a_map_those_who_see_a_quarrel_take_it_wherever_they_are_and_nobody_else() {
+    let (mut world, mut schedule, [ada, bob, cat, dan, fay]) = a_quarrel_on_a_map();
+    play(&mut world, &mut schedule, 1, 12);
+    // It happened between the two.
+    assert!(close(regard(&world, bob, ada).trust, 0.4));
+    // Fay, in the other place, saw it: she thinks less of Ada, and remembers it.
+    let fays = regard(&world, fay, ada);
+    assert!(close(fays.trust, 0.46), "{fays:?}");
+    let hers = memories(&world, fay);
+    assert_eq!(hers.len(), 1, "{hers:?}");
+    assert_eq!(hers[0].what, Some(SAW_QUARREL));
+    assert!(close(world.get::<Moods>(fay).unwrap().get(CHEERFUL), 0.45));
+    // Cat and Dan, at home with them, had their backs turned: nothing changes for them.
+    for unseeing in [cat, dan] {
+        assert!(close(regard(&world, unseeing, ada).trust, 0.5));
+        assert!(memories(&world, unseeing).is_empty());
+        assert!(close(
+            world.get::<Moods>(unseeing).unwrap().get(CHEERFUL),
+            0.5
+        ));
+    }
+}

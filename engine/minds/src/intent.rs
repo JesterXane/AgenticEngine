@@ -776,8 +776,20 @@ pub fn land_acts(
     );
 }
 
+/// A mind as it looks on: where it is, its regard, whether it sleeps, and on a map where it stands
+/// and what it perceives.
+type Onlooker<'a> = (
+    Entity,
+    &'a Whereabouts,
+    Option<&'a mut Relationships>,
+    Has<Asleep>,
+    (Option<&'a Standing>, Option<&'a Percepts>),
+);
+
 /// Lands what [`land_acts`] sent on everyone awake in the place who was not one of the two
-/// (decided Nov 14, `DECISIONS.md`, "organic events, build 4"):
+/// (decided Nov 14, `DECISIONS.md`, "organic events, build 4"); on a map, on the awake minds
+/// that perceive either of the two, wherever they are (decided Nov 15, a mind knows only what its
+/// eyes see):
 ///
 /// - a witness's regard for the doer changes by the act's `seen.regard`, less what was excused,
 ///   times 1 + `sides` × the witness's affection for the one it was done to: taking sides;
@@ -790,12 +802,7 @@ pub fn land_acts(
 pub fn onlook(
     mut seen: MessageReader<Seen>,
     mut happened: MessageWriter<Happened>,
-    mut npcs: Query<(
-        Entity,
-        &Whereabouts,
-        Option<&mut Relationships>,
-        Has<Asleep>,
-    )>,
+    mut npcs: Query<Onlooker<'_>>,
 ) {
     let seen: Vec<Seen> = seen.read().copied().collect();
     if seen.is_empty() {
@@ -818,33 +825,42 @@ pub fn onlook(
             happened.send(event);
         }
     }
-    npcs.for_each(|(entity, whereabouts, relationships, asleep)| {
-        let Some(relationships) = relationships else {
-            return;
-        };
-        for sight in &seen {
-            if asleep
-                || whereabouts.0 != sight.region
-                || entity == sight.by
-                || entity == sight.to
-                || sight.regard == Regard::default()
-            {
-                continue;
+    npcs.for_each(
+        |(entity, whereabouts, relationships, asleep, (standing, percepts))| {
+            let Some(relationships) = relationships else {
+                return;
+            };
+            for sight in &seen {
+                // Seen by it: on a map, it perceives either of the two; otherwise it is there.
+                let saw = match (standing, percepts) {
+                    (Some(_), Some(percepts)) => percepts
+                        .iter()
+                        .any(|percept| percept.entity == sight.by || percept.entity == sight.to),
+                    _ => whereabouts.0 == sight.region,
+                };
+                if asleep
+                    || !saw
+                    || entity == sight.by
+                    || entity == sight.to
+                    || sight.regard == Regard::default()
+                {
+                    continue;
+                }
+                let fondness = relationships
+                    .toward(sight.to)
+                    .map_or(0.0, |regard| regard.affection);
+                let weight = 1.0 + sight.sides * fondness;
+                relationships.adjust(
+                    sight.by,
+                    Regard {
+                        trust: sight.regard.trust * weight,
+                        affection: sight.regard.affection * weight,
+                        fear: sight.regard.fear * weight,
+                    },
+                );
             }
-            let fondness = relationships
-                .toward(sight.to)
-                .map_or(0.0, |regard| regard.affection);
-            let weight = 1.0 + sight.sides * fondness;
-            relationships.adjust(
-                sight.by,
-                Regard {
-                    trust: sight.regard.trust * weight,
-                    affection: sight.regard.affection * weight,
-                    fear: sight.regard.fear * weight,
-                },
-            );
-        }
-    });
+        },
+    );
 }
 
 /// The game time [`hold`] last ran at. A resource it keeps; a world starts with the default,

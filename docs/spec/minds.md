@@ -2281,6 +2281,19 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 
 **Tests** (`tests/acts.rs`, 2 more, 14): an act landing on one beside the doer in another place, and coming to nothing when the other walked three tiles off and stayed in the same place. Both failed before the code.
 
+## The walkable village, map build 4, fifth part: witnesses by sight (`onlook`, `witness`, `remember`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands": a mind sees only what its eyes see). On a map, an act between two is witnessed by the awake minds with a `Standing` that perceive either of the two, wherever they are, and by nobody else: they alone take its regard (`onlook`), its mood and place feeling (`witness`) and its memory (`remember`). Someone in the same place with their back turned takes nothing. `Happened::reaches(here, standing, asleep, percepts)` says who an event reaches; `onlook` asks the same of a `Seen`.
+
+**Everything else goes by region as before:** events not between two (the wolf, a fire, a fair), minds off a map, and sleepers (for events that wake). Loud things heard (decided Nov 15) come with hearing.
+
+**Mine, not asked (say if any should be otherwise):**
+- **Seeing either of the two counts,** the doer or the one it was done to.
+- **What a witness perceives is as of the last time it perceived,** at most a step before.
+- **Where a witnessed act happened, for the place feeling and the memory, is still the doer's region,** even when the two stood in open country. Open country as no place for feelings and memories is a later part.
+
+**Tests** (`tests/onlookers.rs`, 1 more, 13): on a map a quarrel is taken, in regard, mood and memory, by the one in the other place who saw it, and by neither of the two at home with their backs turned. It failed before the code.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

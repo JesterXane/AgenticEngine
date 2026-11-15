@@ -25,6 +25,8 @@ use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Regard;
+use crate::senses::Percepts;
+use crate::standing::Standing;
 use crate::temperament::{self, Rate, Temperament};
 use crate::tiers::Roused;
 
@@ -433,6 +435,26 @@ impl Happened {
         self.apart.contains(&Some(entity))
     }
 
+    /// Whether one in region `here` takes this event as a witness, by where it happened (the
+    /// walkable village, map build 4): an act between two is taken, on a map, by the awake
+    /// minds that perceive either of the two, wherever they are (decided Nov 15, a mind knows
+    /// only what its eyes see); everything else, and everyone off a map or asleep, by region.
+    pub fn reaches(
+        &self,
+        here: RegionId,
+        standing: Option<&Standing>,
+        asleep: bool,
+        percepts: Option<&Percepts>,
+    ) -> bool {
+        let between = self.apart.iter().any(Option::is_some);
+        match (standing, percepts) {
+            (Some(_), Some(percepts)) if between && !asleep => percepts
+                .iter()
+                .any(|percept| self.apart.contains(&Some(percept.entity))),
+            _ => self.region == here,
+        }
+    }
+
     /// An event of a kind from the events document.
     pub fn of_kind(kind: EventKindId, region: RegionId) -> Happened {
         Happened {
@@ -492,10 +514,12 @@ type Witness<'a> = (
     ),
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
-    Has<Asleep>,
+    // Whether it sleeps, and on a map where it stands and what it perceives.
+    (Has<Asleep>, Option<&'a Standing>, Option<&'a Percepts>),
 );
 
-/// Applies every [`Happened`] message to every NPC in its region that is awake, and, for an event
+/// Applies every [`Happened`] message to every NPC in its region that is awake (on a map, an act
+/// between two to the awake minds that see it: [`Happened::reaches`]), and, for an event
 /// that wakes, to the sleepers there too, which it wakes.
 ///
 /// A game adds it to a step phase as `witness.in_set(SENSES_SET)`, **without tick rates**: an
@@ -542,11 +566,13 @@ pub fn witness(
             (mut settled, pace, temperament),
             mut drives,
             mut moods,
-            asleep,
+            (asleep, standing, percepts),
         )| {
             let mut roused = false;
             for (event, effects) in &events {
-                if event.region != whereabouts.0 || event.passes_by(entity) {
+                if !event.reaches(whereabouts.0, standing, asleep, percepts)
+                    || event.passes_by(entity)
+                {
                     continue;
                 }
                 if asleep {
