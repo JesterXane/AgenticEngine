@@ -61,6 +61,37 @@ Then the thirteen routines builds go on from where they stopped (start states an
 - **Art takes the owner's time:** each kind of thing is a round of contact sheets.
 - **Three of the engine parts are new ground for this repository** (a tile layer, a map document, insides), so each has its own design questions.
 
+## Where things stand (Nov 15)
+
+- **Map build 1, the tile layer:** built (`docs/spec/render.md`, "Tile layers").
+- **Map build 2, the map as data:** built. The map document and its crate (`docs/spec/map.md`); the map read into the tile grid, collision and the path grid (`engine-glue`, `maps`); the editor's logic, the assistant's plans, and the editor's program (`docs/spec/map-editor.md`). The owner kept candidate A as the showcase village's map (`examples/minds-village/map/village.map.json`). The editor's window has not been run by a person yet.
+- **Map builds 3 to 8:** not built.
+
+## Map builds 3 and 4, as decided (Nov 15)
+
+The owner's answers (`DECISIONS.md`, "map build 3, where a mind stands" and "map builds 3 and 4"):
+
+- A villager walks 2 tiles a game second.
+- Open country between the named places is no place.
+- Eyes: 120 degrees ahead to 12 tiles, and 2 tiles all round; walls block.
+- Loud things are heard within a distance in any direction, a little less far through walls; hearing tells that and roughly where, never who, and turns the villager to look.
+- To do something to someone a villager walks up to within a step or two first.
+- Moods catch from, and joining in counts, those a mind can see.
+- A thing is used from a free cell beside it, by as many as fit round it.
+- Villagers step round each other and do not stop on an occupied cell.
+- A mind weighs what it is doing against what else it could do every few seconds and may break off; how readily is its own (a rate in the trait catalogue, settable in its start state).
+
+**How I mean to build it (mine, for the owner to change).** Where a mind's place is read today, by a count on Nov 15: `senses.rs` 9 uses of `Whereabouts`, `intent.rs` 8, `gossip.rs` 4, `episodes.rs` 3, `setup.rs` 3, `tiers.rs` 3, `catching.rs` 2, `events.rs` 2, `inspect.rs` 2, `places.rs` 2. Each is a place where "in the same region" becomes "in sight", "within reach" or "in this named area or none".
+
+1. **A mind gets a standing:** a position in tiles and the way it faces. A world built without a map has none and plays as today, which is how the harness runs either way.
+2. **Its named place follows from the area under its feet,** and may be none. Every use of a mind's place listed above is gone through for a mind that is nowhere.
+3. **What it sees is what its eyes see:** the perceive step takes those in the cone and close by, with the map's solid cells blocking, in place of everyone in the region. Catching, joining in, witnessing and acting all read that one list.
+4. **A journey is a path:** found on the map's path grid to a free cell beside the thing or the person, walked at 2 tiles a second, stepping round others; it ends on arrival, not on a timer. What a journey costs when a mind weighs it is the path's length.
+5. **Hearing** is a second, wider and blunter list: loud events within a distance, less through walls.
+6. **Breaking off:** the choice is run again every few seconds for a mind in the middle of something, with a bonus for carrying on that its trait sets.
+
+Asked before each is built: which acts are loud and how far they carry; how often a mind reconsiders and how large the bonus is; the rate's name and what moves it.
+
 ## Questions for the owner
 
 Asked in rounds. First: the order above; what the player can do among the villagers; how an inside is shown; and the go-ahead to run the asset pipeline. Then, per build: the map's size and tiles; how a mind's region follows from where it stands; how fast a villager walks; what stands where; whose a house is.
