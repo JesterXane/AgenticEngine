@@ -402,6 +402,8 @@ pub struct Vignette {
     fade: NodeId,
     /// The lantern's light.
     lantern: NodeId,
+    /// The scenery standing on the cards, folding up into view.
+    cards: Vec<Card>,
     /// Sparks from a hit, and the scene time they are gone.
     sparks: Vec<(NodeId, f64)>,
     /// Seconds played (real time).
@@ -459,8 +461,7 @@ fn hero_at_start(skeleton: &Skeleton) -> Hero {
 impl Vignette {
     pub fn new() -> Vignette {
         let mut scene = Scene::new();
-        // The scenery that will fold up into view (next).
-        let _cards = backdrop(&mut scene);
+        let cards = backdrop(&mut scene);
         let w_skeleton = wanderer::skeleton();
         let w_rig = add_rig(
             &mut scene,
@@ -604,6 +605,7 @@ impl Vignette {
             since: 0.0,
             fade,
             lantern,
+            cards,
             sparks: Vec::new(),
             time: 0.0,
         };
@@ -967,6 +969,29 @@ impl Vignette {
         pose_rig(scene, rigs, root, &self.giant.pose);
         scene.set_visual(self.fade, fade_visual(fade));
         scene.set_visible(self.fade, fade > 0.0);
+
+        // The scenery folds up into view: each piece, hinged at its base, stands as it comes
+        // `FOLD_BAND` in from either side of the screen (its own half width counted), and lies down
+        // again as it leaves. Its shadow folds with it.
+        let cx = self.camera.view_center().0;
+        for card in &self.cards {
+            if !card.folds {
+                continue;
+            }
+            let x = VIEW.0 * 0.5 + (card.hinge.0 - cx) * card.card;
+            let half = card.half * card.card;
+            let shown =
+                ((x + half) / (half + FOLD_BAND)).min((VIEW.0 + half - x) / (half + FOLD_BAND));
+            let up = ramp(shown).max(FOLD_FLAT);
+            let mut at = placed(card.hinge, card.scale, card.mirror);
+            at.scale.1 *= up;
+            set(scene, card.node, at);
+            if let Some(shadow) = card.shadow {
+                at.translation.0 += CARD_SHADOW.0 / card.card;
+                at.translation.1 += CARD_SHADOW.1 / card.card;
+                set(scene, shadow, at);
+            }
+        }
     }
 
     /// Whether the land clip has played through.
@@ -1157,6 +1182,11 @@ fn card_span(s: f64, margin: f64) -> (f64, f64) {
     let half = VIEW.0 * 0.5;
     (half - half / s - margin, WIDTH - half + half / s + margin)
 }
+
+/// How far in from a screen edge a piece of scenery takes to fold up (screen pixels), and how
+/// flat it lies before (a sliver, so it never vanishes outright).
+const FOLD_BAND: f64 = 300.0;
+const FOLD_FLAT: f64 = 0.02;
 
 /// A piece of scenery standing on a card: its node, its hinge (its base, in its card's units), its
 /// sprite's scale, its card's scale, and its half width (card units); whether it folds up into view.
@@ -1366,7 +1396,8 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             card: s,
             half: w * scale * 0.5,
             mirror: i % 2 == 1,
-            folds: true,
+            // A continuous band: folding one tile would cut a seam at its neighbour.
+            folds: false,
         });
         x += w * scale;
         i += 1;
