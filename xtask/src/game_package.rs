@@ -13,6 +13,8 @@
 //! whole_budget = 50000000        # unpacked bytes, 10^6 to the MB
 //! first_load_budget = 20000000  # optional: the engine's 20 MB when left out
 //! first_load_groups = ["title"]  # optional: the groups whose packs are in the first load
+//! itch_project = "user/game"     # optional, with itch_channel: where `upload-itch` pushes
+//! itch_channel = "html5"
 //!
 //! [[pack]]                       # optional, one per .pck file
 //! file = "title.pck"
@@ -56,6 +58,31 @@ pub struct PackageFile {
     pub budgets: Budgets,
     pub first_load_groups: Vec<String>,
     pub packs: Vec<PackDef>,
+    /// Where `upload-itch` pushes the zip, if the game says.
+    pub itch: Option<ItchTarget>,
+}
+
+/// The game's itch.io project and channel, for butler's `push <zip> <user/game>:<channel>`
+/// (itch.io, "Pushing builds", https://itch.io/docs/butler/pushing.html: the project is
+/// `user/game`, "all lower-case").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItchTarget {
+    pub project: String,
+    pub channel: String,
+}
+
+impl ItchTarget {
+    /// butler's target: `user/game:channel`.
+    pub fn push_target(&self) -> String {
+        format!("{}:{}", self.project, self.channel)
+    }
+}
+
+/// Whether `s` is a lower-case itch.io name: letters, digits, `-` and `_`.
+fn itch_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
 /// Whether `path` is a relative path inside its folder: `/`-separated, with no empty, `.` or
@@ -224,6 +251,8 @@ impl PackageFile {
                 "first_load_budget",
                 "first_load_groups",
                 "pack",
+                "itch_project",
+                "itch_channel",
             ],
             "the package file",
         )?;
@@ -303,6 +332,40 @@ impl PackageFile {
             }
             None => Vec::new(),
         };
+        let itch = match (table.get("itch_project"), table.get("itch_channel")) {
+            (None, None) => None,
+            (Some(project), Some(channel)) => {
+                let p = string(project, "itch_project")?;
+                if !matches!(p.split_once('/'), Some((user, game)) if itch_name(user) && itch_name(game))
+                {
+                    return Err(at(
+                        project.line,
+                        format!(
+                            "`itch_project` {p:?} is the game's itch.io project as user/game, all lower-case"
+                        ),
+                    ));
+                }
+                let c = string(channel, "itch_channel")?;
+                if !itch_name(c) {
+                    return Err(at(
+                        channel.line,
+                        format!(
+                            "`itch_channel` {c:?} is a channel name: lower-case letters, digits, - and _"
+                        ),
+                    ));
+                }
+                Some(ItchTarget {
+                    project: p.to_owned(),
+                    channel: c.to_owned(),
+                })
+            }
+            (Some(e), None) | (None, Some(e)) => {
+                return Err(at(
+                    e.line,
+                    "`itch_project` and `itch_channel` are given both or neither",
+                ));
+            }
+        };
         Ok(PackageFile {
             page,
             page_files,
@@ -310,6 +373,7 @@ impl PackageFile {
             budgets: Budgets { whole, first_load },
             first_load_groups,
             packs,
+            itch,
         })
     }
 
@@ -2284,5 +2348,47 @@ files = ["data/strings.txt"]
             ),
             Path::new("/games/harvest-1621/target/itch/harvest-1621-6e5d44b01234.zip")
         );
+    }
+
+    // Where the upload goes on itch.io (the owner, Nov 15: `cargo xtask upload-itch <zip>` takes
+    // the game's project and channel from its package file).
+
+    #[test]
+    fn the_package_file_names_the_games_itch_project_and_channel() {
+        let text =
+            format!("{BARE}itch_project = \"secondwind/autumn-1621\"\nitch_channel = \"html5\"\n");
+        let file = PackageFile::parse(&text).unwrap();
+        assert_eq!(
+            file.itch,
+            Some(ItchTarget {
+                project: "secondwind/autumn-1621".into(),
+                channel: "html5".into(),
+            })
+        );
+        assert_eq!(
+            file.itch.unwrap().push_target(),
+            "secondwind/autumn-1621:html5"
+        );
+        assert_eq!(PackageFile::parse(BARE).unwrap().itch, None, "optional");
+    }
+
+    #[test]
+    fn the_itch_project_and_channel_come_together_and_well_formed() {
+        let error = refused(&format!("{BARE}itch_project = \"a/b\"\n"));
+        assert!(error.contains("both"), "{error}");
+        let error = refused(&format!("{BARE}itch_channel = \"html5\"\n"));
+        assert!(error.contains("both"), "{error}");
+        for bad in ["autumn-1621", "Second/Autumn", "a/b/c", "a/", "/b", "a b/c"] {
+            let error = refused(&format!(
+                "{BARE}itch_project = \"{bad}\"\nitch_channel = \"html5\"\n"
+            ));
+            assert!(error.contains("user/game"), "{bad}: {error}");
+        }
+        for bad in ["", "html 5", "html5:beta", "HTML5"] {
+            let error = refused(&format!(
+                "{BARE}itch_project = \"a/b\"\nitch_channel = \"{bad}\"\n"
+            ));
+            assert!(error.contains("channel"), "{bad}: {error}");
+        }
     }
 }
