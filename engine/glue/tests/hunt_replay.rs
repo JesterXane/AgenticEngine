@@ -594,6 +594,7 @@ fn think(
             follow: (own.herd && key != game.lead_doe).then_some(game.lead_doe),
             wander: intent.0 == Some(Act::Graze),
             hold_still: matches!(intent.0, Some(Act::Watch) | None),
+            stand: false,
         };
     });
 }

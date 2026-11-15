@@ -246,6 +246,7 @@ fn drive_for(act: Act, kind: usize, me: u32, lead: u32, meter: &Awareness<Key>) 
         follow: (HERD[kind] && me != lead).then_some(Key(lead)),
         wander: act == Act::Graze,
         hold_still: act == Act::Watch,
+        stand: false,
     }
 }
 

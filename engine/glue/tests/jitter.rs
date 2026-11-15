@@ -10,16 +10,17 @@ use engine_behavior::sense::{
     Stature,
 };
 use engine_behavior::steer::{
-    FlockSettings, HeadingSettings, LeaderSettings, Vehicle, WanderSettings,
+    FlockSettings, HeadingSettings, LeaderSettings, STARLING_NEIGHBORS, Vehicle, WanderSettings,
 };
 use engine_core::math::acos;
 use engine_core::vec::{IVec2, Vec2};
 use engine_ecs::entity::Entity;
-use engine_ecs::schedule::{Phase, Phases};
+use engine_ecs::schedule::{IntoSystem, Phase, Phases};
 use engine_ecs::world::World;
 use engine_glue::{
-    Body, Crowd, DiceSeed, Drive, FixedDt, Key, Keys, Kind, Moved, Scenery, SenseKind, SenseKinds,
-    Showing, Steering, StepNow, Velocity, move_bodies, steer,
+    Aware, Body, Crowd, DiceSeed, Drive, FixedDt, Heard, Key, Keys, Kind, Moved, STEP_NOW, Scenery,
+    SenseKind, SenseKinds, Showing, Steering, StepNow, Velocity, crowd, flip, move_bodies, show,
+    steer, step_now,
 };
 use engine_physics::{Aabb, Actor, ActorGrid, Solids};
 #[cfg(target_arch = "wasm32")]
@@ -92,7 +93,8 @@ fn kind() -> SenseKind {
     }
 }
 
-/// A world with `kind` as kind 0, and `steer` then `move_bodies` scheduled.
+/// A world with `kind` as kind 0 and the step a game's would have round its `think`: the
+/// crowd, `steer`, `move_bodies`, then `show` and `flip`, so neighbours see each other.
 fn world(kind: SenseKind) -> (World, Phases) {
     let mut world = World::new();
     world.insert_resource(Keys::default());
@@ -105,10 +107,15 @@ fn world(kind: SenseKind) -> (World, Phases) {
         64,
     )));
     world.insert_resource(Showing::default());
+    world.insert_resource(Heard::default());
     world.insert_resource(SenseKinds(vec![kind]));
     let mut phases = Phases::new();
-    phases.add(Phase::PrePhysics, steer);
+    phases.add_exclusive(Phase::Input, STEP_NOW, step_now);
+    phases.add(Phase::PrePhysics, crowd);
+    phases.add(Phase::PrePhysics, steer.after("crowd"));
     phases.add(Phase::Physics, move_bodies);
+    phases.add(Phase::PostPhysics, show);
+    phases.add(Phase::PostPhysics, flip.after("show"));
     phases.build(&mut world).expect("build");
     (world, phases)
 }
@@ -120,6 +127,7 @@ fn animal(world: &mut World, key: u32, at: IVec2, velocity: Vec2) -> Entity {
     world.spawn((
         Key(key),
         Kind(0),
+        Aware::default(),
         Body(Actor::new(at, IVec2::new(20, 20), 1, 0)),
         Velocity(Vec2::ZERO),
         Moved::default(),
@@ -129,6 +137,20 @@ fn animal(world: &mut World, key: u32, at: IVec2, velocity: Vec2) -> Entity {
             ..Drive::default()
         },
     ))
+}
+
+/// A kind that keeps its distance as the hunt replay's turkeys do: separation 1000 inside 45.
+fn crowded() -> SenseKind {
+    SenseKind {
+        flock: FlockSettings {
+            radius: 300.0,
+            neighbors: STARLING_NEIGHBORS,
+            personal_space: 45.0,
+            separation: 1000.0,
+            ..kind().flock
+        },
+        ..kind()
+    }
 }
 
 fn car(world: &World, e: Entity) -> Vehicle {
@@ -212,4 +234,78 @@ fn below_the_kinds_min_speed_the_heading_holds() {
     }
     assert!(car(&world, e).velocity.x < 0.0);
     assert_eq!(car(&world, e).heading, Vec2::new(1.0, 0.0));
+}
+
+// Fix 2: an animal told to stand stops dead, whatever its neighbours ask.
+
+/// A neighbour walking past 30 to the side of a standing animal, inside its personal space,
+/// for five seconds: how far the stander's middle went, and the fastest it moved after its
+/// first step.
+fn passed_by(hold_still: bool, stand: bool) -> (f64, f64) {
+    let (mut world, mut phases) = world(crowded());
+    let stander = animal(&mut world, 0, IVec2::new(1000, 1000), Vec2::ZERO);
+    {
+        let drive = world.get_mut::<Drive>(stander).unwrap();
+        drive.hold_still = hold_still;
+        drive.stand = stand;
+    }
+    animal(
+        &mut world,
+        1,
+        IVec2::new(880, 1030),
+        Vec2::new(SPEED * 0.5, 0.0),
+    );
+    let start = world.get::<Body>(stander).unwrap().middle();
+    let mut fastest: f64 = 0.0;
+    for step in 0..300 {
+        phases.run_step(&mut world);
+        if step > 0 {
+            fastest = fastest.max(car(&world, stander).speed());
+        }
+    }
+    let end = world.get::<Body>(stander).unwrap().middle();
+    ((end - start).length(), fastest)
+}
+
+/// The cause: hold-still comes last in the budget, after separation, so a neighbour walking
+/// past shoves a holding animal about.
+#[test]
+fn a_neighbour_walking_past_shoves_an_animal_holding_still() {
+    let (moved, fastest) = passed_by(true, false);
+    assert!(moved > 0.5, "moved {moved}, fastest {fastest}");
+    assert!(fastest > 1.0, "moved {moved}, fastest {fastest}");
+}
+
+#[test]
+fn an_animal_told_to_stand_stays_where_it_stands() {
+    let (moved, fastest) = passed_by(false, true);
+    assert_eq!(moved, 0.0);
+    assert_eq!(fastest, 0.0);
+    // With hold_still set too it is the same: stand wins.
+    assert_eq!(passed_by(true, true), (0.0, 0.0));
+}
+
+#[test]
+fn standing_brakes_with_the_whole_budget_and_nothing_else() {
+    let (mut world, mut phases) = world(crowded());
+    let e = animal(&mut world, 0, IVec2::new(1000, 1000), Vec2::new(SPEED, 0.0));
+    {
+        // A threat behind it and a wander asked for too: standing wins over both.
+        let drive = world.get_mut::<Drive>(e).unwrap();
+        drive.stand = true;
+        drive.flee_from = Some(Vec2::new(900.0, 1010.0));
+        drive.wander = true;
+    }
+    // A budget of 600 / 60 = 10 a step: 60 to nothing in six steps, then nothing.
+    for step in 1..=10 {
+        phases.run_step(&mut world);
+        let want = (SPEED - 10.0 * f64::from(step)).max(0.0);
+        let got = car(&world, e).velocity;
+        assert!(
+            (got - Vec2::new(want, 0.0)).length() < 1e-9,
+            "step {step}: {got:?}, want {want}"
+        );
+        assert_eq!(car(&world, e).heading, Vec2::new(1.0, 0.0));
+    }
+    assert_eq!(car(&world, e).velocity, Vec2::ZERO);
 }

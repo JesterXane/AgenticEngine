@@ -284,6 +284,7 @@ fn think(
                 top_speed: if chasing { 120.0 } else { 0.0 },
                 follow: chasing.then_some(PLAYER_KEY),
                 hold_still: !chasing,
+                stand: false,
                 ..Drive::default()
             };
             if chasing && before != Some(Act::Chase) {

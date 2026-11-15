@@ -415,11 +415,14 @@ Mine, not asked:
 Decided Nov 15 (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"): the engine-side causes harvest-1621's motion log found are fixed in the engine for every game, and the game drops its workarounds after. Each is a setting a game turns on; off (the value every existing caller passes), behaviour and goldens are as before. The module-side fixes are in `docs/spec/behavior.md` ("The animals' jitter fixes"), `docs/spec/physics.md` and `docs/spec/core.md`. Branch `track-g/jitter`.
 
 - **`SenseKind::heading: HeadingSettings`:** `steer` steps each vehicle with `Vehicle::steer_with` and its kind's heading settings (a slowest speed the heading follows at, a most it turns in a second). `HeadingSettings::FREE` is the step from before.
+- **`Drive::stand`:** an animal told to stand brakes with its whole budget and takes no other steering (no obstacle or collision avoidance, separation, flee, flock, leader, path or wander), so it stops dead in `speed / (max_force × dt)` steps and stays. It wins over every other `Drive` field. Before, `hold_still` was last in the budget, so separation and the flock kept a grazing animal shuffling; `hold_still` is unchanged.
 
 Mine, not asked:
+- **A `Drive` flag that skips the rest, not hold-still moved earlier** (the jitter brief left the choice to me). Moving hold-still ahead of the flock terms would stop a moving animal sooner but not keep it still: once it is at rest, braking asks for nothing and the budget goes to separation and the flock again, the shuffle the motion log found. Skipping them is what keeps it still. A flag keeps every existing caller's `hold_still` as it was.
+- **Standing skips avoidance too.** A standing animal doesn't step aside for a neighbour or an obstacle; the walker steers round it (its own `avoid_collisions` and separation), as the test shows. Keeping avoidance would let a passer-by shove the stander again.
 - **Where the new settings live:** per kind in `SenseKinds`, beside the flock, leader and wander settings, not in the saved and hashed `Steering`, so tuning reaches old saves and no hash moves.
 
-Tests (written before the code): `tests/jitter.rs`: with free heading settings a fleeing animal turns round in a step; with a turn rate its heading never turns more than the rate a step and is round in the time the rate gives; below the kind's slowest speed the heading holds while it backs away.
+Tests (written before the code): `tests/jitter.rs`: with free heading settings a fleeing animal turns round in a step; with a turn rate its heading never turns more than the rate a step and is round in the time the rate gives; below the kind's slowest speed the heading holds while it backs away. A neighbour walking past inside personal space shoves an animal holding still (the cause); one told to stand stays exactly where it is, with `hold_still` set or not; standing brakes by the whole budget a step to nothing, over a threat and a wander, its heading held.
 
 ## Not built yet
 

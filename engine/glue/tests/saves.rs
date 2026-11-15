@@ -372,6 +372,7 @@ fn think(now: Res<StepNow>, mut q: Query<(&Key, &mut Drive)>) {
             top_speed: 60.0,
             wander: !resting,
             hold_still: resting,
+            stand: false,
             ..Drive::default()
         };
     });
