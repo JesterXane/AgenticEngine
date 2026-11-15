@@ -509,18 +509,22 @@ fn villagers_who_start_together_come_to_hold_beliefs_of_each_other() {
 
 #[test]
 fn the_systems_are_listed_in_the_order_they_run() {
-    assert_eq!(SYSTEMS.len(), 23);
+    // Twenty-four since Nov 15: `hold` runs before `finish_on_time`, so every system after
+    // it is one place later than it was.
+    assert_eq!(SYSTEMS.len(), 24);
     assert_eq!(SYSTEMS[0], "advance_entropy");
-    assert_eq!(SYSTEMS[4], "catch_moods");
-    assert_eq!(SYSTEMS[6], "show_minds");
-    assert_eq!(SYSTEMS[11], "believe");
-    assert_eq!(SYSTEMS[13], "share_beliefs");
-    assert_eq!(SYSTEMS[14], "tell_news");
-    assert_eq!(SYSTEMS[16], "land_acts");
-    assert_eq!(SYSTEMS[17], "onlook");
-    assert_eq!(SYSTEMS[18], "remember_acts");
-    assert_eq!(SYSTEMS[19], "show_doings");
-    assert_eq!(SYSTEMS[22], "survey_place_feelings");
+    assert_eq!(SYSTEMS[2], "hold");
+    assert_eq!(SYSTEMS[3], "finish_on_time");
+    assert_eq!(SYSTEMS[5], "catch_moods");
+    assert_eq!(SYSTEMS[7], "show_minds");
+    assert_eq!(SYSTEMS[12], "believe");
+    assert_eq!(SYSTEMS[14], "share_beliefs");
+    assert_eq!(SYSTEMS[15], "tell_news");
+    assert_eq!(SYSTEMS[17], "land_acts");
+    assert_eq!(SYSTEMS[18], "onlook");
+    assert_eq!(SYSTEMS[19], "remember_acts");
+    assert_eq!(SYSTEMS[20], "show_doings");
+    assert_eq!(SYSTEMS[23], "survey_place_feelings");
     let mut schedule = Schedule::new();
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);

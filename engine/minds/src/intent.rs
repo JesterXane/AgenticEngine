@@ -79,6 +79,9 @@ pub enum Outcome {
 pub struct Intent {
     doing: Doing,
     outcome: Option<Outcome>,
+    /// Whether an act that holds the one it is done to is being done to this NPC, as [`hold`]
+    /// last found it.
+    held: bool,
 }
 
 impl Component for Intent {}
@@ -89,6 +92,7 @@ impl Default for Intent {
         Intent {
             doing: Doing::Undecided,
             outcome: None,
+            held: false,
         }
     }
 }
@@ -99,7 +103,14 @@ impl Intent {
         Intent {
             doing,
             outcome: None,
+            held: false,
         }
+    }
+
+    /// Whether someone is doing to this NPC an act that holds it, as [`hold`] last found: it
+    /// does not set off, and a walk it is on is stopped, until the act is done.
+    pub fn held(&self) -> bool {
+        self.held
     }
 
     /// What the NPC is doing.
@@ -288,7 +299,8 @@ pub fn decide(
                 &settings,
                 &know,
             ));
-            if let Some(known) = known {
+            // Someone held by an act being done to it does not set off.
+            if let Some(known) = known.filter(|_| !intent.held) {
                 // What it believes of someone it would travel to, if it holds beliefs.
                 let believed = |number: EntityNumber| {
                     beliefs.and_then(|beliefs| beliefs.of(number, now, &belief_rates))
@@ -779,6 +791,63 @@ pub fn onlook(
                     fear: sight.regard.fear * weight,
                 },
             );
+        }
+    });
+}
+
+/// The game time [`hold`] last ran at. A resource it keeps; a world starts with the default,
+/// and where no act holds anyone it stays the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Holding {
+    at: Option<f64>,
+}
+
+/// Holds whoever an act is being done to, for the acts that say so (`holds` in the affordances
+/// document; decided Nov 15, `DECISIONS.md`, "acts on someone leaving": "the other stays to
+/// hear it"). Every step it marks the minds that are the target of such an act in progress
+/// ([`Intent::held`]): [`decide`] offers a marked mind no journey, and a marked mind that is
+/// already walking has its walk put off by the time that has passed, so it stands where it is
+/// until the act is done and then walks on. A mind is held for as long as any such act is
+/// being done to it, by however many others.
+///
+/// A game adds it to a step phase, in the decisions set, before [`finish_on_time`] and
+/// **without tick rates**: it has to see every mind every step. It needs the [`GameTime`],
+/// [`Affordances`] and [`Holding`] resources. Sleepers neither hold nor are held. Where no act
+/// holds anyone it does nothing.
+pub fn hold(
+    time: Res<GameTime>,
+    affordances: Res<Affordances>,
+    mut holding: ResMut<Holding>,
+    mut minds: Query<(Entity, &mut Intent)>,
+) {
+    if !affordances.holds() {
+        return;
+    }
+    let now = time.seconds;
+    if !now.is_finite() {
+        return;
+    }
+    let passed = holding.at.map_or(0.0, |at| (now - at).max(0.0));
+    holding.at = Some(now);
+    let mut held: Vec<Entity> = Vec::new();
+    minds.for_each(|(_, intent)| {
+        if let Doing::Acting {
+            affordance, target, ..
+        } = intent.doing
+            && affordances.get(affordance).is_some_and(|act| act.holds)
+        {
+            held.push(target);
+        }
+    });
+    held.sort_unstable();
+    held.dedup();
+    minds.for_each(|(entity, intent)| {
+        let is = held.binary_search(&entity).is_ok();
+        if intent.held != is {
+            intent.held = is;
+        }
+        if is && let Doing::Going { since, .. } = &mut intent.doing {
+            *since += passed;
         }
     });
 }

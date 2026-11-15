@@ -26,7 +26,8 @@ use crate::catching::{MoodsCaught, catch_moods};
 use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
 use crate::decisions::{
-    DecisionSettings, Intent, act, decide, finish_on_time, land_acts, onlook, show_doings,
+    DecisionSettings, Holding, Intent, act, decide, finish_on_time, hold, land_acts, onlook,
+    show_doings,
 };
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
@@ -306,6 +307,7 @@ impl Loaded {
         world.insert_resource(self.events.clone());
         world.insert_resource(Census::default());
         world.insert_resource(MoodsCaught::default());
+        world.insert_resource(Holding::default());
         world.insert_resource(TierTable::default());
         world.insert_resource(GossipTally::default());
         world.insert_resource(VillageFeelings::default());
@@ -420,9 +422,10 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 23] = [
+pub const SYSTEMS: [&str; 24] = [
     "advance_entropy",
     "tally_traits",
+    "hold",
     "finish_on_time",
     "settle_feelings",
     "catch_moods",
@@ -453,10 +456,13 @@ pub fn add_systems(schedule: &mut Schedule) {
     let decisions = Part::Decisions.set_name();
     schedule.add(advance_entropy);
     schedule.add(tally_traits.after("advance_entropy"));
+    // Whoever an act is being done to is held before anyone's walk can end. Every mind, every
+    // step: no tick rates.
+    schedule.add(hold.in_set(decisions).after("advance_entropy"));
     schedule.add(
         finish_on_time
             .in_set(decisions)
-            .after("advance_entropy")
+            .after("hold")
             .tick_rates(mind_rates()),
     );
     schedule.add(

@@ -210,6 +210,11 @@ pub struct Affordance {
     /// for the act to be possible at all: `requires.memories` in the document (decided Nov 14,
     /// `DECISIONS.md`, "organic events, build 10"). Empty for an act that requires nothing.
     pub requires: Vec<Named>,
+    /// Whether the one it is done to stays to hear it: `holds` in the document (decided Nov 15,
+    /// `DECISIONS.md`, "acts on someone leaving"). While it is being done to someone, they do
+    /// not set off, and if they are already walking they stop until it is done
+    /// ([`hold`](crate::decisions::hold)). Only an act that reaches the other can hold them.
+    pub holds: bool,
     /// How it is seen by those who are there and not in it, if it is.
     pub seen: Option<Sight>,
     /// How seeing others do it draws a villager to do it too, if it does.
@@ -581,6 +586,12 @@ impl Affordances {
             })
     }
 
+    /// Whether any affordance holds the one it is done to, so that [`hold`](crate::decisions::hold)
+    /// has anything to do.
+    pub fn holds(&self) -> bool {
+        self.list.iter().any(|affordance| affordance.holds)
+    }
+
     /// Whether any affordance can be joined, so that what others are doing has to be counted.
     pub fn reads_doings(&self) -> bool {
         self.list
@@ -643,6 +654,7 @@ fn read_affordance(
             "remember",
             "eases",
             "requires",
+            "holds",
             "seen",
             "joining",
             "appeal",
@@ -721,6 +733,19 @@ fn read_affordance(
         None => Some(Vec::new()),
         Some(value) => read_eases(report, &join(path, "eases"), value),
     };
+    let holds = match member(entry, "holds") {
+        None => Some(false),
+        Some(value) => {
+            let flag = value.as_bool();
+            if flag.is_none() {
+                report.error(
+                    join(path, "holds"),
+                    format!("has to be true or false, and is {}", value.to_text()),
+                );
+            }
+            flag
+        }
+    };
     let seen = match member(entry, "seen") {
         None => Some(None),
         Some(value) => read_sight(report, &join(path, "seen"), value, feelings).map(Some),
@@ -741,7 +766,7 @@ fn read_affordance(
     let (to_them_drives, to_them_moods) = to_them?;
     let (regard_mine, regard_theirs) = regard?;
     let (remember_mine, remember_theirs) = remember?;
-    Some(Affordance {
+    let affordance = Affordance {
         action: action?.to_string(),
         offered_by: offered_by?,
         seconds: seconds?,
@@ -755,6 +780,7 @@ fn read_affordance(
         remember_theirs,
         eases: eases?,
         requires: requires?,
+        holds: holds?,
         seen: seen?,
         joining: joining?,
         // `Affordances::parse` finds it, once it has the affordances before this one.
@@ -762,7 +788,15 @@ fn read_affordance(
         appeal_memories: appeal_memories?,
         appeal_any_memories: appeal_any_memories?,
         appeal: appeal?,
-    })
+    };
+    if affordance.holds && !affordance.reaches_other() {
+        report.error(
+            join(path, "holds"),
+            "is for an act that reaches the one it is done to, and this one reaches nobody",
+        );
+        return None;
+    }
+    Some(affordance)
 }
 
 /// The `memories` or `any_memories` part of an affordance's `appeal`: an event kind's name to

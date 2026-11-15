@@ -2113,6 +2113,27 @@ A game adds `catch_moods.in_set(feelings).after("settle_feelings")`, **without t
 
 **Still to do for build 10:** the native stills again, the web stills, the demo checklist and an independent review, and the demo document.
 
+## The one an act is begun on stays to hear it (`affordances`, `intent`, Phase 1)
+
+**Decided** Nov 15 (`DECISIONS.md`, "acts on someone leaving"): "The other stays to hear it." Someone an act is begun on does not set off, or stops walking, until the act is done. Chosen over not starting an act on someone who has set off and over leaving it as it was, where a villager could begin a word with someone already walking away and have it come to nothing (the thirteenth still of step 2d's demo document).
+
+**In the document.** An affordance may say `"holds": true`. It has to be an act that reaches the one it is done to; on one that reaches nobody it is a problem at `affordances[i].holds`, as is a value that is not true or false. Without the key an act holds nobody, and a document without it anywhere plays exactly as before. `Affordance::holds`, and `Affordances::holds()` for whether any does.
+
+**What holding is** (`decisions::hold`, a system; `Holding`, the resource that keeps the time it last ran):
+- Every step it finds the minds that are the target of a holding act in progress and marks them (`Intent::held()`); the mark is taken off the step after the last such act ends.
+- **A held mind does not set off:** `decide` offers it no journey. It still chooses among everything else, doing nothing included.
+- **A held mind that is already walking stops:** the start of its walk is put off by the time that has passed, each step it is held, so it stands where it is on the road, is still counted in the place it left, and walks on with the same time left once it is let go. The act therefore lands on it.
+- **It is held by however many acts are being done to it,** until the last is done. Eight villagers comforting one after another hold it for as long as any of them is still at it.
+- A sleeper neither holds nor is held (the system reads minds that are awake).
+
+**In a schedule.** `hold.in_set(decisions)`, before `finish_on_time`, **without tick rates**: it has to see every mind every step. `setup::add_systems` adds it (twenty-four systems, `hold` the third) and `setup::build` the resource. Where no act holds anyone it returns at once and keeps no time.
+
+**Not in the showcase village yet (mine, not asked).** Turning it on there changes what its villagers do, which moves every moment of seed 1's run and so every still and caption of step 2d's demo document. The village's acts get the key when its stills are next taken, after the parts the owner asked for on Nov 15 are in. Until then the engine has the rule and the village plays as before.
+
+**Not measured:** how long villagers are held in a long run, and what that does to the village (a frightened villager who is being comforted cannot leave; a quarrel holds the one set on).
+
+**Tests** (`tests/holding.rs`, 7): the key read, absent and false; the two problems; a villager who would follow four others out staying while a word is had with him, and going where the act does not hold; a walker walking on as before where it does not; a walker held for an act's eight seconds arriving eight seconds late, with the act landed on him; a walker held by two overlapping acts until the second is done; and nothing marked and no time kept where no act holds. They did not build before the code existed. `tests/setup.rs` counts twenty-four systems.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
