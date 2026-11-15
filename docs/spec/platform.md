@@ -92,6 +92,7 @@ Step 1, the events and the frame:
 - **`InputFrame::text()`:** the step's `TextInput::Char(ch)` and `TextInput::Edit(edit)`, in order, each step its own (like taps).
 - **`InputFrame::composition()`:** a `Composition { text, caret }` at the end of the step, empty when nothing is being composed. It stays until it changes, like a stick's value.
 - **Replays:** both are in the frame's `StateHash`, so a typed name replays to the same hashes.
+- **`TextArea { x, y, width, height }`** (step 2): where a field being edited is, in logical pixels, which a game gives the host while it wants text (`Game::text_input`).
 
 Mine, not asked:
 - **Text presses no button and names no device,** so typing on a phone's keyboard never reads as a hardware keyboard (on-screen controls hide by the last device) and never triggers a bound action. Keeping the game's keys out of a text field is the host's (`docs/spec/host.md`).

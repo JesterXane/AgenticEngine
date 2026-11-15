@@ -6,6 +6,7 @@ use crate::display::{Display, Presented};
 use crate::game::Game;
 use crate::mouse_look::{Grab, MouseLook};
 use crate::runner::Runner;
+use crate::text_entry::{TextChange, TextEntry};
 use crate::translate::{Translator, pad_event};
 #[cfg(target_arch = "wasm32")]
 use crate::unsupported::{StartError, panel_lines};
@@ -61,6 +62,8 @@ struct App<G: Game> {
     #[cfg(not(target_arch = "wasm32"))]
     backends: wgpu::Backends,
     translator: Translator,
+    /// Text input's input method (track G; `DECISIONS.md`, 2026-11-15, "Track G, text input").
+    text_entry: TextEntry,
     /// Mouse look's pointer lock (track G, M5).
     mouse_look: MouseLook,
     gamepads: Option<Gilrs>,
@@ -92,6 +95,7 @@ impl<G: Game> App<G> {
             #[cfg(not(target_arch = "wasm32"))]
             backends: crate::hdr_output::native_backends(cfg!(windows))[0],
             translator: Translator::new(),
+            text_entry: TextEntry::new(),
             mouse_look: MouseLook::new(),
             gamepads,
             has_focus: true,
@@ -154,6 +158,7 @@ impl<G: Game> App<G> {
             let scale = clamped.0 as f64 / size.0 as f64;
             self.translator.set_surface_scale(scale);
             self.mouse_look.set_surface_scale(scale);
+            self.text_entry.set_surface_scale(scale);
         }
         clamped
     }
@@ -302,10 +307,32 @@ impl<G: Game> App<G> {
         }
     }
 
+    /// Each frame, text input follows the game's wish (`Game::text_input`): the translator
+    /// gives typed keys as text while it is on, and natively the window's input method is on
+    /// with its candidate box beside the field. A composition still open when text stops is
+    /// cleared from the map.
+    fn update_text_entry(&mut self) {
+        let (Some(runner), Some(window)) = (&mut self.runner, &self.window) else {
+            return;
+        };
+        let wanted = runner.game().text_input();
+        let Some(change) = self.text_entry.frame(wanted, runner.viewport()) else {
+            return;
+        };
+        let mut out = Vec::new();
+        self.translator
+            .set_text_input_into(self.text_entry.is_on(), &mut out);
+        for event in out {
+            runner.handle(event);
+        }
+        input_method(window.as_ref(), change);
+    }
+
     /// One frame, then [`Game::after_present`] (saves the game marked), whether or not there
     /// was a display to present to.
     fn frame(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.update_mouse_look();
+        self.update_text_entry();
         self.update_safe_area();
         self.draw_frame(event_loop);
         if let Some(runner) = &mut self.runner {
@@ -487,10 +514,10 @@ impl<G: Game> ApplicationHandler for App<G> {
             event => {
                 if let Some(runner) = &mut self.runner {
                     let line_px = runner.config().wheel_line_px;
-                    if let Some(input) =
-                        self.translator
-                            .window_event(&event, runner.viewport(), line_px)
-                    {
+                    let mut inputs = Vec::new();
+                    self.translator
+                        .window_events(&event, runner.viewport(), line_px, &mut inputs);
+                    for input in inputs {
                         // A click asks for mouse look's lock, and that click (press and release)
                         // is kept from the game.
                         let wanted = runner.game().mouse_look();
@@ -567,6 +594,48 @@ fn grab(window: &dyn Window, change: Grab) -> bool {
             let _ = window.set_cursor_grab(CursorGrabMode::None);
             window.set_cursor_visible(true);
             true
+        }
+    }
+}
+
+/// Does what text input asks of the window's input method (natively; winit-web has none, and
+/// the web's hidden input is not built yet): on with its candidate box beside the field (the
+/// hint and purpose "normal" text), moved with the field, or off. A platform without an input
+/// method refuses, and keys still type through the translator.
+fn input_method(window: &dyn Window, change: TextChange) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (window, change);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use winit::dpi::{PhysicalPosition, PhysicalSize};
+        use winit::window::{
+            ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose, ImeRequest, ImeRequestData,
+        };
+        let cursor = |data: ImeRequestData, area: crate::text_entry::DeviceArea| {
+            data.with_cursor_area(
+                PhysicalPosition::new(area.x, area.y).into(),
+                PhysicalSize::new(area.width, area.height).into(),
+            )
+        };
+        let request = match change {
+            TextChange::Start(area) => {
+                let capabilities = ImeCapabilities::new()
+                    .with_hint_and_purpose()
+                    .with_cursor_area();
+                let data = ImeRequestData::default()
+                    .with_hint_and_purpose(ImeHint::NONE, ImePurpose::Normal);
+                let Some(enable) = ImeEnableRequest::new(capabilities, cursor(data, area)) else {
+                    return;
+                };
+                ImeRequest::Enable(enable)
+            }
+            TextChange::Move(area) => ImeRequest::Update(cursor(ImeRequestData::default(), area)),
+            TextChange::Stop => ImeRequest::Disable,
+        };
+        if let Err(error) = window.request_ime_update(request) {
+            inform(&format!("engine-host: no input method: {error}"));
         }
     }
 }

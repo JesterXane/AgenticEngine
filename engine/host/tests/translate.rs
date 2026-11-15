@@ -625,3 +625,335 @@ fn a_touch_that_leaves_mid_press_lets_go_of_what_it_held() {
     assert_eq!(frame.presses(Held::Fire), 1);
     assert!(frame.held(Held::Fire));
 }
+
+// Text input (track G; `DECISIONS.md`, 2026-11-15, "Track G, text input"): while the game wants
+// text, keys that type go to the field as text, editing keys as edits, and the input method's
+// composition and commits as composition and text.
+
+use engine_platform::input::TextEdit;
+use winit::event::{Ime, Modifiers};
+use winit::keyboard::{ModifiersKeys, ModifiersState, NamedKey};
+
+/// A key press or release with its logical key and the text it types.
+fn typing(
+    code: KeyCode,
+    logical: LogicalKey,
+    text: Option<&str>,
+    state: ElementState,
+    repeat: bool,
+) -> WindowEvent {
+    WindowEvent::KeyboardInput {
+        device_id: None,
+        event: KeyEvent {
+            physical_key: PhysicalKey::Code(code),
+            logical_key: logical.clone(),
+            text: text.map(Into::into),
+            location: KeyLocation::Standard,
+            state,
+            repeat,
+            text_with_all_modifiers: text.map(Into::into),
+            key_without_modifiers: logical,
+        },
+        is_synthetic: false,
+    }
+}
+
+fn letter(code: KeyCode, ch: &str) -> WindowEvent {
+    typing(
+        code,
+        LogicalKey::Character(ch.into()),
+        Some(ch),
+        ElementState::Pressed,
+        false,
+    )
+}
+
+fn named(code: KeyCode, key: NamedKey, text: Option<&str>, repeat: bool) -> WindowEvent {
+    typing(
+        code,
+        LogicalKey::Named(key),
+        text,
+        ElementState::Pressed,
+        repeat,
+    )
+}
+
+fn events(t: &mut Translator, event: WindowEvent) -> Vec<InputEvent> {
+    let mut out = Vec::new();
+    t.window_events(&event, &viewport(), LINE_PX, &mut out);
+    out
+}
+
+fn modifiers(state: ModifiersState) -> WindowEvent {
+    WindowEvent::ModifiersChanged(Modifiers::new(state, ModifiersKeys::empty()))
+}
+
+#[test]
+fn without_text_input_keys_are_keys_as_before() {
+    let mut t = Translator::new();
+    assert!(!t.text_input());
+    assert_eq!(
+        events(&mut t, letter(KeyCode::KeyA, "a")),
+        [InputEvent::KeyDown {
+            key: Key::KeyA,
+            repeat: false
+        }]
+    );
+    assert_eq!(
+        events(
+            &mut t,
+            named(
+                KeyCode::Backspace,
+                NamedKey::Backspace,
+                Some("\u{8}"),
+                false
+            )
+        ),
+        [InputEvent::KeyDown {
+            key: Key::Backspace,
+            repeat: false
+        }]
+    );
+    assert_eq!(
+        events(&mut t, WindowEvent::Ime(Ime::Commit("a".into()))),
+        [],
+        "nothing types while the game wants no text"
+    );
+}
+
+#[test]
+fn window_events_gives_what_window_event_does_for_everything_else() {
+    let mut t = Translator::new();
+    let moved = WindowEvent::PointerMoved {
+        device_id: None,
+        position: at(640.0, 400.0),
+        primary: true,
+        source: PointerSource::Mouse,
+    };
+    let one = Translator::new().window_event(&moved, &viewport(), LINE_PX);
+    assert!(one.is_some());
+    assert_eq!(events(&mut t, moved), one.into_iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn while_text_is_wanted_a_key_that_types_is_text_and_not_a_key() {
+    let mut t = Translator::new();
+    t.set_text_input(true);
+    assert!(t.text_input());
+    assert_eq!(
+        events(&mut t, letter(KeyCode::KeyA, "A")),
+        [InputEvent::Text { ch: 'A' }]
+    );
+    assert_eq!(
+        events(&mut t, letter(KeyCode::Space, " ")),
+        [InputEvent::Text { ch: ' ' }],
+        "space types a space, and never jumps or confirms"
+    );
+    // A held key's repeats type again.
+    let repeat = typing(
+        KeyCode::KeyA,
+        LogicalKey::Character("a".into()),
+        Some("a"),
+        ElementState::Pressed,
+        true,
+    );
+    assert_eq!(events(&mut t, repeat), [InputEvent::Text { ch: 'a' }]);
+    // A dead key followed by a key it can't combine with types both (winit's `text` docs).
+    assert_eq!(
+        events(&mut t, letter(KeyCode::KeyQ, "`q")),
+        [InputEvent::Text { ch: '`' }, InputEvent::Text { ch: 'q' }]
+    );
+    // Releases still go to the map, so a key held from before text began lets go.
+    let release = typing(
+        KeyCode::KeyA,
+        LogicalKey::Character("a".into()),
+        Some("a"),
+        ElementState::Released,
+        false,
+    );
+    assert_eq!(
+        events(&mut t, release),
+        [InputEvent::KeyUp { key: Key::KeyA }]
+    );
+}
+
+#[test]
+fn while_text_is_wanted_editing_keys_are_edits_with_their_repeats() {
+    let mut t = Translator::new();
+    t.set_text_input(true);
+    let cases = [
+        (KeyCode::Backspace, NamedKey::Backspace, TextEdit::Backspace),
+        (KeyCode::Delete, NamedKey::Delete, TextEdit::Delete),
+        (KeyCode::ArrowLeft, NamedKey::ArrowLeft, TextEdit::Left),
+        (KeyCode::ArrowRight, NamedKey::ArrowRight, TextEdit::Right),
+        (KeyCode::Home, NamedKey::Home, TextEdit::Home),
+        (KeyCode::End, NamedKey::End, TextEdit::End),
+    ];
+    for (code, key, edit) in cases {
+        for repeat in [false, true] {
+            assert_eq!(
+                events(&mut t, named(code, key, None, repeat)),
+                [InputEvent::Edit { edit }],
+                "{key:?}"
+            );
+        }
+    }
+    // By the logical key: the keypad's 4 with Num Lock off is a left arrow.
+    assert_eq!(
+        events(
+            &mut t,
+            named(KeyCode::Numpad4, NamedKey::ArrowLeft, None, false)
+        ),
+        [InputEvent::Edit {
+            edit: TextEdit::Left
+        }]
+    );
+}
+
+#[test]
+fn while_text_is_wanted_other_keys_stay_keys() {
+    let mut t = Translator::new();
+    t.set_text_input(true);
+    let cases = [
+        (KeyCode::Enter, NamedKey::Enter, Some("\u{d}"), Key::Enter),
+        (
+            KeyCode::Escape,
+            NamedKey::Escape,
+            Some("\u{1b}"),
+            Key::Escape,
+        ),
+        (KeyCode::Tab, NamedKey::Tab, Some("\u{9}"), Key::Tab),
+        (KeyCode::ArrowUp, NamedKey::ArrowUp, None, Key::ArrowUp),
+        (
+            KeyCode::ArrowDown,
+            NamedKey::ArrowDown,
+            None,
+            Key::ArrowDown,
+        ),
+        (KeyCode::F1, NamedKey::F1, None, Key::F1),
+    ];
+    for (code, named_key, text, key) in cases {
+        assert_eq!(
+            events(&mut t, named(code, named_key, text, false)),
+            [InputEvent::KeyDown { key, repeat: false }],
+            "{named_key:?} confirms, goes back or moves on as before"
+        );
+    }
+}
+
+#[test]
+fn with_control_or_command_held_a_letter_is_a_key() {
+    let mut t = Translator::new();
+    t.set_text_input(true);
+    for held in [ModifiersState::CONTROL, ModifiersState::META] {
+        events(&mut t, modifiers(held));
+        assert_eq!(
+            events(&mut t, letter(KeyCode::KeyS, "s")),
+            [InputEvent::KeyDown {
+                key: Key::KeyS,
+                repeat: false
+            }],
+            "{held:?}"
+        );
+    }
+    // AltGr reads as Control and Alt together on Windows, and types.
+    events(
+        &mut t,
+        modifiers(ModifiersState::CONTROL | ModifiersState::ALT),
+    );
+    assert_eq!(
+        events(&mut t, letter(KeyCode::KeyE, "€")),
+        [InputEvent::Text { ch: '€' }]
+    );
+    events(&mut t, modifiers(ModifiersState::SHIFT));
+    assert_eq!(
+        events(&mut t, letter(KeyCode::KeyS, "S")),
+        [InputEvent::Text { ch: 'S' }]
+    );
+}
+
+#[test]
+fn the_input_method_composes_and_commits() {
+    let mut t = Translator::new();
+    t.set_text_input(true);
+    assert_eq!(events(&mut t, WindowEvent::Ime(Ime::Enabled)), []);
+    // "a b" with the caret after the b: bytes 3..3.
+    assert_eq!(
+        events(
+            &mut t,
+            WindowEvent::Ime(Ime::Preedit("a b".into(), Some((3, 3))))
+        ),
+        [
+            InputEvent::ComposeClear,
+            InputEvent::ComposeChar { ch: 'a' },
+            InputEvent::ComposeChar { ch: ' ' },
+            InputEvent::ComposeChar { ch: 'b' },
+            InputEvent::ComposeCaret { start: 3, end: 3 },
+        ]
+    );
+    // Byte offsets become character offsets: 啊 is three bytes.
+    assert_eq!(
+        events(
+            &mut t,
+            WindowEvent::Ime(Ime::Preedit("啊b".into(), Some((3, 4))))
+        ),
+        [
+            InputEvent::ComposeClear,
+            InputEvent::ComposeChar { ch: '啊' },
+            InputEvent::ComposeChar { ch: 'b' },
+            InputEvent::ComposeCaret { start: 1, end: 2 },
+        ]
+    );
+    assert_eq!(
+        events(&mut t, WindowEvent::Ime(Ime::Preedit("啊".into(), None))),
+        [
+            InputEvent::ComposeClear,
+            InputEvent::ComposeChar { ch: '啊' }
+        ],
+        "no caret: it is hidden"
+    );
+    assert_eq!(
+        events(&mut t, WindowEvent::Ime(Ime::Commit("啊不".into()))),
+        [
+            InputEvent::ComposeClear,
+            InputEvent::Text { ch: '啊' },
+            InputEvent::Text { ch: '不' },
+        ]
+    );
+    assert_eq!(
+        events(&mut t, WindowEvent::Ime(Ime::Preedit(String::new(), None))),
+        [InputEvent::ComposeClear]
+    );
+    assert_eq!(
+        events(&mut t, WindowEvent::Ime(Ime::Disabled)),
+        [InputEvent::ComposeClear]
+    );
+    assert_eq!(
+        events(
+            &mut t,
+            WindowEvent::Ime(Ime::DeleteSurrounding {
+                before_bytes: 1,
+                after_bytes: 0
+            })
+        ),
+        [],
+        "not used: the host doesn't know the field's text"
+    );
+}
+
+#[test]
+fn turning_text_input_off_ends_a_composition() {
+    let mut t = Translator::new();
+    t.set_text_input(true);
+    events(
+        &mut t,
+        WindowEvent::Ime(Ime::Preedit("k".into(), Some((1, 1)))),
+    );
+    let mut out = Vec::new();
+    t.set_text_input_into(false, &mut out);
+    assert_eq!(out, [InputEvent::ComposeClear]);
+    assert!(!t.text_input());
+    out.clear();
+    t.set_text_input_into(false, &mut out);
+    assert!(out.is_empty(), "only once");
+}

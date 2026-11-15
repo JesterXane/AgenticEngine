@@ -293,6 +293,16 @@ pub enum InputEvent {
     },
 }
 
+/// Where a text field being edited is, in logical pixels: what a game tells the host while it
+/// wants text, so the input method's candidate box can sit beside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextArea {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 /// An editing key for a text field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TextEdit {

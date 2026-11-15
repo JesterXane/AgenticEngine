@@ -20,6 +20,7 @@ pub mod pack;
 pub mod pack_files;
 pub mod quality;
 mod runner;
+pub mod text_entry;
 pub mod translate;
 pub mod unsupported;
 #[cfg(target_arch = "wasm32")]

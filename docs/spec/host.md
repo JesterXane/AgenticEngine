@@ -75,6 +75,37 @@ Tests: `tests/translate.rs`.
 
 Tests: `tests/mouse_look.rs` (nothing locked before a click; a mouse click asks only when wanted, not for touches, pens or moves; a refused lock; no second request while locked; motion in logical pixels, through a clamped surface, non-finite dropped; letting go when unwanted and on focus loss; the web's late grant and Escape; the locking click's press and release swallowed, later clicks passed on, nothing swallowed when mouse look isn't wanted, a refused lock's click swallowed, other events never swallowed). `tests/browser.rs`: the host test's game wants mouse look, and a mouse `pointerdown` on the canvas makes exactly one pointer-lock request (counted by a stand-in for `requestPointerLock`, since the lock itself needs a real window). First run 2026-11-12: `tests/mouse_look.rs` 15 of 15 natively and as Wasm in Node; the browser check passes in headless Chrome on SwiftShader and on WebGPU.
 
+## Text input (`text_entry`, `translate`; track G)
+
+**Decided** (2026-11-15): `DECISIONS.md`, "Track G, text input": typed characters and input-method composition natively from winit's keyboard and IME events, and on the web a hidden input so a phone shows its own keyboard, for any game. The events and the frame are engine-platform's (`docs/spec/platform.md`, "Text input"); the text field is engine-ui's.
+
+Step 2, natively:
+- **`Game::text_input() -> Option<TextArea>`** (default `None`), read every frame like `mouse_look`: whether the game wants text, and where its field is in logical pixels. A game with an M1 text field passes `Ui::text_input()` on.
+- **`TextEntry`** (`text_entry`, headless): `frame(wanted, &viewport)` returns `TextChange::Start(area)`, `Move(area)` or `Stop` as the wish changes, the area in the window's device pixels (`DeviceArea`: through the viewport, then back from the web canvas's clamp). The window host does what it says.
+- **The input method:** natively, `Start` asks winit for it (`Window::request_ime_update(ImeRequest::Enable)`, with the cursor area and the hint and purpose "normal"), `Move` updates the cursor area so the candidate box follows the field, and `Stop` disables it. winit's docs: with the IME allowed the window gets `Ime` events, and IME is not allowed by default (winit-core 0.31.0-beta.4, `src/window.rs`, `set_ime_allowed`). A refusal is logged and keys still type.
+- **`Translator::window_events(event, viewport, line_px, &mut out)`** replaces `window_event` in the host (which stays, for one event). While text is wanted (`set_text_input`):
+    - a key press whose `text` has a printable character is `InputEvent::Text` per character, not a `KeyDown`, repeats included, so typing never triggers the game's keys (Space types a space, never jumps or confirms);
+    - Backspace, Delete, the left and right arrows, Home and End are `InputEvent::Edit`, by logical key (the keypad's 4 with Num Lock off is a left arrow), repeats included;
+    - Enter, Escape, Tab, the up and down arrows, function keys, and every release stay keys, so the UI's confirm and back still work and a key held from before lets go;
+    - the IME's `Preedit` is `ComposeClear`, `ComposeChar`s and a `ComposeCaret` (its byte offsets turned into characters), `Commit` is `ComposeClear` then `Text`s, and `Disabled` is `ComposeClear`.
+- **When text stops** while the input method was composing, the host sends `ComposeClear` to the map (`set_text_input_into`).
+
+Mine, not asked:
+- **A shortcut is a key:** with Control held without Alt, or the command or Windows key, a letter is a `KeyDown`, not text. Control and Alt together read as AltGr (Windows reports AltGr so) and type.
+- **`Ime::DeleteSurrounding` is ignored:** it needs the field's text, which the host doesn't have. Which platforms send it is not confirmed.
+- **Text starts the frame after** the step that wanted it: the wish is read once a frame, before the steps.
+- **The input method is left on through focus loss;** focus loss still clears the composition in the map.
+- **An area that isn't finite** counts as 0 (and a size below 0 as 0), so text still starts.
+
+Not confirmed:
+- That no platform sends a typed character both as a key's `text` and as an `Ime::Commit`. On Windows winit sends a composition's result only as a commit (winit-win32 0.31.0-beta.4, `src/event_loop.rs`, `WM_IME_COMPOSITION`, which does not call `DefWindowProc`, so no `WM_CHAR` follows); macOS and Linux were not read.
+
+Not built:
+- **The web's hidden input** (the phone's keyboard, and the browser's own input methods: winit-web has no IME, its docs say "Web / Orbital: Unsupported"): its place on the page and how it is raised on iOS are design questions for the owner. On the web today, text input gives typed characters from the canvas's key events only.
+- Clipboard paste, selection, word-wise deletion.
+
+Tests: `tests/translate.rs`, the cases from `without_text_input_keys_are_keys_as_before` on, and `tests/text_entry.rs`, written first. Run 2026-11-15, natively and as Wasm in Node: `translate.rs` 24 of 24, `text_entry.rs` 6 of 6. The window smoke test (`tests/window.rs`), which goes through the new event path, was not run.
+
 ## Gamepads
 
 - gilrs uses its **XInput** backend on Windows (`default-features = false, features = ["xinput"]`).
