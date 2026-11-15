@@ -106,3 +106,83 @@ fn a_held_game_draws_figures_where_they_are() {
     assert_eq!(start, end);
     assert_eq!(middle, end);
 }
+
+/// A held game draws its buttons in place whatever order its draws and steps came in. A page
+/// that plays a short stage can run every step of it before its first draw, or draw once
+/// before any step; the third review of build 10's stills found the eleventh web still with no
+/// buttons and their labels piled in the corner.
+#[test]
+fn a_held_game_draws_its_buttons_whenever_it_was_first_drawn() {
+    use engine_platform::viewport::{Fit, fit};
+    use engine_render::backend::RenderBackend;
+    use engine_testkit::render::{RecordingBackend, describe};
+    let viewport = fit(
+        Fit::Fixed {
+            width: 1920.0,
+            height: 1080.0,
+            max_scale: 2.0,
+        },
+        1920,
+        1080,
+    );
+    let nothing = ActionMap::<Action>::new().take_step();
+    let screen = |game: &VillageGame, alpha: f64| -> Vec<String> {
+        let mut backend = RecordingBackend::default();
+        backend.submit(&game.showcase().scene().frame(alpha, (1920.0, 1080.0)));
+        describe(&backend.frames.pop().unwrap())
+            .into_iter()
+            .filter(|line| line.starts_with("screen "))
+            .collect()
+    };
+    // The eleventh stage is 400 steps: two of the host's.
+    // Drawn after every step, as a page with time to spare does.
+    let mut steady = VillageGame::scripted(SEED, 11);
+    steady.draw(0.0, &viewport);
+    while !steady.held() {
+        steady.step(&nothing);
+        steady.draw(0.5, &viewport);
+    }
+    steady.step(&nothing);
+    steady.draw(0.5, &viewport);
+    let wanted = screen(&steady, 1.0);
+    assert!(wanted.len() > 7, "{wanted:#?}");
+    assert_eq!(
+        screen(&steady, 0.0),
+        wanted,
+        "a held game's buttons don't move"
+    );
+
+    // Every step before the first draw.
+    let mut late = VillageGame::scripted(SEED, 11);
+    run_until_held(&mut late);
+    late.draw(0.3, &viewport);
+    assert_eq!(
+        screen(&late, 0.0),
+        wanted,
+        "first drawn once held, at the start of a step"
+    );
+    assert_eq!(
+        screen(&late, 1.0),
+        wanted,
+        "first drawn once held, at the end of a step"
+    );
+
+    // One draw before any step, then every step, then draws.
+    let mut early = VillageGame::scripted(SEED, 11);
+    early.draw(0.0, &viewport);
+    run_until_held(&mut early);
+    early.draw(0.3, &viewport);
+    assert_eq!(
+        screen(&early, 0.0),
+        wanted,
+        "drawn before any step, at the start of a step"
+    );
+    assert_eq!(
+        screen(&early, 1.0),
+        wanted,
+        "drawn before any step, at the end of a step"
+    );
+    early.step(&nothing);
+    early.draw(0.7, &viewport);
+    assert_eq!(screen(&early, 0.0), wanted);
+}

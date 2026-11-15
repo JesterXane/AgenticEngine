@@ -187,6 +187,10 @@ impl Game for VillageGame {
         if !texts.set.is_empty() || !texts.removed.is_empty() {
             self.waiting.push(texts);
         }
+        // A held game steps no more, so nothing would finish a move the sync just made.
+        if self.held() {
+            self.showcase.rest();
+        }
     }
 
     fn scene(&self) -> Option<&Scene> {

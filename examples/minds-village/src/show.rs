@@ -1110,6 +1110,15 @@ impl Showcase {
         self.place(true);
     }
 
+    /// Makes what the scene holds now what a frame draws, at any point between two steps. A
+    /// thing moved since the last step is otherwise drawn part of the way there, and a game
+    /// that has stopped stepping never gets a next step to finish the move in: a page that
+    /// drew once before its first step left its buttons, laid out since, on their way from the
+    /// corner. The figures have [`settle_picture`](Showcase::settle_picture) for the same.
+    pub fn rest(&mut self) {
+        self.scene.begin_step();
+    }
+
     /// A step with no input, for the stills.
     pub fn step_alone(&mut self) {
         let nothing = ActionMap::<Action>::new().take_step();
