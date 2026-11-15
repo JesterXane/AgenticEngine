@@ -236,7 +236,7 @@ Sources, each opened again on Nov 11 while building: Craig Reynolds, "Boids", ht
     - Separation ([P2]): for each neighbour, the offset from it to the member, normalised and weighted by 1/distance, summed. [P2] says of the weighting: "1/r is just a setting that has worked well, not a fundamental value."
     - Alignment ([P1]: "steer towards the average heading of local flockmates"): the neighbours' average velocity minus the member's own.
     - Cohesion ([P1]: "steer to move toward the average position of local flockmates"): the offset from the member to the neighbours' average position.
-    - `FlockSettings { radius, neighbors, personal_space, separation, alignment, cohesion }`, with `nearest(..)` as a shortcut using its radius and count.
+    - `FlockSettings { radius, neighbors, personal_space, separation, alignment, cohesion, separation_fades }`, with `nearest(..)` as a shortcut using its radius and count. `separation_fades` (2026-11-15, the jitter fixes below) weights each push `1/distance - 1/personal_space` instead.
 - **`follow_leader(pos, &vehicle, &leader, &LeaderSettings { behind, slowing_distance, clear_ahead, clear_half_width })`** is [P2]'s leader following for herds: arrive at a point behind the leader, and step sideways out of a strip ahead of it. The game says which animal leads, and adds separation from `flock`.
 
 **Mine, not asked:**
@@ -317,6 +317,18 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
     Before, the shortest returns to flight followed dips of only 0.025 to 0.055 under the alarmed threshold (with group calls only, 10 to 21 steps after dips of 0.025 to 0.045). With both, a return to flight needs the level to climb back by more than the band, and the shortest watch between two flights is 25 steps. With hysteresis alone, the remaining short spells were ended by a wave of calls as the turkeys re-alarmed each other (29 calls in steps 602 to 608); group calls end those. The M13 demo's figures (8- to 14-step spells, 36 calls at the shot, 44 in all) were measured on a build before fresh-alarm contagion (commit `c94af9b`); with that commit, the replay as built gave 82 calls and the spells in the first row.
 - It also checks that visiting the animals in reverse order gives the same hashes, which is what double buffering promises; that the hunter is smelt at least once and hidden by scenery at least once; that all 14 projectiles are launched, end, and that every wound is in the hit log; and that no animal leaves the field, enters a solid or outruns its kind.
 - **Still not in it:** M5's camera (hurt cards face a direction the test makes up) and M6's poses (no frame overrides).
+
+### The animals' jitter fixes (2026-11-15)
+
+**Decided** (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"): harvest-1621's playtest found its animals jittering, a step-by-step motion log traced it, and the engine-side root causes are fixed in the engine for every game. Each fix is a setting a game turns on: with it off (the value every existing caller now passes), the behaviour and every replay golden are as before. Branch `track-g/jitter`.
+
+- **Separation fades at the edge of personal space** (`FlockSettings::separation_fades`). On, each neighbour's push is weighted `1/distance - 1/personal_space`, which is nothing on the edge, instead of `1/distance`, which is `1/personal_space` just inside it and nothing on it. Off, a member on the edge was pushed off and let go every step.
+
+**Mine, not asked:**
+- **Each fix is opt-in,** a setting whose off value keeps the old behaviour, so no existing golden moves; the brief asked for that where the owner hadn't said otherwise.
+- **The fade's form** is the one the jitter brief suggested, `weight × (1/distance - 1/personal_space)`: the same `1/r` near a neighbour, falling to nothing at the edge. [P2] says of its weighting that "1/r is just a setting that has worked well, not a fundamental value" (page opened again 2026-11-15).
+
+Tests (written before the code): `tests/flock.rs` added `plain_separation_stops_dead_at_the_edge_of_personal_space` (the cause, as a control) and `fading_separation_falls_to_nothing_at_the_edge_of_personal_space`.
 
 ### What M13 has not built, and why
 

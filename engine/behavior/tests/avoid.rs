@@ -145,6 +145,7 @@ const APART: FlockSettings = FlockSettings {
     separation: 24.0,
     alignment: 0.0,
     cohesion: 0.0,
+    separation_fades: false,
 };
 
 struct Walker {

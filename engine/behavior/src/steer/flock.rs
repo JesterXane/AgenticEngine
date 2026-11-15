@@ -120,6 +120,13 @@ pub struct FlockSettings {
     pub alignment: f64,
     /// Cohesion's weight, on the offset from the member to the neighbours' average position.
     pub cohesion: f64,
+    /// Whether separation fades to nothing at the edge of personal space: each neighbour's push
+    /// is then weighted `1 / distance - 1 / personal_space` instead of `1 / distance`. Off, the
+    /// push is `1 / personal_space` just inside the edge and nothing on it, so a member on the
+    /// edge is pushed off and let go step by step (the jitter harvest-1621's motion log found,
+    /// `DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"). Off keeps the behaviour from
+    /// before.
+    pub separation_fades: bool,
 }
 
 impl FlockSettings {
@@ -163,8 +170,9 @@ impl Flocking {
 /// Flocking steering for a member at `pos` from its neighbours (from [`nearest`]).
 ///
 /// - **Separation** (\[P2\]): for each neighbour inside the personal space, the offset from it to
-///   the member, normalised and weighted by `1 / distance`; the pushes are summed. A neighbour
-///   on the very same spot gives no direction and is left out.
+///   the member, normalised and weighted by `1 / distance` (with
+///   [`FlockSettings::separation_fades`], by `1 / distance - 1 / personal_space`); the pushes
+///   are summed. A neighbour on the very same spot gives no direction and is left out.
 /// - **Alignment** (\[P2\]): the neighbours' average velocity minus the member's own.
 /// - **Cohesion** (\[P1\]): the offset from the member to the neighbours' average position.
 ///
@@ -182,7 +190,11 @@ pub fn flock<K>(
         let away = pos - n.boid.pos;
         let distance = away.length();
         if distance > 0.0 && distance < settings.personal_space {
-            push += away / distance / distance;
+            push += if settings.separation_fades {
+                away / distance * (1.0 / distance - 1.0 / settings.personal_space)
+            } else {
+                away / distance / distance
+            };
         }
         velocity += n.boid.velocity;
         centre += n.boid.pos;

@@ -245,6 +245,7 @@ fn settings() -> FlockSettings {
         separation: 1.0,
         alignment: 1.0,
         cohesion: 1.0,
+        separation_fades: false,
     }
 }
 
@@ -305,6 +306,64 @@ fn separation_pushes_away_from_each_neighbour_harder_the_nearer_it_is() {
     };
     assert_close(flock(me, &car, &one, &strong).separation, v(-3.0, 0.0));
     // A neighbour on the very same spot gives no direction to push in.
+    let same = [neighbor(1, me, me, Vec2::ZERO)];
+    assert_eq!(flock(me, &car, &same, &s).separation, Vec2::ZERO);
+}
+
+/// The jitter harvest-1621's motion log found (`DECISIONS.md`, 2026-11-15, "Track G, the
+/// animals' jitter"): plain separation pushes `1/r` right up to the edge of personal space and
+/// nothing past it, so a member on that edge is pushed off and pulled back every step.
+#[test]
+fn plain_separation_stops_dead_at_the_edge_of_personal_space() {
+    let me = Vec2::ZERO;
+    let car = bird(Vec2::ZERO);
+    let s = settings();
+    let inside = [neighbor(1, me, v(49.999, 0.0), Vec2::ZERO)];
+    let edge = [neighbor(1, me, v(50.0, 0.0), Vec2::ZERO)];
+    // Just inside: almost 1/50 of a push. On the edge: none.
+    assert!(flock(me, &car, &inside, &s).separation.length() > 0.0199);
+    assert_eq!(flock(me, &car, &edge, &s).separation, Vec2::ZERO);
+}
+
+#[test]
+fn fading_separation_falls_to_nothing_at_the_edge_of_personal_space() {
+    let me = Vec2::ZERO;
+    let car = bird(Vec2::ZERO);
+    let s = FlockSettings {
+        separation_fades: true,
+        ..settings()
+    };
+    // The push is the weight times (1/r - 1/personal space): from 2 away, 1/2 - 1/50.
+    let one = [neighbor(1, me, v(2.0, 0.0), Vec2::ZERO)];
+    assert_close(flock(me, &car, &one, &s).separation, v(-0.48, 0.0));
+    // From 25 away, 1/25 - 1/50: half of plain separation's push there.
+    let mid = [neighbor(1, me, v(0.0, 25.0), Vec2::ZERO)];
+    assert_close(flock(me, &car, &mid, &s).separation, v(0.0, -0.02));
+    // The weight scales it, and the pushes add up.
+    let strong = FlockSettings {
+        separation: 6.0,
+        ..s
+    };
+    assert_close(
+        flock(me, &car, &one, &strong).separation,
+        v(-0.48 * 6.0, 0.0),
+    );
+    let two = [
+        neighbor(1, me, v(2.0, 0.0), Vec2::ZERO),
+        neighbor(2, me, v(0.0, 25.0), Vec2::ZERO),
+    ];
+    assert_close(flock(me, &car, &two, &s).separation, v(-0.48, -0.02));
+    // Near the edge it is nearly nothing, on it nothing, so there is no step to sit on.
+    let inside = [neighbor(1, me, v(49.999, 0.0), Vec2::ZERO)];
+    let edge = [neighbor(1, me, v(50.0, 0.0), Vec2::ZERO)];
+    assert!(flock(me, &car, &inside, &s).separation.length() < 1e-6);
+    assert_eq!(flock(me, &car, &edge, &s).separation, Vec2::ZERO);
+    // It still never pushes toward a neighbour, and the same spot still gives no direction.
+    for step in 1..500 {
+        let d = f64::from(step) * 0.1;
+        let at = [neighbor(1, me, v(d, 0.0), Vec2::ZERO)];
+        assert!(flock(me, &car, &at, &s).separation.x <= 0.0, "at {d}");
+    }
     let same = [neighbor(1, me, me, Vec2::ZERO)];
     assert_eq!(flock(me, &car, &same, &s).separation, Vec2::ZERO);
 }
@@ -409,6 +468,7 @@ fn with_alignment_a_scattered_flock_comes_to_fly_one_way() {
         separation: 0.0,
         alignment: 1.0,
         cohesion: 0.0,
+        separation_fades: false,
     };
     let mut birds: Vec<(Vec2, Vehicle)> = (0..30)
         .map(|_| {

@@ -220,6 +220,7 @@ fn kinds() -> [Kind; 3] {
         separation,
         alignment,
         cohesion,
+        separation_fades: false,
     };
     let wander = |walk: f64| WanderSettings {
         distance: walk * 0.5,

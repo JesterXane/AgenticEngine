@@ -67,6 +67,7 @@ fn kinds() -> SenseKinds {
             separation: 0.0,
             alignment: 0.0,
             cohesion: 0.0,
+            separation_fades: false,
         },
         leader: LeaderSettings {
             behind: 0.0,

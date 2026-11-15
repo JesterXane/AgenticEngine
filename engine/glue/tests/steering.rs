@@ -126,6 +126,7 @@ fn kind(scale: f64, call_loudness: f64, separation: f64, cohesion: f64, walk: f6
             separation,
             alignment: 0.5 * cohesion * 10.0,
             cohesion,
+            separation_fades: false,
         },
         leader: LeaderSettings {
             behind: 80.0,

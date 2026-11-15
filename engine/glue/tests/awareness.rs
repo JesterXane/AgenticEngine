@@ -87,6 +87,7 @@ fn kind(call_loudness: f64, call_gap_steps: u32) -> SenseKind {
             separation: 1000.0,
             alignment: 0.5,
             cohesion: 0.1,
+            separation_fades: false,
         },
         leader: LeaderSettings {
             behind: 80.0,
