@@ -24,9 +24,9 @@ use engine_glue::{
     Aware, Body, Crowd, DiceSeed, Drive, Eye, Facing, FixedDt, Heard, Key, Keys, Kind, Moved,
     Obstacle, STEP_NOW, Scenery, SenseKind, SenseKinds, Showing, ShownView, Steering, StepNow,
     Velocity, ViewMargin, Viewer, crowd, direction_views, direction_views_with_margin, flip,
-    move_bodies, show, steer, step_now,
+    move_bodies, move_bodies_touching, show, steer, step_now,
 };
-use engine_physics::{Aabb, Actor, ActorGrid, Solids};
+use engine_physics::{Aabb, Actor, ActorGrid, SolidBox, Solids};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -544,4 +544,57 @@ fn with_a_margin_and_no_viewer_nothing_changes() {
     phases.build(&mut world).expect("build");
     phases.run_step(&mut world);
     assert_eq!(world.get::<ShownView>(e), Some(&stale));
+}
+
+// Fix 7: a body pressing into a wall it touches is stopped by it every step, on every side.
+
+/// A body flush against a wall on its `side` (+1 right, -1 left), pushed into it at 18 a
+/// second (0.3 a step), its remainder zeroed on each hit as a game's bump does, for 12 steps,
+/// moved by `move_bodies` or `move_bodies_touching`: the steps its `Moved` says it was stopped.
+fn pressing(side: i32, touching: bool) -> usize {
+    let mut world = World::new();
+    world.insert_resource(Keys::default());
+    world.insert_resource(FixedDt(DT));
+    let at = if side > 0 { 118 } else { 105 };
+    let wall = SolidBox {
+        aabb: Aabb::new(IVec2::new(at, 0), IVec2::new(5, 300)),
+        layer: 1,
+        height: None,
+    };
+    world.insert_resource(Scenery(Solids::new(vec![wall], None, 64)));
+    let e = world.spawn((
+        Key(0),
+        Body(Actor::new(IVec2::new(110, 100), IVec2::new(8, 8), 1, 1)),
+        Velocity(Vec2::new(18.0 * f64::from(side), 0.0)),
+        Moved::default(),
+    ));
+    let mut phases = Phases::new();
+    if touching {
+        phases.add(Phase::Physics, move_bodies_touching);
+    } else {
+        phases.add(Phase::Physics, move_bodies);
+    }
+    phases.build(&mut world).expect("build");
+    let mut stopped = 0;
+    for _ in 0..12 {
+        phases.run_step(&mut world);
+        if world.get::<Moved>(e).unwrap().hit_x.is_some() {
+            stopped += 1;
+            world.get_mut::<Body>(e).unwrap().0.remainder = Vec2::ZERO;
+        }
+        assert_eq!(world.get::<Body>(e).unwrap().0.pos, IVec2::new(110, 100));
+    }
+    stopped
+}
+
+#[test]
+fn move_bodies_stops_a_body_pressing_right_only_now_and_then() {
+    assert_eq!(pressing(1, false), 3);
+    assert_eq!(pressing(-1, false), 12);
+}
+
+#[test]
+fn move_bodies_touching_stops_a_body_pressing_on_either_side_every_step() {
+    assert_eq!(pressing(1, true), 12);
+    assert_eq!(pressing(-1, true), 12);
 }

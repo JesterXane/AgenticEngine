@@ -7,7 +7,7 @@ use engine_core::vec::{IVec2, Vec2};
 use engine_ecs::Component;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
-use engine_physics::{Actor, ActorGrid, Hit, Solids};
+use engine_physics::{Actor, ActorGrid, Hit, Solids, Touch};
 
 use crate::clock::FixedDt;
 use crate::keys::Key;
@@ -75,11 +75,34 @@ pub fn move_bodies(
     scenery: Res<Scenery>,
     mut bodies: Query<(&mut Body, &Velocity, Option<&mut Moved>)>,
 ) {
-    let dt = dt.0;
+    move_all(dt.0, &scenery.0, &mut bodies, Touch::Ignored);
+}
+
+/// For `Phase::Physics`, in place of [`move_bodies`]: the same moves, with M8's
+/// [`Touch::Hits`], so a body pressing into a solid it touches by part of a unit a step is
+/// stopped by it (in its [`Moved`]) on every side, every step. With [`move_bodies`] it is stopped
+/// only on the steps its remainder rolls over a whole unit, now and then on a right or far side
+/// and every step on a left or near one (`DECISIONS.md`, 2026-11-15, "Track G, the animals'
+/// jitter"). A game whose other systems order themselves after `"move_bodies"` schedules this
+/// with `.named("move_bodies")`.
+pub fn move_bodies_touching(
+    dt: Res<FixedDt>,
+    scenery: Res<Scenery>,
+    mut bodies: Query<(&mut Body, &Velocity, Option<&mut Moved>)>,
+) {
+    move_all(dt.0, &scenery.0, &mut bodies, Touch::Hits);
+}
+
+fn move_all(
+    dt: f64,
+    solids: &Solids,
+    bodies: &mut Query<(&mut Body, &Velocity, Option<&mut Moved>)>,
+    touch: Touch,
+) {
     bodies.for_each(|(body, vel, moved)| {
         let before = body.0.pos;
-        let hit_x = body.0.move_x(vel.0.x * dt, &scenery.0);
-        let hit_y = body.0.move_y(vel.0.y * dt, &scenery.0);
+        let hit_x = body.0.move_x_with(vel.0.x * dt, solids, touch);
+        let hit_y = body.0.move_y_with(vel.0.y * dt, solids, touch);
         if let Some(moved) = moved {
             *moved = Moved {
                 before,

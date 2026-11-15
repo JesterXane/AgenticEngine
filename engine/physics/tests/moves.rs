@@ -3,7 +3,7 @@
 
 use engine_core::rng::Pcg32;
 use engine_core::vec::{IVec2, Vec2};
-use engine_physics::{Aabb, Actor, Hit, SolidBox, SolidId, SolidRef, Solids, TileMap};
+use engine_physics::{Aabb, Actor, Hit, SolidBox, SolidId, SolidRef, Solids, TileMap, Touch};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -81,6 +81,37 @@ fn reference_move(actor: &mut Actor, axis: usize, amount: f64, solids: &Solids) 
     None
 }
 
+/// [`reference_move`], counting touch as the jitter fixes do (`DECISIONS.md`, 2026-11-15,
+/// "Track G, the animals' jitter"): a move of no whole unit toward a solid the box already
+/// touches is a hit on it.
+fn reference_touching_move(
+    actor: &mut Actor,
+    axis: usize,
+    amount: f64,
+    solids: &Solids,
+) -> Option<Hit> {
+    let r = if axis == 0 {
+        actor.remainder.x
+    } else {
+        actor.remainder.y
+    };
+    if (r + amount).floor() == 0.0 && amount != 0.0 {
+        let unit = if amount > 0.0 { 1 } else { -1 };
+        let next = actor.aabb().shifted(if axis == 0 {
+            IVec2::new(unit, 0)
+        } else {
+            IVec2::new(0, unit)
+        });
+        let hit = solids
+            .query(&next, actor.mask)
+            .first()
+            .map(|&solid| Hit { solid });
+        reference_move(actor, axis, amount, solids);
+        return hit;
+    }
+    reference_move(actor, axis, amount, solids)
+}
+
 #[test]
 fn swept_moves_equal_unit_by_unit_moves_on_seeded_cases() {
     let mut rng = Pcg32::new(83, 1);
@@ -101,6 +132,174 @@ fn swept_moves_equal_unit_by_unit_moves_on_seeded_cases() {
             assert_eq!(swept, reference, "case {case}, turn {turn}");
         }
     }
+}
+
+#[test]
+fn touching_moves_equal_the_touching_reference_on_seeded_cases() {
+    let mut rng = Pcg32::new(85, 1);
+    let mut touches = 0;
+    for case in 0..2_000 {
+        let solids = random_solids(&mut rng);
+        let mut swept = random_actor(&mut rng);
+        let mut reference = swept;
+        for turn in 0..10 {
+            // Small moves as well as long ones, so many are of no whole unit.
+            let amount = if rng.below(2) == 0 {
+                (rng.next_f64() - 0.5) * 120.0
+            } else {
+                (rng.next_f64() - 0.5) * 1.5
+            };
+            let axis = rng.below(2) as usize;
+            let before = reference;
+            let got = if axis == 0 {
+                swept.move_x_with(amount, &solids, Touch::Hits)
+            } else {
+                swept.move_y_with(amount, &solids, Touch::Hits)
+            };
+            let expected = reference_touching_move(&mut reference, axis, amount, &solids);
+            assert_eq!(got, expected, "case {case}, turn {turn}");
+            assert_eq!(swept, reference, "case {case}, turn {turn}");
+            let mut plain = before;
+            if expected.is_some() && reference_move(&mut plain, axis, amount, &solids).is_none() {
+                touches += 1;
+            }
+        }
+    }
+    // Enough moves that only touching makes a hit, for the comparison to mean something.
+    assert!(touches > 100, "{touches}");
+}
+
+#[test]
+fn ignoring_touch_is_the_plain_move() {
+    let mut rng = Pcg32::new(86, 1);
+    for case in 0..500 {
+        let solids = random_solids(&mut rng);
+        let mut plain = random_actor(&mut rng);
+        let mut with = plain;
+        for turn in 0..10 {
+            let amount = (rng.next_f64() - 0.5) * 3.0;
+            let (a, b) = if turn % 2 == 0 {
+                (
+                    plain.move_x(amount, &solids),
+                    with.move_x_with(amount, &solids, Touch::Ignored),
+                )
+            } else {
+                (
+                    plain.move_y(amount, &solids),
+                    with.move_y_with(amount, &solids, Touch::Ignored),
+                )
+            };
+            assert_eq!(a, b, "case {case}, turn {turn}");
+            assert_eq!(plain, with, "case {case}, turn {turn}");
+        }
+    }
+    assert_eq!(Touch::default(), Touch::Ignored);
+}
+
+/// A box from (10, 10) to (18, 18), with a wall touching each side: right (box 0), left (1),
+/// far (2) and near (3).
+fn boxed_in() -> (Solids, Actor) {
+    let wall = |x: i32, y: i32, w: i32, h: i32| SolidBox {
+        aabb: b(x, y, w, h),
+        layer: WALLS,
+        height: None,
+    };
+    let solids = Solids::new(
+        vec![
+            wall(18, 0, 5, 30),
+            wall(5, 0, 5, 30),
+            wall(0, 18, 30, 5),
+            wall(0, 5, 30, 5),
+        ],
+        None,
+        8,
+    );
+    let actor = Actor::new(IVec2::new(10, 10), IVec2::new(8, 8), 0, WALLS);
+    (solids, actor)
+}
+
+/// The jitter harvest-1621's motion log found (`DECISIONS.md`, 2026-11-15, "Track G, the
+/// animals' jitter"): a box flush against a wall, moving into it by less than a unit a step,
+/// meets a right or far wall only on the steps its remainder rolls over a whole unit (3 of 12
+/// here, with the remainder zeroed after each hit, as games do), while it meets a left or near
+/// wall every step: a game reacting to the hit (stopping, turning along the wall) does so on
+/// one side every step and on the other now and then.
+#[test]
+fn the_plain_move_into_a_right_or_far_wall_by_part_of_a_unit_hits_only_as_it_rolls_over() {
+    let (solids, start) = boxed_in();
+    for (axis, amount, hits) in [(0, 0.3, 3), (0, -0.3, 12), (1, 0.3, 3), (1, -0.3, 12)] {
+        let mut actor = start;
+        let mut count = 0;
+        for _ in 0..12 {
+            let got = if axis == 0 {
+                actor.move_x(amount, &solids)
+            } else {
+                actor.move_y(amount, &solids)
+            };
+            if got.is_some() {
+                count += 1;
+                actor.remainder = Vec2::ZERO;
+            }
+        }
+        assert_eq!(count, hits, "axis {axis}, {amount}");
+    }
+}
+
+#[test]
+fn counting_touch_moving_into_a_wall_by_part_of_a_unit_hits_on_every_side() {
+    let (solids, start) = boxed_in();
+    let hit = |id: u32| {
+        Some(Hit {
+            solid: SolidRef::Box(SolidId(id)),
+        })
+    };
+    for (axis, amount, wall_id) in [(0, 0.3, 0), (0, -0.3, 1), (1, 0.3, 2), (1, -0.3, 3)] {
+        let mut actor = start;
+        for step in 0..12 {
+            let got = if axis == 0 {
+                actor.move_x_with(amount, &solids, Touch::Hits)
+            } else {
+                actor.move_y_with(amount, &solids, Touch::Hits)
+            };
+            assert_eq!(got, hit(wall_id), "axis {axis}, {amount}, step {step}");
+            assert_eq!(actor.pos, start.pos, "axis {axis}, {amount}, step {step}");
+            // As a game does on a hit.
+            actor.remainder = Vec2::ZERO;
+        }
+    }
+    // Without zeroing: still a hit every step, the remainder left to the game.
+    let mut actor = start;
+    assert_eq!(actor.move_x_with(0.3, &solids, Touch::Hits), hit(0));
+    assert_eq!(actor.remainder.x, 0.3);
+    for _ in 0..3 {
+        assert_eq!(actor.move_x_with(0.3, &solids, Touch::Hits), hit(0));
+    }
+    assert_eq!(actor.pos, start.pos);
+}
+
+#[test]
+fn counting_touch_moving_away_from_or_along_a_wall_is_no_hit() {
+    let (solids, start) = boxed_in();
+    // Only the right wall.
+    let right = Solids::new(
+        vec![SolidBox {
+            aabb: b(18, 0, 5, 30),
+            layer: WALLS,
+            height: None,
+        }],
+        None,
+        8,
+    );
+    let mut away = start;
+    assert_eq!(away.move_x_with(-0.3, &right, Touch::Hits), None);
+    let mut along = start;
+    assert_eq!(along.move_y_with(0.3, &right, Touch::Hits), None);
+    assert_eq!(along.move_y_with(-0.3, &right, Touch::Hits), None);
+    let mut still = start;
+    assert_eq!(still.move_x_with(0.0, &solids, Touch::Hits), None);
+    // A wall on a layer the mask leaves out isn't touched.
+    let mut ghost = Actor::new(IVec2::new(10, 10), IVec2::new(8, 8), 0, GLASS);
+    assert_eq!(ghost.move_x_with(0.3, &solids, Touch::Hits), None);
 }
 
 #[test]

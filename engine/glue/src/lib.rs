@@ -31,7 +31,7 @@ pub use awareness::{
     AlertBefore, Aware, Calls, Heard, SenseKind, SenseKinds, Showing, Shown, Staggers, WindNow,
     WindPlace, flip, send_calls, settle, wind,
 };
-pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
+pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies, move_bodies_touching};
 pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
 pub use eye::{
