@@ -12,6 +12,7 @@
 //!
 //! Nothing here moves a mind or changes what it perceives yet: those come next, and read this.
 
+use engine_behavior::path::{NavGrid, StepCosts, WALL, astar};
 use engine_core::math::{acos, sqrt};
 use engine_ecs::component::Component;
 use engine_map::Map;
@@ -96,6 +97,10 @@ pub struct Ground {
     /// The region each cell belongs to, or [`NOWHERE`].
     place: Vec<u8>,
     eyes: Eyes,
+    /// The grid paths are found on: every open cell costs the same (decided Nov 15).
+    nav: NavGrid,
+    /// How fast minds walk on it, in tiles a game second; nothing until it is set.
+    speed: f32,
 }
 
 impl Ground {
@@ -160,6 +165,15 @@ impl Ground {
             solids,
             place,
             eyes,
+            nav: {
+                let costs = (0..map.rows())
+                    .flat_map(|y| (0..map.cols()).map(move |x| (x, y)))
+                    .map(|(x, y)| if map.walkable(x, y) { 1 } else { WALL })
+                    .collect();
+                NavGrid::new(map.cols(), map.rows(), costs, StepCosts::default())
+                    .expect("a map has a cell for every cost, and none is 0")
+            },
+            speed: 0.0,
         })
     }
 
@@ -174,6 +188,65 @@ impl Ground {
     }
 
     /// How the minds' eyes see.
+    /// How fast minds walk on it, in tiles a game second.
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    /// Sets how fast minds walk on it. Refused, and unchanged, for a pace that isn't above 0 and
+    /// finite.
+    pub fn set_speed(&mut self, tiles_per_second: f32) -> Result<(), String> {
+        if !(tiles_per_second > 0.0 && tiles_per_second.is_finite()) {
+            return Err(format!(
+                "a pace of {tiles_per_second} tiles a second, and it has to be above 0"
+            ));
+        }
+        self.speed = tiles_per_second;
+        Ok(())
+    }
+
+    /// The way from a spot to the nearest open cell of a named place: the spot, then the middle
+    /// of each cell on a shortest path over open cells (stepping diagonally but never across a
+    /// corner), ending in the middle of that cell. Nothing if the spot isn't on open ground, the
+    /// place has no open cell, or there is no way.
+    pub fn path_to(&self, from: (f32, f32), place: RegionId) -> Option<Vec<(f32, f32)>> {
+        let start = self.cell(from)?;
+        if !self.open[start] {
+            return None;
+        }
+        let (fx, fy) = (
+            (start % self.cols as usize) as i64,
+            (start / self.cols as usize) as i64,
+        );
+        // The nearest open cell of the place; the first in reading order among the nearest.
+        let mut goal: Option<(i64, usize)> = None;
+        for (cell, &held) in self.place.iter().enumerate() {
+            if held != place.0 || !self.open[cell] {
+                continue;
+            }
+            let (x, y) = (
+                (cell % self.cols as usize) as i64,
+                (cell / self.cols as usize) as i64,
+            );
+            let far = (x - fx) * (x - fx) + (y - fy) * (y - fy);
+            if goal.is_none_or(|(best, _)| far < best) {
+                goal = Some((far, cell));
+            }
+        }
+        let (_, goal) = goal?;
+        let found = astar(&self.nav, start as u32, goal as u32, self.cols * self.rows).ok()?;
+        let middle = |node: u32| {
+            let (x, y) = self.nav.cell(node);
+            (x as f32 + 0.5, y as f32 + 0.5)
+        };
+        let mut way = vec![from];
+        way.extend(found.nodes.iter().skip(1).map(|&node| middle(node)));
+        if found.nodes.len() == 1 {
+            way.push(middle(found.nodes[0]));
+        }
+        Some(way)
+    }
+
     pub fn eyes(&self) -> Eyes {
         self.eyes
     }

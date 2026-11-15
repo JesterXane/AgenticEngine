@@ -44,6 +44,7 @@ use crate::standing::{Eyes, Ground, Standing};
 use crate::start::StartState;
 use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
 use crate::trace::ChoiceTrace;
+use crate::walking::{Walking, walk};
 use engine_map::Map;
 
 /// The documents a game supplies, each as its text.
@@ -314,8 +315,9 @@ impl Loaded {
     /// document's order, one to a cell. Refused if the map marks a place the geography lacks,
     /// a thing stands outside its home, or a home has fewer open cells than those who start in
     /// it.
-    pub fn on_map(&mut self, map: &Map, eyes: Eyes) -> Result<(), String> {
-        let ground = Ground::from_map(map, &self.geography, eyes)?;
+    pub fn on_map(&mut self, map: &Map, eyes: Eyes, tiles_per_second: f32) -> Result<(), String> {
+        let mut ground = Ground::from_map(map, &self.geography, eyes)?;
+        ground.set_speed(tiles_per_second)?;
         let region_name = |region: RegionId| {
             self.geography.get(region).map_or_else(
                 || format!("region {}", region.0),
@@ -490,6 +492,8 @@ impl Loaded {
                 world.insert(entity, ChoiceTrace::default());
                 if let Some(standing) = standing(name) {
                     world.insert(entity, standing);
+                    // A mind on a map walks its journeys.
+                    world.insert(entity, Walking::default());
                 }
                 // What it believes of the others, where the feelings document has beliefs.
                 if self.feelings.belief_rates().is_some() {
@@ -542,10 +546,11 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 24] = [
+pub const SYSTEMS: [&str; 25] = [
     "advance_entropy",
     "tally_traits",
     "hold",
+    "walk",
     "finish_on_time",
     "settle_feelings",
     "catch_moods",
@@ -579,10 +584,12 @@ pub fn add_systems(schedule: &mut Schedule) {
     // Whoever an act is being done to is held before anyone's walk can end. Every mind, every
     // step: no tick rates.
     schedule.add(hold.in_set(decisions).after("advance_entropy"));
+    // Minds on a map walk their journeys, every step: no tick rates.
+    schedule.add(walk.in_set(decisions).after("hold"));
     schedule.add(
         finish_on_time
             .in_set(decisions)
-            .after("hold")
+            .after("walk")
             .tick_rates(mind_rates()),
     );
     schedule.add(

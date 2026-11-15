@@ -861,13 +861,17 @@ pub fn hold(
 pub fn finish_on_time(
     time: Res<GameTime>,
     affordances: Res<Affordances>,
-    mut npcs: Query<(&mut Intent, Option<&mut Whereabouts>)>,
+    mut npcs: Query<(
+        &mut Intent,
+        Option<&mut Whereabouts>,
+        Option<&crate::walking::Walking>,
+    )>,
 ) {
     let now = time.seconds;
     if now.is_nan() {
         return;
     }
-    npcs.for_each(|(intent, whereabouts)| match intent.doing {
+    npcs.for_each(|(intent, whereabouts, walking)| match intent.doing {
         Doing::Acting {
             affordance, since, ..
         } => {
@@ -884,7 +888,8 @@ pub fn finish_on_time(
             seconds,
             ..
         } => {
-            if now >= since + seconds && intent.outcome.is_none() {
+            // A walker on a map gets there by walking (`walking::walk`), not on time.
+            if walking.is_none() && now >= since + seconds && intent.outcome.is_none() {
                 if let Some(whereabouts) = whereabouts {
                     whereabouts.0 = next;
                 }

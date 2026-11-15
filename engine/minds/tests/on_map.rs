@@ -47,10 +47,13 @@ const EYES: Eyes = Eyes {
     near: 2.0,
 };
 
+/// The owner's pace (Nov 15), tiles a game second.
+const SPEED: f32 = 2.0;
+
 fn built_on_map() -> Built {
     let mut loaded = village();
     loaded
-        .on_map(&kept(), EYES)
+        .on_map(&kept(), EYES, SPEED)
         .unwrap_or_else(|error| panic!("{error}"));
     loaded
         .build(FixedEntropy::new(1), &WorldSettings::default())
@@ -155,7 +158,7 @@ fn a_named_thing_stands_where_the_map_has_it_and_the_rest_in_their_home() {
 fn the_same_documents_and_map_place_everyone_the_same_whatever_the_seed() {
     let spots = |seed: u64| -> Vec<(f32, f32)> {
         let mut loaded = village();
-        loaded.on_map(&kept(), EYES).unwrap();
+        loaded.on_map(&kept(), EYES, SPEED).unwrap();
         let Built { world, minds } = loaded
             .build(FixedEntropy::new(seed), &WorldSettings::default())
             .unwrap();
@@ -192,12 +195,80 @@ fn a_map_that_has_no_room_for_someone_s_home_is_refused() {
             }
         }
     }
-    let error = village().on_map(&map, EYES).unwrap_err();
+    let error = village().on_map(&map, EYES, SPEED).unwrap_err();
     assert!(error.contains("orchard"), "{error}");
     // Nor can a map mark a place the geography doesn't have.
     let mut strange = kept();
     strange.add_area("moon", 'Q').unwrap();
     strange.set_area(0, 0, Some(strange.area_named("moon").unwrap()));
-    let error = village().on_map(&strange, EYES).unwrap_err();
+    let error = village().on_map(&strange, EYES, SPEED).unwrap_err();
     assert!(error.contains("moon"), "{error}");
+}
+
+/// Minds on a map walk (map build 4): a world built on a map gives every mind a way to walk, its
+/// ground the pace, and the schedule the walk; and over a game minute the village's villagers
+/// walk its map, never off open ground, each standing in its region when it isn't on its way.
+#[test]
+fn the_village_walks_its_map() {
+    use engine_ecs::schedule::Schedule;
+    use engine_minds::decisions::{Doing, Intent};
+    use engine_minds::feelings::GameTime;
+    use engine_minds::setup::add_systems;
+    use engine_minds::walking::Walking;
+    let Built { mut world, minds } = built_on_map();
+    assert_eq!(
+        world
+            .resource::<Census>()
+            .unwrap()
+            .ground()
+            .unwrap()
+            .speed(),
+        SPEED
+    );
+    for mind in &minds {
+        assert!(world.get::<Walking>(mind.entity).is_some(), "{}", mind.name);
+    }
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    let starts: Vec<(f32, f32)> = minds
+        .iter()
+        .map(|mind| world.get::<Standing>(mind.entity).unwrap().at())
+        .collect();
+    // A game minute, six steps a second.
+    for step in 1..=360 {
+        world.resource_mut::<GameTime>().unwrap().seconds = f64::from(step) / 6.0;
+        schedule.run(&mut world);
+        let ground = world.resource::<Census>().unwrap().ground().unwrap();
+        for mind in &minds {
+            let (x, y) = world.get::<Standing>(mind.entity).unwrap().at();
+            assert!(
+                ground.walkable(x as u32, y as u32),
+                "{} at {x}, {y}",
+                mind.name
+            );
+            let going = matches!(
+                world.get::<Intent>(mind.entity).unwrap().doing(),
+                Doing::Going { .. }
+            );
+            if !going {
+                assert_eq!(
+                    ground.place_at((x, y)),
+                    Some(world.get::<Whereabouts>(mind.entity).unwrap().0),
+                    "{} at {x}, {y} at step {step}",
+                    mind.name
+                );
+            }
+        }
+    }
+    // Some have gone some way.
+    let moved = minds
+        .iter()
+        .zip(&starts)
+        .filter(|(mind, start)| {
+            let (x, y) = world.get::<Standing>(mind.entity).unwrap().at();
+            (x - start.0).abs() + (y - start.1).abs() > 10.0
+        })
+        .count();
+    assert!(moved >= 5, "{moved} moved");
 }

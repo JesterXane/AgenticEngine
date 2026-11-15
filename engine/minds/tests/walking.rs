@@ -1,0 +1,281 @@
+//! Living Minds, the walkable village, map build 4, first part: on a map a journey is a walk
+//! (decided Nov 15, `DECISIONS.md`, "map build 3, where a mind stands": villagers walk 2 tiles a
+//! game second). A leg of a journey is a path on the map's open cells to the nearest open cell
+//! of the next place, walked at the ground's speed; the mind's region turns to the next place
+//! when it gets there.
+
+use engine_ecs::entity::Entity;
+use engine_ecs::schedule::{IntoSystem, Schedule};
+use engine_ecs::world::World;
+use engine_map::Map;
+use engine_minds::Part;
+use engine_minds::affordances::Affordances;
+use engine_minds::data::{FeelingsSchema, WorldSchema};
+use engine_minds::decisions::{Doing, Intent, Outcome, finish_on_time};
+use engine_minds::feelings::GameTime;
+use engine_minds::geography::{Geography, RegionId};
+use engine_minds::places::Whereabouts;
+use engine_minds::senses::Census;
+use engine_minds::standing::{Eyes, Ground, Standing};
+use engine_minds::walking::{Walking, walk};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const MILL: RegionId = RegionId(0);
+const MARKET: RegionId = RegionId(1);
+/// The owner's pace (Nov 15).
+const SPEED: f32 = 2.0;
+
+fn geography() -> Geography {
+    Geography::parse(
+        r#"{ "regions": [ { "name": "mill" }, { "name": "market" } ],
+             "links": [ { "between": ["mill", "market"], "cost": 1 } ],
+             "place_feelings": { "rate_per_second": 0 } }"#,
+    )
+    .unwrap()
+}
+
+/// Thirty cells by twelve of grass. The mill is cells 0 to 9 and the market 20 to 29, with
+/// open country between. A fence stands at cell 14, rows 0 to 9, so the way east goes round
+/// its south end, rows 10 and 11.
+fn map(walled_market: bool) -> Map {
+    let area: Vec<String> = (0..12)
+        .map(|_| format!("{}{}{}", "m".repeat(10), ".".repeat(10), "k".repeat(10)))
+        .collect();
+    let ground: Vec<String> = (0..12).map(|_| "g".repeat(30)).collect();
+    let rows = |grid: &[String]| {
+        grid.iter()
+            .map(|row| format!("\"{row}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    // Walled, a second fence closes the gap at the fence's foot.
+    let gap = if walled_market {
+        r#", { "name": "gate", "kind": "fence", "at": [14, 10], "size": [1, 2] }"#
+    } else {
+        ""
+    };
+    let text = format!(
+        r#"{{ "tile": 32,
+             "grounds": [ {{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }} ],
+             "ground": [{}],
+             "areas": [ {{ "name": "mill", "letter": "m" }}, {{ "name": "market", "letter": "k" }} ],
+             "area": [{}],
+             "things": [ {{ "name": "fence", "kind": "fence", "at": [14, 0], "size": [1, 10] }}{gap} ] }}"#,
+        rows(&ground),
+        rows(&area)
+    );
+    Map::parse(&text).unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+const EYES: Eyes = Eyes {
+    degrees: 120.0,
+    reach: 12.0,
+    near: 2.0,
+};
+
+fn ground(walled_market: bool) -> Ground {
+    let mut ground = Ground::from_map(&map(walled_market), &geography(), EYES).unwrap();
+    ground.set_speed(SPEED).unwrap();
+    ground
+}
+
+fn world(walled_market: bool) -> (World, Schedule) {
+    let schema =
+        WorldSchema::parse(r#"{ "kinds": [ { "name": "villager", "max": 4 } ] }"#).unwrap();
+    let feelings = FeelingsSchema::parse(
+        r#"{ "drives": [ { "name": "fed", "rate_per_second": 0 } ],
+             "moods": [ { "name": "afraid", "rate_per_second": 0 } ], "traits": [] }"#,
+    )
+    .unwrap();
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(Census::with_ground(ground(walled_market)));
+    world.insert_resource(
+        Affordances::parse(r#"{ "affordances": [] }"#, &schema, &feelings).unwrap(),
+    );
+    let decisions = Part::Decisions.set_name();
+    let mut schedule = Schedule::new();
+    schedule.add(walk.in_set(decisions));
+    schedule.add(finish_on_time.in_set(decisions).after("walk"));
+    schedule
+        .build(&mut world)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    (world, schedule)
+}
+
+const START: (f32, f32) = (4.5, 5.5);
+
+/// A villager at the start, in the mill, setting off for the market at game time 0. The leg's
+/// own `seconds` is one: the timer would have it there in a second, which on a map it isn't.
+fn walker(world: &mut World) -> Entity {
+    let entity = world.spawn((
+        Whereabouts(MILL),
+        Standing::new(START, (0.0, 1.0)),
+        Walking::default(),
+    ));
+    world.insert(
+        entity,
+        Intent::new(Doing::Going {
+            to: MARKET,
+            next: MARKET,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    );
+    entity
+}
+
+/// Plays to game time `seconds`, a step a tenth of a second.
+fn play_to(world: &mut World, schedule: &mut Schedule, seconds: f64) {
+    let now = world.resource::<GameTime>().unwrap().seconds;
+    let mut step = (now * 10.0).round() as u32;
+    while f64::from(step) / 10.0 < seconds - 1.0e-9 {
+        step += 1;
+        world.resource_mut::<GameTime>().unwrap().seconds = f64::from(step) / 10.0;
+        schedule.run(world);
+    }
+}
+
+fn at(world: &World, entity: Entity) -> (f32, f32) {
+    world.get::<Standing>(entity).unwrap().at()
+}
+
+fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (across, down) = (a.0 - b.0, a.1 - b.1);
+    engine_core::math::sqrt(f64::from(across * across + down * down)) as f32
+}
+
+// --- the way ---
+
+#[test]
+fn the_way_to_a_place_goes_round_what_cannot_be_walked() {
+    let ground = ground(false);
+    let way = ground.path_to(START, MARKET).expect("a way to the market");
+    // It starts where the walker stands and ends in the middle of the market's nearest open
+    // cell, which is cell 20 of the walker's row.
+    assert_eq!(way.first(), Some(&START));
+    assert_eq!(way.last(), Some(&(20.5, 5.5)));
+    // Every point is on open ground, and it passes the fence below its foot.
+    for &(x, y) in &way {
+        assert!(ground.walkable(x as u32, y as u32), "{x}, {y}");
+    }
+    assert!(
+        way.iter().any(|&(x, y)| x as u32 == 14 && y as u32 >= 10),
+        "{way:?}"
+    );
+    // Its length is the sum of its steps.
+    let length: f32 = way.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
+    assert!((Walking::length_of(&way) - length).abs() < 1.0e-4);
+    // Where nothing is open there is no way.
+    assert_eq!(self::ground(true).path_to(START, MARKET), None);
+}
+
+// --- the walk ---
+
+#[test]
+fn a_journey_on_a_map_is_walked_at_the_grounds_pace() {
+    let (mut world, mut schedule) = world(false);
+    let walker = walker(&mut world);
+    play_to(&mut world, &mut schedule, 1.0);
+    // A second in, two tiles along a straight first stretch.
+    let after_one = at(&world, walker);
+    assert!(
+        (distance(START, after_one) - 2.0).abs() < 0.01,
+        "{after_one:?}"
+    );
+    // Facing the way it goes.
+    let (fx, fy) = world.get::<Standing>(walker).unwrap().facing();
+    let way = (after_one.0 - START.0, after_one.1 - START.1);
+    let along = (fx * way.0 + fy * way.1) / distance(START, after_one);
+    assert!(along > 0.999, "{fx}, {fy} against {way:?}");
+    // Still on the way, not where the timer's one second would have put it; still counted in
+    // the mill.
+    assert_eq!(world.get::<Whereabouts>(walker).unwrap().0, MILL);
+    assert_eq!(world.get::<Intent>(walker).unwrap().outcome(), None);
+}
+
+#[test]
+fn it_gets_there_when_the_way_is_walked_and_is_then_in_the_next_place() {
+    let (mut world, mut schedule) = world(false);
+    let walker = walker(&mut world);
+    play_to(&mut world, &mut schedule, 0.1);
+    let length = world.get::<Walking>(walker).unwrap().length();
+    let arrives = f64::from(length / SPEED);
+    // Just before, still on the way.
+    play_to(&mut world, &mut schedule, arrives - 0.15);
+    assert_eq!(world.get::<Intent>(walker).unwrap().outcome(), None);
+    assert_eq!(world.get::<Whereabouts>(walker).unwrap().0, MILL);
+    // Then there.
+    play_to(&mut world, &mut schedule, arrives + 0.1);
+    assert_eq!(
+        world.get::<Intent>(walker).unwrap().outcome(),
+        Some(Outcome::Done)
+    );
+    assert_eq!(at(&world, walker), (20.5, 5.5));
+    assert_eq!(world.get::<Whereabouts>(walker).unwrap().0, MARKET);
+    // Standing still once there, however long the leg is left unfinished.
+    play_to(&mut world, &mut schedule, arrives + 3.0);
+    assert_eq!(at(&world, walker), (20.5, 5.5));
+}
+
+#[test]
+fn a_leg_with_no_way_fails_and_the_walker_stays_put() {
+    let (mut world, mut schedule) = world(true);
+    let walker = walker(&mut world);
+    play_to(&mut world, &mut schedule, 0.1);
+    assert_eq!(
+        world.get::<Intent>(walker).unwrap().outcome(),
+        Some(Outcome::Failed)
+    );
+    assert_eq!(at(&world, walker), START);
+    assert_eq!(world.get::<Whereabouts>(walker).unwrap().0, MILL);
+}
+
+#[test]
+fn a_ground_walks_at_a_pace_that_makes_sense() {
+    let mut ground = ground(false);
+    assert_eq!(ground.speed(), SPEED);
+    for wrong in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert!(ground.set_speed(wrong).is_err(), "{wrong}");
+    }
+    assert_eq!(ground.speed(), SPEED);
+}
+
+#[test]
+fn without_a_ground_nobody_walks() {
+    // A census with no ground: the walk leaves everyone alone, and the timer does its work.
+    let schema =
+        WorldSchema::parse(r#"{ "kinds": [ { "name": "villager", "max": 4 } ] }"#).unwrap();
+    let feelings = FeelingsSchema::parse(
+        r#"{ "drives": [ { "name": "fed", "rate_per_second": 0 } ],
+             "moods": [ { "name": "afraid", "rate_per_second": 0 } ], "traits": [] }"#,
+    )
+    .unwrap();
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(Census::default());
+    world.insert_resource(
+        Affordances::parse(r#"{ "affordances": [] }"#, &schema, &feelings).unwrap(),
+    );
+    let decisions = Part::Decisions.set_name();
+    let mut schedule = Schedule::new();
+    schedule.add(walk.in_set(decisions));
+    schedule.add(finish_on_time.in_set(decisions).after("walk"));
+    schedule.build(&mut world).unwrap();
+    let walker = world.spawn((
+        Whereabouts(MILL),
+        Intent::new(Doing::Going {
+            to: MARKET,
+            next: MARKET,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    ));
+    play_to(&mut world, &mut schedule, 1.0);
+    assert_eq!(world.get::<Whereabouts>(walker).unwrap().0, MARKET);
+    assert_eq!(
+        world.get::<Intent>(walker).unwrap().outcome(),
+        Some(Outcome::Done)
+    );
+}

@@ -43,6 +43,7 @@ pub mod setup;
 pub mod start;
 pub mod temperament;
 pub mod tiers;
+pub mod walking;
 pub mod trace;
 
 pub use part::Part;

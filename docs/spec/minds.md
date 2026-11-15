@@ -2197,7 +2197,7 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 
 ## The walkable village, map build 3, second part: a world built on a map (`setup`)
 
-**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands"). `Loaded::on_map(map, eyes)` puts the worlds a `Loaded` builds on a game's map; `build` then gives every named entity with a home a `Standing`, facing south, and the world's `Census` carries the `Ground` (third part, below; at first the ground was a resource of its own). A `Loaded` with no map builds as before: no ground, and nobody stands anywhere. Nothing reads the standings yet.
+**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands"). `Loaded::on_map(map, eyes, tiles_per_second)` puts the worlds a `Loaded` builds on a game's map; `build` then gives every named entity with a home a `Standing`, facing south, and the world's `Census` carries the `Ground` (third part, below; at first the ground was a resource of its own). A `Loaded` with no map builds as before: no ground, and nobody stands anywhere. Nothing reads the standings yet.
 
 **Where each stands at the start** (`OnMap`, `Loaded::map`; `OnMap::spot(name)`):
 - **A named thing the map has** (the bakery, the farmhouse) stands in the middle of it. If that middle isn't in the thing's home, the map is refused.
@@ -2225,6 +2225,25 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 **The showcase village and the harness are not on a map yet,** so nothing they do changes.
 
 **Tests** (`tests/seeing.rs`, 5): a mind seeing ahead and close by, not behind a house or to its side, and into another region, and learning whom it sees; a stall seen by its near side, and not from afar; a wood hiding what is beyond it; nothing without a standing seen on a map, and a mind without one going by its region; and a census with and without a ground. They did not build before the code existed. `tests/standing.rs`'s building test changed with the rule: a spot inside the mill house is now seen from beside it, by the house's near side, and still not from across the map.
+
+## The walkable village, map build 4, first part: walking (`walking`, `standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands"): villagers walk 2 tiles a game second. In a world on a map a journey's legs are walked.
+
+- **The pace is the game's:** `Loaded::on_map(map, eyes, tiles_per_second)`, kept on the ground (`Ground::speed`, `set_speed`, refused unless above 0 and finite).
+- **The way:** `Ground::path_to(from, place)` is the spot, then the middle of each cell of a shortest path over open cells, stepping diagonally but never across a corner (`engine-behavior`'s A* on a grid in which every open cell costs the same), ending in the middle of the place's open cell nearest the spot. Nothing if there is no way.
+- **`Walking`**, a component minds on a map are given at build, holds the way of the leg in hand.
+- **`walk`**, a system: for a mind going somewhere, it finds the leg's way when the leg begins and places the mind along it at the ground's pace from the time the leg began, facing the way it goes. When the way is walked, the mind's region is the next place and the leg is done; `act` then has it choose again, as at the end of any leg. With no way, the leg fails and the mind stays where it is. A mind held by an act done to it stands still, since `hold` puts off its leg's start.
+- **`finish_on_time` leaves a walker's legs to `walk`.** Minds with no map are moved on time as before.
+- **In a schedule:** `walk.in_set(decisions).after("hold")`, before `finish_on_time`, **without tick rates**. `setup::add_systems` adds it: twenty-five systems, `walk` the fourth. In a world with no map it does nothing.
+
+**Mine, not asked (say if any should be otherwise):**
+- **A leg ends at the next place's open cell nearest the walker,** the first in reading order among the nearest. Journeys to a thing or a person, and a free cell beside a thing, come with the next parts.
+- **For now a walker counts as in the place it left until it gets to the next,** as before maps. The owner's "in no place" for open country is not built yet: rather than give a mind a region meaning "none" (which would cut the decided limit of 256 regions to 255), the systems where a place matters will go by the map and the eyes one by one, in the parts after this.
+- **What a journey costs when a mind weighs it is still the geography's link cost,** not the length of the walk.
+- **Walkers pass through each other.** Stepping round each other (decided Nov 15) comes later.
+
+**Tests** (`tests/walking.rs`, 6): the way round a fence to the market's nearest cell, on open ground, of the length of its steps, and none when the market is walled off; two tiles in the first second, facing the way, still counted in the mill and not moved by the timer; arriving when the way is walked, then in the market and standing still; a leg with no way failing; a pace that makes no sense refused; and without a map the timer moving a mind on time. `tests/on_map.rs` has one more (7): the showcase village on its kept map walks for a game minute, never off open ground, each mind not on its way standing in its region, and at least five having gone some way. They did not build before the code existed. `tests/setup.rs` counts twenty-five systems.
 
 ## Open
 
