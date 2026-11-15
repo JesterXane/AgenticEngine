@@ -1,0 +1,26 @@
+format = 1
+asset = "thorn-beetle-far-middle-lower"
+recipe_hash = "575273ccfb16d86e"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "thorn-beetle-far-middle-lower-1.png"
+sha256 = "eb84ceffeca926ac054fb42c7096990d2b93a081b7768993948476c5fb821d07"
+from = "masters/character/bt-thorn-beetle-1.png"
+from_sha256 = "39d8cd8933df2c813c2d224e59ec7f8bedafdc8384fe59f4fadfcd1adc9253a9"
+rig = "thorn-beetle"
+part = "far-middle-lower"
+crop = [679, 625, 95, 88]
+scale = 8
+outline = [[690, 645], [725, 640], [738, 662], [758, 680], [768, 702], [740, 708], [712, 702], [698, 690], [692, 670]]
+extend = []

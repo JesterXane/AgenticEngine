@@ -1,0 +1,26 @@
+format = 1
+asset = "thorn-beetle-head"
+recipe_hash = "575273ccfb16d86e"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "thorn-beetle-head-1.png"
+sha256 = "44101e75789c07d961f08a44efb8e5de539a6950526e2056ed8e4383a7f551b1"
+from = "masters/character/bt-thorn-beetle-1.png"
+from_sha256 = "39d8cd8933df2c813c2d224e59ec7f8bedafdc8384fe59f4fadfcd1adc9253a9"
+rig = "thorn-beetle"
+part = "head"
+crop = [729, 304, 264, 331]
+scale = 3
+outline = [[745, 395], [778, 312], [995, 312], [995, 648], [860, 648], [810, 600], [795, 598], [750, 598]]
+extend = []

@@ -965,3 +965,81 @@ bible_hash = "6b00ff1dae543cc1"
 outcome = "pass"
 figure = 0.2728027982984946
 backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+tile = 0
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "selected"
+actor = "owner"
+date = "2026-11-15"
+variant = 1
+sheet = "thorn-beetle"
+master = "bt-thorn-beetle-1.png"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+tile = 1
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-15"
+variant = 3
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+tile = 2
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "rejected"
+actor = "owner"
+date = "2026-11-15"
+variant = 5
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+tile = 3
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+tile = 4
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+tile = 5
+sheet = "thorn-beetle"
+
+[[event]]
+kind = "shown"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+tile = 6
+sheet = "thorn-beetle"

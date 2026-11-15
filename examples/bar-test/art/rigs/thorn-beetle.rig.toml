@@ -1,0 +1,94 @@
+# The thorn-beetle's rig parts (DECISIONS.md, 2026-11-15, "The thorn-beetle's master, rig parts and
+# turn"; the cutter is `cargo xtask asset-parts`, docs/design/bar-test.md, "The part cutter").
+# Outlines and pivots are in the master's pixels (1024 square), drawn by the builder over the owner's
+# chosen take; parts are listed front to back. Each leg is two parts: the upper, from the hip, in
+# front of the lower, whose outline runs past the knee under the upper so the joint is painted. The
+# far legs' uppers and the head run under the body for the same reason.
+format = 1
+id = "thorn-beetle"
+master = "masters/character/bt-thorn-beetle-1.png"
+master_sha256 = "39d8cd8933df2c813c2d224e59ec7f8bedafdc8384fe59f4fadfcd1adc9253a9"
+class = "character"
+
+[[part]]
+id = "near-front-upper"
+parent = "body"
+pivot = [584, 638]
+outline = [[560, 652], [563, 628], [578, 615], [598, 618], [610, 640], [606, 660], [625, 675], [652, 684], [572, 726], [582, 700], [570, 668]]
+
+[[part]]
+id = "near-front-lower"
+parent = "near-front-upper"
+pivot = [612, 705]
+outline = [[564, 710], [644, 668], [660, 700], [670, 740], [700, 765], [715, 790], [705, 812], [680, 812], [650, 795], [630, 780], [610, 775], [595, 760], [580, 740]]
+
+[[part]]
+id = "near-middle-upper"
+parent = "body"
+pivot = [425, 638]
+outline = [[398, 655], [403, 630], [415, 613], [433, 611], [447, 628], [448, 662], [440, 690], [431, 744], [349, 706], [372, 692], [392, 672]]
+
+[[part]]
+id = "near-middle-lower"
+parent = "near-middle-upper"
+pivot = [390, 725]
+outline = [[357, 690], [439, 728], [420, 760], [390, 770], [360, 775], [350, 800], [348, 818], [312, 818], [320, 780], [340, 760], [345, 740], [335, 725], [345, 715]]
+
+[[part]]
+id = "near-rear-upper"
+parent = "body"
+pivot = [270, 640]
+outline = [[248, 646], [256, 628], [270, 618], [288, 620], [302, 640], [300, 662], [272, 670], [235, 735], [175, 690], [205, 672], [232, 655]]
+
+[[part]]
+id = "near-rear-lower"
+parent = "near-rear-upper"
+pivot = [205, 712]
+outline = [[187, 676], [247, 721], [235, 745], [200, 762], [170, 770], [150, 800], [130, 812], [95, 808], [88, 780], [110, 760], [140, 745], [150, 720], [135, 705], [150, 690]]
+
+[[part]]
+id = "body"
+pivot = [450, 520]
+outline = [[30, 225], [790, 225], [790, 330], [776, 395], [779, 425], [784, 470], [790, 520], [795, 560], [785, 578], [765, 592], [745, 597], [700, 598], [655, 603], [650, 625], [615, 652], [580, 662], [550, 655], [520, 662], [470, 670], [430, 684], [400, 692], [370, 697], [300, 700], [250, 697], [200, 692], [160, 672], [135, 659], [115, 649], [92, 637], [60, 580], [30, 520]]
+
+[[part]]
+id = "head"
+parent = "body"
+pivot = [790, 480]
+outline = [[745, 395], [778, 312], [995, 312], [995, 648], [860, 648], [810, 600], [795, 598], [750, 598]]
+
+[[part]]
+id = "far-middle-upper"
+parent = "body"
+pivot = [690, 605]
+outline = [[650, 585], [725, 585], [733, 630], [715, 655], [690, 662], [668, 672], [652, 640], [648, 610]]
+
+[[part]]
+id = "far-middle-lower"
+parent = "far-middle-upper"
+pivot = [708, 655]
+outline = [[690, 645], [725, 640], [738, 662], [758, 680], [768, 702], [740, 708], [712, 702], [698, 690], [692, 670]]
+
+[[part]]
+id = "far-front-upper"
+parent = "body"
+pivot = [755, 605]
+outline = [[728, 585], [790, 585], [805, 620], [815, 650], [790, 680], [765, 690], [745, 668], [737, 660], [726, 640], [733, 635]]
+
+[[part]]
+id = "far-front-lower"
+parent = "far-front-upper"
+pivot = [792, 668]
+outline = [[800, 640], [820, 655], [840, 690], [870, 708], [888, 728], [878, 742], [845, 735], [805, 722], [780, 705], [760, 694], [772, 684], [785, 670]]
+
+[[part]]
+id = "far-rear-upper"
+parent = "body"
+pivot = [122, 640]
+outline = [[100, 625], [140, 625], [140, 660], [128, 676], [96, 676], [100, 650]]
+
+[[part]]
+id = "far-rear-lower"
+parent = "far-rear-upper"
+pivot = [112, 676]
+outline = [[96, 660], [135, 660], [128, 690], [112, 702], [82, 720], [52, 726], [36, 718], [38, 700], [60, 690], [88, 688]]

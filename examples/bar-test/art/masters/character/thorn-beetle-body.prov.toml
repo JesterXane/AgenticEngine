@@ -1,0 +1,26 @@
+format = 1
+asset = "thorn-beetle-body"
+recipe_hash = "575273ccfb16d86e"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "thorn-beetle-body-1.png"
+sha256 = "90c12e451e896953d4a26893fed4f56e60c5bb43ead515a4f73ad4f8bfe6c457"
+from = "masters/character/bt-thorn-beetle-1.png"
+from_sha256 = "39d8cd8933df2c813c2d224e59ec7f8bedafdc8384fe59f4fadfcd1adc9253a9"
+rig = "thorn-beetle"
+part = "body"
+crop = [46, 227, 765, 485]
+scale = 1
+outline = [[30, 225], [790, 225], [790, 330], [776, 395], [779, 425], [784, 470], [790, 520], [795, 560], [785, 578], [765, 592], [745, 597], [700, 598], [655, 603], [650, 625], [615, 652], [580, 662], [550, 655], [520, 662], [470, 670], [430, 684], [400, 692], [370, 697], [300, 700], [250, 697], [200, 692], [160, 672], [135, 659], [115, 649], [92, 637], [60, 580], [30, 520]]
+extend = []
