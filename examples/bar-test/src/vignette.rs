@@ -23,7 +23,7 @@ use engine_render::bloom::Bloom;
 use engine_render::color::Color;
 use engine_render::fog::Fog;
 use engine_render::gpu::Gpu;
-use engine_render::groups::LayerGroup;
+use engine_render::groups::{DepthBlur, LayerGroup};
 use engine_render::image::Image;
 use engine_render::light::{Light, PointLight};
 use engine_render::particles::{Emitter, Spawn};
@@ -432,6 +432,13 @@ fn camera_rig() -> CameraRig {
     }
 }
 
+/// The camera on `center`, `DISTANCE` in front of the playfield.
+fn new_camera(center: (f64, f64)) -> Camera {
+    let mut camera = Camera::new(camera_rig(), center);
+    camera.distance = Some(DISTANCE);
+    camera
+}
+
 fn hero_at_start(skeleton: &Skeleton) -> Hero {
     Hero {
         pos: START,
@@ -447,7 +454,8 @@ fn hero_at_start(skeleton: &Skeleton) -> Hero {
 impl Vignette {
     pub fn new() -> Vignette {
         let mut scene = Scene::new();
-        backdrop(&mut scene);
+        // The scenery that will fold up into view (next).
+        let _cards = backdrop(&mut scene);
         let w_skeleton = wanderer::skeleton();
         let w_rig = add_rig(
             &mut scene,
@@ -525,7 +533,7 @@ impl Vignette {
         motes(&mut scene);
         set_atmosphere(&mut scene);
         let hero = hero_at_start(&w_skeleton);
-        let camera = Camera::new(camera_rig(), hero.center());
+        let camera = new_camera(hero.center());
         let mut vignette = Vignette {
             scene,
             camera,
@@ -580,7 +588,7 @@ impl Vignette {
         for (node, _) in self.sparks.drain(..) {
             self.scene.remove(node);
         }
-        self.camera = Camera::new(camera_rig(), self.hero.center());
+        self.camera = new_camera(self.hero.center());
         self.scene.teleport_view(View::from_camera(&self.camera));
         self.place(true);
     }
@@ -959,8 +967,9 @@ fn motes(scene: &mut Scene) {
     );
 }
 
-/// The scene's ambient light, mist and bloom: the dusky ambient over the playfield's layers; a
-/// blue mist gathering toward the mid trunks' feet; bloom on what the lantern lights past white.
+/// The scene's ambient light, fog, blur and bloom: the dusky ambient over the playfield's layers;
+/// a blue fog thickening with each card's depth, and blur from depth, both nothing on the
+/// playfield; bloom on what the lantern lights past white.
 fn set_atmosphere(scene: &mut Scene) {
     let ambient = Color::linear(AMBIENT.0, AMBIENT.1, AMBIENT.2, 1.0);
     let lit = scene.set_lighting(vec![LayerRamp {
@@ -969,20 +978,28 @@ fn set_atmosphere(scene: &mut Scene) {
         far: ambient,
     }]);
     let mist = Fog {
-        color: Color::srgb8(70, 84, 150, 255),
-        heights: (560.0, 900.0),
-        amounts: (0.0, 0.45),
+        color: Color::srgb8(62, 76, 148, 255),
+        depths: (0.0, 3500.0),
+        depth_amounts: (0.0, 0.6),
         desaturate: 0.2,
-        densities: (0.0, 0.0),
         ..Fog::NONE
     };
-    let fogged = scene.set_fog(vec![LayerRamp {
-        layers: MID_LAYER - 30..=MID_LAYER + 30,
-        near: mist,
-        far: mist,
-    }]);
+    let fogged = scene.set_fog(
+        [FAR_LAYER, MID_LAYER]
+            .map(|layer| LayerRamp {
+                layers: layer - 30..=layer + 30,
+                near: mist,
+                far: mist,
+            })
+            .to_vec(),
+    );
+    let blurred = scene.set_depth_blur(Some(DepthBlur {
+        focus: 0.0,
+        aperture: 4.0,
+        max: 5.0,
+    }));
     let bloomed = scene.set_bloom(Bloom::new(0.45, 1.0));
-    for result in [lit, fogged, bloomed] {
+    for result in [lit, fogged, blurred, bloomed] {
         if let Err(error) = result {
             eprintln!("bar-test: {error}");
         }
@@ -1061,27 +1078,70 @@ const TRUNKS: [(TextureId, f64, f64, f64, f64); 6] = [
     (MID_B, 893.0, 113.0, 410.0, 511.0),
 ];
 
-/// The layer groups, back to front. The camera's y never moves (the level is one screen tall), so
-/// every group's y parallax is 1 and a backdrop's y is where it shows; along x the sky is still,
-/// the far trees move at 0.3 of the camera and the mid trunks at 0.6, the playfield at 1, the
-/// fern clumps in front at 1.35. The far and near layers are blurred, the trunks a little.
+/// The camera's distance in front of the playfield plane: the cards behind and in front draw at
+/// `DISTANCE / (DISTANCE + depth)` about the view's center and scroll by that.
+pub const DISTANCE: f64 = 1500.0;
+/// The cards' depths behind the playfield (the ferns' in front of it).
+const FAR_DEPTH: f64 = 2500.0;
+const MID_DEPTH: f64 = 800.0;
+const NEAR_DEPTH: f64 = -350.0;
+
+/// The scale a card at `depth` draws at.
+fn card_scale(depth: f64) -> f64 {
+    DISTANCE / (DISTANCE + depth)
+}
+
+/// The y in a card at scale `s` that shows at `screen_y` (the camera's y never moves).
+fn card_y(screen_y: f64, s: f64) -> f64 {
+    VIEW.1 * 0.5 + (screen_y - VIEW.1 * 0.5) / s
+}
+
+/// The x range a card at scale `s` shows as the camera crosses the level, with `margin` either
+/// side (in card units).
+fn card_span(s: f64, margin: f64) -> (f64, f64) {
+    let half = VIEW.0 * 0.5;
+    (half - half / s - margin, WIDTH - half + half / s + margin)
+}
+
+/// A piece of scenery standing on a card: its node, its hinge (its base, in its card's units), its
+/// sprite's scale, its card's scale, and its half width (card units); whether it folds up into view.
+pub struct Card {
+    pub node: NodeId,
+    pub hinge: (f64, f64),
+    pub scale: f64,
+    pub card: f64,
+    pub half: f64,
+    pub mirror: bool,
+    pub folds: bool,
+}
+
+/// The layer groups, back to front: the sky flat and still; then the cards (`DECISIONS.md`,
+/// 2026-11-15, "a pop-up book look"): the far trees 2500 behind the playfield and the mid trunks
+/// 800, the playfield, the ferns 350 in front. Depth blur and fog fall on them by their depth.
 pub fn groups() -> Vec<LayerGroup> {
-    let group = |layers: std::ops::RangeInclusive<i32>, parallax: f64, blur: f64| {
-        let mut g = LayerGroup::new(layers);
-        g.parallax = (parallax, 1.0);
-        g.blur = blur;
-        g
+    let card = |layers: std::ops::RangeInclusive<i32>, depth: f64| LayerGroup {
+        depth: Some(depth),
+        ..LayerGroup::new(layers)
     };
+    let mut sky = LayerGroup::new(SKY_LAYER - 50..=SKY_LAYER + 50);
+    sky.parallax = (0.0, 1.0);
     vec![
-        group(SKY_LAYER - 50..=SKY_LAYER + 50, 0.0, 0.0),
-        group(FAR_LAYER - 30..=FAR_LAYER + 30, 0.3, 2.0),
-        group(MID_LAYER - 30..=MID_LAYER + 30, 0.6, 0.8),
-        group(NEAR_LAYER - 30..=NEAR_LAYER + 30, 1.35, 3.0),
+        sky,
+        card(FAR_LAYER - 30..=FAR_LAYER + 30, FAR_DEPTH),
+        card(MID_LAYER - 30..=MID_LAYER + 30, MID_DEPTH),
+        card(-50..=99, 0.0),
+        card(NEAR_LAYER - 30..=NEAR_LAYER + 30, NEAR_DEPTH),
     ]
 }
 
-/// A sprite of `source` (x, y, width, height) in `texture`, drawn at its own size from `anchor`.
-fn sprite(texture: TextureId, source: (f64, f64, f64, f64), anchor: (f64, f64)) -> Visual {
+/// A sprite of `source` (x, y, width, height) in `texture`, drawn at its own size from `anchor`,
+/// tinted by `tint`.
+fn sprite_tinted(
+    texture: TextureId,
+    source: (f64, f64, f64, f64),
+    anchor: (f64, f64),
+    tint: Color,
+) -> Visual {
     Visual::Sprite(Sprite {
         texture,
         source: Rect {
@@ -1092,28 +1152,68 @@ fn sprite(texture: TextureId, source: (f64, f64, f64, f64), anchor: (f64, f64)) 
         },
         size: (source.2, source.3),
         anchor,
-        tint: Color::WHITE,
+        tint,
     })
 }
 
-/// A transform at `at`, mirrored in x when `mirror`.
-fn placed(at: (f64, f64), mirror: bool) -> Transform {
+/// A sprite of `source` in `texture`, untinted.
+fn sprite(texture: TextureId, source: (f64, f64, f64, f64), anchor: (f64, f64)) -> Visual {
+    sprite_tinted(texture, source, anchor, Color::WHITE)
+}
+
+/// A transform at `at`, scaled by `scale` and mirrored in x when `mirror`.
+fn placed(at: (f64, f64), scale: f64, mirror: bool) -> Transform {
     let mut t = Transform::at(at.0, at.1);
-    if mirror {
-        t.scale = (-1.0, 1.0);
-    }
+    t.scale = (if mirror { -scale } else { scale }, scale);
     t
 }
 
-/// The backdrop, back to front (`DECISIONS.md`, 2026-11-15: the builder's picks of the owner's
-/// kept takes): sky-2, still, filling the view; far-trees-2 tiled across what its group sees, each
-/// other tile mirrored so the joins match; the six trunks of both mid-tree pictures spread along
-/// theirs, standing behind the floor; the floor of ground-2 tiled across the level, mirrored in
-/// turn; the ledge cut from ground-4; and clumps of ferns (near-foliage 3 and 1) in front, low,
-/// their tips just over the floor.
-fn backdrop(scene: &mut Scene) {
+/// A ground picture for a card's base: its texture, its grass line (rows down its picture), and its
+/// tint.
+struct Strip {
+    texture: TextureId,
+    grass: f64,
+    tint: Color,
+}
+
+/// Adds a strip of ground across a card: `strip`'s picture tiled (each other tile mirrored) at
+/// screen scale `k`, its grass line showing at `screen_grass`.
+fn ground_strip(scene: &mut Scene, layer: i32, s: f64, strip: Strip, screen_grass: f64, k: f64) {
+    let Strip {
+        texture,
+        grass,
+        tint,
+    } = strip;
+    let (w, h) = PICTURE;
+    let scale = k / s;
+    let top = card_y(screen_grass - grass * k, s);
+    let (from, to) = card_span(s, w * scale);
+    let mut x = from;
+    let mut i = 0;
+    while x < to {
+        scene.add(
+            Pass::World,
+            None,
+            layer,
+            sprite_tinted(texture, (0.0, 0.0, w, h), (0.5, 0.0), tint),
+            placed((x, top), scale, i % 2 == 1),
+        );
+        x += w * scale;
+        i += 1;
+    }
+}
+
+/// The scene's cards, back to front (`DECISIONS.md`, 2026-11-15: the builder's picks of the
+/// owner's kept takes, and "a pop-up book look"): sky-2, flat and still, filling the view; the far
+/// card, far-trees-2 tiled with mirrored joins on a strip of ground-2 tinted deep blue; the mid
+/// card, the six trunks of both mid-tree pictures standing along a strip of ground-4 tinted pale;
+/// the playfield, its floor of ground-2 and its ledge cut from ground-4; and the ferns' card in
+/// front, clumps of near-foliage 3 and 1 rising from the frame's bottom. Each piece of scenery on
+/// the far, mid and near cards is returned to fold up into view.
+fn backdrop(scene: &mut Scene) -> Vec<Card> {
     let (w, h) = PICTURE;
     let full = (0.0, 0.0, w, h);
+    let mut cards = Vec::new();
     // The sky, scaled to cover the view, centred where the still group's view is along x, and
     // raised so its orange glow (rows 550 to 600 of its picture) sits just above the far trees.
     let mut sky = Transform::at(0.0, 313.0);
@@ -1126,40 +1226,90 @@ fn backdrop(scene: &mut Scene) {
         sprite(SKY, full, (0.5, 0.5)),
         sky,
     );
-    // What a group at parallax `p` sees along x as the camera crosses the level.
-    let seen = |p: f64| {
-        (
-            VIEW.0 * 0.5 * p - VIEW.0 * 0.5,
-            (WIDTH - VIEW.0 * 0.5) * p + VIEW.0 * 0.5,
-        )
-    };
-    let (from, to) = seen(0.3);
-    let mut x = from - w * 0.5;
+
+    // The far card: tree tiles standing on their ground.
+    let s = card_scale(FAR_DEPTH);
+    let scale = 1.0 / s;
+    let (from, to) = card_span(s, w * scale);
+    let mut x = from;
     let mut i = 0;
-    while x < to + w * 0.5 {
-        scene.add(
+    while x < to {
+        // Hinged at the band's foot (row 575 of the picture), shown at y 905.
+        let hinge = (x, card_y(905.0, s));
+        let node = scene.add(
             Pass::World,
             None,
             FAR_LAYER,
-            sprite(FAR, full, (0.5, 0.0)),
-            placed((x, 330.0), i % 2 == 1),
+            sprite(FAR, full, (0.5, 575.0 / h)),
+            placed(hinge, scale, i % 2 == 1),
         );
-        x += w;
+        cards.push(Card {
+            node,
+            hinge,
+            scale,
+            card: s,
+            half: w * scale * 0.5,
+            mirror: i % 2 == 1,
+            folds: true,
+        });
+        x += w * scale;
         i += 1;
     }
-    let (from, to) = seen(0.6);
-    let count = 7;
+    ground_strip(
+        scene,
+        FAR_LAYER + 5,
+        s,
+        Strip {
+            texture: GROUND,
+            grass: GROUND_GRASS,
+            tint: Color::linear(0.32, 0.4, 0.72, 1.0),
+        },
+        790.0,
+        0.8,
+    );
+
+    // The mid card: trunks standing along their ground.
+    let s = card_scale(MID_DEPTH);
+    let scale = 1.0 / s;
+    let (from, to) = card_span(s, 0.0);
+    let count = 9;
     for k in 0..count {
         let (texture, sx, sy, sw, sh) = TRUNKS[k % TRUNKS.len()];
-        let x = from + (to - from) * (k as f64 + 0.5) / count as f64;
-        scene.add(
+        let hinge = (
+            from + (to - from) * (k as f64 + 0.5) / count as f64,
+            card_y(885.0, s),
+        );
+        let node = scene.add(
             Pass::World,
             None,
             MID_LAYER,
             sprite(texture, (sx, sy, sw, sh), (0.5, 1.0)),
-            placed((x, FLOOR + 30.0), k % 2 == 1),
+            placed(hinge, scale, k % 2 == 1),
         );
+        cards.push(Card {
+            node,
+            hinge,
+            scale,
+            card: s,
+            half: sw * scale * 0.5,
+            mirror: k % 2 == 1,
+            folds: true,
+        });
     }
+    ground_strip(
+        scene,
+        MID_LAYER + 5,
+        s,
+        Strip {
+            texture: LEDGE_ART,
+            grass: LEDGE_GRASS,
+            tint: Color::linear(0.62, 0.68, 0.88, 1.0),
+        },
+        870.0,
+        0.9,
+    );
+
+    // The playfield: the floor and the ledge.
     let tiles = (WIDTH / w).ceil() as usize + 1;
     for i in 0..tiles {
         scene.add(
@@ -1167,7 +1317,11 @@ fn backdrop(scene: &mut Scene) {
             None,
             GROUND_LAYER,
             sprite(GROUND, full, (0.5, 0.0)),
-            placed((w * (i as f64 + 0.5), FLOOR - GROUND_GRASS), i % 2 == 1),
+            placed(
+                (w * (i as f64 + 0.5), FLOOR - GROUND_GRASS),
+                1.0,
+                i % 2 == 1,
+            ),
         );
     }
     scene.add(
@@ -1181,23 +1335,41 @@ fn backdrop(scene: &mut Scene) {
         ),
         Transform::at(LEDGE.0, LEDGE.1 - LEDGE_GRASS),
     );
-    let (from, to) = seen(1.35);
-    let clumps = 6;
+
+    // The ferns' card, in front.
+    let s = card_scale(NEAR_DEPTH);
+    let scale = 1.0 / s;
+    let (from, to) = card_span(s, 0.0);
+    let clumps = 7;
     for k in 0..clumps {
-        let x = from + (to - from) * (k as f64 + 0.3) / clumps as f64;
-        let (texture, top) = if k % 2 == 0 {
-            (NEAR_A, 640.0)
+        let (texture, foot) = if k % 2 == 0 {
+            (NEAR_A, 1408.0)
         } else {
-            (NEAR_B, 700.0)
+            (NEAR_B, 1468.0)
         };
-        scene.add(
+        // Hinged at the picture's foot, below the frame.
+        let hinge = (
+            from + (to - from) * (k as f64 + 0.3) / clumps as f64,
+            card_y(foot, s),
+        );
+        let node = scene.add(
             Pass::World,
             None,
             NEAR_LAYER,
-            sprite(texture, full, (0.5, 0.0)),
-            placed((x, top), k % 3 == 1),
+            sprite(texture, full, (0.5, 1.0)),
+            placed(hinge, scale, k % 3 == 1),
         );
+        cards.push(Card {
+            node,
+            hinge,
+            scale,
+            card: s,
+            half: w * scale * 0.5,
+            mirror: k % 3 == 1,
+            folds: true,
+        });
     }
+    cards
 }
 
 /// Loads every picture the vignette draws, and its layer groups: the wanderer's parts and the
@@ -1214,11 +1386,6 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
             // The far band's top is a hard edge where its painted haze starts: faded in over
             // 150 rows, so the trees rise out of the sky.
             FAR => fade(&image, |_, y| ramp((y - 175.0) / 150.0))?,
-            // The ledge is cut from the middle of its strip: its cut ends faded over 70 columns.
-            LEDGE_ART => {
-                let (x0, x1) = ((PICTURE.0 - LEDGE.2) * 0.5, (PICTURE.0 + LEDGE.2) * 0.5);
-                fade(&image, |x, _| ramp((x - x0) / 70.0) * ramp((x1 - x) / 70.0))?
-            }
             _ => image,
         };
         atlas.add(id, image);
