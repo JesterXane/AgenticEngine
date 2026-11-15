@@ -288,7 +288,7 @@ mod native {
     /// standing a second, walking two seconds at the vignette's run speed, a jump with its landing,
     /// and a second's stand.
     fn figure(gpu: &Gpu, folder: &str) -> Result<(), String> {
-        use bar_test::figure::{self, Motion, RIG};
+        use bar_test::figure::{self, Clothes, Motion, RIG};
         const TILE: (f64, f64) = (300.0, 440.0);
         const SCALE: f64 = 0.36;
         let size = (TILE.0 as u32, TILE.1 as u32);
@@ -306,6 +306,7 @@ mod native {
         let speed = 200.0 / 0.137;
         let frames = format!("{folder}/frames");
         let (mut travelled, mut walking) = (0.0, 0.0);
+        let mut clothes = Clothes::new(&skeleton, SCALE);
         for i in 0..165u32 {
             let t = f64::from(i) / 30.0;
             let moving = (1.0..3.0).contains(&t);
@@ -331,7 +332,11 @@ mod native {
                 landing,
                 time: t,
             };
-            let pose = figure::pose(&skeleton, &motion);
+            let mut pose = figure::pose(&skeleton, &motion);
+            // The clothes see the figure move through a world as the game would carry it.
+            let mut world = Transform::at(travelled * SCALE, -lift * SCALE);
+            world.scale = (SCALE, SCALE);
+            clothes.step(&skeleton, &mut pose, world.matrix(), 1.0 / 30.0, (0.0, 0.0));
             for (node, local) in rig.bones.iter().zip(&pose.local) {
                 scene.teleport(*node, *local);
             }

@@ -8,9 +8,10 @@
 //! scene built once and moved each step so the host interpolates between steps.
 
 use crate::cutout::{self, Rig};
-use crate::{forest_giant, thorn_beetle, wanderer};
-use engine_core::animation::{Clip, ClipId, Player, Switch, Transition};
-use engine_core::bone_clip::{BoneClip, animate};
+use crate::figure::{self, Clothes, Motion};
+use crate::{forest_giant, thorn_beetle};
+use engine_core::animation::ClipId;
+use engine_core::bone_clip::BoneClip;
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
 use engine_core::scaled_clock::ScaledClock;
 use engine_core::skeleton::{Pose, Skeleton};
@@ -64,10 +65,10 @@ pub const HERO_SCALE: f64 = 0.14;
 pub const RUN: f64 = 330.0;
 pub const JUMP: f64 = 1260.0;
 pub const GRAVITY: f64 = 3300.0;
-/// The walk clip plays this much faster than written, to go with the game's run speed.
-const WALK_RATE: f64 = 1.5;
-/// Seconds a clip change blends over.
-const BLEND: f64 = 0.12;
+/// How fast the figure eases into and out of its stride (its walking share a second), and how long
+/// a landing's squash lasts.
+const STRIDE_EASE: f64 = 6.0;
+const LANDING: f64 = 0.35;
 
 /// Layers, back to front: the sky, the far trees, the mid trunks, the floor and ledge art, the
 /// wanderer, the fern clumps in front.
@@ -301,9 +302,14 @@ pub struct Hero {
     coyote: f64,
     /// 1 facing right, −1 left.
     pub facing: f64,
-    player: Player,
-    /// The pose the current clip blends from.
-    left: Pose,
+    /// The distance walked, in the figure's master pixels: its stride is driven by it.
+    travelled: f64,
+    /// How far into its stride it is (0 standing, 1 walking).
+    walking: f64,
+    /// Seconds since it left the ground, while airborne.
+    airborne: Option<f64>,
+    /// What is left of a landing's squash (1 at touchdown, 0 done).
+    landing: f64,
     pose: Pose,
 }
 
@@ -414,7 +420,7 @@ const LANTERN_RADIUS: f64 = 380.0;
 const LANTERN_CORE: f64 = 90.0;
 const LANTERN_RISE: f64 = 1.8;
 /// The lantern's glass in its part's bone (master pixels from the lantern's pivot).
-const LANTERN_GLASS: (f64, f64) = (2.0, 94.0);
+const LANTERN_GLASS: (f64, f64) = (4.0, 73.0);
 /// The giant's flower light, from its body's pivot (master pixels, before the mirror).
 const FLOWERS: (f64, f64) = (-120.0, -170.0);
 /// The beetle's thorn light, from its body's pivot.
@@ -454,8 +460,8 @@ pub struct Vignette {
     /// The floor and the mound.
     pub ground: Ground,
     w_skeleton: Skeleton,
-    w_clips: [BoneClip; 4],
-    w_timing: [Clip<(), ()>; 4],
+    /// The wanderer's clothes in motion.
+    clothes: Clothes,
     w_rig: RigNodes,
     b_skeleton: Skeleton,
     b_clips: [BoneClip; 3],
@@ -534,8 +540,10 @@ fn hero_at_start(skeleton: &Skeleton) -> Hero {
         on_ground: true,
         coyote: COYOTE,
         facing: 1.0,
-        player: Player::new(wanderer::IDLE),
-        left: skeleton.setup_pose(),
+        travelled: 0.0,
+        walking: 0.0,
+        airborne: None,
+        landing: 0.0,
         pose: skeleton.setup_pose(),
     }
 }
@@ -545,7 +553,7 @@ impl Vignette {
         let mut scene = Scene::new();
         let cards = backdrop(&mut scene);
         book(&mut scene);
-        let w_skeleton = wanderer::skeleton();
+        let w_skeleton = figure::RIG.skeleton();
         let w_rig = add_rig(
             &mut scene,
             Pass::World,
@@ -554,7 +562,12 @@ impl Vignette {
             Transform::IDENTITY,
             &w_skeleton,
         );
-        add_slots(&mut scene, &w_rig, &wanderer::slots(), &[&wanderer::skin()]);
+        add_slots(
+            &mut scene,
+            &w_rig,
+            &figure::RIG.slots(),
+            &[&figure::RIG.skin()],
+        );
         let b_skeleton = thorn_beetle::RIG.skeleton();
         let b_rig = add_rig(
             &mut scene,
@@ -610,7 +623,7 @@ impl Vignette {
             nodes
         };
         let rigs: [(&Rig, &Skeleton, i32); 3] = [
-            (&wanderer::RIG, &w_skeleton, HERO_LAYER),
+            (&figure::RIG, &w_skeleton, HERO_LAYER),
             (&thorn_beetle::RIG, &b_skeleton, BEETLE_LAYER),
             (&forest_giant::RIG, &g_skeleton, GIANT_LAYER),
         ];
@@ -636,7 +649,7 @@ impl Vignette {
         };
         let lantern = light(
             &mut scene,
-            w_rig.bones[wanderer::RIG.index("lantern")],
+            w_rig.bones[figure::RIG.index("lantern")],
             HERO_LAYER,
             LANTERN_GLASS,
             lantern_light(0.0),
@@ -670,8 +683,7 @@ impl Vignette {
             over: None,
             solids: solids(),
             ground: Ground::new().expect("the mound's picture decodes"),
-            w_clips: wanderer::bone_clips(),
-            w_timing: wanderer::timing(),
+            clothes: Clothes::new(&w_skeleton, HERO_SCALE),
             w_skeleton,
             w_rig,
             b_clips: thorn_beetle::bone_clips(),
@@ -701,6 +713,7 @@ impl Vignette {
     /// ledge, the camera on the wanderer; everything placed without blending (a cut).
     pub fn restart(&mut self) {
         self.hero = hero_at_start(&self.w_skeleton);
+        self.clothes.reset();
         self.beetle = Beetle::new(&self.ground);
         self.lives = LIVES;
         self.clock = ScaledClock::new();
@@ -720,24 +733,6 @@ impl Vignette {
         self.camera = new_camera(self.hero.center());
         self.scene.teleport_view(View::from_camera(&self.camera));
         self.place(true);
-    }
-
-    /// Plays `clip` on the wanderer, blending from where it is, unless it already plays.
-    fn play(&mut self, clip: ClipId) {
-        let hero = &mut self.hero;
-        if hero.player.clip() == clip {
-            return;
-        }
-        hero.left = hero.pose.clone();
-        hero.player.play(
-            &self.w_timing,
-            clip,
-            Transition {
-                duration: BLEND,
-                switch: Switch::Immediate,
-                offset: 0.0,
-            },
-        );
     }
 
     /// One fixed step: input, movement, the beetle, a touch of it, the clips, the camera, the
@@ -877,32 +872,46 @@ impl Vignette {
         }
         self.step_giant(dt);
 
-        // The wanderer's clip: the jump while airborne, the land as it touches down, else the
-        // walk or the idle.
-        let clip = self.hero.player.clip();
-        let next = if !self.hero.on_ground {
-            wanderer::JUMP
-        } else if !was_on_ground || (clip == wanderer::LAND && run == 0.0 && !self.landed()) {
-            wanderer::LAND
-        } else if run != 0.0 {
-            wanderer::WALK
-        } else {
-            wanderer::IDLE
-        };
-        self.play(next);
-        let rate = if next == wanderer::WALK {
-            WALK_RATE
-        } else {
-            1.0
-        };
-        self.hero.player.advance(&self.w_timing, dt * rate);
-        self.hero.pose = animate(
-            &self.w_skeleton,
-            &self.w_timing,
-            &self.w_clips,
-            &self.hero.player,
-            &self.hero.left,
-        );
+        // The wanderer's figure: its stride driven by the distance it covers, easing in and out;
+        // its time in the air; a landing's squash; then its clothes swung over the pose.
+        {
+            let hero = &mut self.hero;
+            hero.travelled += (hero.vel.0 * dt).abs() / HERO_SCALE;
+            let wants = if hero.on_ground {
+                f64::from(u8::from(run != 0.0))
+            } else {
+                hero.walking
+            };
+            hero.walking += (wants - hero.walking).clamp(-STRIDE_EASE * dt, STRIDE_EASE * dt);
+            hero.airborne = if hero.on_ground {
+                None
+            } else {
+                Some(hero.airborne.unwrap_or(0.0) + dt)
+            };
+            if hero.on_ground && !was_on_ground {
+                hero.landing = 1.0;
+            }
+            hero.landing = (hero.landing - dt / LANDING).max(0.0);
+            let squash = if hero.landing > 0.0 {
+                engine_core::math::sin(std::f64::consts::PI * (1.0 - hero.landing))
+            } else {
+                0.0
+            };
+            let motion = Motion {
+                travelled: hero.travelled,
+                walking: hero.walking,
+                airborne: hero.airborne,
+                landing: squash,
+                time: self.time,
+            };
+            let mut pose = figure::pose(&self.w_skeleton, &motion);
+            let feet = hero.feet();
+            let mut root = Transform::at(feet.0, feet.1);
+            root.scale = (HERO_SCALE * hero.facing, HERO_SCALE);
+            self.clothes
+                .step(&self.w_skeleton, &mut pose, root.matrix(), dt, (0.0, 0.0));
+            hero.pose = pose;
+        }
 
         self.camera.update(
             dt,
@@ -1112,11 +1121,6 @@ impl Vignette {
             }
         }
     }
-
-    /// Whether the land clip has played through.
-    fn landed(&self) -> bool {
-        self.hero.player.time() >= wanderer::CLIPS[wanderer::LAND.0 as usize].1
-    }
 }
 
 /// The lantern's light, `rise` (0 to 1) of the way to its brightest in the ending.
@@ -1223,7 +1227,7 @@ fn fade_visual(amount: f64) -> Visual {
 
 /// A life's lantern icon on the screen: the wanderer's own lantern part, small, top-left.
 fn add_icon(scene: &mut Scene, i: u32) -> NodeId {
-    let (index, part) = wanderer::RIG.part("lantern");
+    let (index, part) = figure::RIG.part("lantern");
     let (w, h) = (f64::from(part.crop.2), f64::from(part.crop.3));
     let mut at = Transform::at(ICON_AT.0 + f64::from(i) * w * ICON_SCALE * 1.4, ICON_AT.1);
     at.scale = (ICON_SCALE, ICON_SCALE);
@@ -1232,7 +1236,7 @@ fn add_icon(scene: &mut Scene, i: u32) -> NodeId {
         None,
         0,
         Visual::Sprite(Sprite {
-            texture: TextureId(wanderer::TEXTURES + index as u32),
+            texture: TextureId(figure::TEXTURES + index as u32),
             source: Rect {
                 x: 0.0,
                 y: 0.0,
@@ -1766,7 +1770,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
 /// Loads every picture the vignette draws, and its layer groups: the wanderer's parts and the
 /// backdrop.
 pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
-    let rigs: [&Rig; 3] = [&wanderer::RIG, &thorn_beetle::RIG, &forest_giant::RIG];
+    let rigs: [&Rig; 3] = [&figure::RIG, &thorn_beetle::RIG, &forest_giant::RIG];
     let mut atlas = AtlasBuilder::default();
     for (rig, rim) in rigs.into_iter().zip(RIMS) {
         rig.add_paper_to(&mut atlas, rim)?;

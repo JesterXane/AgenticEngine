@@ -7,6 +7,11 @@
 //! grey the model set them on keyed out. Units are the master's pixels (the figure stands about 950
 //! tall); the root is on the ground under it, facing right.
 //!
+//! It is dressed (`art/rigs/wanderer-clothes.rig.toml`): a hood, a cape and a cloak cut from a
+//! picture of the same body clothed, hung on its bones, and the hands and lantern over them; the
+//! cloak and the cape are bands on bone chains and [`Clothes`] swings them, the hood and the lantern,
+//! with the engine's secondary motion.
+//!
 //! [`pose`] walks it by the distance it has travelled, so a planted foot never slides: each leg is
 //! on the ground for half a stride, its foot moving back exactly as far as the body moves on, then
 //! swings forward in an arc; the hips drop as the stride lengthens (so the knees bend) and bob at
@@ -16,6 +21,7 @@
 
 use crate::cutout::{Joint, Part, Rig};
 use engine_core::math::{atan2, cos, sin, sqrt};
+use engine_core::secondary::{Chain, Collider, Settings};
 use engine_core::skeleton::{Pose, Skeleton};
 use engine_core::transform::Affine;
 use std::f64::consts::{PI, TAU};
@@ -28,6 +34,29 @@ pub const TEXTURES: u32 = 7_300;
 macro_rules! art {
     ($path:literal) => {
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/art/", $path))
+    };
+}
+
+macro_rules! cloth {
+    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal) => {
+        cloth!($id, $parent, $pivot, $crop, $scale, $picture, false)
+    };
+    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal, $key:literal) => {
+        Part {
+            id: $id,
+            parent: Some($parent),
+            pivot: $pivot,
+            crop: $crop,
+            scale: $scale,
+            picture: art!($picture),
+            mask: include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/art/rigs/wanderer-clothes-",
+                $id,
+                ".mask.png"
+            )),
+            key_ground: $key,
+        }
     };
 }
 
@@ -51,9 +80,9 @@ macro_rules! part {
     };
 }
 
-/// The parts, parent before child. Pivots and parents are the rig file's; crops and scales the
-/// cut events'.
-pub const PARTS: [Part; 12] = [
+/// The parts: the body's, then the clothes'. Pivots and parents are the rig files'; crops and
+/// scales the cut events'.
+pub const PARTS: [Part; 21] = [
     part!(
         "torso",
         None,
@@ -162,10 +191,85 @@ pub const PARTS: [Part; 12] = [
         "masters/character/bt-wanderer-body-far-forearm-fill-1.png",
         true
     ),
+    cloth!(
+        "near-hand",
+        "near-forearm",
+        (395.0, 594.0),
+        (352, 574, 85, 104),
+        8,
+        "masters/character/wanderer-clothes-near-hand-1.png"
+    ),
+    cloth!(
+        "far-hand",
+        "far-forearm",
+        (446.0, 545.0),
+        (412, 524, 66, 84),
+        8,
+        "masters/character/wanderer-clothes-far-hand-2.png"
+    ),
+    cloth!(
+        "lantern",
+        "far-hand",
+        (448.0, 575.0),
+        (410, 552, 86, 172),
+        5,
+        "masters/character/bt-wanderer-clothes-lantern-fill-1.png"
+    ),
+    cloth!(
+        "hood",
+        "head",
+        (360.0, 240.0),
+        (262, 31, 203, 247),
+        4,
+        "masters/character/wanderer-clothes-hood-1.png"
+    ),
+    cloth!(
+        "cape-upper",
+        "torso",
+        (300.0, 252.0),
+        (242, 220, 224, 266),
+        3,
+        "masters/character/bt-wanderer-clothes-cape-upper-fill-1.png"
+    ),
+    cloth!(
+        "cape-lower",
+        "cape-upper",
+        (272.0, 450.0),
+        (209, 414, 111, 448),
+        2,
+        "masters/character/bt-wanderer-clothes-cape-lower-fill-1.png"
+    ),
+    cloth!(
+        "cloak-top",
+        "torso",
+        (370.0, 268.0),
+        (284, 244, 201, 252),
+        4,
+        "masters/character/bt-wanderer-clothes-cloak-top-fill-1.png",
+        true
+    ),
+    cloth!(
+        "cloak-mid",
+        "cloak-top",
+        (370.0, 465.0),
+        (276, 434, 222, 282),
+        3,
+        "masters/character/bt-wanderer-clothes-cloak-mid-fill-1.png",
+        true
+    ),
+    cloth!(
+        "cloak-hem",
+        "cloak-mid",
+        (365.0, 685.0),
+        (223, 654, 277, 237),
+        3,
+        "masters/character/bt-wanderer-clothes-cloak-hem-fill-1.png"
+    ),
 ];
 
-/// Draw order, back to front: the rig file's front-to-back order reversed.
-pub const DRAW: [&str; 12] = [
+/// Draw order, back to front: the body (the arms behind the cloak), the cloak's bands from the hem
+/// up, the cape over it, the hood, then the lantern and the hands in front.
+pub const DRAW: [&str; 21] = [
     "far-forearm",
     "far-upper-arm",
     "far-thigh",
@@ -175,9 +279,18 @@ pub const DRAW: [&str; 12] = [
     "near-thigh",
     "near-shin",
     "near-foot",
-    "head",
     "near-forearm",
     "near-upper-arm",
+    "head",
+    "cloak-hem",
+    "cloak-mid",
+    "cloak-top",
+    "cape-lower",
+    "cape-upper",
+    "hood",
+    "lantern",
+    "far-hand",
+    "near-hand",
 ];
 
 const NO_JOINTS: [Joint; 0] = [];
@@ -398,4 +511,121 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
         pose.local[index(fore)].rotation = -(0.15 + elbow * w) * (1.0 - tuck) - 0.9 * tuck;
     }
     pose
+}
+
+/// Gravity on the clothes in the master's pixels a second squared (the vignette's 3300 at its scale
+/// of 0.137); scaled by the figure's scale for the world it hangs in.
+pub const CLOTH_GRAVITY: f64 = 24_000.0;
+
+/// The figure's clothes in motion: a secondary-motion chain each for the cloak's lower bands, the
+/// cape's two bands, the hood and the lantern.
+pub struct Clothes {
+    chains: Vec<Chain>,
+}
+
+impl Clothes {
+    /// The clothes on `skeleton` (the figure's), for a world in which the figure is drawn at
+    /// `scale`.
+    pub fn new(skeleton: &Skeleton, scale: f64) -> Clothes {
+        let index = |id: &str| RIG.index(id);
+        let pivot = |id: &str| RIG.part(id).1.pivot;
+        let tip = |id: &str, to: (f64, f64)| (to.0 - pivot(id).0, to.1 - pivot(id).1);
+        let gravity = (0.0, CLOTH_GRAVITY * scale);
+        let chain = |bones: &[&str], end: (f64, f64), settings: Settings| {
+            Chain::new(
+                skeleton,
+                bones.iter().map(|b| index(b)).collect(),
+                tip(bones[bones.len() - 1], end),
+                Settings {
+                    gravity,
+                    ..settings
+                },
+            )
+            .expect("the clothes' chains run parent to child")
+        };
+        // The knees push the cloak's hem: a circle round each knee and the shin below it.
+        let knees = ["near-shin", "far-shin"]
+            .into_iter()
+            .flat_map(|shin| {
+                [
+                    Collider {
+                        bone: index(shin),
+                        center: (0.0, 0.0),
+                        radius: 55.0,
+                    },
+                    Collider {
+                        bone: index(shin),
+                        center: (0.0, 90.0),
+                        radius: 45.0,
+                    },
+                ]
+            })
+            .collect();
+        let chains = vec![
+            chain(
+                &["cloak-mid", "cloak-hem"],
+                (355.0, 872.0),
+                Settings {
+                    stiffness: 0.1,
+                    damping: 0.14,
+                    limit: Some(0.55),
+                    ..Settings::default()
+                },
+            )
+            .with_colliders(knees),
+            chain(
+                &["cape-upper", "cape-lower"],
+                (262.0, 846.0),
+                Settings {
+                    stiffness: 0.06,
+                    damping: 0.1,
+                    limit: Some(0.7),
+                    ..Settings::default()
+                },
+            ),
+            chain(
+                &["hood"],
+                (300.0, 90.0),
+                Settings {
+                    stiffness: 0.5,
+                    damping: 0.2,
+                    limit: Some(0.12),
+                    ..Settings::default()
+                },
+            ),
+            chain(
+                &["lantern"],
+                (452.0, 706.0),
+                Settings {
+                    stiffness: 0.03,
+                    damping: 0.1,
+                    limit: Some(0.75),
+                    ..Settings::default()
+                },
+            ),
+        ];
+        Clothes { chains }
+    }
+
+    /// One step: each chain run over `pose` (already posed by [`pose`]) under `root`, the
+    /// figure's map into the world, with `wind`.
+    pub fn step(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut Pose,
+        root: Affine,
+        dt: f64,
+        wind: (f64, f64),
+    ) {
+        for chain in &mut self.chains {
+            chain.step(skeleton, pose, root, dt, wind);
+        }
+    }
+
+    /// Starts them again at rest on the next pose, for a cut.
+    pub fn reset(&mut self) {
+        for chain in &mut self.chains {
+            chain.reset();
+        }
+    }
 }
