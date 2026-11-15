@@ -214,7 +214,8 @@ type Steered = (
 /// [`Drive`], in the decided budget order (`docs/spec/behavior.md`, steering, M13-Q7 C): avoid
 /// the [`Obstacle`]s ahead (a corridor as wide as its body, the kind's `avoid_seconds` long), then
 /// its neighbours, keep its distance, flee, then follow its lead animal or flock, then follow its
-/// path (a [`PathSteer`] to move, matched as a velocity), then wander or hold still. Its
+/// path (a [`PathSteer`] to move, matched as a velocity), then wander or hold still. The heading
+/// follows the new velocity as the kind's [`SenseKind::heading`](crate::SenseKind) says. Its
 /// [`Velocity`] is the vehicle's new velocity, for `move_bodies`.
 pub fn steer(
     (now, dt, seed): (Res<StepNow>, Res<FixedDt>, Res<DiceSeed>),
@@ -295,7 +296,7 @@ pub fn steer(
             if drive.hold_still {
                 budget.add(match_velocity(car, Vec2::ZERO));
             }
-            velocity.0 = car.steer(budget.total(), dt);
+            velocity.0 = car.steer_with(budget.total(), dt, &settings.heading);
         },
     );
 }

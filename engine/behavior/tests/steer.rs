@@ -7,8 +7,8 @@
 
 use engine_behavior::Dice;
 use engine_behavior::steer::{
-    Budget, Obstacle, Vehicle, Wander, WanderSettings, arrive, avoid_obstacles, evade, flee,
-    match_velocity, pursue, seek, truncate, wander,
+    Budget, HeadingSettings, Obstacle, Vehicle, Wander, WanderSettings, arrive, avoid_obstacles,
+    evade, flee, match_velocity, pursue, seek, truncate, wander,
 };
 use engine_core::state_hash::state_hash;
 use engine_core::vec::Vec2;
@@ -89,6 +89,114 @@ fn a_stopped_vehicle_keeps_its_last_heading() {
     car.heading = v(0.6, 0.8);
     assert_eq!(car.steer(v(-3.0, -4.0), 0.5), Vec2::ZERO);
     assert_eq!(car.heading, v(0.6, 0.8));
+}
+
+/// The jitter harvest-1621's motion log found (`DECISIONS.md`, 2026-11-15, "Track G, the
+/// animals' jitter"): the plain step turns the heading to any velocity that isn't zero, so a
+/// vehicle braking to a stop, or nudged a hair by its flock while standing, swings round.
+#[test]
+fn the_plain_heading_follows_even_a_tiny_velocity() {
+    let mut car = vehicle(v(0.0, 0.0));
+    car.steer(v(-1e-6, 0.0), 0.5);
+    assert_eq!(car.heading, v(-1.0, 0.0));
+}
+
+#[test]
+fn free_heading_settings_step_exactly_as_the_plain_step() {
+    assert_eq!(HeadingSettings::default(), HeadingSettings::FREE);
+    let steerings = [
+        v(1.0, 0.0),
+        v(2.0, 4.0),
+        v(-30.0, 1.0),
+        v(-1e-6, 0.0),
+        v(0.0, -7.0),
+        v(-3.0, -4.0),
+    ];
+    let mut plain = vehicle(v(1.0, 2.0));
+    let mut free = plain;
+    for s in steerings {
+        assert_eq!(
+            free.steer_with(s, 0.5, &HeadingSettings::FREE),
+            plain.steer(s, 0.5)
+        );
+        assert_eq!(free, plain);
+    }
+}
+
+#[test]
+fn below_its_min_speed_the_heading_holds() {
+    let slow = HeadingSettings {
+        min_speed: 2.5,
+        ..HeadingSettings::FREE
+    };
+    let mut car = vehicle(Vec2::ZERO);
+    // Slower than 2.5: the velocity changes as ever, the heading stays along +x.
+    assert_eq!(car.steer_with(v(-1.5, 1.0), 0.5, &slow), v(-1.5, 1.0));
+    assert_eq!(car.heading, v(1.0, 0.0));
+    // At 2.5 and faster it follows.
+    assert_eq!(car.steer_with(v(0.0, 1.0), 0.5, &slow), v(-1.5, 2.0));
+    assert_close(car.heading, v(-0.6, 0.8));
+}
+
+#[test]
+fn a_turn_rate_turns_the_heading_at_most_that_fast() {
+    use core::f64::consts::PI;
+    // A quarter turn a second, steps of half a second: an eighth of a turn a step at most.
+    let slow = HeadingSettings {
+        turn_rate: PI / 2.0,
+        ..HeadingSettings::FREE
+    };
+    let eighth = (0.5f64).sqrt();
+    let mut car = vehicle(Vec2::ZERO);
+    // The velocity goes straight up at once; the heading turns an eighth of a turn toward it.
+    assert_eq!(car.steer_with(v(0.0, 4.0), 0.5, &slow), v(0.0, 4.0));
+    assert_close(car.heading, v(eighth, eighth));
+    assert!((car.heading.length() - 1.0).abs() <= 1e-12);
+    // Within an eighth of the velocity, it meets it.
+    car.steer_with(Vec2::ZERO, 0.5, &slow);
+    assert_close(car.heading, v(0.0, 1.0));
+    // Turning the other way round (clockwise from +y to +x) it turns the short way.
+    car.steer_with(v(4.0, -4.0), 0.5, &slow);
+    assert_close(car.heading, v(eighth, eighth));
+    // Straight back the way it heads, it turns toward its side() (x toward y).
+    let mut back = vehicle(Vec2::ZERO);
+    back.steer_with(v(-4.0, 0.0), 0.5, &slow);
+    assert_close(back.heading, v(eighth, eighth));
+    // Turned round at 1/8 a step, a half turn takes four steps, never more than 1/8 each.
+    let mut round = vehicle(Vec2::ZERO);
+    round.velocity = v(-4.0, 0.0);
+    let mut before = round.heading;
+    for step in 0..4 {
+        round.steer_with(Vec2::ZERO, 0.5, &slow);
+        let turned = before.dot(round.heading);
+        assert!(turned >= eighth - 1e-12, "step {step}: {turned}");
+        before = round.heading;
+    }
+    assert_close(round.heading, v(-1.0, 0.0));
+    // A rate that turns half a turn in the step or more turns at once.
+    let quick = HeadingSettings {
+        turn_rate: 2.0 * PI,
+        ..HeadingSettings::FREE
+    };
+    let mut snap = vehicle(Vec2::ZERO);
+    snap.steer_with(v(-4.0, 0.0), 0.5, &quick);
+    assert_eq!(snap.heading, v(-1.0, 0.0));
+    // A vehicle with no heading yet takes the velocity's at once.
+    let mut new = Vehicle::new(Vec2::ZERO, 10.0, 5.0);
+    new.steer_with(v(0.0, 3.0), 0.5, &slow);
+    assert_eq!(new.heading, v(0.0, 1.0));
+}
+
+#[test]
+fn a_turn_rate_of_nothing_never_turns_the_heading() {
+    let fixed = HeadingSettings {
+        turn_rate: 0.0,
+        ..HeadingSettings::FREE
+    };
+    let mut car = vehicle(Vec2::ZERO);
+    car.steer_with(v(0.0, 4.0), 0.5, &fixed);
+    assert_eq!(car.heading, v(1.0, 0.0));
+    assert_eq!(car.velocity, v(0.0, 4.0));
 }
 
 #[test]

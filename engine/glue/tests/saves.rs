@@ -348,6 +348,7 @@ fn table() -> SenseKinds {
             height: 60.0,
         },
         avoid_seconds: 1.0,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     };
     SenseKinds(vec![kind])
 }

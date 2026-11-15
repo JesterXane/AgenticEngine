@@ -28,4 +28,4 @@ pub use flock::{
     Boid, FlockSettings, Flocking, LeaderSettings, Neighbor, STARLING_NEIGHBORS, flock,
     follow_leader, nearest,
 };
-pub use vehicle::{Budget, Vehicle, truncate};
+pub use vehicle::{Budget, HeadingSettings, Vehicle, truncate};

@@ -224,6 +224,7 @@ fn kinds() -> (SenseKinds, Vec<GameKind>) {
         eye_height,
         stature: Stature { base: 0.0, height },
         avoid_seconds: 1.0,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     };
     let table = SenseKinds(vec![
         row(

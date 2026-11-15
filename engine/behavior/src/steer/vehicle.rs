@@ -10,6 +10,9 @@
 //! The paper counts in frames. Here time is in seconds and the mass is 1, so a step of `dt`
 //! may change the velocity by at most `max_force × dt`.
 
+use core::f64::consts::PI;
+
+use engine_core::math::{cos, sin};
 use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::Vec2;
 
@@ -23,6 +26,56 @@ pub fn truncate(v: Vec2, max: f64) -> Vec2 {
     } else {
         Vec2::ZERO
     }
+}
+
+/// How a vehicle's heading follows its velocity ([`Vehicle::steer_with`]). Not part of the
+/// vehicle, so not in its hash: a game keeps it with its other per-kind settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeadingSettings {
+    /// The heading follows the velocity only at this speed or faster, in world units per
+    /// second; slower, it holds. 0 follows any velocity that isn't zero.
+    pub min_speed: f64,
+    /// The most the heading turns in a second, in radians. Infinite turns it at once; 0 never.
+    pub turn_rate: f64,
+}
+
+impl HeadingSettings {
+    /// The heading follows any velocity that isn't zero, at once: [`Vehicle::steer`]'s, and
+    /// the behaviour before the jitter fixes (`DECISIONS.md`, 2026-11-15, "Track G, the
+    /// animals' jitter").
+    pub const FREE: HeadingSettings = HeadingSettings {
+        min_speed: 0.0,
+        turn_rate: f64::INFINITY,
+    };
+}
+
+impl Default for HeadingSettings {
+    fn default() -> Self {
+        Self::FREE
+    }
+}
+
+/// The unit vector `from`, turned toward the unit vector `to` by at most `most` radians, the
+/// short way round, or toward `from`'s quarter turn from x to y when `to` is straight behind.
+/// `to` itself when it is within `most`, when `most` is half a turn or more (or not a number),
+/// or when `from` is zero. `from` when `most` isn't above 0.
+fn turn_toward(from: Vec2, to: Vec2, most: f64) -> Vec2 {
+    if from == Vec2::ZERO || most.is_nan() || most >= PI {
+        return to;
+    }
+    if most <= 0.0 {
+        return from;
+    }
+    let (c, s) = (cos(most), sin(most));
+    if from.dot(to) >= c {
+        return to;
+    }
+    let s = if from.x * to.y - from.y * to.x < 0.0 {
+        -s
+    } else {
+        s
+    };
+    Vec2::new(from.x * c - from.y * s, from.x * s + from.y * c).normalized_or_zero()
 }
 
 /// A steered point mass, kept in the game's entity. It holds no position: each step it gives a
@@ -65,13 +118,22 @@ impl Vehicle {
     /// One step. `steering` is the change of velocity wanted (a steering behaviour's result,
     /// or a [`Budget`]'s total): it is cut to `max_force × dt`, added to the velocity, and the
     /// velocity is cut to `max_speed`. The heading follows the velocity unless that is zero.
-    /// Returns the new velocity.
+    /// Returns the new velocity. The same as [`Vehicle::steer_with`] with
+    /// [`HeadingSettings::FREE`].
     pub fn steer(&mut self, steering: Vec2, dt: f64) -> Vec2 {
+        self.steer_with(steering, dt, &HeadingSettings::FREE)
+    }
+
+    /// [`Vehicle::steer`], with the heading following the new velocity as `heading` says: only
+    /// at its `min_speed` or faster, and turning at most `turn_rate × dt` toward it, the short
+    /// way round (a velocity straight behind is turned toward [`Vehicle::side`]). The velocity
+    /// is the same whatever the settings.
+    pub fn steer_with(&mut self, steering: Vec2, dt: f64, heading: &HeadingSettings) -> Vec2 {
         let change = truncate(steering, self.max_force * dt);
         self.velocity = truncate(self.velocity + change, self.max_speed);
         let direction = self.velocity.normalized_or_zero();
-        if direction != Vec2::ZERO {
-            self.heading = direction;
+        if direction != Vec2::ZERO && self.velocity.length() >= heading.min_speed {
+            self.heading = turn_toward(self.heading, direction, heading.turn_rate * dt);
         }
         self.velocity
     }

@@ -410,6 +410,17 @@ Mine, not asked:
     - the same hashes every run.
 - **Why M12's own path replay can't run through the glue to its golden:** its walkers move freely by `pos += velocity × dt`, not through M8 bodies. They also plan the moment they need to, where the glue plans on the next step within a budget.
 
+## The animals' jitter fixes (2026-11-15)
+
+Decided Nov 15 (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"): the engine-side causes harvest-1621's motion log found are fixed in the engine for every game, and the game drops its workarounds after. Each is a setting a game turns on; off (the value every existing caller passes), behaviour and goldens are as before. The module-side fixes are in `docs/spec/behavior.md` ("The animals' jitter fixes"), `docs/spec/physics.md` and `docs/spec/core.md`. Branch `track-g/jitter`.
+
+- **`SenseKind::heading: HeadingSettings`:** `steer` steps each vehicle with `Vehicle::steer_with` and its kind's heading settings (a slowest speed the heading follows at, a most it turns in a second). `HeadingSettings::FREE` is the step from before.
+
+Mine, not asked:
+- **Where the new settings live:** per kind in `SenseKinds`, beside the flock, leader and wander settings, not in the saved and hashed `Steering`, so tuning reaches old saves and no hash moves.
+
+Tests (written before the code): `tests/jitter.rs`: with free heading settings a fleeing animal turns round in a step; with a turn rate its heading never turns more than the rate a step and is round in the time the rate gives; below the kind's slowest speed the heading holds while it backs away.
+
 ## Not built yet
 
 - Design step 15 (`docs/design/g-ecs-glue.md`, section 11): the `DECISIONS.md` row, the `ROADMAP.md` line and the demo document (Q9), which are the coordinating session's. Later, when the game first needs each: M6 rigs, M3 voices, engine-fx wrappers, and the rest of Q6 (draw order, sort root, the opaque mark, flash, rig nodes).

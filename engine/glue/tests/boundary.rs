@@ -164,6 +164,7 @@ fn kinds() -> SenseKinds {
             height: 24.0,
         },
         avoid_seconds: 1.0,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     };
     SenseKinds(vec![row(1.0e6), row(0.0)])
 }

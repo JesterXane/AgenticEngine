@@ -86,6 +86,7 @@ fn kinds() -> SenseKinds {
             height: 1.0,
         },
         avoid_seconds: 1.5,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     }])
 }
 

@@ -145,6 +145,7 @@ fn kind(scale: f64, call_loudness: f64, separation: f64, cohesion: f64, walk: f6
             height: 60.0 * scale,
         },
         avoid_seconds: 1.0,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     }
 }
 

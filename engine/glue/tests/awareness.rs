@@ -106,6 +106,7 @@ fn kind(call_loudness: f64, call_gap_steps: u32) -> SenseKind {
             height: 60.0,
         },
         avoid_seconds: 1.0,
+        heading: engine_behavior::steer::HeadingSettings::FREE,
     }
 }
 

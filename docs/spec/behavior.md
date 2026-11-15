@@ -323,12 +323,14 @@ Tests: `tests/avoid.rs`. Its door test has two walkers swap sides through a door
 **Decided** (`DECISIONS.md`, 2026-11-15, "Track G, the animals' jitter"): harvest-1621's playtest found its animals jittering, a step-by-step motion log traced it, and the engine-side root causes are fixed in the engine for every game. Each fix is a setting a game turns on: with it off (the value every existing caller now passes), the behaviour and every replay golden are as before. Branch `track-g/jitter`.
 
 - **Separation fades at the edge of personal space** (`FlockSettings::separation_fades`). On, each neighbour's push is weighted `1/distance - 1/personal_space`, which is nothing on the edge, instead of `1/distance`, which is `1/personal_space` just inside it and nothing on it. Off, a member on the edge was pushed off and let go every step.
+- **The heading can hold at low speed and turn at a bounded rate** (`HeadingSettings { min_speed, turn_rate }`, `Vehicle::steer_with(steering, dt, &settings)`). The heading follows the new velocity only at `min_speed` or faster, and turns toward it at most `turn_rate × dt`, the short way round; a velocity straight behind turns it toward `side()`. The velocity is the same whatever the settings. `HeadingSettings::FREE` (0 and infinity, also the `Default`) is `Vehicle::steer`, which now calls it. Before, the heading followed any velocity that wasn't zero, so a vehicle braking to a stop or nudged a hair while standing swung round, and sight and a game's facing with it.
 
 **Mine, not asked:**
+- **The heading settings are not in `Vehicle`,** so its hash and the saves that hold it are unchanged; a game keeps them per kind (the glue's `SenseKind::heading`). The turn uses `engine_core::math`'s `cos` and `sin`, so it is the same on every target.
 - **Each fix is opt-in,** a setting whose off value keeps the old behaviour, so no existing golden moves; the brief asked for that where the owner hadn't said otherwise.
 - **The fade's form** is the one the jitter brief suggested, `weight × (1/distance - 1/personal_space)`: the same `1/r` near a neighbour, falling to nothing at the edge. [P2] says of its weighting that "1/r is just a setting that has worked well, not a fundamental value" (page opened again 2026-11-15).
 
-Tests (written before the code): `tests/flock.rs` added `plain_separation_stops_dead_at_the_edge_of_personal_space` (the cause, as a control) and `fading_separation_falls_to_nothing_at_the_edge_of_personal_space`.
+Tests (written before the code): `tests/flock.rs` added `plain_separation_stops_dead_at_the_edge_of_personal_space` (the cause, as a control) and `fading_separation_falls_to_nothing_at_the_edge_of_personal_space`. `tests/steer.rs` added `the_plain_heading_follows_even_a_tiny_velocity` (the cause), `free_heading_settings_step_exactly_as_the_plain_step`, `below_its_min_speed_the_heading_holds`, `a_turn_rate_turns_the_heading_at_most_that_fast` and `a_turn_rate_of_nothing_never_turns_the_heading`.
 
 ### What M13 has not built, and why
 
