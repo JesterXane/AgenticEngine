@@ -79,7 +79,7 @@ impl TextEntry {
     /// A logical area in the window's device pixels: through the viewport to the surface, then
     /// back from the surface's clamp. A coordinate that isn't finite counts as 0, and a size
     /// below 0 as 0.
-    fn to_device(&self, area: TextArea, viewport: &Viewport) -> DeviceArea {
+    pub fn to_device(&self, area: TextArea, viewport: &Viewport) -> DeviceArea {
         let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
         let (x, y) = (finite(area.x), finite(area.y));
         let (width, height) = (finite(area.width).max(0.0), finite(area.height).max(0.0));

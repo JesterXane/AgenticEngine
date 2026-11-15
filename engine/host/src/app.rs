@@ -64,6 +64,9 @@ struct App<G: Game> {
     translator: Translator,
     /// Text input's input method (track G; `DECISIONS.md`, 2026-11-15, "Track G, text input").
     text_entry: TextEntry,
+    /// On the web, the hidden input over the field being edited (`crate::hidden_input`).
+    #[cfg(target_arch = "wasm32")]
+    web_input: Option<crate::web_input::WebInput>,
     /// Mouse look's pointer lock (track G, M5).
     mouse_look: MouseLook,
     gamepads: Option<Gilrs>,
@@ -96,6 +99,8 @@ impl<G: Game> App<G> {
             backends: crate::hdr_output::native_backends(cfg!(windows))[0],
             translator: Translator::new(),
             text_entry: TextEntry::new(),
+            #[cfg(target_arch = "wasm32")]
+            web_input: None,
             mouse_look: MouseLook::new(),
             gamepads,
             has_focus: true,
@@ -316,16 +321,65 @@ impl<G: Game> App<G> {
             return;
         };
         let wanted = runner.game().text_input();
-        let Some(change) = self.text_entry.frame(wanted, runner.viewport()) else {
-            return;
-        };
-        let mut out = Vec::new();
-        self.translator
-            .set_text_input_into(self.text_entry.is_on(), &mut out);
-        for event in out {
-            runner.handle(event);
+        // On the web, the hidden input: where taps start editing, what it heard since the last
+        // frame, and whether the player took focus from it.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(web) = &self.web_input {
+            let (scale, at) = (window.scale_factor(), web.canvas_at());
+            let viewport = *runner.viewport();
+            let areas = runner
+                .game()
+                .text_field_areas()
+                .into_iter()
+                .map(|a| {
+                    let device = self.text_entry.to_device(a, &viewport);
+                    crate::hidden_input::css_area(device, scale, at)
+                })
+                .collect();
+            web.set_areas(areas);
+            web.frame(wanted.is_some());
+            for event in web.drain() {
+                runner.handle(event);
+            }
+            if web.take_refocused() {
+                self.has_focus = true;
+            }
+            if web.take_blurred() {
+                // A keyboard dismissed, or the canvas tapped: keys go back to the canvas. Off the
+                // page: the game pauses, as for the canvas's own blur.
+                let page = web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|d| d.has_focus().ok());
+                if page == Some(true) {
+                    web.release();
+                } else {
+                    self.has_focus = false;
+                }
+            }
         }
-        input_method(window.as_ref(), change);
+        if let Some(change) = self.text_entry.frame(wanted, runner.viewport()) {
+            let mut out = Vec::new();
+            self.translator
+                .set_text_input_into(self.text_entry.is_on(), &mut out);
+            for event in out {
+                runner.handle(event);
+            }
+            #[cfg(target_arch = "wasm32")]
+            if let Some(web) = &self.web_input {
+                let (scale, at) = (window.scale_factor(), web.canvas_at());
+                let css = |a| crate::hidden_input::css_area(a, scale, at);
+                match change {
+                    TextChange::Start(area) => {
+                        web.place(css(area));
+                        web.focus();
+                    }
+                    TextChange::Move(area) => web.place(css(area)),
+                    TextChange::Stop => web.release(),
+                }
+            }
+            input_method(window.as_ref(), change);
+        }
+        self.update_focus();
     }
 
     /// One frame, then [`Game::after_present`] (saves the game marked), whether or not there
@@ -380,6 +434,10 @@ impl<G: Game> App<G> {
             return;
         };
         let frame = runner.frame();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(web) = &self.web_input {
+            web.stepped(frame.steps);
+        }
         if runner.wants_quit() {
             event_loop.exit();
         }
@@ -455,6 +513,7 @@ impl<G: Game> ApplicationHandler for App<G> {
                 for (property, value) in CANVAS_STYLE {
                     let _ = canvas.style().set_property(property, value);
                 }
+                self.web_input = crate::web_input::WebInput::new(canvas.clone());
             }
         }
         let size = window.surface_size();
@@ -495,6 +554,12 @@ impl<G: Game> ApplicationHandler for App<G> {
                 }
             }
             WindowEvent::Focused(focused) => {
+                // On the web, the canvas blurs when the hidden input takes focus for text: the
+                // game keeps running.
+                #[cfg(target_arch = "wasm32")]
+                if !focused && self.web_input.as_ref().is_some_and(|w| w.owns_focus()) {
+                    return;
+                }
                 self.has_focus = focused;
                 self.update_focus();
             }

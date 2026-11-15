@@ -27,6 +27,8 @@ pub mod unsupported;
 #[cfg(target_arch = "wasm32")]
 pub mod web_fetch;
 #[cfg(target_arch = "wasm32")]
+mod web_input;
+#[cfg(target_arch = "wasm32")]
 mod web_storage;
 pub mod web_threads;
 

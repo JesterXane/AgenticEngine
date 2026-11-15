@@ -123,6 +123,25 @@ Mine, not asked (step 7):
 
 Tests: `tests/hidden_input.rs` (13, written first). Run 2026-11-15, natively and as Wasm in Node: 13 of 13.
 
+Step 8, the page (`web_input`, the web only; the window host does it each frame):
+- **The input:** an `<input type="text">` appended to the page's body when the window is made, with `autocomplete`, `autocorrect` and `spellcheck` off, `enterkeyhint="done"`, `aria-hidden`, and the style `INPUT_STYLE`: fixed, opacity 0, 16 px text, no border, padding or outline, transparent text and caret, and `pointer-events: none`, so every tap still reaches the canvas underneath.
+- **Ahead of time:** each frame the host maps `Game::text_field_areas()` to CSS pixels over the canvas (through the viewport, `css_area` with the window's scale factor and the canvas's `getBoundingClientRect`).
+- **The tap:** the canvas's own `pointerup` and `touchend` listeners, when the tap lands on one of those areas, put the input over it and focus it inside the tap (`TapFocus::tapped`).
+- **While text is wanted** (`Game::text_input`): `Start` puts the input over the field and focuses it if it isn't (from the frame: a key's confirm, or `Ui::start_editing`; an iPhone may then not open its keyboard), `Move` follows the field, `Stop` gives focus back to the canvas so winit hears the keys again. An input a tap focused is let go a step later if the game still wants no text (`TapFocus`).
+- **Its events** (keys, `beforeinput`, composition) go through `hidden_input`'s functions into a queue the host hands to the game (`Game::input`, then the map) at the next frame's start; the input is emptied after each composition and when it blurs.
+- **Focus:** the canvas's blur when the input takes focus is not a focus loss, so the game keeps running (`WebInput::owns_focus`). When the input loses focus by the player's doing (a keyboard dismissed, the canvas tapped), focus goes back to the canvas if the page still has it; if the page lost it, the game pauses as for the canvas's own blur, and resumes when the browser gives the input focus back.
+
+Mine, not asked (step 8):
+- **The input is appended to the body,** not beside the canvas, and fixed in the viewport, so a page's layout around the canvas doesn't move it.
+- **Its attributes:** autocomplete, autocorrect and spellcheck off (the input holds none of the field's text, so the browser's corrections could only replace nothing); `autocapitalize` is left to the browser; "done" on the keyboard's return key.
+- **Both `pointerup` and `touchend`** focus it; which of them iOS counts as the tap is not confirmed.
+- **A paste** takes the clipboard's text (`beforeinput`'s `dataTransfer`, as text).
+- web-sys gains the features `CompositionEvent`, `DataTransfer`, `DomRect`, `Event`, `EventTarget`, `FocusEvent`, `HtmlElement`, `HtmlInputElement`, `InputEvent`, `KeyboardEvent`, `MouseEvent`, `PointerEvent`, `Touch`, `TouchEvent` and `TouchList` (engine-host's `Cargo.toml`; no new crate, `Cargo.lock` unchanged).
+
+**Not confirmed without a real iPhone** (the owner's row says so too): that iOS 26's Safari opens its keyboard for the focus made in the canvas's tap handler; that 16 px text keeps it from zooming; that Safari keeps a fixed, transparent input above its keyboard; and how a phone keyboard's autocorrect and Android keyboards' backspace on an empty input behave. Headless Chrome checks the page's side only.
+
+Tests: `tests/browser.rs`'s host test (written first): a tap off the reported field leaves the input alone; a tap on it focuses the input inside the tap; while editing the input stays focused, sits over the field with 16 px text, and the canvas's blur never pauses the game; a `beforeinput` types, a typing key on the input presses nothing, a composition shows and is typed when it ends; once text isn't wanted focus is back on the canvas. Run 2026-11-15 in headless Chrome: 7 of 7 on SwiftShader, and 7 of 7 on WebGPU (this box's RTX 5070 Ti, the WebGPU tier).
+
 ## Gamepads
 
 - gilrs uses its **XInput** backend on Windows (`default-features = false, features = ["xinput"]`).

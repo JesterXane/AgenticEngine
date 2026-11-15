@@ -153,6 +153,9 @@ mod host {
         /// Whether the game wants text now, and what it was typed (text input, track G).
         wants_text: bool,
         typed: String,
+        /// Whether the game reports its field's area ahead of time, and what is being composed.
+        fields: bool,
+        composition: String,
     }
 
     struct Probe(Rc<RefCell<Log>>);
@@ -201,6 +204,7 @@ mod host {
                     log.typed.push(*ch);
                 }
             }
+            log.composition = input.composition().text.clone();
         }
 
         fn draw(&mut self, _alpha: f64, viewport: &Viewport) {
@@ -228,16 +232,61 @@ mod host {
 
         /// Text input (track G): a field at the view's top-left while the test wants text.
         fn text_input(&self) -> Option<engine_platform::input::TextArea> {
-            self.0
-                .borrow()
-                .wants_text
-                .then_some(engine_platform::input::TextArea {
-                    x: 10.0,
-                    y: 10.0,
-                    width: 100.0,
-                    height: 20.0,
-                })
+            self.0.borrow().wants_text.then_some(FIELD)
         }
+
+        /// The same field, reported ahead of time while the test says so.
+        fn text_field_areas(&self) -> Vec<engine_platform::input::TextArea> {
+            if self.0.borrow().fields {
+                vec![FIELD]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    const FIELD: engine_platform::input::TextArea = engine_platform::input::TextArea {
+        x: 10.0,
+        y: 10.0,
+        width: 100.0,
+        height: 20.0,
+    };
+
+    /// A logical point of the view in the page's CSS pixels.
+    fn page_point(log: &Rc<RefCell<Log>>, x: f64, y: f64) -> (f64, f64) {
+        let viewport = log.borrow().viewport.expect("a viewport");
+        let window = web_sys::window().unwrap();
+        let dpr = window.device_pixel_ratio();
+        let rect = canvas().get_bounding_client_rect();
+        let s = viewport.display_scale;
+        (
+            rect.left() + (viewport.rect.x as f64 + x * s) / dpr,
+            rect.top() + (viewport.rect.y as f64 + y * s) / dpr,
+        )
+    }
+
+    /// A finger tapping the canvas at a logical point (down, then up).
+    fn tap_at(log: &Rc<RefCell<Log>>, x: f64, y: f64) {
+        let (cx, cy) = page_point(log, x, y);
+        js(&format!(
+            r#"const c = document.querySelector("canvas");
+            for (const kind of ["pointerdown", "pointerup"]) {{
+                c.dispatchEvent(new PointerEvent(kind, {{ pointerId: 5, pointerType: "touch",
+                    isPrimary: true, button: 0, buttons: kind === "pointerdown" ? 1 : 0,
+                    bubbles: true, cancelable: true, clientX: {cx}, clientY: {cy} }}));
+            }}"#
+        ));
+    }
+
+    /// The focused element's tag name.
+    fn active_tag() -> String {
+        web_sys::window()
+            .unwrap()
+            .document()
+            .unwrap()
+            .active_element()
+            .map(|e| e.tag_name())
+            .unwrap_or_default()
     }
 
     /// Counts the page's pointer-lock requests on canvases in `window.__canvas_locks` (the lock
@@ -409,6 +458,82 @@ mod host {
         key("keyup", "KeyA");
         wait_for(&log, "its release", |l| !l.jump_held).await;
         assert_eq!(log.borrow().typed, "a", "nothing more is typed");
+
+        // The web's hidden input (`DECISIONS.md`, 2026-11-15, "Track G, text input as built, and
+        // the web keyboard"): a tap on a field the game reported focuses it inside the tap.
+        log.borrow_mut().fields = true;
+        let steps = log.borrow().steps;
+        wait_for(&log, "a frame with the field", |l| l.steps > steps + 1).await;
+        tap_at(&log, 300.0, 170.0);
+        assert_ne!(active_tag(), "INPUT", "a tap off the field leaves it");
+        tap_at(&log, 60.0, 20.0);
+        assert_eq!(active_tag(), "INPUT", "focused inside the tap");
+        // The tap starts editing, as the game's UI would.
+        log.borrow_mut().wants_text = true;
+        let steps = log.borrow().steps;
+        wait_for(&log, "frames editing", |l| l.steps > steps + 2).await;
+        assert_eq!(active_tag(), "INPUT", "kept while text is wanted");
+        assert!(
+            log.borrow().focus.is_empty(),
+            "the canvas's blur isn't a focus loss: {:?}",
+            log.borrow().focus
+        );
+        // The input sits over the field, its text 16 px.
+        {
+            let input: web_sys::HtmlElement = web_sys::window()
+                .unwrap()
+                .document()
+                .unwrap()
+                .active_element()
+                .unwrap()
+                .dyn_into()
+                .unwrap();
+            let rect = input.get_bounding_client_rect();
+            let (x, y) = page_point(&log, FIELD.x, FIELD.y);
+            assert!((rect.left() - x).abs() < 1.0 && (rect.top() - y).abs() < 1.0);
+            assert_eq!(
+                input.style().get_property_value("font-size").as_deref(),
+                Ok("16px")
+            );
+        }
+        // Typed text comes from its beforeinput, and a typing key presses nothing.
+        js(
+            r#"document.activeElement.dispatchEvent(new InputEvent("beforeinput",
+            { inputType: "insertText", data: "b", bubbles: true, cancelable: true }));"#,
+        );
+        wait_for(&log, "text from the input", |l| l.typed == "ab").await;
+        js(
+            r#"document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+            { code: "KeyA", key: "a", bubbles: true, cancelable: true }));"#,
+        );
+        // A composition shows, then is typed when it ends.
+        js(r#"const i = document.activeElement; i.value = "ka";
+            i.dispatchEvent(new CompositionEvent("compositionstart", { data: "" }));
+            i.dispatchEvent(new CompositionEvent("compositionupdate", { data: "ka" }));"#);
+        wait_for(&log, "the composition", |l| l.composition == "ka").await;
+        js(
+            r#"document.activeElement.dispatchEvent(new CompositionEvent("compositionend",
+            { data: "か" }));"#,
+        );
+        wait_for(&log, "the composition typed", |l| {
+            l.typed == "abか" && l.composition.is_empty()
+        })
+        .await;
+        assert_eq!(
+            log.borrow().jump_presses,
+            2,
+            "typing on the input never jumps"
+        );
+        // Text no longer wanted: focus goes back to the canvas, and the game never paused.
+        {
+            let mut l = log.borrow_mut();
+            l.wants_text = false;
+            l.fields = false;
+        }
+        let steps = log.borrow().steps;
+        wait_for(&log, "frames after editing", |l| l.steps > steps + 2).await;
+        assert_eq!(active_tag(), "CANVAS");
+        assert!(log.borrow().focus.is_empty(), "{:?}", log.borrow().focus);
 
         // Standard Gamepad: button 0 is the bottom face button; axis 1 is the left stick's
         // y, -1 up. The engine's up is -1 too.
