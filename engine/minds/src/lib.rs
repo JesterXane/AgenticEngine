@@ -21,6 +21,7 @@ pub mod catching;
 pub mod chance;
 mod choice;
 pub mod data;
+pub mod day;
 pub mod decisions;
 pub mod entropy;
 pub mod episodes;

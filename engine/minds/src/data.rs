@@ -18,6 +18,8 @@ use std::fmt;
 
 use engine_core::json::{self, Json};
 
+use crate::day::{Day, read_day};
+
 use crate::beliefs::BeliefRates;
 
 /// The most drives the mind block has room for.
@@ -235,9 +237,13 @@ pub struct Kind {
 ///
 /// Regions aren't a kind: they come from the geography document, and take the first numbers.
 /// A kind's properties aren't part of it yet: they are added at the first step that needs one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// The document may also have a `day` section, which says what a game-day and a game-year are
+/// and how light the days are ([`crate::day`]).
+#[derive(Clone, Debug, PartialEq)]
 pub struct WorldSchema {
     kinds: Vec<Kind>,
+    day: Option<Day>,
 }
 
 impl WorldSchema {
@@ -245,8 +251,12 @@ impl WorldSchema {
     pub fn parse(text: &str) -> Result<WorldSchema, Vec<DataError>> {
         let mut report = Report::new("world");
         let mut kinds = Vec::new();
+        let mut day = None;
         if let Some(Json::Object(members)) = report.document(text) {
-            report.keys("", &members, &["kinds"]);
+            report.keys("", &members, &["kinds", "day"]);
+            if let Some(value) = member(&members, "day") {
+                day = read_day(&mut report, value);
+            }
             if let Some(items) = report.array("", &members, "kinds") {
                 if items.is_empty() {
                     report.error("kinds", "needs at least one kind");
@@ -270,7 +280,7 @@ impl WorldSchema {
                 }
             }
         }
-        let schema = WorldSchema { kinds };
+        let schema = WorldSchema { kinds, day };
         if schema.entity_count() > MOST_KIND_ENTITIES {
             report.error(
                 "kinds",
@@ -281,6 +291,11 @@ impl WorldSchema {
             );
         }
         report.finish(schema)
+    }
+
+    /// The game's day and year, if the document has a `day` section.
+    pub fn day(&self) -> Option<Day> {
+        self.day
     }
 
     /// The kinds, in the document's order.

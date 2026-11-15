@@ -303,6 +303,10 @@ impl Loaded {
         world.insert_resource(self.gossip);
         world.insert_resource(self.decisions);
         world.insert_resource(self.tiers);
+        // The day and its light, where the world document says what a day is.
+        if let Some(day) = self.world.day() {
+            world.insert_resource(day);
+        }
         world.insert_resource(self.episodes);
         world.insert_resource(self.events.clone());
         world.insert_resource(Census::default());

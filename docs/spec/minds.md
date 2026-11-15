@@ -2140,6 +2140,39 @@ A game adds `catch_moods.in_set(feelings).after("settle_feelings")`, **without t
 
 **Tests** (`tests/holding.rs`, 7): the key read, absent and false; the two problems; a villager who would follow four others out staying while a word is had with him, and going where the act does not hold; a walker walking on as before where it does not; a walker held for an act's eight seconds arriving eight seconds late, with the act landed on him; a walker held by two overlapping acts until the second is done; and nothing marked and no time kept where no act holds. They did not build before the code existed. `tests/setup.rs` counts twenty-four systems.
 
+## Routines, build 1: the day and its light (`day`, `data`, Phase 1 step 2)
+
+**Decided** Nov 15 (`DECISIONS.md`, "the light, the first numbers, and homes before sleep"; the research and proposal are `docs/design/minds-routines.md`): one thing in a world keeps time, and it is the light. It changes through the year; light for two thirds of the day at midsummer and a third at midwinter; game time 0 is dawn at the spring equinox. A game-day is 3,600 game seconds and a game-year 365 game-days (Nov 13). This is the first of thirteen builds (`DECISIONS.md`, "routines and homes: the build order"); nothing reads the light yet.
+
+**In the world document**, a `day` section:
+
+```json
+"day": { "seconds": 3600, "year_days": 365,
+         "light": { "midsummer": 0.6667, "midwinter": 0.3333 } }
+```
+
+`seconds` is a game-day (above 0), `year_days` a game-year (at least 1), and the two `light` numbers the share of the longest and of the shortest day that is light, each above 0 and below 1. Every problem is reported at its path (`day.seconds`, `day.light.midsummer` and so on). A document without the section has no day, and `WorldSchema::day()` is nothing. The showcase village's `world.json` has the section above.
+
+**`Day::at(seconds)`** gives the `Daylight` at a game time:
+- `day`, which game-day it is, and `phase`, how far through it, 0 to 1. Noon is at a quarter of the day whatever the season, and midnight at three quarters.
+- `year`, how far through the game-year, 0 at the spring equinox.
+- `lit`, the share of a day that is light at this time of year: the middle of the two shares plus half their difference times the sine of the year, so it is longest a quarter of the year on.
+- `sun`, where the sun stands: 1 at noon, 0 as it rises and sets, −1 at midnight, moving smoothly, and above 0 for `lit` of the day. It is the cosine of the day's phase about noon, measured from the level that leaves `lit` of the day above it, and scaled so that noon is 1 and midnight −1.
+- `light`, how light it is: `sun` where it is up, and nothing by night.
+
+So at the equinox the sun rises as the day begins; at midsummer it is already a third of the way up then, and at midwinter still a third of the way down. A time that is not a number has no light.
+
+**Setup.** `setup::build` puts the `Day` into the world as a resource where the document has one. No system: `Day::at` is a function of the game time, for whatever comes to read it.
+
+**Mine, not asked (say if any should be otherwise):**
+- **The section is in the world document,** not a document of its own.
+- **The start of the year is fixed in the engine** at the spring equinox, as the owner chose over leaving it to each game's data; the lengths and the two shares are the game's.
+- **Noon is fixed in the day and dawn moves,** so a day's phase 0 is sunrise only at the equinoxes.
+- **The night is as deep as the day is bright:** the sun reaches −1 at every midnight and 1 at every noon, whatever the season. Only how long it is up changes.
+- **The harness's clock still has its own day of 3,600 seconds** (`engine-minds-harness`, `Clock`); the two are the same number today and nothing yet checks that they agree.
+
+**Tests** (`tests/day.rs`, 9, and 1 in `tests/setup.rs`): the section read, and a document without it; nine problems at their paths; time 0 as dawn at the equinox; noon, dusk and midnight of the first day; the sun never moving by more than 0.005 in a game second, through two days and across the turn of the year; half the day light at both equinoxes, two thirds at midsummer and a third at midwinter, counted a second at a time; noon keeping its place while dawn moves; a time that is not a number; and a built world holding the day where its document has one. They did not build before the code existed.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

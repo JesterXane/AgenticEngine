@@ -617,3 +617,31 @@ fn acts_are_linked_to_the_event_kinds_they_name() {
     assert_eq!(errors[0].document, "affordances");
     assert!(errors[0].message.contains("small_talk"), "{:?}", errors[0]);
 }
+
+/// A world document may say what a day is (routines, build 1), and a world built from one that
+/// does has the day as a resource, for whatever reads the light. One that doesn't has none.
+#[test]
+fn a_world_whose_document_has_a_day_gets_it_as_a_resource() {
+    use engine_minds::day::Day;
+    let Built { world, .. } = built(1);
+    assert!(
+        world.resource::<Day>().is_none(),
+        "the hamlet's document has no day"
+    );
+    let mut documents = hamlet();
+    let with_a_day = format!(
+        r#"{}, "day": {{ "seconds": 3600, "year_days": 365,
+             "light": {{ "midsummer": 0.6667, "midwinter": 0.3333 }} }} }}"#,
+        documents.world.trim_end().strip_suffix('}').unwrap()
+    );
+    documents.world = &with_a_day;
+    let Built { world, .. } = Loaded::parse(&documents)
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let day = world.resource::<Day>().expect("the document has a day");
+    assert_eq!((day.seconds, day.year_days), (3600.0, 365.0));
+    // Noon on the first day, a quarter of a game hour in, and midnight.
+    assert!(day.at(900.0).light > 0.99);
+    assert_eq!(day.at(2700.0).light, 0.0);
+}
