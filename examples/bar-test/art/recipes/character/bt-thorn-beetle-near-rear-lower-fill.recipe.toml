@@ -1,0 +1,29 @@
+# Paints the hidden region of the thorn-beetle's near-rear-lower part, the area another part covers in the kept
+# picture (docs/design/bar-test.md, "The part cutter"; DECISIONS.md, 2026-11-15, "The thorn-beetle's
+# master, rig parts and turn"). The reference is the cut part; the template keeps its own pixels
+# exactly and repaints its seeded hidden area from step 8 of 20.
+format = 1
+id = "bt-thorn-beetle-near-rear-lower-fill"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The near rear leg's lower segment, its knee end under the upper filled as the leg."
+seed = 4303
+
+[model]
+workflow = "templates/flux2-klein-base-4b-inpaint.api.json"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+reference = "8e775d715a2484b573c8b048ab8af62949bb740415134015fcfb51f858154425"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+width = 992
+height = 832
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
+reference = { node = "90", input = "image" }

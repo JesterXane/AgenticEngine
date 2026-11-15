@@ -1,0 +1,7 @@
+# The thorn-beetle's cut parts with their hidden areas painted (docs/design/bar-test.md, step 4): the
+# owner keeps one fill a part for its rig.
+format = 1
+id = "thorn-beetle-fills"
+title = "Bar test: the thorn-beetle's parts, filled"
+per_recipe = 8
+recipes = ["bt-thorn-beetle-near-front-lower-fill", "bt-thorn-beetle-near-middle-lower-fill", "bt-thorn-beetle-near-rear-lower-fill", "bt-thorn-beetle-body-fill", "bt-thorn-beetle-head-fill", "bt-thorn-beetle-far-middle-upper-fill", "bt-thorn-beetle-far-middle-lower-fill", "bt-thorn-beetle-far-front-upper-fill", "bt-thorn-beetle-far-front-lower-fill", "bt-thorn-beetle-far-rear-upper-fill", "bt-thorn-beetle-far-rear-lower-fill"]

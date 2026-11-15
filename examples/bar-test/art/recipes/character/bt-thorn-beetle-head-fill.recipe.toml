@@ -1,0 +1,29 @@
+# Paints the hidden region of the thorn-beetle's head part, the area another part covers in the kept
+# picture (docs/design/bar-test.md, "The part cutter"; DECISIONS.md, 2026-11-15, "The thorn-beetle's
+# master, rig parts and turn"). The reference is the cut part; the template keeps its own pixels
+# exactly and repaints its seeded hidden area from step 8 of 20.
+format = 1
+id = "bt-thorn-beetle-head-fill"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The head, with its neck under the shell's neck plate filled as the head."
+seed = 4305
+
+[model]
+workflow = "templates/flux2-klein-base-4b-inpaint.api.json"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+reference = "44101e75789c07d961f08a44efb8e5de539a6950526e2056ed8e4383a7f551b1"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the dark purple head and neck of a horned beetle, its smooth neck continuing back into shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, leg, extra horn"
+width = 800
+height = 1008
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
+reference = { node = "90", input = "image" }
