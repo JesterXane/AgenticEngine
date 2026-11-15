@@ -1,0 +1,26 @@
+format = 1
+asset = "forest-giant-eye"
+recipe_hash = "29d3d5f29023af59"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-15"
+master = "forest-giant-eye-1.png"
+sha256 = "ddc70f6f0076765bb02bc4564c8571f800da6323b0db32c9f7efdbae297afc02"
+from = "masters/character/bt-forest-giant-1.png"
+from_sha256 = "17e6e6b8ce3a2be804dfe9e4604ead6e811aa54cdfffd5589ac05ff44e1b0f71"
+rig = "forest-giant"
+part = "eye"
+crop = [1064, 329, 90, 73]
+scale = 8
+outline = [[1080, 366], [1092, 350], [1110, 345], [1128, 350], [1138, 362], [1132, 377], [1112, 386], [1092, 382]]
+extend = []

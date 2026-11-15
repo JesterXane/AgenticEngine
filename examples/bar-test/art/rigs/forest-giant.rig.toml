@@ -1,0 +1,34 @@
+# The forest giant's rig parts (DECISIONS.md, 2026-11-15, "The forest giant lies down and lifts its
+# head"; the cutter is `cargo xtask asset-parts`, docs/design/bar-test.md, "The part cutter").
+# Outlines and pivots are in the master's pixels (1536 by 1024), drawn by the builder over the
+# picked take; parts are listed front to back. The eye is cut from the head so the head's fill
+# under it is a closed eyelid; the neck runs up under the head and the body in under the neck, so
+# lifting and lowering the head shows painted cover.
+format = 1
+id = "forest-giant"
+master = "masters/character/bt-forest-giant-1.png"
+master_sha256 = "17e6e6b8ce3a2be804dfe9e4604ead6e811aa54cdfffd5589ac05ff44e1b0f71"
+class = "character"
+
+[[part]]
+id = "eye"
+parent = "head"
+pivot = [1110, 366]
+outline = [[1080, 366], [1092, 350], [1110, 345], [1128, 350], [1138, 362], [1132, 377], [1112, 386], [1092, 382]]
+
+[[part]]
+id = "head"
+parent = "neck"
+pivot = [1090, 480]
+outline = [[480, 30], [1400, 30], [1400, 560], [1215, 560], [1205, 525], [1080, 470], [960, 412], [940, 380], [900, 340], [480, 340]]
+
+[[part]]
+id = "neck"
+parent = "body"
+pivot = [1070, 770]
+outline = [[940, 360], [1080, 430], [1215, 490], [1215, 560], [1250, 805], [1100, 815], [1000, 770], [955, 650], [945, 520], [940, 470], [930, 430]]
+
+[[part]]
+id = "body"
+pivot = [700, 700]
+outline = [[30, 330], [905, 330], [925, 430], [950, 470], [990, 520], [1030, 600], [1080, 720], [1240, 790], [1400, 790], [1400, 970], [30, 970]]

@@ -1,0 +1,3643 @@
+format = 1
+asset = "bt-forest-giant-body-fill"
+recipe_hash = "d267b6a31608a619"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "d4c0af669d6f9f450a3b8ac73949947b934b06b94706cd996f029cc565393f2c"
+seed = "13364018124254675519"
+gpu_seconds = 13.923
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "8a6a1337dce64347d93e22a5d42496c7520e63ac764933e96bb8af6c53148ea2"
+seed = "13511409282207193571"
+gpu_seconds = 7.421
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "443b6f141a2ed7a1972fee92d7d91f35450ca5040174cf015d342eec070d0cd6"
+seed = "11549936489185387978"
+gpu_seconds = 7.623
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "31de70fbff73c21ff24fb2ad2f162806b26b94a6c14c4b159b5c883236e71c55"
+seed = "3523183537650343124"
+gpu_seconds = 7.676
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "92427f6f551f2e154f6a1d5269302218d051fd20ee7b44edd7292cf19b09df98"
+seed = "14654145314200232916"
+gpu_seconds = 13.235
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "899920a2aaa7d04e2689b5491a0e563c359e1ebb27acfeb292751cf9b9ff0396"
+seed = "1180853697756246199"
+gpu_seconds = 19.691
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "75c32128cc5b1fe77941cee208c3ad888bff1de38b3deef7a0341806914fd38b"
+seed = "873128379039420935"
+gpu_seconds = 13.308
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "1f69ce9eba71a639608a7961d5f8d8bf05a78d17b195d4df51061922611015b0"
+seed = "1565695776027391856"
+gpu_seconds = 8.638
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "999115a56cbe3c6bb584e8e793240ed9b3e45d1b6b84422276a5c2cc261a2da2"
+seed = "12967163633263895781"
+gpu_seconds = 7.532
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "2d0b9f1fceb75a7faf680664fb4ead6d8c0328b77294be61c7e4aa7d4ef6540e"
+seed = "17833099877462032188"
+gpu_seconds = 7.491
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "2e5fb8bf4401e87d5861e316f1ab188b19fa7474ea52471405ab86575a143d1c"
+seed = "10433299491094843918"
+gpu_seconds = 7.542
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "cd2ed0b05c76b7a200fc258082d165d0a703c929db0984f52ffcbaa465feb5e0"
+seed = "11517300575421793034"
+gpu_seconds = 7.55
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "0712145d29552c5312bd74043042c057e1c461f17d8dc58b5d793a235f3b44d8"
+seed = "7129444711020370867"
+gpu_seconds = 7.48
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "01b7720bf7fb14ec14ab69a85c3758f167d3b4e0f8dba6c9cc55106e1be6c870"
+seed = "12652349999212988819"
+gpu_seconds = 7.487
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "4d920bae7c20bee831e8aa6b642040c87bf50c61d9cc93b57f4f08b64341e4d6"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "d4c0af669d6f9f450a3b8ac73949947b934b06b94706cd996f029cc565393f2c"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6616653463222644
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7377117171111777
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "d4c0af669d6f9f450a3b8ac73949947b934b06b94706cd996f029cc565393f2c"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9503004023787242
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.950, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "d4c0af669d6f9f450a3b8ac73949947b934b06b94706cd996f029cc565393f2c"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.0777679983817766
+distance = 0.09284039944516785
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "d4c0af669d6f9f450a3b8ac73949947b934b06b94706cd996f029cc565393f2c"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "d4c0af669d6f9f450a3b8ac73949947b934b06b94706cd996f029cc565393f2c"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 0
+file = "v000.png"
+sha256 = "d4c0af669d6f9f450a3b8ac73949947b934b06b94706cd996f029cc565393f2c"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2328658392995297
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "8a6a1337dce64347d93e22a5d42496c7520e63ac764933e96bb8af6c53148ea2"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.12968125120130258
+lightness_high = 0.6617371522878549
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7338711417440815
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "8a6a1337dce64347d93e22a5d42496c7520e63ac764933e96bb8af6c53148ea2"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9494367064706085
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "8a6a1337dce64347d93e22a5d42496c7520e63ac764933e96bb8af6c53148ea2"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.07954566129031528
+distance = 0.09656267697555532
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "8a6a1337dce64347d93e22a5d42496c7520e63ac764933e96bb8af6c53148ea2"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "8a6a1337dce64347d93e22a5d42496c7520e63ac764933e96bb8af6c53148ea2"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 1
+file = "v001.png"
+sha256 = "8a6a1337dce64347d93e22a5d42496c7520e63ac764933e96bb8af6c53148ea2"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2324382272217761
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "443b6f141a2ed7a1972fee92d7d91f35450ca5040174cf015d342eec070d0cd6"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6617795982844734
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7338543602037758
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "443b6f141a2ed7a1972fee92d7d91f35450ca5040174cf015d342eec070d0cd6"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9537308770293464
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.954, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "443b6f141a2ed7a1972fee92d7d91f35450ca5040174cf015d342eec070d0cd6"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.08498822212740004
+distance = 0.09945507201505216
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "443b6f141a2ed7a1972fee92d7d91f35450ca5040174cf015d342eec070d0cd6"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "443b6f141a2ed7a1972fee92d7d91f35450ca5040174cf015d342eec070d0cd6"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 2
+file = "v002.png"
+sha256 = "443b6f141a2ed7a1972fee92d7d91f35450ca5040174cf015d342eec070d0cd6"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23499717803402212
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "31de70fbff73c21ff24fb2ad2f162806b26b94a6c14c4b159b5c883236e71c55"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624288641123659
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7056014384177405
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "31de70fbff73c21ff24fb2ad2f162806b26b94a6c14c4b159b5c883236e71c55"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.95190364905939
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.952, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "31de70fbff73c21ff24fb2ad2f162806b26b94a6c14c4b159b5c883236e71c55"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.08521835419555478
+distance = 0.10056384364839469
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "31de70fbff73c21ff24fb2ad2f162806b26b94a6c14c4b159b5c883236e71c55"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "31de70fbff73c21ff24fb2ad2f162806b26b94a6c14c4b159b5c883236e71c55"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 3
+file = "v003.png"
+sha256 = "31de70fbff73c21ff24fb2ad2f162806b26b94a6c14c4b159b5c883236e71c55"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2341680590292588
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "92427f6f551f2e154f6a1d5269302218d051fd20ee7b44edd7292cf19b09df98"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.12835742994051957
+lightness_high = 0.6632183558559631
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7354150434522025
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "92427f6f551f2e154f6a1d5269302218d051fd20ee7b44edd7292cf19b09df98"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.945732385506861
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "92427f6f551f2e154f6a1d5269302218d051fd20ee7b44edd7292cf19b09df98"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.09156779644649446
+distance = 0.10716986639315011
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "92427f6f551f2e154f6a1d5269302218d051fd20ee7b44edd7292cf19b09df98"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "92427f6f551f2e154f6a1d5269302218d051fd20ee7b44edd7292cf19b09df98"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 4
+file = "v004.png"
+sha256 = "92427f6f551f2e154f6a1d5269302218d051fd20ee7b44edd7292cf19b09df98"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.22978640857360746
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "899920a2aaa7d04e2689b5491a0e563c359e1ebb27acfeb292751cf9b9ff0396"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6621307862178641
+chroma_high = 0.13995767267178272
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7354054540005993
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "899920a2aaa7d04e2689b5491a0e563c359e1ebb27acfeb292751cf9b9ff0396"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9524941749842611
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.952, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "899920a2aaa7d04e2689b5491a0e563c359e1ebb27acfeb292751cf9b9ff0396"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.09302191434133478
+distance = 0.10795705104446296
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "899920a2aaa7d04e2689b5491a0e563c359e1ebb27acfeb292751cf9b9ff0396"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "899920a2aaa7d04e2689b5491a0e563c359e1ebb27acfeb292751cf9b9ff0396"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 5
+file = "v005.png"
+sha256 = "899920a2aaa7d04e2689b5491a0e563c359e1ebb27acfeb292751cf9b9ff0396"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2340823464129098
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "75c32128cc5b1fe77941cee208c3ad888bff1de38b3deef7a0341806914fd38b"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6620247000867323
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7302127659574468
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "75c32128cc5b1fe77941cee208c3ad888bff1de38b3deef7a0341806914fd38b"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9531183196376497
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.953, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "75c32128cc5b1fe77941cee208c3ad888bff1de38b3deef7a0341806914fd38b"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.09220311596597966
+distance = 0.10624813844538805
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "75c32128cc5b1fe77941cee208c3ad888bff1de38b3deef7a0341806914fd38b"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "75c32128cc5b1fe77941cee208c3ad888bff1de38b3deef7a0341806914fd38b"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 6
+file = "v006.png"
+sha256 = "75c32128cc5b1fe77941cee208c3ad888bff1de38b3deef7a0341806914fd38b"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23465310042612844
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "1f69ce9eba71a639608a7961d5f8d8bf05a78d17b195d4df51061922611015b0"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6630190247521927
+chroma_high = 0.13995767267178272
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7020149835181301
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "1f69ce9eba71a639608a7961d5f8d8bf05a78d17b195d4df51061922611015b0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9601228792739647
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.960, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "1f69ce9eba71a639608a7961d5f8d8bf05a78d17b195d4df51061922611015b0"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.07841401639621447
+distance = 0.09234763397180863
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "1f69ce9eba71a639608a7961d5f8d8bf05a78d17b195d4df51061922611015b0"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "1f69ce9eba71a639608a7961d5f8d8bf05a78d17b195d4df51061922611015b0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 7
+file = "v007.png"
+sha256 = "1f69ce9eba71a639608a7961d5f8d8bf05a78d17b195d4df51061922611015b0"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2440139529998758
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "999115a56cbe3c6bb584e8e793240ed9b3e45d1b6b84422276a5c2cc261a2da2"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6617657914434651
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7334084507042253
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "999115a56cbe3c6bb584e8e793240ed9b3e45d1b6b84422276a5c2cc261a2da2"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9558585439683779
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.956, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "999115a56cbe3c6bb584e8e793240ed9b3e45d1b6b84422276a5c2cc261a2da2"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.08637457057132653
+distance = 0.1032285634168398
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "999115a56cbe3c6bb584e8e793240ed9b3e45d1b6b84422276a5c2cc261a2da2"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "999115a56cbe3c6bb584e8e793240ed9b3e45d1b6b84422276a5c2cc261a2da2"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 8
+file = "v008.png"
+sha256 = "999115a56cbe3c6bb584e8e793240ed9b3e45d1b6b84422276a5c2cc261a2da2"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23641921903792235
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "2d0b9f1fceb75a7faf680664fb4ead6d8c0328b77294be61c7e4aa7d4ef6540e"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6617371522878549
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7286041354510039
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "2d0b9f1fceb75a7faf680664fb4ead6d8c0328b77294be61c7e4aa7d4ef6540e"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9576086585590191
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.958, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "2d0b9f1fceb75a7faf680664fb4ead6d8c0328b77294be61c7e4aa7d4ef6540e"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.07730008574991801
+distance = 0.09226956807194393
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "2d0b9f1fceb75a7faf680664fb4ead6d8c0328b77294be61c7e4aa7d4ef6540e"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "2d0b9f1fceb75a7faf680664fb4ead6d8c0328b77294be61c7e4aa7d4ef6540e"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 9
+file = "v009.png"
+sha256 = "2d0b9f1fceb75a7faf680664fb4ead6d8c0328b77294be61c7e4aa7d4ef6540e"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.238804354755231
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "2e5fb8bf4401e87d5861e316f1ab188b19fa7474ea52471405ab86575a143d1c"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6617795982844734
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.6975031465388073
+findings = ["fail palette.share_within: 0.698 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "2e5fb8bf4401e87d5861e316f1ab188b19fa7474ea52471405ab86575a143d1c"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9502524658307819
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.950, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "2e5fb8bf4401e87d5861e316f1ab188b19fa7474ea52471405ab86575a143d1c"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.08351746737577255
+distance = 0.09781655647217721
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "2e5fb8bf4401e87d5861e316f1ab188b19fa7474ea52471405ab86575a143d1c"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "2e5fb8bf4401e87d5861e316f1ab188b19fa7474ea52471405ab86575a143d1c"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 10
+file = "v010.png"
+sha256 = "2e5fb8bf4401e87d5861e316f1ab188b19fa7474ea52471405ab86575a143d1c"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23346399757523958
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "cd2ed0b05c76b7a200fc258082d165d0a703c929db0984f52ffcbaa465feb5e0"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6617657914434651
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7198633503146539
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "cd2ed0b05c76b7a200fc258082d165d0a703c929db0984f52ffcbaa465feb5e0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9621727516951335
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.962, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "cd2ed0b05c76b7a200fc258082d165d0a703c929db0984f52ffcbaa465feb5e0"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.08275908386429534
+distance = 0.09674619383601774
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "cd2ed0b05c76b7a200fc258082d165d0a703c929db0984f52ffcbaa465feb5e0"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "cd2ed0b05c76b7a200fc258082d165d0a703c929db0984f52ffcbaa465feb5e0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 11
+file = "v011.png"
+sha256 = "cd2ed0b05c76b7a200fc258082d165d0a703c929db0984f52ffcbaa465feb5e0"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.24135995182056974
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "0712145d29552c5312bd74043042c057e1c461f17d8dc58b5d793a235f3b44d8"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6616653463222644
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7130476475876536
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "0712145d29552c5312bd74043042c057e1c461f17d8dc58b5d793a235f3b44d8"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9596155212667958
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.960, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "0712145d29552c5312bd74043042c057e1c461f17d8dc58b5d793a235f3b44d8"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.07813633582537367
+distance = 0.09208751811231106
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "0712145d29552c5312bd74043042c057e1c461f17d8dc58b5d793a235f3b44d8"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "0712145d29552c5312bd74043042c057e1c461f17d8dc58b5d793a235f3b44d8"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 12
+file = "v012.png"
+sha256 = "0712145d29552c5312bd74043042c057e1c461f17d8dc58b5d793a235f3b44d8"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2401418400820486
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "01b7720bf7fb14ec14ab69a85c3758f167d3b4e0f8dba6c9cc55106e1be6c870"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 106366875.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6616653463222644
+chroma_high = 0.13994737381543904
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7304908600539407
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "01b7720bf7fb14ec14ab69a85c3758f167d3b4e0f8dba6c9cc55106e1be6c870"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9495217066845113
+masters_hash = "e645731f02fea3dd"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "01b7720bf7fb14ec14ab69a85c3758f167d3b4e0f8dba6c9cc55106e1be6c870"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007381480371591249
+compared = 1.0
+lightness = 0.08675181125856346
+distance = 0.10188890473775451
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "01b7720bf7fb14ec14ab69a85c3758f167d3b4e0f8dba6c9cc55106e1be6c870"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 417125.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6206441456722671
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.39736290080911e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "01b7720bf7fb14ec14ab69a85c3758f167d3b4e0f8dba6c9cc55106e1be6c870"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.653922542204568
+cast_hash = "253db6e25d2519e6"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 13
+file = "v013.png"
+sha256 = "01b7720bf7fb14ec14ab69a85c3758f167d3b4e0f8dba6c9cc55106e1be6c870"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23327346383242792
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "4d90e022f3dc78a55b94ede0ff48c550f2e1bc01ae7a0296ccf7837c21099d02"
+seed = "1066456333996285362"
+gpu_seconds = 14.123
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "8455e72eafea25a8324b3524164dac8c669b18c9913bf9ec91fd90ef14f1ba9f"
+seed = "8960330818371354492"
+gpu_seconds = 7.687
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "a0bc6ed7f072cc9a2b8e4ff7febb7dcc9333093f439ef2e8cc7d53677424a417"
+seed = "12044401374932173100"
+gpu_seconds = 7.68
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "2714c6cd4d928a22af2cb0b3ac4b80a841d09b1d188917e1c8bc0775de52e26d"
+seed = "12581768276256959532"
+gpu_seconds = 7.764
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "d60c100bd88c94b713bf74c1ac5989348b3d64d79d9905db47d32f459fd34905"
+seed = "8924268196225322980"
+gpu_seconds = 7.786
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "0ca8165b05d8c9e85c735474ae92182b1a846518bd299b526e023b39be504cb5"
+seed = "5729830517270224893"
+gpu_seconds = 7.651
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 20
+file = "v020.png"
+sha256 = "6e339f852714d7717bc323cd6ddc2560f1ab9644d5072485c633e3cee93f865d"
+seed = "13025856432860566267"
+gpu_seconds = 7.705
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 21
+file = "v021.png"
+sha256 = "6152891eee738238628148f29a678caad3e48bddce90849fbc8cfc22579702b0"
+seed = "9741047899555625443"
+gpu_seconds = 7.552
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 22
+file = "v022.png"
+sha256 = "29b8097bc54cd75698af1facf2ccc3383152c4e8392b20b9ebae159a04cc536b"
+seed = "1255351809609205784"
+gpu_seconds = 8.269
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 23
+file = "v023.png"
+sha256 = "f89ccae8a6c0ab3a8e149104b825766f8688d364c011f7fbc50f6ca3ac046214"
+seed = "11074115108860302579"
+gpu_seconds = 7.763
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 24
+file = "v024.png"
+sha256 = "77f0ceb9b3385765a513b0d4d57e2cb221dddac3b43af68f5034e3978f323871"
+seed = "2880024868189148546"
+gpu_seconds = 7.759
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 25
+file = "v025.png"
+sha256 = "7de5b8a5d19b9837000281d4b364cf60ae086832cd2801b096d7415fd5dcb69d"
+seed = "3025949300727735137"
+gpu_seconds = 7.641
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 26
+file = "v026.png"
+sha256 = "051839971b537b0e85964ae0e8394d6a70d7529c70bff8398621fe25744e742f"
+seed = "9700875214693230101"
+gpu_seconds = 7.671
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 27
+file = "v027.png"
+sha256 = "3969624179aa16632a3b739e79be24ccbe569245905ab5c0c169571895b62a6e"
+seed = "16444180630435247872"
+gpu_seconds = 7.844
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 28
+file = "v028.png"
+sha256 = "254d899cc262da5430e5cbc40b192ba144afbd5a12d0f0c98a9834a35cb359b9"
+seed = "1480345767845893341"
+gpu_seconds = 7.874
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-15"
+variant = 29
+file = "v029.png"
+sha256 = "9c2af5c1e5705c426f07d15516abc40a533a1d1e1b39af560752422065e80771"
+seed = "17832190419805103413"
+gpu_seconds = 7.745
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
+prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, the mossy shoulder and flank of a great stag lying down, deep green moss over dark bark, continuing smoothly"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, head, eye, antler, neck"
+reference = "0df03fd0077ba8e1496600a0479439e02ce0c87787aa2c9031f288a8de96df06"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1360
+height = 544
+bits = 8
+color = "rgba"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "4d90e022f3dc78a55b94ede0ff48c550f2e1bc01ae7a0296ccf7837c21099d02"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6625395228944146
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7369544374906654
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "4d90e022f3dc78a55b94ede0ff48c550f2e1bc01ae7a0296ccf7837c21099d02"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9584030718512616
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.958, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "4d90e022f3dc78a55b94ede0ff48c550f2e1bc01ae7a0296ccf7837c21099d02"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08019382489415264
+distance = 0.09635128096617022
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "4d90e022f3dc78a55b94ede0ff48c550f2e1bc01ae7a0296ccf7837c21099d02"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "4d90e022f3dc78a55b94ede0ff48c550f2e1bc01ae7a0296ccf7837c21099d02"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 14
+file = "v014.png"
+sha256 = "4d90e022f3dc78a55b94ede0ff48c550f2e1bc01ae7a0296ccf7837c21099d02"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23700940245679383
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "8455e72eafea25a8324b3524164dac8c669b18c9913bf9ec91fd90ef14f1ba9f"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.12639771428289334
+lightness_high = 0.6625395228944146
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7333988562398523
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "8455e72eafea25a8324b3524164dac8c669b18c9913bf9ec91fd90ef14f1ba9f"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9468162504803133
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "8455e72eafea25a8324b3524164dac8c669b18c9913bf9ec91fd90ef14f1ba9f"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08826763190614013
+distance = 0.10481366396121172
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "8455e72eafea25a8324b3524164dac8c669b18c9913bf9ec91fd90ef14f1ba9f"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "8455e72eafea25a8324b3524164dac8c669b18c9913bf9ec91fd90ef14f1ba9f"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 15
+file = "v015.png"
+sha256 = "8455e72eafea25a8324b3524164dac8c669b18c9913bf9ec91fd90ef14f1ba9f"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2289196237600412
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "a0bc6ed7f072cc9a2b8e4ff7febb7dcc9333093f439ef2e8cc7d53677424a417"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.662478873191195
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7229561430133792
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "a0bc6ed7f072cc9a2b8e4ff7febb7dcc9333093f439ef2e8cc7d53677424a417"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9525537219542732
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.953, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "a0bc6ed7f072cc9a2b8e4ff7febb7dcc9333093f439ef2e8cc7d53677424a417"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.09396265873659723
+distance = 0.10924108802238888
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "a0bc6ed7f072cc9a2b8e4ff7febb7dcc9333093f439ef2e8cc7d53677424a417"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "a0bc6ed7f072cc9a2b8e4ff7febb7dcc9333093f439ef2e8cc7d53677424a417"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 16
+file = "v016.png"
+sha256 = "a0bc6ed7f072cc9a2b8e4ff7febb7dcc9333093f439ef2e8cc7d53677424a417"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23289065793840633
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "2714c6cd4d928a22af2cb0b3ac4b80a841d09b1d188917e1c8bc0775de52e26d"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624498961818994
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7186634290642269
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "2714c6cd4d928a22af2cb0b3ac4b80a841d09b1d188917e1c8bc0775de52e26d"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9516794879100293
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.952, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "2714c6cd4d928a22af2cb0b3ac4b80a841d09b1d188917e1c8bc0775de52e26d"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08126336604880678
+distance = 0.09570142316653624
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "2714c6cd4d928a22af2cb0b3ac4b80a841d09b1d188917e1c8bc0775de52e26d"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "2714c6cd4d928a22af2cb0b3ac4b80a841d09b1d188917e1c8bc0775de52e26d"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+file = "v017.png"
+sha256 = "2714c6cd4d928a22af2cb0b3ac4b80a841d09b1d188917e1c8bc0775de52e26d"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23380681783282253
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "d60c100bd88c94b713bf74c1ac5989348b3d64d79d9905db47d32f459fd34905"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624288641123659
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7374145431945308
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "d60c100bd88c94b713bf74c1ac5989348b3d64d79d9905db47d32f459fd34905"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9508427293580906
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.951, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "d60c100bd88c94b713bf74c1ac5989348b3d64d79d9905db47d32f459fd34905"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.0826380975441861
+distance = 0.09780140368974387
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "d60c100bd88c94b713bf74c1ac5989348b3d64d79d9905db47d32f459fd34905"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "d60c100bd88c94b713bf74c1ac5989348b3d64d79d9905db47d32f459fd34905"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 18
+file = "v018.png"
+sha256 = "d60c100bd88c94b713bf74c1ac5989348b3d64d79d9905db47d32f459fd34905"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2315307323096593
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "0ca8165b05d8c9e85c735474ae92182b1a846518bd299b526e023b39be504cb5"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624664486797222
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7181286465183729
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "0ca8165b05d8c9e85c735474ae92182b1a846518bd299b526e023b39be504cb5"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9569760644512266
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.957, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "0ca8165b05d8c9e85c735474ae92182b1a846518bd299b526e023b39be504cb5"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08380644805656928
+distance = 0.09808174253443763
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "0ca8165b05d8c9e85c735474ae92182b1a846518bd299b526e023b39be504cb5"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "0ca8165b05d8c9e85c735474ae92182b1a846518bd299b526e023b39be504cb5"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 19
+file = "v019.png"
+sha256 = "0ca8165b05d8c9e85c735474ae92182b1a846518bd299b526e023b39be504cb5"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23802467975209765
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 20
+file = "v020.png"
+sha256 = "6e339f852714d7717bc323cd6ddc2560f1ab9644d5072485c633e3cee93f865d"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624288641123659
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7169362259769417
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 20
+file = "v020.png"
+sha256 = "6e339f852714d7717bc323cd6ddc2560f1ab9644d5072485c633e3cee93f865d"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9499992654737365
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 20
+file = "v020.png"
+sha256 = "6e339f852714d7717bc323cd6ddc2560f1ab9644d5072485c633e3cee93f865d"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08134747286652341
+distance = 0.09783809189242516
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 20
+file = "v020.png"
+sha256 = "6e339f852714d7717bc323cd6ddc2560f1ab9644d5072485c633e3cee93f865d"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 20
+file = "v020.png"
+sha256 = "6e339f852714d7717bc323cd6ddc2560f1ab9644d5072485c633e3cee93f865d"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 20
+file = "v020.png"
+sha256 = "6e339f852714d7717bc323cd6ddc2560f1ab9644d5072485c633e3cee93f865d"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23108055681433107
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 21
+file = "v021.png"
+sha256 = "6152891eee738238628148f29a678caad3e48bddce90849fbc8cfc22579702b0"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624288641123659
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7372049662508853
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 21
+file = "v021.png"
+sha256 = "6152891eee738238628148f29a678caad3e48bddce90849fbc8cfc22579702b0"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9494044461720398
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 21
+file = "v021.png"
+sha256 = "6152891eee738238628148f29a678caad3e48bddce90849fbc8cfc22579702b0"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.09005313011525137
+distance = 0.1043011424429852
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 21
+file = "v021.png"
+sha256 = "6152891eee738238628148f29a678caad3e48bddce90849fbc8cfc22579702b0"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 21
+file = "v021.png"
+sha256 = "6152891eee738238628148f29a678caad3e48bddce90849fbc8cfc22579702b0"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 21
+file = "v021.png"
+sha256 = "6152891eee738238628148f29a678caad3e48bddce90849fbc8cfc22579702b0"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2307259112561496
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 22
+file = "v022.png"
+sha256 = "29b8097bc54cd75698af1facf2ccc3383152c4e8392b20b9ebae159a04cc536b"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624498961818994
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7223490925559233
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 22
+file = "v022.png"
+sha256 = "29b8097bc54cd75698af1facf2ccc3383152c4e8392b20b9ebae159a04cc536b"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.955523203713795
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-2.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-2.png`: similarity 0.956, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 22
+file = "v022.png"
+sha256 = "29b8097bc54cd75698af1facf2ccc3383152c4e8392b20b9ebae159a04cc536b"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08415755206077706
+distance = 0.09902591216924776
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 22
+file = "v022.png"
+sha256 = "29b8097bc54cd75698af1facf2ccc3383152c4e8392b20b9ebae159a04cc536b"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 22
+file = "v022.png"
+sha256 = "29b8097bc54cd75698af1facf2ccc3383152c4e8392b20b9ebae159a04cc536b"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 22
+file = "v022.png"
+sha256 = "29b8097bc54cd75698af1facf2ccc3383152c4e8392b20b9ebae159a04cc536b"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23858039956533575
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 23
+file = "v023.png"
+sha256 = "f89ccae8a6c0ab3a8e149104b825766f8688d364c011f7fbc50f6ca3ac046214"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 105856110.0
+lightness_low = 0.11613056357546694
+lightness_high = 0.6624498961818994
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7359450956586256
+findings = ["fail palette.lightness_range: lightness goes down to 0.116, below `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 23
+file = "v023.png"
+sha256 = "f89ccae8a6c0ab3a8e149104b825766f8688d364c011f7fbc50f6ca3ac046214"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9467944481725782
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 23
+file = "v023.png"
+sha256 = "f89ccae8a6c0ab3a8e149104b825766f8688d364c011f7fbc50f6ca3ac046214"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.0873158571943362
+distance = 0.10384711248426881
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 23
+file = "v023.png"
+sha256 = "f89ccae8a6c0ab3a8e149104b825766f8688d364c011f7fbc50f6ca3ac046214"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 23
+file = "v023.png"
+sha256 = "f89ccae8a6c0ab3a8e149104b825766f8688d364c011f7fbc50f6ca3ac046214"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 23
+file = "v023.png"
+sha256 = "f89ccae8a6c0ab3a8e149104b825766f8688d364c011f7fbc50f6ca3ac046214"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.22887338107589034
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 24
+file = "v024.png"
+sha256 = "77f0ceb9b3385765a513b0d4d57e2cb221dddac3b43af68f5034e3978f323871"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624288641123659
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7374795843149725
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 24
+file = "v024.png"
+sha256 = "77f0ceb9b3385765a513b0d4d57e2cb221dddac3b43af68f5034e3978f323871"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9513993584328784
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.951, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 24
+file = "v024.png"
+sha256 = "77f0ceb9b3385765a513b0d4d57e2cb221dddac3b43af68f5034e3978f323871"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08887380117726884
+distance = 0.10426033103627058
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 24
+file = "v024.png"
+sha256 = "77f0ceb9b3385765a513b0d4d57e2cb221dddac3b43af68f5034e3978f323871"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 24
+file = "v024.png"
+sha256 = "77f0ceb9b3385765a513b0d4d57e2cb221dddac3b43af68f5034e3978f323871"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 24
+file = "v024.png"
+sha256 = "77f0ceb9b3385765a513b0d4d57e2cb221dddac3b43af68f5034e3978f323871"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2320115235188858
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 25
+file = "v025.png"
+sha256 = "7de5b8a5d19b9837000281d4b364cf60ae086832cd2801b096d7415fd5dcb69d"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6624288641123659
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7369496196298919
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 25
+file = "v025.png"
+sha256 = "7de5b8a5d19b9837000281d4b364cf60ae086832cd2801b096d7415fd5dcb69d"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9557892640139051
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.956, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 25
+file = "v025.png"
+sha256 = "7de5b8a5d19b9837000281d4b364cf60ae086832cd2801b096d7415fd5dcb69d"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.08225344134232976
+distance = 0.0976317496234976
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 25
+file = "v025.png"
+sha256 = "7de5b8a5d19b9837000281d4b364cf60ae086832cd2801b096d7415fd5dcb69d"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 25
+file = "v025.png"
+sha256 = "7de5b8a5d19b9837000281d4b364cf60ae086832cd2801b096d7415fd5dcb69d"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 25
+file = "v025.png"
+sha256 = "7de5b8a5d19b9837000281d4b364cf60ae086832cd2801b096d7415fd5dcb69d"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2346340652543353
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 26
+file = "v026.png"
+sha256 = "051839971b537b0e85964ae0e8394d6a70d7529c70bff8398621fe25744e742f"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6625395228944146
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7322907482619567
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 26
+file = "v026.png"
+sha256 = "051839971b537b0e85964ae0e8394d6a70d7529c70bff8398621fe25744e742f"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9504600617163141
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.950, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 26
+file = "v026.png"
+sha256 = "051839971b537b0e85964ae0e8394d6a70d7529c70bff8398621fe25744e742f"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.09024973249775156
+distance = 0.10528571976563705
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 26
+file = "v026.png"
+sha256 = "051839971b537b0e85964ae0e8394d6a70d7529c70bff8398621fe25744e742f"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 26
+file = "v026.png"
+sha256 = "051839971b537b0e85964ae0e8394d6a70d7529c70bff8398621fe25744e742f"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 26
+file = "v026.png"
+sha256 = "051839971b537b0e85964ae0e8394d6a70d7529c70bff8398621fe25744e742f"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23156428698674467
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 27
+file = "v027.png"
+sha256 = "3969624179aa16632a3b739e79be24ccbe569245905ab5c0c169571895b62a6e"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6632065119612479
+chroma_high = 0.14001148120070359
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7329917470044951
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 27
+file = "v027.png"
+sha256 = "3969624179aa16632a3b739e79be24ccbe569245905ab5c0c169571895b62a6e"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9557596170300248
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-2.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-2.png`: similarity 0.956, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 27
+file = "v027.png"
+sha256 = "3969624179aa16632a3b739e79be24ccbe569245905ab5c0c169571895b62a6e"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.07875481022048789
+distance = 0.0937722931836323
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 27
+file = "v027.png"
+sha256 = "3969624179aa16632a3b739e79be24ccbe569245905ab5c0c169571895b62a6e"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 27
+file = "v027.png"
+sha256 = "3969624179aa16632a3b739e79be24ccbe569245905ab5c0c169571895b62a6e"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 27
+file = "v027.png"
+sha256 = "3969624179aa16632a3b739e79be24ccbe569245905ab5c0c169571895b62a6e"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23485113948086322
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 28
+file = "v028.png"
+sha256 = "254d899cc262da5430e5cbc40b192ba144afbd5a12d0f0c98a9834a35cb359b9"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.1303843328905876
+lightness_high = 0.6628526926354659
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7074281777405197
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 28
+file = "v028.png"
+sha256 = "254d899cc262da5430e5cbc40b192ba144afbd5a12d0f0c98a9834a35cb359b9"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+ssim = 0.9521904269998388
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+findings = ["report near_duplicate: nearly the same as `forest-giant-body-1.png`: similarity 0.952, at or above 0.950, a starting line that is the builder's guess"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 28
+file = "v028.png"
+sha256 = "254d899cc262da5430e5cbc40b192ba144afbd5a12d0f0c98a9834a35cb359b9"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.0923907818711052
+distance = 0.10888531100583711
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 28
+file = "v028.png"
+sha256 = "254d899cc262da5430e5cbc40b192ba144afbd5a12d0f0c98a9834a35cb359b9"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 28
+file = "v028.png"
+sha256 = "254d899cc262da5430e5cbc40b192ba144afbd5a12d0f0c98a9834a35cb359b9"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 28
+file = "v028.png"
+sha256 = "254d899cc262da5430e5cbc40b192ba144afbd5a12d0f0c98a9834a35cb359b9"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.23381096291366515
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 29
+file = "v029.png"
+sha256 = "9c2af5c1e5705c426f07d15516abc40a533a1d1e1b39af560752422065e80771"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+weight = 105856110.0
+lightness_low = 0.12835742994051957
+lightness_high = 0.6624288641123659
+chroma_high = 0.13997525976378222
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.7216890456299594
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 29
+file = "v029.png"
+sha256 = "9c2af5c1e5705c426f07d15516abc40a533a1d1e1b39af560752422065e80771"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.9488333424091175
+masters_hash = "d41dccd6f781c0cb"
+nearest = "forest-giant-body-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 29
+file = "v029.png"
+sha256 = "9c2af5c1e5705c426f07d15516abc40a533a1d1e1b39af560752422065e80771"
+critic = "halo"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+edge_share = 0.007291832280630755
+compared = 1.0
+lightness = 0.07881679039499485
+distance = 0.09373383084167163
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 29
+file = "v029.png"
+sha256 = "9c2af5c1e5705c426f07d15516abc40a533a1d1e1b39af560752422065e80771"
+critic = "geometry"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "report"
+area = 415122.0
+box_width = 1323.0
+box_height = 508.0
+fill = 0.6176638634456407
+feet_line = 524.0
+edge_touch = 0.0
+stray = 2.4089303867296844e-6
+pieces = 2.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1360 by 544", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 29
+file = "v029.png"
+sha256 = "9c2af5c1e5705c426f07d15516abc40a533a1d1e1b39af560752422065e80771"
+critic = "cast"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+overlap = 0.6497020854021847
+cast_hash = "e73d068c9301bfac"
+nearest = "forest-giant-head-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-15"
+variant = 29
+file = "v029.png"
+sha256 = "9c2af5c1e5705c426f07d15516abc40a533a1d1e1b39af560752422065e80771"
+critic = "ground"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+figure = 0.2305252725703346
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-15"
+variant = 17
+master = "bt-forest-giant-body-fill-1.png"
+why = "of the takes painted from the corrected cut (14 on), rendered asleep with the neck lowered: the moss and its flowers continue over the shoulder behind the neck (takes 16 and 18 leave a darker band); 1% grey, seam 3.9"
