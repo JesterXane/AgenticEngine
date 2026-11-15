@@ -594,3 +594,40 @@ fn the_underline_is_in_the_ui_sources() {
     let (ui, _, _) = field_screen(name_field());
     assert!(ui.sources().contains(&(ATLAS, sprite(3, 3).source)));
 }
+
+// The fields' areas ahead of time (owner's answer, 2026-11-15, "Track G, text input as built,
+// and the web keyboard", 2): the game gives them to the host every frame, so the web's canvas
+// can focus its hidden input inside the tap itself, which iPhones need to open the keyboard.
+
+#[test]
+fn the_fields_a_tap_could_start_are_listed_ahead_of_time() {
+    let mut ui = ui();
+    assert!(ui.text_field_areas().is_empty(), "no screen");
+    let screen = ui.add_screen(ScreenSpec::default());
+    let root = ui.root(screen);
+    let place = |spec: Spec, y: f64| {
+        spec.at((0.0, 0.0), (10.0, y))
+            .size(Length::Px(100.0), Length::Px(20.0))
+    };
+    let first = ui.add(root, place(name_field(), 10.0));
+    ui.add(root, place(Spec::button("Not a field"), 40.0));
+    let hidden = ui.add(root, place(name_field().hidden(), 70.0));
+    ui.add(root, place(name_field().disabled(), 100.0));
+    let second = ui.add(root, place(name_field(), 130.0));
+    ui.open(screen);
+    step(&mut ui, &mut map(), &fonts(), &[]);
+    let area = |y: f64| TextArea {
+        x: 10.0,
+        y,
+        width: 100.0,
+        height: 20.0,
+    };
+    assert_eq!(ui.text_field_areas(), [area(10.0), area(130.0)]);
+    let _ = (first, hidden, second);
+
+    // Under another screen they can't be tapped.
+    let over = ui.add_screen(ScreenSpec::default());
+    ui.open(over);
+    step(&mut ui, &mut map(), &fonts(), &[]);
+    assert!(ui.text_field_areas().is_empty());
+}

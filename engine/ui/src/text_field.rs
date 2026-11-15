@@ -57,6 +57,33 @@ impl Ui {
         })
     }
 
+    /// Where a tap could start editing a field, ahead of time: the top screen's shown, enabled
+    /// text fields, as last laid out, in tree order. The game gives these to the host every
+    /// frame (`Game::text_field_areas`), so on the web the canvas focuses its hidden input
+    /// inside the tap itself, which an iPhone needs to open its keyboard (`DECISIONS.md`,
+    /// 2026-11-15, "Track G, text input as built, and the web keyboard", answer 2).
+    pub fn text_field_areas(&self) -> Vec<TextArea> {
+        let Some(top) = self.top() else {
+            return Vec::new();
+        };
+        self.tree(top)
+            .into_iter()
+            .filter(|&id| {
+                let node = self.node(id);
+                node.shown && node.spec.enabled && matches!(node.spec.kind, Kind::TextField { .. })
+            })
+            .map(|id| {
+                let rect = self.node(id).rect;
+                TextArea {
+                    x: rect.x,
+                    y: rect.y,
+                    width: rect.width,
+                    height: rect.height,
+                }
+            })
+            .collect()
+    }
+
     /// Focuses a text field and starts editing it, caret at the end, as activating it would,
     /// for a game that wants typing to begin at once (a name screen). Nothing for a widget that
     /// isn't a focusable text field. No event is reported.

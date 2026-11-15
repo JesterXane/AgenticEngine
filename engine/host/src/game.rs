@@ -247,4 +247,13 @@ pub trait Game: 'static {
     fn text_input(&self) -> Option<TextArea> {
         None
     }
+
+    /// Where a tap could start editing a text field, in logical pixels, ahead of time (none by
+    /// default). Read every frame. On the web the canvas's own tap handler focuses the hidden
+    /// input when a tap lands on one, inside the tap, which an iPhone needs before it opens its
+    /// keyboard (`DECISIONS.md`, 2026-11-15, "Track G, text input as built, and the web
+    /// keyboard", answer 2). A game with M1 text fields passes `Ui::text_field_areas()` on.
+    fn text_field_areas(&self) -> Vec<TextArea> {
+        Vec::new()
+    }
 }

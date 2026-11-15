@@ -64,6 +64,8 @@ Step 5, the composition (**Decided** 2026-11-15, `DECISIONS.md`, "Track G, text 
 - **The caret** sits inside the composition where the input method puts it (its caret's start), and is hidden while the input method hides it (winit's `Ime::Preedit` with no cursor, "the cursor should be hidden", winit-core 0.31.0-beta.4 `src/event.rs`).
 - Natively on Windows this is the only place a composition shows: winit hides the system's own composition window (winit-win32 0.31.0-beta.4, `src/event_loop.rs`, `WM_IME_SETCONTEXT` clears `ISC_SHOWUICOMPOSITIONWINDOW`).
 
+Step 6, the fields' areas ahead of time (**Decided** 2026-11-15, same row, answer 2): `Ui::text_field_areas()` lists the top screen's shown, enabled text fields as `TextArea`s, as last laid out, in tree order: where a tap could start editing. The game returns them from `Game::text_field_areas` every frame, so on the web the canvas's tap handler can focus the hidden input inside the tap (`docs/spec/host.md`). Test: `the_fields_a_tap_could_start_are_listed_ahead_of_time` (written first; 27 of 27 natively and in Node, 2026-11-15).
+
 Mine, not asked:
 - **The underline is always a second scene piece,** shown only while something is composed, so composing never rebuilds the screen.
 - **The look comes with the field** (`TextFieldLook { text, caret, caret_width, underline, underline_height }`), not in `Theme`, so the themes games already build (harvest-1621's, minds-village's) don't change.
