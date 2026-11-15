@@ -10,8 +10,9 @@ use engine_ecs::world::World;
 use engine_map::Map;
 use engine_minds::entropy::FixedEntropy;
 use engine_minds::places::Whereabouts;
+use engine_minds::senses::Census;
 use engine_minds::setup::{Built, Documents, Loaded, WorldSettings};
-use engine_minds::standing::{Eyes, Ground, Standing};
+use engine_minds::standing::{Eyes, Standing};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -77,8 +78,11 @@ fn placed(world: &mut World) -> Vec<(Whereabouts, Option<Standing>)> {
 #[test]
 fn a_world_built_on_a_map_holds_the_map_as_the_minds_read_it() {
     let Built { world, .. } = built_on_map();
+    // The census carries it, for perceiving.
     let ground = world
-        .resource::<Ground>()
+        .resource::<Census>()
+        .unwrap()
+        .ground()
         .expect("the world has the ground");
     assert_eq!((ground.cols(), ground.rows()), (256, 192));
     assert_eq!(ground.eyes(), EYES);
@@ -87,7 +91,7 @@ fn a_world_built_on_a_map_holds_the_map_as_the_minds_read_it() {
 #[test]
 fn every_mind_stands_on_open_ground_in_its_home() {
     let Built { world, minds } = built_on_map();
-    let ground = world.resource::<Ground>().unwrap();
+    let ground = world.resource::<Census>().unwrap().ground().unwrap();
     assert_eq!(minds.len(), 50);
     let mut cells = Vec::new();
     for mind in &minds {
@@ -121,7 +125,7 @@ fn every_mind_stands_on_open_ground_in_its_home() {
 fn a_named_thing_stands_where_the_map_has_it_and_the_rest_in_their_home() {
     let Built { mut world, .. } = built_on_map();
     let everything = placed(&mut world);
-    let ground = world.resource::<Ground>().unwrap();
+    let ground = world.resource::<Census>().unwrap().ground().unwrap();
     let map = kept();
     // Everything with a whereabouts stands somewhere, in its home's named place.
     assert!(everything.len() > 50, "{}", everything.len());
@@ -168,7 +172,7 @@ fn a_world_built_without_a_map_has_no_ground_and_nobody_stands_anywhere() {
     let Built { mut world, .. } = village()
         .build(FixedEntropy::new(1), &WorldSettings::default())
         .unwrap();
-    assert!(world.resource::<Ground>().is_none());
+    assert!(world.resource::<Census>().unwrap().ground().is_none());
     assert!(
         placed(&mut world)
             .iter()

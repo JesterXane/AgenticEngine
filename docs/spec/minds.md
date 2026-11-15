@@ -2197,7 +2197,7 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 
 ## The walkable village, map build 3, second part: a world built on a map (`setup`)
 
-**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands"). `Loaded::on_map(map, eyes)` puts the worlds a `Loaded` builds on a game's map; `build` then gives the world the `Ground` as a resource and every named entity with a home a `Standing`, facing south. A `Loaded` with no map builds as before: no ground, and nobody stands anywhere. Nothing reads the standings yet.
+**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands"). `Loaded::on_map(map, eyes)` puts the worlds a `Loaded` builds on a game's map; `build` then gives every named entity with a home a `Standing`, facing south, and the world's `Census` carries the `Ground` (third part, below; at first the ground was a resource of its own). A `Loaded` with no map builds as before: no ground, and nobody stands anywhere. Nothing reads the standings yet.
 
 **Where each stands at the start** (`OnMap`, `Loaded::map`; `OnMap::spot(name)`):
 - **A named thing the map has** (the bakery, the farmhouse) stands in the middle of it. If that middle isn't in the thing's home, the map is refused.
@@ -2207,6 +2207,24 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 **Mine, not asked (say if any should be otherwise):** the spread as the default start; facing south at the start; a thing standing at its middle. The owner's start states (routines build 3) are where a game will be able to say an NPC's own start spot; until then this is what the start document's home gives.
 
 **Tests** (`tests/on_map.rs`, 6, on the showcase village's documents and the kept map): the world holds the ground; all fifty minds stand on open ground in their home, mid-cell, no two on a cell; every placed entity stands in its home and the bakery at its stall's middle; the same spots whatever the seed; no ground and no standings without a map; and a map refused for a home with no room (the orchard unmarked) and for a place the geography lacks. They did not build before the code existed.
+
+## The walkable village, map build 3, third part: perceiving by the eyes (`senses`, `standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 3, where a mind stands", "map builds 3 and 4" and "trees block sight"). In a world on a map, a mind with a `Standing` perceives what its eyes see, whatever region it is in: what stands within the cone and reach of its eyes or close by, with nothing that can't be seen through between. What has no standing isn't seen by it. A mind with no standing, and every mind in a world with no map, perceives its region as before. What is perceived is ranked and capped as before (a player first, then by regard, 16 at most), and perceiving still teaches a mind what it perceives and the region it is in.
+
+- **The census carries the ground:** `Census::with_ground(ground)`, `Census::ground()`. `setup::build` puts it there for a world on a map. `take_census` notes where each counted entity stands.
+- **A spot inside a solid thing counts as the thing:** `Ground::sees` looks at the thing's nearest point, so the bakery, standing in its stall's middle, is seen by the stall's near side. A spot in a wood is not: only a solid thing is a thing.
+
+**Mine, not asked (say if any should be otherwise):**
+- **The ground travels in the census,** not as a resource of its own. A system here can't take a resource a world may not have, and every system that perceives already reads the census.
+- **On a map, region no longer limits what is seen.** A mind in the mill sees into the market if its eyes reach. What a mind does with others it perceives (acts, joining in, moods catching, witnessing) is unchanged for now and still goes by region where it did; the parts after this change those.
+- **A mind on a map with no standing perceives its region,** so a game can place minds on a map one at a time.
+
+**Not built:** a mind's region following from where it stands (open country as no place); walking; hearing; breaking off part-way.
+
+**The showcase village and the harness are not on a map yet,** so nothing they do changes.
+
+**Tests** (`tests/seeing.rs`, 5): a mind seeing ahead and close by, not behind a house or to its side, and into another region, and learning whom it sees; a stall seen by its near side, and not from afar; a wood hiding what is beyond it; nothing without a standing seen on a map, and a mind without one going by its region; and a census with and without a ground. They did not build before the code existed. `tests/standing.rs`'s building test changed with the rule: a spot inside the mill house is now seen from beside it, by the house's near side, and still not from across the map.
 
 ## Open
 

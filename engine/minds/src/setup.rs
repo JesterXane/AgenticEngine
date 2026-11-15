@@ -407,7 +407,6 @@ impl Loaded {
         }
         world.insert_resource(self.episodes);
         world.insert_resource(self.events.clone());
-        world.insert_resource(Census::default());
         world.insert_resource(MoodsCaught::default());
         world.insert_resource(Holding::default());
         world.insert_resource(TierTable::default());
@@ -418,10 +417,11 @@ impl Loaded {
         world.insert_resource(self.numbers.clone());
         world.insert_resource(self.feelings.clone());
         install_tiers(&mut world);
-        // The ground, in a world built on a map.
-        if let Some(on_map) = &self.map {
-            world.insert_resource(on_map.ground.clone());
-        }
+        // The census, which in a world built on a map carries the ground, for perceiving.
+        world.insert_resource(match &self.map {
+            Some(on_map) => Census::with_ground(on_map.ground.clone()),
+            None => Census::default(),
+        });
         // Where an entity of this name stands at the start, facing south.
         let standing = |name: &str| {
             self.map

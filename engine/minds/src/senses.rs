@@ -28,6 +28,7 @@ use crate::gossip::ChattedAt;
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::places::Whereabouts;
 use crate::relationships::Relationships;
+use crate::standing::{Ground, Standing};
 
 /// The set the perception and event systems go in, for `in_set`, `after` and `before`.
 pub const SENSES_SET: &str = "minds.senses";
@@ -188,6 +189,11 @@ impl Present {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Census {
     present: Vec<Present>,
+    /// Where each of `present` stands, in a world on a map, in the same order.
+    stands: Vec<Option<Standing>>,
+    /// The map's ground, in a world built on one: then a mind with a standing perceives what
+    /// its eyes see (the walkable village, map build 3).
+    ground: Option<Ground>,
     /// What each mind counted shows of itself, in the order counted.
     showing: Vec<(Entity, Shown)>,
     /// What the minds awake in each region are doing, for the regions that have any.
@@ -245,6 +251,20 @@ impl Shown {
 }
 
 impl Census {
+    /// A census for a world on a map: minds with a standing perceive by their eyes on this
+    /// ground.
+    pub fn with_ground(ground: Ground) -> Census {
+        Census {
+            ground: Some(ground),
+            ..Census::default()
+        }
+    }
+
+    /// The map's ground, in a world built on one.
+    pub fn ground(&self) -> Option<&Ground> {
+        self.ground.as_ref()
+    }
+
     /// Everything counted, in the order the ECS visits it, which is the fixed order.
     pub fn all(&self) -> &[Present] {
         &self.present
@@ -330,6 +350,7 @@ type Counted<'a> = (
     Has<Player>,
     Has<Asleep>,
     Has<ChattedAt>,
+    Option<&'a Standing>,
 );
 
 /// Refills the [`Census`] with everything that has a [`Whereabouts`].
@@ -338,8 +359,10 @@ type Counted<'a> = (
 /// read the census, and **without tick rates**: it has to see every chunk every step.
 pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
     census.present.clear();
+    census.stands.clear();
     things.for_each(
-        |(entity, whereabouts, number, kind, player, asleep, gossips)| {
+        |(entity, whereabouts, number, kind, player, asleep, gossips, standing)| {
+            census.stands.push(standing.copied());
             census.present.push(Present {
                 entity,
                 region: whereabouts.0,
@@ -393,10 +416,17 @@ type Perceiver<'a> = (
     &'a mut Percepts,
     Option<&'a Relationships>,
     Option<&'a mut KnownEntities>,
+    Option<&'a Standing>,
 );
 
 /// Fills every awake NPC's [`Percepts`] with what shares its region, and makes what it perceives,
 /// and the region itself, known to it.
+///
+/// In a world on a map (the census has a [`Ground`]), an NPC with a [`Standing`] perceives
+/// instead what its eyes see, whatever region it is in: what stands within its eyes' cone and
+/// reach or close by, with nothing that can't be seen through between (decided Nov 15,
+/// `DECISIONS.md`, "map build 3, where a mind stands"). What has no standing is not seen by it.
+/// An NPC with no standing still perceives its region.
 ///
 /// A game adds it to a step phase as `perceive.in_set(SENSES_SET).after("take_census")`. It may
 /// be given tick rates. It needs the [`Census`] and [`EntityNumbers`] resources. To be perceived,
@@ -405,42 +435,55 @@ type Perceiver<'a> = (
 /// [`KnownEntities`] are used if it has them.
 pub fn perceive(census: Res<Census>, numbers: Res<EntityNumbers>, mut npcs: Query<Perceiver<'_>>) {
     let mut ranked: Vec<(bool, f32, Percept)> = Vec::new();
-    npcs.for_each(|(npc, whereabouts, percepts, relationships, known)| {
-        let region = whereabouts.0;
-        ranked.clear();
-        ranked.extend(
-            census
-                .in_region(region)
-                .filter(|present| present.entity != npc && present.perceivable())
-                .map(|present| {
-                    let regard = relationships
-                        .and_then(|relationships| relationships.toward(present.entity))
-                        .map_or(0.0, |regard| regard.trust + regard.affection + regard.fear);
-                    let percept = Percept {
-                        entity: present.entity,
-                        number: present.number,
-                        kind: present.kind,
-                        player: present.player,
-                    };
-                    (present.player, regard, percept)
-                }),
-        );
-        // The player first, then by regard. A stable sort keeps the fixed order among equals.
-        ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+    npcs.for_each(
+        |(npc, whereabouts, percepts, relationships, known, standing)| {
+            let region = whereabouts.0;
+            ranked.clear();
+            // By the eyes on a map, by the region otherwise.
+            let eyes = census.ground.as_ref().zip(standing);
+            ranked.extend(
+                census
+                    .present
+                    .iter()
+                    .zip(&census.stands)
+                    .filter(|(present, stands)| match eyes {
+                        Some((ground, standing)) => {
+                            stands.is_some_and(|stands| ground.sees(standing, stands.at()))
+                        }
+                        None => present.region == region,
+                    })
+                    .map(|(present, _)| present)
+                    .filter(|present| present.entity != npc && present.perceivable())
+                    .map(|present| {
+                        let regard = relationships
+                            .and_then(|relationships| relationships.toward(present.entity))
+                            .map_or(0.0, |regard| regard.trust + regard.affection + regard.fear);
+                        let percept = Percept {
+                            entity: present.entity,
+                            number: present.number,
+                            kind: present.kind,
+                            player: present.player,
+                        };
+                        (present.player, regard, percept)
+                    }),
+            );
+            // The player first, then by regard. A stable sort keeps the fixed order among equals.
+            ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
 
-        percepts.clear();
-        for &(_, _, percept) in ranked.iter().take(MAX_PERCEPTS) {
-            percepts.push(percept);
-        }
-        if let Some(known) = known {
-            if let Some(number) = numbers.of_region(region) {
-                known.learn(number);
+            percepts.clear();
+            for &(_, _, percept) in ranked.iter().take(MAX_PERCEPTS) {
+                percepts.push(percept);
             }
-            for percept in percepts.iter() {
-                if let Some(number) = percept.number {
+            if let Some(known) = known {
+                if let Some(number) = numbers.of_region(region) {
                     known.learn(number);
                 }
+                for percept in percepts.iter() {
+                    if let Some(number) = percept.number {
+                        known.learn(number);
+                    }
+                }
             }
-        }
-    });
+        },
+    );
 }

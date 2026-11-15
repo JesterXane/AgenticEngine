@@ -91,6 +91,8 @@ pub struct Ground {
     /// Whether each cell blocks the eyes: its ground can't be seen through, or a solid thing
     /// stands on it.
     opaque: Vec<bool>,
+    /// The solid things' rectangles: a corner cell and a size.
+    solids: Vec<((u32, u32), (u32, u32))>,
     /// The region each cell belongs to, or [`NOWHERE`].
     place: Vec<u8>,
     eyes: Eyes,
@@ -144,11 +146,18 @@ impl Ground {
                 );
             }
         }
+        let solids = map
+            .things()
+            .iter()
+            .filter(|thing| thing.solid)
+            .map(|thing| (thing.at, thing.size))
+            .collect();
         Ok(Ground {
             cols: map.cols(),
             rows: map.rows(),
             open,
             opaque,
+            solids,
             place,
             eyes,
         })
@@ -212,8 +221,31 @@ impl Ground {
     }
 
     /// Whether `who` can see a spot: it is within the eyes' nearness, or within their reach and
-    /// their cone ahead; and nothing blocks the way.
+    /// their cone ahead; and nothing blocks the way. A spot inside a solid thing is seen when
+    /// the thing's near side is: its middle is behind its own wall.
     pub fn sees(&self, who: &Standing, what: (f32, f32)) -> bool {
+        let inside = self.solids.iter().find(|((x, y), (wide, tall))| {
+            what.0 >= *x as f32
+                && what.1 >= *y as f32
+                && what.0 < (x + wide) as f32
+                && what.1 < (y + tall) as f32
+        });
+        let what = match inside {
+            Some(&(at, size)) => Self::nearest(who, at, size),
+            None => what,
+        };
+        self.sees_spot(who, what)
+    }
+
+    /// The point of a rectangle of cells nearest to where `who` stands.
+    fn nearest(who: &Standing, at: (u32, u32), size: (u32, u32)) -> (f32, f32) {
+        (
+            who.at.0.clamp(at.0 as f32, (at.0 + size.0) as f32 - 0.001),
+            who.at.1.clamp(at.1 as f32, (at.1 + size.1) as f32 - 0.001),
+        )
+    }
+
+    fn sees_spot(&self, who: &Standing, what: (f32, f32)) -> bool {
         let (across, down) = (what.0 - who.at.0, what.1 - who.at.1);
         let far = sqrt(f64::from(across * across + down * down)) as f32;
         let in_view = if far <= self.eyes.near {
@@ -233,10 +265,6 @@ impl Ground {
     /// point is in view. A solid thing's middle is behind its own wall; its near side is what
     /// is seen.
     pub fn sees_thing(&self, who: &Standing, at: (u32, u32), size: (u32, u32)) -> bool {
-        let nearest = (
-            who.at.0.clamp(at.0 as f32, (at.0 + size.0) as f32 - 0.001),
-            who.at.1.clamp(at.1 as f32, (at.1 + size.1) as f32 - 0.001),
-        );
-        self.sees(who, nearest)
+        self.sees_spot(who, Self::nearest(who, at, size))
     }
 }

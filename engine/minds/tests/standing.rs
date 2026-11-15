@@ -205,12 +205,15 @@ fn a_building_blocks_the_eyes_and_water_and_a_bench_do_not() {
     assert!(ground.sees(&who, (5.5, 6.5)), "in front of it");
     // Two rows south of it the way east is clear.
     assert!(ground.sees(&standing((3.5, 9.5), EAST), (12.5, 9.5)));
-    // Nor does being close by see through a wall: across the house's narrow end.
+    // A spot inside the house counts as the house, seen by its near side (map build 3, third
+    // part): from beside it, whichever way the eyes face, since its wall is close by; and from
+    // across the map, not.
     let beside = standing((5.5, 6.5), SOUTH);
     assert!(
-        !ground.sees(&beside, (7.4, 6.5)),
-        "a point inside the house"
+        ground.sees(&beside, (7.4, 6.5)),
+        "a point inside the house, its wall at hand"
     );
+    assert!(!ground.sees(&standing((30.0, 6.5), EAST), (7.4, 6.5)));
     // Across the pond there is nothing to block.
     let shore = standing((16.5, 21.5), EAST);
     assert!(ground.sees(&shore, (23.5, 21.5)));
