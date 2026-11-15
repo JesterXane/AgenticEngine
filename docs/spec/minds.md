@@ -2130,7 +2130,13 @@ A game adds `catch_moods.in_set(feelings).after("settle_feelings")`, **without t
 
 **Not in the showcase village yet (mine, not asked).** Turning it on there changes what its villagers do, which moves every moment of seed 1's run and so every still and caption of step 2d's demo document. The village's acts get the key when its stills are next taken, after the parts the owner asked for on Nov 15 are in. Until then the engine has the rule and the village plays as before.
 
-**Not measured:** how long villagers are held in a long run, and what that does to the village (a frightened villager who is being comforted cannot leave; a quarrel holds the one set on).
+**Measured in the harness's village, Nov 15** (three game hours, seeds 1, 2 and 3, one run each, so indications; the village's documents with `holds` added to comfort, share food, quarrel, make up and mediate, against the same documents without; a measuring file that is not committed):
+- **Villagers are held about 1% of their time:** about 600 holds a run, 5,500 to 6,200 mind-seconds of 540,000, half of it while walking. The longest single hold was 19, 200 and 35 seconds.
+- **The village changes far more than that.** In seed 1 villagers walked 28,900 legs where they had walked 23,124, while setting off 6,999 times against 8,354: journeys were longer. They ate 2,520 times against 3,145, rested 1,241 against 1,760, worked 1,451 against 2,076 and talked 6,439 against 9,418, and ended less rested (0.13 against 0.31), less busy (0.13 against 0.38) and less cheerful (0.28 against 0.56). Seed 2 moved the same way; seed 3 ended more cheerful (0.44 against 0.25) and a little better fed. Quarrels were 63 against 77, 156 against 32, and 47 against 26.
+- **It is not a fault in the rule:** no leg of any walk took more than a second longer than its planned time plus the time it was held, and an act that holds but that nobody ever chooses changes nothing at all in a run.
+- **Why the journeys lengthen was not established.** Acts that used to come to nothing now land, with their memories and their feelings about the place, and that is the likely route; it was not traced.
+- **So the village's numbers will want tuning again when the key goes into its documents,** as they did in build 10.
+
 
 **Tests** (`tests/holding.rs`, 7): the key read, absent and false; the two problems; a villager who would follow four others out staying while a word is had with him, and going where the act does not hold; a walker walking on as before where it does not; a walker held for an act's eight seconds arriving eight seconds late, with the act landed on him; a walker held by two overlapping acts until the second is done; and nothing marked and no time kept where no act holds. They did not build before the code existed. `tests/setup.rs` counts twenty-four systems.
 
