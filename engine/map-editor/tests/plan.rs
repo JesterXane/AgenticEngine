@@ -4,7 +4,7 @@
 //! steps that lay ground, mark named places and put things down. `lay_out` turns it into a
 //! map; `picture` draws a map small.
 
-use engine_map::Map;
+use engine_map::{Door, Map, Side};
 use engine_map_editor::plan::{Picture, lay_out, picture, sheet};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -191,6 +191,106 @@ fn a_thing_may_be_given_its_own_name() {
     );
 }
 
+/// A building with an inside (map build 5; `DECISIONS.md`, Nov 15, "map build 5, insides": "Thin
+/// walls along cell edges"): its footprint is floor, walled along its outline but for its door.
+#[test]
+fn a_thing_may_have_an_inside_with_a_door() {
+    let map = laid(
+        r#"{ "do": "thing", "kind": "house", "at": [5, 5], "size": [3, 2],
+             "inside": { "door": ["south", 1] } },
+           { "do": "thing", "kind": "inn", "name": "inn", "at": [20, 10], "size": [4, 3],
+             "inside": { "door": ["west", 2] } },
+           { "do": "thing", "kind": "house", "at": [30, 5], "size": [3, 2] }"#,
+    );
+    let things = map.things();
+    assert_eq!(
+        things[0].inside,
+        Some(Door {
+            side: Side::South,
+            along: 1
+        })
+    );
+    assert_eq!(
+        things[1].inside,
+        Some(Door {
+            side: Side::West,
+            along: 2
+        })
+    );
+    assert_eq!(things[2].inside, None, "a thing without one has none");
+    // The first house's door opens from the middle of its south row, and it is walked inside.
+    assert_eq!(map.door_cell(0), Some((6, 6)));
+    assert_eq!(map.door_cell(1), Some((20, 12)));
+    assert!(map.walkable(6, 5) && map.walkable(6, 6));
+    assert!(!map.walkable(31, 5), "a house without an inside is solid");
+    assert!(map.wall_between((6, 5), (6, 4)), "its north side is walled");
+    assert!(
+        map.wall_between((5, 6), (5, 7)),
+        "so is its south side, but for the door"
+    );
+    assert!(!map.wall_between((6, 6), (6, 7)), "the door");
+    assert!(!map.wall_between((19, 12), (20, 12)), "the inn's door");
+    // The map writes the insides out and reads them back.
+    let read = Map::parse(&map.to_text()).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert_eq!(read, map);
+}
+
+/// An inside is refused in a plan where a map's document would refuse it, at the step's path.
+#[test]
+fn every_problem_in_an_inside_is_reported_where_a_map_would_report_it() {
+    let insides = [
+        // On a thing that isn't solid.
+        (
+            r#""solid": false, "inside": { "door": ["south", 0] }"#,
+            "inside",
+        ),
+        // Further along than its side is long: the house is 3 across.
+        (r#""inside": { "door": ["south", 3] }"#, "inside.door"),
+        // Further along than the west side, which is 2 down.
+        (r#""inside": { "door": ["west", 2] }"#, "inside.door"),
+        // A side that isn't one of the four.
+        (r#""inside": { "door": ["up", 0] }"#, "inside.door"),
+        // A door of another shape.
+        (r#""inside": { "door": "south" }"#, "inside.door"),
+        // An inside with no door.
+        (r#""inside": {}"#, "inside.door"),
+        // A key it doesn't know.
+        (
+            r#""inside": { "door": ["south", 0], "lock": true }"#,
+            "inside.lock",
+        ),
+        // Not an object at all.
+        (r#""inside": true"#, "inside"),
+    ];
+    for (inside, path) in insides {
+        let step = format!(
+            r#"{{ "do": "thing", "kind": "house", "at": [5, 5], "size": [3, 2], {inside} }}"#
+        );
+        let errors = lay_out(&plan(&step)).expect_err(inside);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.path == format!("steps[0].{path}")),
+            "nothing at steps[0].{path} for {inside}: {errors:#?}"
+        );
+        // A map's document with the same thing is refused at the same place in it.
+        let document = format!(
+            r#"{{ "tile": 1, "grounds": [{{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }}],
+                 "ground": ["gggggggggg", "gggggggggg", "gggggggggg", "gggggggggg", "gggggggggg",
+                            "gggggggggg", "gggggggggg", "gggggggggg", "gggggggggg", "gggggggggg"],
+                 "things": [{{ "name": "house_1", "kind": "house", "at": [5, 5], "size": [3, 2],
+                               {inside} }}] }}"#
+        );
+        let refused = Map::parse(&document).expect_err(inside);
+        assert!(
+            refused
+                .iter()
+                .any(|error| error.path == format!("things[0].{path}")),
+            "the map's document doesn't refuse {inside} at things[0].{path}: {refused:#?}"
+        );
+    }
+}
+
 // --- problems ---
 
 #[test]
@@ -280,6 +380,55 @@ fn a_map_is_drawn_small_a_few_pixels_a_cell() {
         grass,
         "inside it the ground shows"
     );
+}
+
+/// A building with an inside is drawn as its floor, with a dark line along each walled edge of
+/// its outline and a gap at its door, so it reads differently from a solid block.
+#[test]
+fn a_building_with_an_inside_is_drawn_with_its_walls_and_its_door() {
+    let map = laid(
+        r#"{ "do": "thing", "kind": "house", "at": [5, 5], "size": [4, 3],
+             "inside": { "door": ["south", 1] } },
+           { "do": "thing", "kind": "house", "at": [20, 5], "size": [4, 3] }"#,
+    );
+    let scale = 4;
+    let small = picture(&map, scale);
+    let grass = pixel(&small, 0, 0);
+    // A solid house is one block of its colour, and the walls are drawn in it.
+    let wall = pixel(&small, 21 * scale + 1, 6 * scale + 1);
+    assert_eq!(pixel(&small, 20 * scale, 5 * scale), wall);
+    // Inside, away from the walls, is its floor: neither the block nor the grass.
+    let floor = pixel(&small, 6 * scale + 2, 6 * scale + 2);
+    assert!(floor != wall && floor != grass, "{floor:?}");
+    // Each cell along the outline is edged by the wall on its outer side only.
+    let (left, top, right, bottom) = (5 * scale, 5 * scale, 9 * scale - 1, 8 * scale - 1);
+    assert_eq!(pixel(&small, 6 * scale + 2, top), wall, "the north wall");
+    assert_eq!(
+        pixel(&small, 6 * scale + 2, top + 1),
+        floor,
+        "the floor under it"
+    );
+    assert_eq!(pixel(&small, left, 6 * scale + 2), wall, "the west wall");
+    assert_eq!(pixel(&small, left + 1, 6 * scale + 2), floor);
+    assert_eq!(pixel(&small, right, 6 * scale + 2), wall, "the east wall");
+    assert_eq!(pixel(&small, left, top), wall, "a corner");
+    assert_eq!(pixel(&small, 8 * scale + 2, bottom), wall, "the south wall");
+    // The door is a gap in the south wall: the floor runs to the building's edge there.
+    for px in 6 * scale..7 * scale {
+        assert_eq!(pixel(&small, px, bottom), floor, "the door at pixel {px}");
+    }
+    assert_eq!(
+        pixel(&small, 5 * scale + 2, bottom),
+        wall,
+        "west of the door"
+    );
+    assert_eq!(
+        pixel(&small, 7 * scale + 2, bottom),
+        wall,
+        "east of the door"
+    );
+    // Outside it the grass is untouched.
+    assert_eq!(pixel(&small, 6 * scale + 2, bottom + 1), grass);
 }
 
 #[test]

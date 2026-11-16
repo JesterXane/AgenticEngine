@@ -7,7 +7,7 @@
 //! [`ViewPort`] is the arithmetic of scrolling, zooming and the minimap. The window program
 //! draws what these hold and turns the mouse and keys into their calls.
 
-use engine_map::{Map, Thing};
+use engine_map::{Door, Map, Thing};
 
 pub mod app;
 pub mod plan;
@@ -313,6 +313,37 @@ impl Editor {
         self.map.clone().add_thing(thing.clone())?;
         self.touch();
         self.map.add_thing(thing).map(|_| ())
+    }
+
+    /// Puts a building with an inside down (map build 5; `DECISIONS.md`, Nov 15, "map build 5,
+    /// insides"): solid, its footprint floor, walled along its outline but for `door`. It is
+    /// named by its kind, as [`Editor::place`] names things, unless it is given a name. Refused
+    /// where it wouldn't fit, the name is taken, or the door is further along than its side is
+    /// long.
+    pub fn place_building(
+        &mut self,
+        name: Option<&str>,
+        kind: &str,
+        at: (u32, u32),
+        size: (u32, u32),
+        door: Door,
+    ) -> Result<String, String> {
+        if let Some(problem) = door.off_side(size) {
+            return Err(format!("its door {problem}"));
+        }
+        let thing = Thing {
+            name: name.map_or_else(|| self.fresh_name(kind), str::to_owned),
+            kind: kind.to_owned(),
+            at,
+            size,
+            solid: true,
+            inside: Some(door),
+        };
+        self.map.clone().add_thing(thing.clone())?;
+        self.touch();
+        let name = thing.name.clone();
+        self.map.add_thing(thing)?;
+        Ok(name)
     }
 
     /// The thing under a cell, to pick it up by.

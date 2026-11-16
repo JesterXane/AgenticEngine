@@ -876,8 +876,15 @@ impl App {
                 let place = map
                     .area_at(x, y)
                     .map_or("no place", |area| &map.areas()[usize::from(area)].name);
-                let thing = map.thing_at(x, y).map_or(String::new(), |thing| {
-                    format!(", {}", map.things()[thing].name)
+                let thing = map.thing_at(x, y).map_or(String::new(), |index| {
+                    let thing = &map.things()[index];
+                    match thing.inside {
+                        None => format!(", {}", thing.name),
+                        Some(door) if thing.door_cell() == Some((x, y)) => {
+                            format!(", {}, inside, door {}", thing.name, door.side.name())
+                        }
+                        Some(_) => format!(", {}, inside", thing.name),
+                    }
                 });
                 format!("cell {x}, {y}: {ground}, {place}{thing}")
             }

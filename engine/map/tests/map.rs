@@ -513,3 +513,56 @@ fn a_door_moves_with_its_building() {
     assert!(!map.wall_between((1, 2), (1, 3)));
     assert!(map.wall_between((2, 2), (2, 3)));
 }
+
+#[test]
+fn a_building_whose_door_is_off_its_side_is_not_put_down() {
+    let mut map = house();
+    let shed = Thing {
+        name: "barn".into(),
+        kind: "barn".into(),
+        at: (0, 4),
+        size: (2, 1),
+        solid: true,
+        inside: Some(Door {
+            side: Side::South,
+            along: 2,
+        }),
+    };
+    let problem = map.add_thing(shed.clone()).unwrap_err();
+    assert!(problem.contains("along"), "{problem}");
+    // At one cell along it fits.
+    let fine = Thing {
+        inside: Some(Door {
+            side: Side::South,
+            along: 1,
+        }),
+        ..shed
+    };
+    assert!(map.add_thing(fine).is_ok());
+    // The same check reads a door as a document writes it.
+    let read =
+        engine_map::read_inside(&engine_core::json::parse(r#"{ "door": ["west", 0] }"#).unwrap());
+    assert_eq!(
+        read,
+        Ok(Door {
+            side: Side::West,
+            along: 0
+        })
+    );
+    assert!(
+        Door {
+            side: Side::East,
+            along: 3
+        }
+        .off_side((4, 3))
+        .is_some()
+    );
+    assert_eq!(
+        Door {
+            side: Side::East,
+            along: 2
+        }
+        .off_side((4, 3)),
+        None
+    );
+}

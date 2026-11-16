@@ -133,6 +133,24 @@ pub struct Door {
     pub along: u32,
 }
 
+impl Door {
+    /// What is wrong with this door on a building of `size`, if it is further along than its
+    /// side is long; nothing if it is on its side.
+    pub fn off_side(self, size: (u32, u32)) -> Option<String> {
+        let long = match self.side {
+            Side::North | Side::South => size.0,
+            Side::East | Side::West => size.1,
+        };
+        (self.along >= long).then(|| {
+            format!(
+                "is {} cells along its {} side, which is {long} long",
+                self.along,
+                self.side.name()
+            )
+        })
+    }
+}
+
 impl Thing {
     /// The cell inside the building that its door opens from, if it has one.
     pub fn door_cell(&self) -> Option<(u32, u32)> {
@@ -729,7 +747,7 @@ impl Map {
                         let inside = match member(entry, "inside") {
                             None => Some(None),
                             Some(value) => {
-                                read_inside(&mut report, &join(&path, "inside"), value).map(Some)
+                                report_inside(&mut report, &join(&path, "inside"), value).map(Some)
                             }
                         };
                         let name = name.filter(|name| {
@@ -755,19 +773,8 @@ impl Map {
                                 );
                                 continue;
                             }
-                            let long = match door.side {
-                                Side::North | Side::South => size.0,
-                                Side::East | Side::West => size.1,
-                            };
-                            if door.along >= long {
-                                report.error(
-                                    join(&join(&path, "inside"), "door"),
-                                    format!(
-                                        "is {} cells along its {} side, which is {long} long",
-                                        door.along,
-                                        door.side.name()
-                                    ),
-                                );
+                            if let Some(problem) = door.off_side(size) {
+                                report.error(join(&join(&path, "inside"), "door"), problem);
                                 continue;
                             }
                         }
@@ -1081,6 +1088,17 @@ impl Map {
         {
             return Err("a thing needs a name, a kind and a size".into());
         }
+        if let Some(door) = thing.inside {
+            if !thing.solid {
+                return Err(format!(
+                    "{:?} has an inside, which is for a building, and isn't solid",
+                    thing.name
+                ));
+            }
+            if let Some(problem) = door.off_side(thing.size) {
+                return Err(format!("{:?}'s door {problem}", thing.name));
+            }
+        }
         if thing.at.0 + thing.size.0 > self.cols || thing.at.1 + thing.size.1 > self.rows {
             return Err(format!("{:?} would be off the map", thing.name));
         }
@@ -1099,7 +1117,8 @@ impl Map {
     }
 
     /// Puts a thing on the map, and gives its index. Refused if its name is taken, it would be
-    /// off the map, or it is solid and would share a cell with another solid thing.
+    /// off the map, or it is solid and would share a cell with another solid thing, or it
+    /// has an inside that isn't a solid building's or a door off its side.
     pub fn add_thing(&mut self, thing: Thing) -> Result<usize, String> {
         self.fits(&thing, None)?;
         self.things.push(thing);
@@ -1133,21 +1152,26 @@ fn size_of(ground: &Option<(u32, u32, Vec<u8>)>) -> Option<(u32, u32)> {
     ground.as_ref().map(|(cols, rows, _)| (*cols, *rows))
 }
 
-/// Reads a thing's `inside`: `{ "door": [side, along] }`. That the door is on its building's
-/// outline is checked with the building's size.
-fn read_inside(report: &mut Report, path: &str, value: &Json) -> Option<Door> {
+/// Reads a building's `inside` as a map document writes it, `{ "door": [side, along] }`: the
+/// door, or every problem in it, each at a path below the inside's own ("" for the inside
+/// itself, `door`, or a key it doesn't know) with what is wrong. Whether the door is on its
+/// building's side is [`Door::off_side`]. For the map document and for anything that reads an
+/// inside the same way, such as the map editor's plans.
+pub fn read_inside(value: &Json) -> Result<Door, Vec<(String, String)>> {
     let Some(entry) = value.as_object() else {
-        report.error(
-            path,
+        return Err(vec![(
+            String::new(),
             format!("has to be an object, and is {}", value.kind()),
-        );
-        return None;
+        )]);
     };
-    report.keys(path, entry, &["door"]);
-    let door_path = join(path, "door");
+    let mut problems: Vec<(String, String)> = entry
+        .iter()
+        .filter(|(key, _)| key != "door")
+        .map(|(key, _)| (key.clone(), "isn't a key an inside has".to_owned()))
+        .collect();
     let Some(door) = member(entry, "door") else {
-        report.error(door_path, "is missing");
-        return None;
+        problems.push(("door".into(), "is missing".into()));
+        return Err(problems);
     };
     let parts = door.as_array().filter(|parts| parts.len() == 2);
     let side = parts
@@ -1158,15 +1182,34 @@ fn read_inside(report: &mut Report, path: &str, value: &Json) -> Option<Door> {
         .filter(|along| *along < u64::from(MOST_CELLS))
         .map(|along| along as u32);
     match (side, along) {
-        (Some(side), Some(along)) => Some(Door { side, along }),
+        (Some(side), Some(along)) if problems.is_empty() => Ok(Door { side, along }),
+        (Some(_), Some(_)) => Err(problems),
         _ => {
-            report.error(
-                door_path,
+            problems.push((
+                "door".into(),
                 format!(
                     "has to be a side (north, east, south or west) and how many cells along it, such as [\"south\", 1], and is {}",
                     door.to_text()
                 ),
-            );
+            ));
+            Err(problems)
+        }
+    }
+}
+
+/// [`read_inside`], each problem reported at its path.
+fn report_inside(report: &mut Report, path: &str, value: &Json) -> Option<Door> {
+    match read_inside(value) {
+        Ok(door) => Some(door),
+        Err(problems) => {
+            for (below, message) in problems {
+                let at = if below.is_empty() {
+                    path.to_owned()
+                } else {
+                    join(path, &below)
+                };
+                report.error(at, message);
+            }
             None
         }
     }

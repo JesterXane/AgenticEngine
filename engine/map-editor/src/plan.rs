@@ -26,14 +26,16 @@
 //! - `blob` lays a ragged oval patch (a wood, a pond); the same `seed` lays the same patch.
 //! - `area` marks a rectangle of cells as a named place, adding the place if it is new.
 //! - `thing` puts a thing down, named by its kind as the editor names them unless it gives a
-//!   `name` of its own; it is one cell and solid unless it says otherwise.
+//!   `name` of its own; it is one cell and solid unless it says otherwise. A solid thing may
+//!   have an inside, `"inside": { "door": ["south", 1] }` (map build 5), refused where a map's
+//!   document would refuse it.
 //!
 //! [`lay_out`] turns a plan into a [`Map`]. [`picture`] draws a map small, a few pixels a
 //! cell, and [`sheet`] sets several pictures side by side for the owner to choose from.
 
 use engine_core::json::{self, Json};
 use engine_core::math::{atan2, sin};
-use engine_map::{Map, MapError};
+use engine_map::{Door, Map, MapError, Side, Thing};
 
 use crate::Editor;
 
@@ -186,7 +188,7 @@ pub fn lay_out(text: &str) -> Result<Map, Vec<MapError>> {
             "line" => &["do", "ground", "width", "points"],
             "blob" => &["do", "ground", "at", "radius", "seed"],
             "area" => &["do", "name", "at", "size"],
-            "thing" => &["do", "kind", "name", "at", "size", "solid"],
+            "thing" => &["do", "kind", "name", "at", "size", "solid", "inside"],
             _ => {
                 error(
                     &mut errors,
@@ -416,12 +418,33 @@ pub fn lay_out(text: &str) -> Result<Map, Vec<MapError>> {
                         "has to be true or false",
                     );
                 }
-                if let (Some(what), Some(place), Some(size), Some(solid), Some(own)) =
-                    (what, place, size, solid, own)
+                // A building's inside, refused where a map's document would refuse it.
+                let inside = match member(entry, "inside") {
+                    None => Some(None),
+                    Some(value) => {
+                        read_inside(&mut errors, &format!("{path}.inside"), value).map(Some)
+                    }
+                };
+                if let (Some(Some(door)), Some(solid), Some(size)) = (inside, solid, size) {
+                    if !solid {
+                        error(
+                            &mut errors,
+                            format!("{path}.inside"),
+                            "is for a building, which is solid, and this thing isn't",
+                        );
+                    } else if let Some(problem) = door.off_side(size) {
+                        error(&mut errors, format!("{path}.inside.door"), problem);
+                    }
+                }
+                if let (Some(what), Some(place), Some(size), Some(solid), Some(own), Some(inside)) =
+                    (what, place, size, solid, own, inside)
                     && errors.len() == before
-                    && let Err(problem) = match own {
-                        Some(name) => editor.place_named(name, what, place, size, solid),
-                        None => editor.place(what, place, size, solid).map(|_| ()),
+                    && let Err(problem) = match (own, inside) {
+                        (own, Some(door)) => editor
+                            .place_building(own, what, place, size, door)
+                            .map(|_| ()),
+                        (Some(name), None) => editor.place_named(name, what, place, size, solid),
+                        (None, None) => editor.place(what, place, size, solid).map(|_| ()),
                     }
                 {
                     error(&mut errors, format!("{path}.at"), problem);
@@ -433,6 +456,24 @@ pub fn lay_out(text: &str) -> Result<Map, Vec<MapError>> {
         Ok(editor.map().clone())
     } else {
         Err(errors)
+    }
+}
+
+/// Reads a thing's `inside` with the map document's own reader, each problem at its path.
+fn read_inside(errors: &mut Vec<MapError>, path: &str, value: &Json) -> Option<Door> {
+    match engine_map::read_inside(value) {
+        Ok(door) => Some(door),
+        Err(problems) => {
+            for (below, message) in problems {
+                let at = if below.is_empty() {
+                    path.to_owned()
+                } else {
+                    format!("{path}.{below}")
+                };
+                error(errors, at, message);
+            }
+            None
+        }
     }
 }
 
@@ -546,15 +587,32 @@ pub fn ground_colour(name: &str, index: usize) -> [u8; 3] {
     OTHERS[index % OTHERS.len()]
 }
 
-/// The colour of a solid thing, of one that isn't, and of a named place's edge.
+/// The colour of a solid thing (and of a building's walls), of one that isn't, and of a named
+/// place's edge. A building's floor is the colour of a ground called floor.
 const SOLID: [u8; 3] = [92, 60, 44];
 const LOOSE: [u8; 3] = [170, 130, 100];
 const EDGE: [u8; 3] = [246, 240, 220];
 /// A sheet's own ground.
 const SHEET: [u8; 3] = [24, 26, 34];
 
+/// Which sides of a cell of a building with an inside its wall runs along (north, east, south,
+/// west): those on its outline, but for its door.
+fn walls_of(thing: &Thing, (x, y): (u32, u32)) -> [bool; 4] {
+    let (left, top) = thing.at;
+    let (right, bottom) = (left + thing.size.0 - 1, top + thing.size.1 - 1);
+    let door = thing.inside.map(|door| door.side);
+    let gap = |side: Side| thing.door_cell() == Some((x, y)) && door == Some(side);
+    [
+        y == top && !gap(Side::North),
+        x == right && !gap(Side::East),
+        y == bottom && !gap(Side::South),
+        x == left && !gap(Side::West),
+    ]
+}
+
 /// Draws a map small, `scale` pixels a cell: each ground in its colour, things over it, and a
-/// pale edge round each named place.
+/// pale edge round each named place. A building with an inside is its floor with a dark line
+/// along each walled edge of its outline, and a gap at its door.
 pub fn picture(map: &Map, scale: u32) -> Picture {
     let scale = scale.max(1);
     let (width, height) = (map.cols() * scale, map.rows() * scale);
@@ -574,17 +632,29 @@ pub fn picture(map: &Map, scale: u32) -> Picture {
                     colour = EDGE;
                 }
             }
+            // The sides of the cell a building's wall runs along: north, east, south, west.
+            let mut walled = [false; 4];
             if let Some(thing) = map.thing_at(x, y) {
-                colour = if map.things()[thing].solid {
-                    SOLID
-                } else {
+                let thing = &map.things()[thing];
+                colour = if !thing.solid {
                     LOOSE
+                } else if thing.inside.is_some() {
+                    walled = walls_of(thing, (x, y));
+                    ground_colour("floor", 0)
+                } else {
+                    SOLID
                 };
             }
+            let thick = (scale / 4).max(1);
             for py in y * scale..(y + 1) * scale {
                 for px in x * scale..(x + 1) * scale {
+                    let (across, down) = (px - x * scale, py - y * scale);
+                    let wall = (walled[0] && down < thick)
+                        || (walled[1] && across >= scale - thick)
+                        || (walled[2] && down >= scale - thick)
+                        || (walled[3] && across < thick);
                     let at = ((py * width + px) * 4) as usize;
-                    rgba[at..at + 3].copy_from_slice(&colour);
+                    rgba[at..at + 3].copy_from_slice(if wall { &SOLID } else { &colour });
                 }
             }
         }

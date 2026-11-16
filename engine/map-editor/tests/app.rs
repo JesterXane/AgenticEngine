@@ -49,12 +49,17 @@ struct Desk {
 
 impl Desk {
     fn new() -> Desk {
+        Desk::with(map())
+    }
+
+    /// The program on another map.
+    fn with(map: Map) -> Desk {
         let mut input = ActionMap::new();
         for (action, button) in KEYS {
             input.bind_button(action, button);
         }
         let mut desk = Desk {
-            app: App::new(map()),
+            app: App::new(map),
             input,
         };
         // A step and a draw, so the panel has been laid out.
@@ -467,4 +472,36 @@ fn the_status_says_when_a_cell_cannot_be_seen_through() {
     );
     desk.step(&[Desk::moved(desk.app.cell_centre(20, 20))]);
     assert_eq!(desk.app.status()[1], "cell 20, 20: grass, no place");
+}
+
+/// A building with an inside (map build 5; `DECISIONS.md`, Nov 15, "map build 5, insides"): the
+/// status names it as any thing, and says the cell is inside it, and which is its door.
+#[test]
+fn the_status_says_when_a_cell_is_inside_a_building_and_which_is_its_door() {
+    let map = lay_out(
+        r#"{ "size": [40, 30], "tile": 32,
+             "grounds": [ { "name": "grass", "letter": "g", "walk": true, "rank": 0 } ],
+             "fill": "grass",
+             "steps": [
+               { "do": "area", "name": "mill", "at": [2, 2], "size": [6, 5] },
+               { "do": "thing", "kind": "house", "at": [3, 3], "size": [4, 3],
+                 "inside": { "door": ["south", 1] } },
+               { "do": "thing", "kind": "house", "at": [20, 3], "size": [4, 3] }
+             ] }"#,
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let mut desk = Desk::with(map);
+    desk.step(&[Desk::moved(desk.app.cell_centre(5, 4))]);
+    assert_eq!(
+        desk.app.status()[1],
+        "cell 5, 4: grass, mill, house_1, inside"
+    );
+    desk.step(&[Desk::moved(desk.app.cell_centre(4, 5))]);
+    assert_eq!(
+        desk.app.status()[1],
+        "cell 4, 5: grass, mill, house_1, inside, door south"
+    );
+    // A house without an inside is named as before.
+    desk.step(&[Desk::moved(desk.app.cell_centre(21, 4))]);
+    assert_eq!(desk.app.status()[1], "cell 21, 4: grass, no place, house_2");
 }

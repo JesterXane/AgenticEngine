@@ -4,7 +4,7 @@
 //! layers, and the arithmetic of the view and the minimap. No window: the program draws what
 //! this holds.
 
-use engine_map::{Ground, Map};
+use engine_map::{Door, Ground, Map, Side};
 use engine_map_editor::{Editor, Layer, Region, ViewPort};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -179,6 +179,55 @@ fn things_are_put_down_named_by_their_kind_moved_and_taken_away() {
         Ok("house_1".into())
     );
     assert!(!editor.delete_thing(9));
+}
+
+/// A building with an inside (map build 5; `DECISIONS.md`, Nov 15, "map build 5, insides"): solid,
+/// floor within, walled along its outline but for its door.
+#[test]
+fn a_building_with_an_inside_is_put_down_with_its_door() {
+    let mut editor = editor();
+    editor.begin();
+    let south = Door {
+        side: Side::South,
+        along: 1,
+    };
+    // Named by its kind unless it is given a name, as other things are.
+    assert_eq!(
+        editor.place_building(None, "house", (2, 2), (3, 2), south),
+        Ok("house_1".into())
+    );
+    assert_eq!(
+        editor.place_building(Some("inn"), "inn", (7, 2), (4, 3), south),
+        Ok("inn".into())
+    );
+    let house = &editor.map().things()[0];
+    assert!(house.solid);
+    assert_eq!(house.inside, Some(south));
+    assert_eq!(editor.map().door_cell(0), Some((3, 3)));
+    assert!(editor.map().walkable(3, 2));
+    assert!(editor.map().wall_between((3, 2), (3, 1)));
+    assert!(!editor.map().wall_between((3, 3), (3, 4)));
+    // Refused where it wouldn't fit, and for a door further along than its side is long.
+    assert!(
+        editor
+            .place_building(None, "house", (3, 3), (3, 2), south)
+            .is_err(),
+        "in the first house"
+    );
+    let far = Door {
+        side: Side::West,
+        along: 2,
+    };
+    assert!(
+        editor
+            .place_building(None, "house", (2, 5), (3, 2), far)
+            .is_err(),
+        "the west side is 2 long"
+    );
+    assert_eq!(editor.map().things().len(), 2);
+    // Undone with its stroke, as any thing is.
+    assert!(editor.undo());
+    assert!(editor.map().things().is_empty());
 }
 
 // --- undoing ---
