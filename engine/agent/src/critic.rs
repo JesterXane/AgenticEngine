@@ -20,7 +20,9 @@ use crate::color::Oklab;
 use crate::layers::Target;
 use crate::loudness::{integrated, true_peak};
 use crate::provenance::CriticOutcome;
+use crate::recipe::ColourTarget;
 use engine_audio_decode::wav::Sound;
+use engine_core::xxh3::xxh3_64;
 use std::collections::HashMap;
 
 /// How much of each end the lightness range and the chroma ceiling leave out, in percent of
@@ -140,6 +142,95 @@ pub fn share_near(
         }
     }
     Ok(Some(within as f64 / total as f64))
+}
+
+/// The colour critic's name in a provenance log (`DECISIONS.md`, 2026-11-15, "Track G, M15's
+/// colour target: the details").
+pub const COLOUR: &str = "colour";
+
+/// The colour critic's version in a provenance log. It goes up when what it measures changes.
+pub const COLOUR_VERSION: u32 = 1;
+
+/// What a picture measured against its recipe's colour target. It ranks the recipe's variants on
+/// the contact sheet and fails nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColourReading {
+    /// The share of what is visible within the target's `near` of any of its colours, each
+    /// pixel counted once and by its alpha, from 0 to 1.
+    pub share: f64,
+    /// The share within the avoid list's `near` of any of its colours, when the target has one.
+    pub avoided: Option<f64>,
+    /// `share` less `avoided` (none counts as 0): higher is better, from -1 to 1.
+    pub score: f64,
+}
+
+impl ColourReading {
+    /// The measures by the keys a `critic` event writes them under: `share`, `avoided` where
+    /// there is an avoid list, and `score`.
+    pub fn measures(&self) -> Vec<(&'static str, f64)> {
+        let mut measures = vec![("share", self.share)];
+        if let Some(avoided) = self.avoided {
+            measures.push(("avoided", avoided));
+        }
+        measures.push(("score", self.score));
+        measures
+    }
+}
+
+/// Measures a picture against a colour target: how much of what is visible is near the target's
+/// colours, how much is near the colours it avoids, and the first less the second. Each pixel
+/// counts by its alpha (Q28), so a clear pixel counts for nothing. Near is ΔEOK, with the
+/// distance itself included. `None` if nothing is visible.
+pub fn colour_reading(target: &ColourTarget, rgba: &[u8]) -> Result<Option<ColourReading>, String> {
+    let (colours, total) = colours(rgba)?;
+    if total == 0 {
+        return Ok(None);
+    }
+    let labs: Vec<(Oklab, u64)> = colours
+        .into_iter()
+        .map(|(colour, weight)| (Oklab::from_srgb8(colour), weight))
+        .collect();
+    let share_of = |set: &[Oklab], near: f64| -> f64 {
+        let within: u64 = labs
+            .iter()
+            .filter(|(lab, _)| {
+                set.iter()
+                    .any(|p| Metric::DeltaEOk.between(*lab, *p) <= near)
+            })
+            .map(|(_, weight)| weight)
+            .sum();
+        within as f64 / total as f64
+    };
+    let share = share_of(&target.colours, target.near);
+    let avoided = target
+        .avoid
+        .as_ref()
+        .map(|avoid| share_of(&avoid.colours, avoid.near));
+    Ok(Some(ColourReading {
+        share,
+        avoided,
+        score: share - avoided.unwrap_or(0.0),
+    }))
+}
+
+/// 16 hex digits naming exactly one colour target: every colour, distance and share, wanted and
+/// avoided. A `colour` event carries it, so a recipe whose target changes is measured again.
+pub fn colour_stamp(target: &ColourTarget) -> String {
+    let set = |colours: &[Oklab], near: f64, share: f64| -> String {
+        let colours: Vec<String> = colours
+            .iter()
+            .map(|c| format!("{:?},{:?},{:?}", c.l, c.a, c.b))
+            .collect();
+        format!("[{}] near {near:?} share {share:?}", colours.join(";"))
+    };
+    let mut text = format!("want {}", set(&target.colours, target.near, target.share));
+    if let Some(avoid) = &target.avoid {
+        text.push_str(&format!(
+            " avoid {}",
+            set(&avoid.colours, avoid.near, avoid.share)
+        ));
+    }
+    format!("{:016x}", xxh3_64(text.as_bytes()))
 }
 
 /// What one image measured, and what the bible's pixel rules say of it.

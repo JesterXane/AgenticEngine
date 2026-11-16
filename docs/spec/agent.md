@@ -274,6 +274,14 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
     - **Mine, not asked:** the 64 rows, sampling under each cell's middle, standing the shapes middle to middle, not trying the mirror image, naming the first of two equal overlaps, the stamp and measuring again when it changes, and reading a master's shape only when something is compared with it.
     - **Seen on real cut-outs** (Nov 11, a throwaway copy of `examples/pixel-camera/art`): each lamplighter variant against the kept street lantern overlaps by 0.19 to 0.27, and each lantern variant against the kept lamplighter by 0.19 to 0.30. Those are two unlike subjects; nothing alike has been measured on real art yet, so there is no number for "too alike".
     - **Tests:** `tests/cast_critic.rs`, written before the code and seen failing: 7 pass. xtask's two (a cut-out compared with another recipe's kept cut-out and again when the cast changes; a recipe's own masters and masters with no alpha left out) were seen failing first too.
+- **The colour critic** (Nov 15, `DECISIONS.md`, "Track G, M15: a colour target on a recipe, and contact sheets ranked by it" and "Track G, M15's colour target: the details"): measures a picture against its recipe's colour target (see "Recipes"). `colour_reading(target, rgba)` gives a `ColourReading`, or `None` if nothing is visible:
+    - `share`: how much of what is visible is within the target's `near` (ΔEOK, the distance itself included) of any of its colours. Each pixel counts by its alpha and only once, however many colours it is near.
+    - `avoided`: the same for the avoid list's colours and distance, where the target has one.
+    - `score`: `share` less `avoided` (0 when there is no avoid list), from -1 to 1. Higher is better. It is what the contact sheet ranks by.
+    - **Rank only:** it never fails a variant. A fail could come later as an owner-approved bible rule.
+    - **In the log** it is the critic `colour`, version 1 (`COLOUR`, `COLOUR_VERSION`), with the measures `share`, `avoided` (where there is an avoid list) and `score`. It always passes and has no findings. `colour_stamp(target)` is 16 hex digits naming exactly the target (every colour, distance and share, wanted and avoided). The event carries it as `target_stamp`, so a recipe whose target changes is measured again.
+    - **Mine, not asked:** the name `colour_reading`; the stamp's text form (each number as Rust's shortest exact form) and its key; the score's range as written.
+    - **Tests:** `tests/colour_critic.rs`, written before the code and seen failing (nothing to import): 7 pass, on made-up rows of flat colours.
 - **Not here yet:** a halo rule in the bible, and line weight for code-drawn art (there is no code route yet). The near-duplicate check and the calibration report are their own sections below.
 
 ## The near-duplicate check (`similar`, wave 2)
