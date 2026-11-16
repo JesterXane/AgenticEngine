@@ -9,7 +9,9 @@
 
 use crate::cutout::{self, Rig};
 use crate::figure::{self, Clothes, Motion};
+use crate::sound::{self, Audio};
 use crate::{forest_giant, thorn_beetle};
+use engine_audio::{Clock, Report, Sender};
 use engine_core::animation::ClipId;
 use engine_core::bone_clip::BoneClip;
 use engine_core::camera::{AxisRig, Bounds, Camera, CameraRig, OneSided, Smoothing, Target};
@@ -17,7 +19,7 @@ use engine_core::scaled_clock::ScaledClock;
 use engine_core::skeleton::{Pose, Skeleton};
 use engine_core::slots::Slot;
 use engine_core::timeline::Playhead;
-use engine_host::{Config, Game, Graphics, GraphicsConfig};
+use engine_host::{AudioInfo, AudioSetup, Config, Game, Graphics, GraphicsConfig};
 use engine_platform::input::{ActionMap, Button, InputFrame, Key, PadButton, PadSlot};
 use engine_platform::viewport::{Fit, Viewport};
 use engine_render::atlas::AtlasBuilder;
@@ -440,6 +442,52 @@ pub struct Giant {
     pose: Pose,
 }
 
+/// What the vignette makes a sound of, for `crate::sound` to voice (`docs/design/bar-test.md`,
+/// step 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {
+    /// A foot strikes the ground.
+    Step,
+    Jump,
+    Land,
+    /// The beetle's foot, each tripod's step.
+    Click,
+    /// The beetle turning.
+    Scrape,
+    /// The giant's breath, each of its sleeping or waking clip's cycles.
+    Breath,
+    /// The giant waking.
+    Groan,
+    Hurt,
+    /// The last life lost.
+    Lose,
+    /// The giant bows.
+    Bow,
+    /// The vignette began again.
+    Restart,
+}
+
+/// A sound heard this step: what, where along the world, and how strongly (0 to 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heard {
+    pub sound: Sound,
+    pub x: f64,
+    pub strength: f64,
+}
+
+/// How near harm is for the score (`Vignette::danger`): full within `DANGER_NEAR` of the beetle's
+/// body, none past `DANGER_FAR`; `WAKING_DANGER` while the giant wakes, easing to none over
+/// `WAKING_EASE` seconds once it is awake (its waking is shorter than a bar, so the score's turn
+/// to tense, which waits for the next bar, would otherwise be called off before it came).
+const DANGER_NEAR: f64 = 220.0;
+const DANGER_FAR: f64 = 700.0;
+const WAKING_DANGER: f64 = 0.8;
+const WAKING_EASE: f64 = 4.0;
+/// The beetle's patrol clip time between its feet's clicks (half its clip: one a tripod).
+const CLICK_EVERY: f64 = 0.45;
+/// The fall speed (pixels a second) that lands at full strength.
+const HARD_LANDING: f64 = 1400.0;
+
 /// The game's state and its scene.
 pub struct Vignette {
     pub scene: Scene,
@@ -489,6 +537,8 @@ pub struct Vignette {
     sparks: Vec<(NodeId, f64)>,
     /// Seconds played (real time).
     pub time: f64,
+    /// What was heard this step.
+    pub heard: Vec<Heard>,
 }
 
 /// How far in from its box's sides the wanderer stands on the ground (its boots, not its cloak).
@@ -703,6 +753,7 @@ impl Vignette {
             cards,
             sparks: Vec::new(),
             time: 0.0,
+            heard: Vec::new(),
         };
         vignette.restart();
         vignette
@@ -726,6 +777,11 @@ impl Vignette {
         self.near = 0.0;
         self.ending = None;
         self.since = 0.0;
+        self.heard.push(Heard {
+            sound: Sound::Restart,
+            x: START.0,
+            strength: 1.0,
+        });
         for (node, _) in self.sparks.drain(..) {
             self.scene.remove(node);
         }
@@ -737,6 +793,7 @@ impl Vignette {
     /// One fixed step: input, movement, the beetle, a touch of it, the clips, the camera, the
     /// scene.
     pub fn step(&mut self, input: &InputFrame<Action>) {
+        self.heard.clear();
         self.time += STEP;
         self.since += STEP;
         if let Some(ending) = &mut self.ending {
@@ -757,6 +814,8 @@ impl Vignette {
             f64::from(u8::from(held(Action::Right))) - f64::from(u8::from(held(Action::Left)));
         let jump = playing && input.presses(Action::Jump) > 0;
         let was_on_ground = self.hero.on_ground;
+        // How fast it was falling when it came down.
+        let mut fell = 0.0;
         {
             let hero = &mut self.hero;
             // Speed builds over about half a second (so a walk breaks into a run) and falls
@@ -777,6 +836,11 @@ impl Vignette {
                 hero.vel.1 = -JUMP;
                 hero.on_ground = false;
                 hero.coyote = 0.0;
+                self.heard.push(Heard {
+                    sound: Sound::Jump,
+                    x: hero.pos.0 + HERO_SIZE.0 * 0.5,
+                    strength: 1.0,
+                });
             }
             hero.vel.1 += GRAVITY * dt;
             // Along: the walls stop it; the ground ahead it walks up where the rise is walkable,
@@ -808,6 +872,7 @@ impl Vignette {
                 && (feet + dy >= below || (hero.on_ground && below - feet <= descent))
             {
                 hero.pos.1 = below - HERO_SIZE.1;
+                fell = hero.vel.1;
                 hero.vel.1 = 0.0;
                 hero.on_ground = true;
                 hero.coyote = COYOTE;
@@ -835,6 +900,19 @@ impl Vignette {
         if playing && self.safe.is_none() && overlaps(inset, inset_size, body, size) {
             self.lives -= 1;
             self.clock.hit_stop(HIT_STOP.0, HIT_STOP.1);
+            let x = self.hero.center().0;
+            self.heard.push(Heard {
+                sound: Sound::Hurt,
+                x,
+                strength: 1.0,
+            });
+            if self.lives == 0 {
+                self.heard.push(Heard {
+                    sound: Sound::Lose,
+                    x,
+                    strength: 1.0,
+                });
+            }
             // Amber sparks off the beetle's thorns where they met.
             let at = (
                 (self.hero.center().0 + self.beetle.x) * 0.5,
@@ -875,6 +953,11 @@ impl Vignette {
             self.near += STEP;
             if self.near >= STILL_FOR {
                 self.ending = Some(0.0);
+                self.heard.push(Heard {
+                    sound: Sound::Bow,
+                    x: GIANT_X,
+                    strength: 1.0,
+                });
             }
         } else {
             self.near = 0.0;
@@ -886,7 +969,21 @@ impl Vignette {
         {
             let hero = &mut self.hero;
             let pace = ((hero.vel.0.abs() - WALK_SPEED) / (RUN - WALK_SPEED)).clamp(0.0, 1.0);
+            let before = hero.phase;
             hero.phase = figure::advance(hero.phase, (hero.vel.0 * dt).abs() / HERO_SCALE, pace);
+            // A footfall as either foot's stance begins (the near foot's at phase 0, the far
+            // foot's at a half), striding on the ground.
+            let moved = (hero.phase - before).rem_euclid(1.0);
+            let strikes = [0.0, 0.5]
+                .iter()
+                .any(|&at: &f64| moved > 0.0 && (at - before).rem_euclid(1.0) <= moved);
+            if hero.on_ground && hero.walking > 0.3 && strikes {
+                self.heard.push(Heard {
+                    sound: Sound::Step,
+                    x: hero.pos.0 + HERO_SIZE.0 * 0.5,
+                    strength: 0.55 + 0.45 * pace,
+                });
+            }
             hero.eased_urge += (hero.urge - hero.eased_urge) * (dt * 8.0).min(1.0);
             let wants = if hero.on_ground {
                 (hero.vel.0.abs() / WALK_SPEED).min(1.0)
@@ -901,6 +998,11 @@ impl Vignette {
             };
             if hero.on_ground && !was_on_ground {
                 hero.landing = 1.0;
+                self.heard.push(Heard {
+                    sound: Sound::Land,
+                    x: hero.pos.0 + HERO_SIZE.0 * 0.5,
+                    strength: (fell / HARD_LANDING).clamp(0.25, 1.0),
+                });
             }
             hero.landing = (hero.landing - dt / LANDING).max(0.0);
             let squash = if hero.landing > 0.0 {
@@ -970,7 +1072,15 @@ impl Vignette {
             }
             return;
         }
+        let was = beetle.patrol;
         beetle.patrol += dt * BEETLE_RATE;
+        if (was / CLICK_EVERY).floor() != (beetle.patrol / CLICK_EVERY).floor() {
+            self.heard.push(Heard {
+                sound: Sound::Click,
+                x: beetle.x,
+                strength: 1.0,
+            });
+        }
         beetle.x += beetle.facing * thorn_beetle::PATROL_SPEED * BEETLE_SCALE * BEETLE_RATE * dt;
         let (low, high) = (
             self.ground.top.0 + BEETLE_MARGIN,
@@ -979,6 +1089,11 @@ impl Vignette {
         if (beetle.facing > 0.0 && beetle.x >= high) || (beetle.facing < 0.0 && beetle.x <= low) {
             beetle.x = beetle.x.clamp(low, high);
             beetle.turning = Some(0.0);
+            self.heard.push(Heard {
+                sound: Sound::Scrape,
+                x: beetle.x,
+                strength: 1.0,
+            });
         }
     }
 
@@ -989,11 +1104,30 @@ impl Vignette {
     fn step_giant(&mut self, dt: f64) {
         let wake_len = forest_giant::CLIPS[forest_giant::WAKE.0 as usize].1;
         let giant = &mut self.giant;
+        let was = giant.t;
         giant.t += dt;
+        // A breath each cycle of its sleeping or awake clip.
+        let cycle = match giant.waking {
+            Waking::Asleep => forest_giant::CLIPS[forest_giant::SLEEP.0 as usize].1,
+            Waking::Awake => forest_giant::CLIPS[forest_giant::AWAKE.0 as usize].1,
+            Waking::Waking => 0.0,
+        };
+        if cycle > 0.0 && (was / cycle).floor() != (giant.t / cycle).floor() {
+            self.heard.push(Heard {
+                sound: Sound::Breath,
+                x: GIANT_X,
+                strength: 1.0,
+            });
+        }
         match giant.waking {
             Waking::Asleep if self.hero.feet().0 > WAKE_X => {
                 giant.waking = Waking::Waking;
                 giant.t = 0.0;
+                self.heard.push(Heard {
+                    sound: Sound::Groan,
+                    x: GIANT_X,
+                    strength: 1.0,
+                });
             }
             Waking::Waking if giant.t >= wake_len => {
                 giant.waking = Waking::Awake;
@@ -1029,6 +1163,26 @@ impl Vignette {
             pose.local[forest_giant::RIG.index("head")].rotation += HEAD_BOW * bow;
         }
         giant.pose = pose;
+    }
+
+    /// How near the wanderer is to harm, 0 to 1, for the score: by its distance from the beetle's
+    /// body, at least `WAKING_DANGER` while the giant wakes and easing off after, none in the
+    /// ending or once lost.
+    pub fn danger(&self) -> f32 {
+        if self.ending.is_some() || self.over.is_some() {
+            return 0.0;
+        }
+        let (body, size) = self.beetle.body(&self.ground);
+        let c = self.hero.center();
+        let (dx, dy) = (c.0 - (body.0 + size.0 * 0.5), c.1 - (body.1 + size.1 * 0.5));
+        let d = (dx * dx + dy * dy).sqrt();
+        let near = (1.0 - (d - DANGER_NEAR) / (DANGER_FAR - DANGER_NEAR)).clamp(0.0, 1.0);
+        let waking = match self.giant.waking {
+            Waking::Asleep => 0.0,
+            Waking::Waking => WAKING_DANGER,
+            Waking::Awake => WAKING_DANGER * (1.0 - self.giant.t / WAKING_EASE).max(0.0),
+        };
+        near.max(waking) as f32
     }
 
     /// How dark the fade is: in from the night sky at a start, out to it as the last life goes
@@ -2052,6 +2206,10 @@ pub fn sky() -> Color {
 #[derive(Default)]
 pub struct VignetteGame {
     pub vignette: Vignette,
+    /// The sound, once the mixer is running (`crate::sound`).
+    audio: Option<Audio>,
+    /// Steps run, the seed of each step's sounds.
+    steps: u64,
 }
 
 impl Game for VignetteGame {
@@ -2079,6 +2237,34 @@ impl Game for VignetteGame {
 
     fn step(&mut self, input: &InputFrame<Action>) {
         self.vignette.step(input);
+        self.steps += 1;
+        if let Some(audio) = &mut self.audio {
+            let v = &self.vignette;
+            audio.step(&v.heard, self.steps, v.camera.position().0, v.danger());
+        }
+    }
+
+    fn audio(&self) -> Option<AudioSetup> {
+        Some(AudioSetup::new(sound::config()))
+    }
+
+    /// The score and the bed are cut at the device's rate (48 kHz if the host didn't say).
+    fn audio_started(&mut self, sender: Sender, info: AudioInfo) {
+        match Audio::new(sender, info.sample_rate.unwrap_or(48_000)) {
+            Ok(audio) => self.audio = Some(audio),
+            Err(e) => eprintln!("bar-test: no sound ({e})"),
+        }
+    }
+
+    fn audio_report(&mut self, report: &Report) {
+        if let Some(audio) = &mut self.audio
+            && let Some([a, b]) = audio.players()
+        {
+            audio.set_clock(Clock {
+                now: report.frame,
+                taken: [report.taken(a), report.taken(b)],
+            });
+        }
     }
 
     fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}

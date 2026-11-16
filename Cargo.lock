@@ -488,6 +488,8 @@ name = "bar-test"
 version = "0.1.0"
 dependencies = [
  "engine-agent",
+ "engine-audio",
+ "engine-audio-decode",
  "engine-core",
  "engine-host",
  "engine-platform",

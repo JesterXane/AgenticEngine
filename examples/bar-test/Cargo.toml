@@ -18,6 +18,10 @@ path = "src/main.rs"
 
 [dependencies]
 engine-core = { path = "../../engine/core" }
+# Sound and the score (step 7; DECISIONS.md, 2026-11-16, "how its sound is made").
+engine-audio = { path = "../../engine/audio" }
+# The score's and the bed's masters read at load.
+engine-audio-decode = { path = "../../engine/audio-decode" }
 engine-host = { path = "../../engine/host" }
 # The vignette's input and viewport (step 6).
 engine-platform = { path = "../../engine/platform" }
