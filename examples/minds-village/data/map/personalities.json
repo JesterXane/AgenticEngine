@@ -1,0 +1,9 @@
+{
+  "classes": [
+    {
+      "name": "villager",
+      "traits": { "bold": [0.1, 0.9], "sociable": [0.2, 0.9] },
+      "drives": { "fed": [0.3, 0.9], "rested": [0.3, 0.9], "busy": [0.3, 0.9], "company": [0.3, 0.9], "warmth": [0.6, 1.0] }
+    }
+  ]
+}

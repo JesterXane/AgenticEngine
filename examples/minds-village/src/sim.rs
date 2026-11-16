@@ -51,8 +51,6 @@ fn parsed<T, E: std::fmt::Debug>(what: &str, result: Result<T, E>) -> T {
     result.unwrap_or_else(|errors| panic!("the village's {what} document is wrong: {errors:#?}"))
 }
 
-/// The village's documents, as a game supplies them to `engine_minds::setup`. The people
-/// document is the showcase's own and is not among them.
 /// How the village's minds see (decided Nov 15: 120 degrees ahead to 12 tiles, 2 all round).
 pub const EYES: Eyes = Eyes {
     degrees: 120.0,
@@ -87,6 +85,8 @@ pub fn maps() -> Vec<(&'static str, Map)> {
     .collect()
 }
 
+/// The village's documents, as a game supplies them to `engine_minds::setup`. The people
+/// document is the showcase's own and is not among them.
 pub fn documents() -> Documents<'static> {
     Documents {
         world: include_str!("../data/world.json"),
@@ -100,6 +100,21 @@ pub fn documents() -> Documents<'static> {
         tiers: include_str!("../data/tiers.json"),
         episodes: include_str!("../data/episodes.json"),
         start: include_str!("../data/start.json"),
+    }
+}
+
+/// The map village's documents (the walkable village, map build 8): the plan village's, but for
+/// five of its own under `data/map/` with warmth, privacy and the doors added (`DECISIONS.md`,
+/// Nov 16, "warmth and privacy"). The plan village keeps the plan's until the map's new script
+/// replaces the plan's.
+pub fn map_documents() -> Documents<'static> {
+    Documents {
+        world: include_str!("../data/map/world.json"),
+        feelings: include_str!("../data/map/feelings.json"),
+        personalities: include_str!("../data/map/personalities.json"),
+        affordances: include_str!("../data/map/affordances.json"),
+        events: include_str!("../data/map/events.json"),
+        ..documents()
     }
 }
 
@@ -276,7 +291,12 @@ impl Village {
     }
 
     fn built(seed: u64, on_maps: bool) -> Village {
-        let mut loaded = parsed("data", Loaded::parse(&documents()));
+        let documents = if on_maps {
+            map_documents()
+        } else {
+            documents()
+        };
+        let mut loaded = parsed("data", Loaded::parse(&documents));
         let maps = if on_maps { maps() } else { Vec::new() };
         if on_maps {
             let named: Vec<(&str, &Map)> = maps.iter().map(|(name, map)| (*name, map)).collect();

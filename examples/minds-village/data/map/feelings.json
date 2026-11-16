@@ -1,0 +1,21 @@
+{
+  "drives": [
+    { "name": "fed", "half_life_seconds": 180 },
+    { "name": "rested", "half_life_seconds": 240 },
+    { "name": "busy", "half_life_seconds": 200 },
+    { "name": "company", "half_life_seconds": 150 },
+    { "name": "warmth", "half_life_seconds": 300, "outdoors": true }
+  ],
+  "moods": [
+    { "name": "afraid", "half_life_seconds": 120,
+      "events": { "fright": 1.5, "comfort": 0.5 },
+      "catches": { "half_seconds": 120, "liking": 2 } },
+    { "name": "cheerful", "half_life_seconds": 240,
+      "events": { "fright": 0.5, "comfort": 1.5 },
+      "catches": { "half_seconds": 180, "liking": 2 } },
+    { "name": "private", "half_life_seconds": 180,
+      "crowded": { "from": 5, "per_second": 0.004 } }
+  ],
+  "traits": ["bold", "sociable"],
+  "beliefs": { "linger_half_seconds": 30 }
+}

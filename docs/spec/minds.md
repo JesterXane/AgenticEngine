@@ -2620,6 +2620,16 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/crowding.rs` (4, written first and seen failing to build): the key read, and refused for a drive, a nought, a fraction, a negative rate, a missing rate and an unknown key; four others no crowd, five at the rate, seven at three times it; the player counting and things not; the step's place. One expectation of mine corrected before it passed: a missing key is reported at its own path. `tests/setup.rs` counts twenty-nine systems.
 
+## The walkable village, map build 8, tenth part: warmth, privacy and the doors in the map village's data
+
+**Decided** Nov 16 (`DECISIONS.md`, "the village on the map": "Add warmth and privacy"; "warmth and privacy"). **The numbers are mine, provisional:** measured below and put to the owner.
+
+- **Its own documents.** The map village (`Village::on_maps`) reads `sim::map_documents()`: the plan's, but for five of its own under `examples/minds-village/data/map/` (world, feelings, personalities, affordances, events). Adding a need draws one more value for every villager, which would move the plan village's story that the plan script's tests pin; the plan village keeps the plan's documents until the map's new script replaces the plan's (mine).
+- **What they add:** a `door` kind (21); the drive `warmth` (`"outdoors": true`, half in 300 seconds), each villager starting with 0.6 to 1; the mood `private` (half in 180 seconds; `"crowded": { "from": 5, "per_second": 0.004 }`); a quarrel raises `private` by 0.3 on both sides, seeing one (`saw_quarrel`) by 0.1, the wolf's attack by 0.3; `close_door` (2 seconds; warmth +0.5, private −0.5, its appeal 0.8 times the private mood) and `open_door` (2 seconds; company +0.15).
+- **Measured** (Nov 16, a game hour at speed 8, release, seeds 1 to 3): every door shut at the start; 0, 31 and 53 doors opened and as many shut; warmth averaging 0.12 to 0.13 and reaching 0 for some; `private` averaging 0.31 to 0.45, reaching 1; villagers indoors 2% of the time; 8 to 11 quarrels. Nobody lives or works inside yet, so villagers are out of doors nearly always, warmth runs down, and the only thing that restores it, shutting a door, is done from outside. Put to the owner before the numbers are settled.
+
+**Tests:** `tests/map_data.rs` (4, written first and seen failing to build): warmth and privacy in the map village's feelings and not the plan's; a quarrel and a fright raising privacy; the door acts; twenty-one doors in the map village and none in the plan village.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
