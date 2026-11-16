@@ -874,7 +874,7 @@ impl Map {
         let entrance = match member(members, "entrance") {
             None => None,
             Some(value) => {
-                let entrance = read_entrance(&mut report, value);
+                let entrance = report_entrance(&mut report, value);
                 if let (Some(entrance), Some((cols, rows, cells))) = (entrance, ground.as_ref()) {
                     let (x, y) = entrance.at;
                     let open = x < *cols
@@ -1110,6 +1110,20 @@ impl Map {
         self.entrance
     }
 
+    /// Says where it is come into from another map, or that it isn't. Refused, and unchanged,
+    /// for a cell off the map or one that can't be walked.
+    pub fn set_entrance(&mut self, entrance: Option<Entrance>) -> Result<(), String> {
+        if let Some(Entrance { at: (x, y), .. }) = entrance
+            && !self.walkable(x, y)
+        {
+            return Err(format!(
+                "an entrance at [{x}, {y}], which isn't a cell of the map that can be walked"
+            ));
+        }
+        self.entrance = entrance;
+        Ok(())
+    }
+
     /// The cell inside a thing that its door opens from, if it is a building with an inside.
     pub fn door_cell(&self, index: usize) -> Option<(u32, u32)> {
         self.things.get(index)?.door_cell()
@@ -1323,44 +1337,82 @@ fn report_inside(report: &mut Report, path: &str, value: &Json) -> Option<Door> 
     }
 }
 
-/// Reads a map's `entrance`: `{ "at": [x, y], "side": "south" }`.
-fn read_entrance(report: &mut Report, value: &Json) -> Option<Entrance> {
+/// Reads a map's `entrance` as a document writes it, `{ "at": [x, y], "side": "south" }`: the
+/// entrance, or every problem in it, each at a path below the entrance's own ("" for itself,
+/// `at`, `side`, or a key it doesn't know). Whether it can be walked is the map's to say
+/// ([`Map::set_entrance`]). For the map document and the map editor's plans.
+pub fn read_entrance(value: &Json) -> Result<Entrance, Vec<(String, String)>> {
     let Some(entry) = value.as_object() else {
-        report.error(
-            "entrance",
+        return Err(vec![(
+            String::new(),
             format!("has to be an object, and is {}", value.kind()),
-        );
-        return None;
+        )]);
     };
-    report.keys("entrance", entry, &["at", "side"]);
+    let mut problems: Vec<(String, String)> = entry
+        .iter()
+        .filter(|(key, _)| key != "at" && key != "side")
+        .map(|(key, _)| (key.clone(), "isn't a key an entrance has".to_owned()))
+        .collect();
     let at = match member(entry, "at") {
         None => {
-            report.error("entrance.at", "is missing");
+            problems.push(("at".into(), "is missing".into()));
             None
         }
-        Some(value) => report.pair("entrance.at", value, 0, u64::from(MOST_CELLS)),
+        Some(value) => {
+            let at = value
+                .as_array()
+                .filter(|parts| parts.len() == 2)
+                .and_then(|parts| Some((parts[0].as_u64()?, parts[1].as_u64()?)))
+                .filter(|&(x, y)| x < u64::from(MOST_CELLS) && y < u64::from(MOST_CELLS))
+                .map(|(x, y)| (x as u32, y as u32));
+            if at.is_none() {
+                problems.push((
+                    "at".into(),
+                    format!("has to be a cell, [x, y], and is {}", value.to_text()),
+                ));
+            }
+            at
+        }
     };
     let side = match member(entry, "side") {
         None => {
-            report.error("entrance.side", "is missing");
+            problems.push(("side".into(), "is missing".into()));
             None
         }
         Some(value) => {
             let side = value.as_str().and_then(Side::named);
             if side.is_none() {
-                report.error(
-                    "entrance.side",
+                problems.push((
+                    "side".into(),
                     format!(
                         "has to be north, east, south or west, and is {}",
                         value.to_text()
                     ),
-                );
+                ));
             }
             side
         }
     };
-    Some(Entrance {
-        at: at?,
-        side: side?,
-    })
+    match (at, side) {
+        (Some(at), Some(side)) if problems.is_empty() => Ok(Entrance { at, side }),
+        _ => Err(problems),
+    }
+}
+
+/// [`read_entrance`], each problem reported at its path.
+fn report_entrance(report: &mut Report, value: &Json) -> Option<Entrance> {
+    match read_entrance(value) {
+        Ok(entrance) => Some(entrance),
+        Err(problems) => {
+            for (below, message) in problems {
+                let at = if below.is_empty() {
+                    "entrance".to_owned()
+                } else {
+                    join("entrance", &below)
+                };
+                report.error(at, message);
+            }
+            None
+        }
+    }
 }

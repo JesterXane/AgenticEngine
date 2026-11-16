@@ -685,3 +685,25 @@ fn a_map_may_have_an_entrance_from_another() {
     let errors = Map::parse(&ROOM.replace(r#""side": "south""#, r#""side": "down""#)).unwrap_err();
     assert!(has(&errors, "entrance.side"), "{errors:#?}");
 }
+
+#[test]
+fn a_map_may_be_given_an_entrance_where_it_can_be_walked() {
+    let mut room = Map::parse(ROOM).unwrap();
+    let entrance = room.entrance();
+    assert!(room.set_entrance(None).is_ok());
+    assert_eq!(room.entrance(), None);
+    assert!(room.set_entrance(entrance).is_ok());
+    assert_eq!(room.entrance(), entrance);
+    // Not on a wall, nor off the map; unchanged when refused.
+    let wall = Entrance {
+        at: (0, 0),
+        side: Side::West,
+    };
+    assert!(room.set_entrance(Some(wall)).is_err());
+    let off = Entrance {
+        at: (9, 9),
+        side: Side::West,
+    };
+    assert!(room.set_entrance(Some(off)).is_err());
+    assert_eq!(room.entrance(), entrance);
+}

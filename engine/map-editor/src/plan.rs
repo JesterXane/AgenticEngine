@@ -79,7 +79,7 @@ pub fn lay_out(text: &str) -> Result<Map, Vec<MapError>> {
         return Err(errors);
     };
     for (key, _) in members {
-        if !["size", "tile", "grounds", "fill", "steps"].contains(&key.as_str()) {
+        if !["size", "tile", "grounds", "fill", "steps", "entrance"].contains(&key.as_str()) {
             error(&mut errors, key.clone(), "isn't a key a plan has");
         }
     }
@@ -452,8 +452,30 @@ pub fn lay_out(text: &str) -> Result<Map, Vec<MapError>> {
             }
         }
     }
+    // Where it is come into from another map, for an inside's plan (map build 5): read as a
+    // map's document reads it, on a cell that can be walked once the steps are laid.
+    let mut map = editor.map().clone();
+    if let Some(value) = member(members, "entrance") {
+        match engine_map::read_entrance(value) {
+            Ok(entrance) => {
+                if let Err(problem) = map.set_entrance(Some(entrance)) {
+                    error(&mut errors, "entrance", problem);
+                }
+            }
+            Err(problems) => {
+                for (below, message) in problems {
+                    let at = if below.is_empty() {
+                        "entrance".to_owned()
+                    } else {
+                        format!("entrance.{below}")
+                    };
+                    error(&mut errors, at, message);
+                }
+            }
+        }
+    }
     if errors.is_empty() {
-        Ok(editor.map().clone())
+        Ok(map)
     } else {
         Err(errors)
     }

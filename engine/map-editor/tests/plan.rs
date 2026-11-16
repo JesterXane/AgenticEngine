@@ -457,3 +457,28 @@ fn candidates_are_set_side_by_side_on_a_sheet() {
     assert_eq!(pixel(&page, 8 + 80 + 8 + 40, 8 + 60 + 8 + 30), gap);
     assert_ne!(gap, pixel(&one, 0, 0));
 }
+
+/// An inside's plan says where it is come into (map build 5): `"entrance"` beside its steps.
+#[test]
+fn a_plan_may_say_where_its_map_is_come_into() {
+    let plan = r#"{ "size": [5, 4], "tile": 32,
+        "grounds": [ { "name": "floor", "letter": "f", "walk": true, "rank": 0 },
+                     { "name": "wall", "letter": "w", "walk": false, "rank": 1 } ],
+        "fill": "wall",
+        "steps": [ { "do": "rect", "ground": "floor", "at": [1, 1], "size": [3, 2] } ],
+        "entrance": { "at": [2, 2], "side": "south" } }"#;
+    let map = lay_out(plan).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert_eq!(
+        map.entrance(),
+        Some(engine_map::Entrance {
+            at: (2, 2),
+            side: engine_map::Side::South
+        })
+    );
+    // On a wall it is refused, at its path.
+    let errors = lay_out(&plan.replace("[2, 2]", "[0, 0]")).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error.path == "entrance"),
+        "{errors:#?}"
+    );
+}
