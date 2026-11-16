@@ -53,7 +53,14 @@ pub struct Part {
     /// pixels stay with the parts behind.
     pub exclude: Vec<(f64, f64)>,
     pub extend: Vec<(f64, f64)>,
+    /// The width, in master pixels, of the soft alpha ramp along the part's inner seams
+    /// (`DECISIONS.md`, 2026-11-16, "Track G, M15: a per-part feather in a rig file"); none for a
+    /// hard cut.
+    pub feather: Option<f64>,
 }
+
+/// The widest feather a part may name, in master pixels.
+pub const MAX_FEATHER: f64 = 256.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rig {
@@ -125,6 +132,25 @@ impl Rig {
                     extend: match t.get("extend") {
                         Some(e) => points(e, "extend")?,
                         None => Vec::new(),
+                    },
+                    feather: match t.get("feather") {
+                        None => None,
+                        Some(f) => {
+                            let width = match f.item {
+                                Item::Int(i) => Some(i as f64),
+                                Item::Float(x) => Some(x),
+                                _ => None,
+                            };
+                            match width {
+                                Some(w) if w > 0.0 && w <= MAX_FEATHER => Some(w),
+                                _ => {
+                                    return Err(format!(
+                                        "line {}: `feather` is a width in master pixels, above 0 and at most {MAX_FEATHER}",
+                                        f.line
+                                    ));
+                                }
+                            }
+                        }
                     },
                 });
             }
@@ -473,6 +499,45 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rig of two parts over a strip of `width` pixels: `front` outlines x 0 to `split`, `back`
+    /// the whole strip. `feather` is written into the front part as given (empty for none).
+    fn strip_rig(width: u32, split: u32, feather: &str) -> String {
+        format!(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [{split}, 0], [{split}, 1], [0, 1]]\n{feather}\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[0, 0], [{width}, 0], [{width}, 1], [0, 1]]\n"
+        )
+    }
+
+    #[test]
+    fn a_part_may_name_a_feather_in_master_pixels() {
+        // `DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details".
+        let rig = Rig::parse(&strip_rig(8, 2, "feather = 14")).unwrap();
+        assert_eq!(rig.parts[0].feather, Some(14.0));
+        assert_eq!(rig.parts[1].feather, None);
+        let rig = Rig::parse(&strip_rig(8, 2, "feather = 2.5")).unwrap();
+        assert_eq!(rig.parts[0].feather, Some(2.5));
+        assert_eq!(
+            Rig::parse(&strip_rig(8, 2, "feather = 256")).unwrap().parts[0].feather,
+            Some(256.0)
+        );
+        for bad in [
+            "feather = 0",
+            "feather = -1",
+            "feather = 256.5",
+            "feather = \"wide\"",
+        ] {
+            let said = Rig::parse(&strip_rig(8, 2, bad)).unwrap_err();
+            assert!(
+                said.contains("`feather` is a width in master pixels, above 0 and at most 256"),
+                "{bad}: {said}"
+            );
+        }
+        // A changed feather changes the rig's hash, so the part is cut again.
+        assert_ne!(
+            Rig::parse(&strip_rig(8, 2, "feather = 14")).unwrap().hash,
+            Rig::parse(&strip_rig(8, 2, "feather = 15")).unwrap().hash
+        );
+    }
 
     #[test]
     fn a_point_is_inside_a_square_and_not_outside() {
