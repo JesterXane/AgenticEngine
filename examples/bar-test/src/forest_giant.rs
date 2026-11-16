@@ -57,9 +57,9 @@ pub const PARTS: [Part; 4] = [
         "body",
         None,
         (700.0, 700.0),
-        (52, 426, 1355, 540),
+        (57, 424, 1352, 539),
         1,
-        "masters/character/bt-forest-giant-body-fill-1.png"
+        "masters/character/bt-forest-giant-body-fill-2.png"
     ),
     part!(
         "neck",
@@ -67,15 +67,15 @@ pub const PARTS: [Part; 4] = [
         (1070.0, 770.0),
         (922, 344, 344, 487),
         2,
-        "masters/character/bt-forest-giant-neck-fill-1.png"
+        "masters/character/bt-forest-giant-neck-fill-2.png"
     ),
     part!(
         "head",
         Some("neck"),
         (1090.0, 480.0),
-        (507, 23, 864, 516),
+        (511, 19, 865, 520),
         1,
-        "masters/character/bt-forest-giant-head-fill-1.png"
+        "masters/character/bt-forest-giant-head-fill-2.png"
     ),
     part!(
         "eye",
@@ -83,7 +83,7 @@ pub const PARTS: [Part; 4] = [
         (1110.0, 366.0),
         (1064, 329, 90, 73),
         8,
-        "masters/character/forest-giant-eye-1.png"
+        "masters/character/forest-giant-eye-2.png"
     ),
 ];
 

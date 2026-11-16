@@ -90,27 +90,27 @@ pub const PARTS: [Part; 21] = [
         "torso",
         None,
         (368.0, 532.0),
-        (294, 228, 172, 350),
+        (293, 228, 173, 350),
         2,
-        "masters/character/bt-wanderer-body-torso-fill-1.png",
+        "masters/character/wanderer-body-torso-2.png",
         true
     ),
     part!(
         "head",
         Some("torso"),
         (372.0, 238.0),
-        (279, 30, 222, 242),
+        (279, 28, 226, 244),
         4,
-        "masters/character/wanderer-body-head-1.png",
+        "masters/character/wanderer-body-head-2.png",
         false
     ),
     part!(
         "near-thigh",
         Some("torso"),
         (362.0, 548.0),
-        (301, 520, 122, 236),
+        (300, 520, 123, 236),
         4,
-        "masters/character/bt-wanderer-body-near-thigh-fill-1.png",
+        "masters/character/bt-wanderer-body-near-thigh-fill-2.png",
         true
     ),
     part!(
@@ -119,16 +119,16 @@ pub const PARTS: [Part; 21] = [
         (370.0, 730.0),
         (312, 700, 110, 226),
         4,
-        "masters/character/bt-wanderer-body-near-shin-fill-1.png",
+        "masters/character/bt-wanderer-body-near-shin-fill-2.png",
         true
     ),
     part!(
         "near-foot",
         Some("near-shin"),
         (372.0, 902.0),
-        (310, 883, 186, 121),
+        (309, 883, 187, 123),
         5,
-        "masters/character/wanderer-body-near-foot-1.png",
+        "masters/character/wanderer-body-near-foot-2.png",
         false
     ),
     part!(
@@ -137,7 +137,7 @@ pub const PARTS: [Part; 21] = [
         (398.0, 548.0),
         (380, 520, 80, 236),
         4,
-        "masters/character/bt-wanderer-body-far-thigh-fill-1.png",
+        "masters/character/bt-wanderer-body-far-thigh-fill-3.png",
         true
     ),
     part!(
@@ -146,16 +146,16 @@ pub const PARTS: [Part; 21] = [
         (404.0, 730.0),
         (374, 700, 64, 218),
         4,
-        "masters/character/bt-wanderer-body-far-shin-fill-1.png",
+        "masters/character/bt-wanderer-body-far-shin-fill-3.png",
         true
     ),
     part!(
         "far-foot",
         Some("far-shin"),
         (414.0, 893.0),
-        (356, 866, 149, 114),
+        (356, 866, 150, 114),
         6,
-        "masters/character/bt-wanderer-body-far-foot-fill-1.png",
+        "masters/character/bt-wanderer-body-far-foot-fill-3.png",
         true
     ),
     part!(
@@ -164,7 +164,7 @@ pub const PARTS: [Part; 21] = [
         (360.0, 285.0),
         (306, 246, 120, 215),
         4,
-        "masters/character/wanderer-body-near-upper-arm-1.png",
+        "masters/character/wanderer-body-near-upper-arm-2.png",
         false
     ),
     part!(
@@ -173,25 +173,25 @@ pub const PARTS: [Part; 21] = [
         (370.0, 432.0),
         (322, 402, 115, 265),
         3,
-        "masters/character/bt-wanderer-body-near-forearm-fill-1.png",
+        "masters/character/bt-wanderer-body-near-forearm-fill-2.png",
         true
     ),
     part!(
         "far-upper-arm",
         Some("torso"),
         (398.0, 285.0),
-        (358, 246, 92, 215),
+        (358, 246, 91, 215),
         4,
-        "masters/character/bt-wanderer-body-far-upper-arm-fill-1.png",
+        "masters/character/bt-wanderer-body-far-upper-arm-fill-3.png",
         true
     ),
     part!(
         "far-forearm",
         Some("far-upper-arm"),
         (414.0, 432.0),
-        (376, 402, 113, 248),
+        (376, 402, 114, 248),
         4,
-        "masters/character/bt-wanderer-body-far-forearm-fill-1.png",
+        "masters/character/bt-wanderer-body-far-forearm-fill-3.png",
         true
     ),
     cloth!(
@@ -200,7 +200,7 @@ pub const PARTS: [Part; 21] = [
         (395.0, 594.0),
         (352, 574, 85, 104),
         8,
-        "masters/character/wanderer-clothes-near-hand-1.png"
+        "masters/character/wanderer-clothes-near-hand-2.png"
     ),
     cloth!(
         "far-hand",
@@ -208,7 +208,7 @@ pub const PARTS: [Part; 21] = [
         (446.0, 545.0),
         (412, 524, 66, 84),
         8,
-        "masters/character/wanderer-clothes-far-hand-2.png"
+        "masters/character/wanderer-clothes-far-hand-3.png"
     ),
     cloth!(
         "lantern",
@@ -216,23 +216,23 @@ pub const PARTS: [Part; 21] = [
         (448.0, 575.0),
         (410, 552, 86, 172),
         5,
-        "masters/character/bt-wanderer-clothes-lantern-fill-1.png"
+        "masters/character/bt-wanderer-clothes-lantern-fill-2.png"
     ),
     cloth!(
         "hood",
         "head",
         (360.0, 240.0),
-        (262, 31, 203, 247),
+        (261, 29, 204, 249),
         4,
-        "masters/character/wanderer-clothes-hood-1.png"
+        "masters/character/wanderer-clothes-hood-2.png"
     ),
     cloth!(
         "cape-upper",
         "torso",
         (300.0, 252.0),
-        (242, 220, 224, 266),
+        (242, 221, 228, 265),
         3,
-        "masters/character/bt-wanderer-clothes-cape-upper-fill-1.png"
+        "masters/character/bt-wanderer-clothes-cape-upper-fill-2.png"
     ),
     cloth!(
         "cape-lower",
@@ -240,16 +240,15 @@ pub const PARTS: [Part; 21] = [
         (272.0, 450.0),
         (209, 414, 111, 448),
         2,
-        "masters/character/bt-wanderer-clothes-cape-lower-fill-1.png"
+        "masters/character/bt-wanderer-clothes-cape-lower-fill-2.png"
     ),
     cloth!(
         "cloak-top",
         "torso",
         (370.0, 268.0),
-        (284, 244, 201, 252),
+        (284, 244, 204, 252),
         4,
-        "masters/character/bt-wanderer-clothes-cloak-top-fill-1.png",
-        true
+        "masters/character/bt-wanderer-clothes-cloak-top-fill-3.png"
     ),
     cloth!(
         "cloak-mid",
@@ -257,7 +256,7 @@ pub const PARTS: [Part; 21] = [
         (370.0, 465.0),
         (276, 434, 222, 282),
         3,
-        "masters/character/bt-wanderer-clothes-cloak-mid-fill-1.png",
+        "masters/character/bt-wanderer-clothes-cloak-mid-fill-3.png",
         true
     ),
     cloth!(
@@ -266,7 +265,7 @@ pub const PARTS: [Part; 21] = [
         (365.0, 685.0),
         (223, 654, 277, 237),
         3,
-        "masters/character/bt-wanderer-clothes-cloak-hem-fill-1.png"
+        "masters/character/bt-wanderer-clothes-cloak-hem-fill-2.png"
     ),
 ];
 

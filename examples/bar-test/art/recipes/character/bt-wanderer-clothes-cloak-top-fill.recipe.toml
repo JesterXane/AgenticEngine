@@ -15,8 +15,8 @@ seed = 3954
 workflow = "templates/flux2-klein-base-4b-inpaint-full.api.json"
 workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
 reference = "bcbd337f0e4dc39280b5ae138a930bd1ce6ef18e19e45012b8ac7e78a16be277"
-prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, matching the surrounding painting exactly, seamless, on a plain flat grey background, a deep blue hooded travelling cloak of soft heavy wool, its folds hanging straight down, the cloth continuing smoothly, across the chest and shoulders"
-negative = "photograph, 3d render, digital painting, airbrush, lettering, watermark, frame, signature, hard edge, seam, cape, green, hood, face, hand, lantern"
+prompt = "an ink and watercolour storybook illustration, fine confident ink linework, loose transparent watercolour washes, muted indigo, teal and moss palette with warm amber accents, matching the surrounding painting exactly, seamless, the part painted solid and opaque all the way to its outline, on a plain flat grey background, a deep blue hooded travelling cloak of soft heavy wool, its folds hanging straight down, the cloth continuing smoothly, across the chest and shoulders"
+negative = "photograph, 3d render, digital painting, airbrush, paper, cream paper, blank paper, unpainted areas, white gaps, lettering, watermark, frame, signature, hard edge, seam, cape, green, hood, face, hand, lantern"
 width = 816
 height = 1008
 

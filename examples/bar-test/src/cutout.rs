@@ -392,14 +392,22 @@ pub fn shadow(image: &Image) -> Result<Image, String> {
 }
 
 /// `a` with the painted ground keyed out: a neutral mid grey (little chroma, lightness near the
-/// ground's) goes clear, fading back in as the colour leaves it.
+/// ground's), or bare cream paper, goes clear, fading back in as the colour leaves it.
 fn keyed(rgb: [u8; 3], a: u8) -> u8 {
     let [r, g, b] = rgb.map(f64::from);
     let chroma = r.max(g).max(b) - r.min(g).min(b);
     let mean = (r + g + b) / 3.0;
-    let grey = (1.0 - (chroma - 20.0) / 20.0).clamp(0.0, 1.0)
-        * (1.0 - ((mean - 128.0).abs() - 45.0) / 25.0).clamp(0.0, 1.0);
-    (f64::from(a) * (1.0 - grey)).round() as u8
+    // The cutter's ground grey, near exactly: the ink-and-watercolour washes have grey-teal tones
+    // a wider key would eat.
+    let grey = (1.0 - (chroma - 6.0) / 6.0).clamp(0.0, 1.0)
+        * (1.0 - ((mean - 128.0).abs() - 12.0) / 10.0).clamp(0.0, 1.0);
+    // Bare paper (DECISIONS.md, 2026-11-15, "everything repainted in ink and watercolour"): light,
+    // warm and nearly colourless, as the style's cream paper is; the washes' pale highlights are
+    // cool and stay.
+    let paper = ((mean - 150.0) / 25.0).clamp(0.0, 1.0)
+        * (1.0 - (chroma - 45.0) / 25.0).clamp(0.0, 1.0)
+        * if r >= b { 1.0 } else { 0.0 };
+    (f64::from(a) * (1.0 - grey.max(paper))).round() as u8
 }
 
 /// A part's picture at the master's scale: each pixel the mean of its `scale`-square block in

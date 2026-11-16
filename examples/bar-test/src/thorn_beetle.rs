@@ -58,65 +58,65 @@ pub const PARTS: [Part; 14] = [
         "body",
         None,
         (450.0, 520.0),
-        (46, 227, 765, 485),
+        (47, 225, 764, 487),
         1,
-        "masters/character/bt-thorn-beetle-body-fill-1.png"
+        "masters/character/bt-thorn-beetle-body-fill-2.png"
     ),
     part!(
         "head",
         Some("body"),
         (790.0, 480.0),
-        (729, 304, 264, 331),
+        (729, 301, 264, 334),
         3,
-        "masters/character/bt-thorn-beetle-head-fill-1.png"
+        "masters/character/bt-thorn-beetle-head-fill-3.png"
     ),
     part!(
         "near-front-upper",
         Some("body"),
         (584.0, 638.0),
-        (544, 599, 104, 131),
+        (544, 599, 103, 131),
         7,
-        "masters/character/thorn-beetle-near-front-upper-1.png"
+        "masters/character/thorn-beetle-near-front-upper-2.png"
     ),
     part!(
         "near-front-lower",
         Some("near-front-upper"),
         (612.0, 705.0),
-        (574, 665, 138, 152),
+        (574, 665, 138, 153),
         6,
-        "masters/character/bt-thorn-beetle-near-front-lower-fill-1.png"
+        "masters/character/bt-thorn-beetle-near-front-lower-fill-3.png"
     ),
     part!(
         "near-middle-upper",
         Some("body"),
         (425.0, 638.0),
-        (355, 595, 109, 151),
+        (356, 595, 108, 151),
         6,
-        "masters/character/thorn-beetle-near-middle-upper-1.png"
+        "masters/character/thorn-beetle-near-middle-upper-2.png"
     ),
     part!(
         "near-middle-lower",
         Some("near-middle-upper"),
         (390.0, 725.0),
-        (309, 686, 113, 138),
+        (308, 687, 115, 138),
         7,
-        "masters/character/bt-thorn-beetle-near-middle-lower-fill-1.png"
+        "masters/character/bt-thorn-beetle-near-middle-lower-fill-2.png"
     ),
     part!(
         "near-rear-upper",
         Some("body"),
         (270.0, 640.0),
-        (173, 602, 145, 141),
+        (174, 602, 144, 140),
         7,
-        "masters/character/thorn-beetle-near-rear-upper-1.png"
+        "masters/character/thorn-beetle-near-rear-upper-2.png"
     ),
     part!(
         "near-rear-lower",
         Some("near-rear-upper"),
         (205.0, 712.0),
-        (85, 673, 165, 138),
+        (85, 673, 163, 138),
         6,
-        "masters/character/bt-thorn-beetle-near-rear-lower-fill-1.png"
+        "masters/character/bt-thorn-beetle-near-rear-lower-fill-2.png"
     ),
     part!(
         "far-middle-upper",
@@ -124,31 +124,31 @@ pub const PARTS: [Part; 14] = [
         (690.0, 605.0),
         (632, 569, 117, 106),
         8,
-        "masters/character/bt-thorn-beetle-far-middle-upper-fill-1.png"
+        "masters/character/bt-thorn-beetle-far-middle-upper-fill-2.png"
     ),
     part!(
         "far-middle-lower",
         Some("far-middle-upper"),
         (708.0, 655.0),
-        (679, 625, 95, 88),
+        (680, 625, 96, 93),
         8,
-        "masters/character/bt-thorn-beetle-far-middle-lower-fill-1.png"
+        "masters/character/bt-thorn-beetle-far-middle-lower-fill-3.png"
     ),
     part!(
         "far-front-upper",
         Some("body"),
         (755.0, 605.0),
-        (710, 569, 109, 136),
+        (710, 569, 108, 136),
         7,
-        "masters/character/bt-thorn-beetle-far-front-upper-fill-1.png"
+        "masters/character/bt-thorn-beetle-far-front-upper-fill-3.png"
     ),
     part!(
         "far-front-lower",
         Some("far-front-upper"),
         (792.0, 668.0),
-        (752, 635, 132, 120),
+        (752, 636, 132, 120),
         7,
-        "masters/character/bt-thorn-beetle-far-front-lower-fill-1.png"
+        "masters/character/bt-thorn-beetle-far-front-lower-fill-3.png"
     ),
     part!(
         "far-rear-upper",
@@ -156,15 +156,15 @@ pub const PARTS: [Part; 14] = [
         (122.0, 640.0),
         (80, 609, 76, 83),
         8,
-        "masters/character/bt-thorn-beetle-far-rear-upper-fill-1.png"
+        "masters/character/bt-thorn-beetle-far-rear-upper-fill-2.png"
     ),
     part!(
         "far-rear-lower",
         Some("far-rear-upper"),
         (112.0, 676.0),
-        (26, 644, 119, 90),
+        (25, 644, 119, 91),
         8,
-        "masters/character/bt-thorn-beetle-far-rear-lower-fill-1.png"
+        "masters/character/bt-thorn-beetle-far-rear-lower-fill-3.png"
     ),
 ];
 
