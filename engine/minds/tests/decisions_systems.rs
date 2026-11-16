@@ -109,6 +109,7 @@ fn settings() -> DecisionSettings {
         fear_detour: 3.0,
         seconds_per_cost: 100.0,
         joining_leaving: None,
+        breaking_off: None,
     }
 }
 
@@ -674,6 +675,7 @@ fn an_npcs_settings_are_the_documents_times_its_traits_multipliers() {
         fear_detour: 3.0,
         seconds_per_cost: 100.0,
         joining_leaving: None,
+        breaking_off: None,
     };
     assert_eq!(document.tempered(None), document);
     let own = document.tempered(Some(&temperament(&[

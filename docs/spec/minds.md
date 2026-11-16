@@ -2346,6 +2346,24 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 
 **Tests** (`tests/restlessness.rs`, 3): the rate, its place and its name; every other multiplier bit for bit the same with and without a dimension that moves it, and it scaled as gullible is; in the engine's catalogue five restless words above 1.1 and six steady ones below 0.9, and every trait from half to twice. They did not build before the code. `tests/temperament.rs` counts 28 rates and 116 bytes; `tests/gullible.rs` no longer calls gullible the last; `tests/catalogue.rs`'s message reads "28 rates".
 
+## Breaking off part-way (`decisions::BreakingOff`, `decide`)
+
+**Decided** Nov 15 (`DECISIONS.md`: "always thinking", a mind may switch part way, the restless a lot and most minds finishing; every 5 game seconds, an ordinary mind breaking off about 1 time in 20 and a restless one about three times as often, the numbers measured and put to the owner; "restlessness"). In the decisions document, optionally:
+
+```json
+"breaking_off": { "every_seconds": 5, "carry_on": 0.6 }
+```
+
+- **Every `every_seconds`** of game time after what it is doing began, or after it last weighed it, a mind acting or on its way somewhere chooses again as if it had nothing in hand, with **`carry_on` ÷ its restlessness** added to the score of what it is doing: the same act on the same one, or a journey to the same place. If something else is chosen it breaks off and that begins at once; otherwise it keeps at it, its start unchanged.
+- **Not weighed:** a mind held by an act being done to it, one with an outcome to hear, an idle one (idling ends by itself), or one whose act is no longer on offer (its target out of sight): that keeps at it.
+- **Looking round costs no cheer when weighing:** envy (`affordances` `envy`) is felt when choosing with nothing in hand, not again at every weighing.
+- **`Intent::weighings()` and `broken_off()`** count, for measuring. `Doing::since()` is when what is in hand began. An intent is still within the spec's 64 bytes.
+- **Without the section nothing changes**, draw for draw: no mind weighs, and no golden hash moved. The village's data turns it on with the measured numbers.
+
+**Mine, not asked (say if any should be otherwise):** the section's name and keys; a pull divided by restlessness (so the most restless, near 2, have half the pull, which the measurement turns into how much more often they break off); no weighing while idle; keeping at an act whose target is out of sight; and no envy when weighing.
+
+**Tests** (`tests/breaking_off.rs`, 4): the section read, left out, and its problems reported; without it a mind keeps at what it is doing and never weighs; with no pull a mind weighs at five seconds and breaks off from nibbling to eat, then weighs eating every five and keeps at it; and a pull of 0.6 keeping an ordinary mind nibbling while a restlessness of 2 halves it and the restless one goes to eat. They did not build before the code. Fifteen hand-built settings in fourteen test files say `breaking_off: None`.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

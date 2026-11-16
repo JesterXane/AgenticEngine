@@ -105,6 +105,7 @@ fn settings() -> DecisionSettings {
         fear_detour: 3.0,
         seconds_per_cost: 120.0,
         joining_leaving: None,
+        breaking_off: None,
     }
 }
 

@@ -8,7 +8,7 @@
 use engine_core::json::Json;
 
 use crate::affordances::{Joining, read_joining};
-use crate::data::{DataError, FeelingsSchema, Report, member, read_number};
+use crate::data::{DataError, FeelingsSchema, Report, join, member, number, read_number};
 use crate::temperament::{Rate, Temperament};
 
 pub use crate::choice::{
@@ -73,6 +73,9 @@ pub struct DecisionSettings {
     pub seconds_per_cost: f64,
     /// How leaving a place is joined, if it is.
     pub joining_leaving: Option<Joining>,
+    /// How a mind in the middle of something weighs it again, and may break off, if it does
+    /// (decided Nov 15, `DECISIONS.md`).
+    pub breaking_off: Option<BreakingOff>,
 }
 
 impl DecisionSettings {
@@ -129,10 +132,15 @@ impl DecisionSettings {
         let mut report = Report::new("decisions");
         let mut values = [0.0_f64; 9];
         let mut joining_leaving = None;
+        let mut breaking_off = None;
         if let Some(Json::Object(members)) = report.document(text) {
             let mut known = KEYS.to_vec();
             known.push("joining_leaving");
+            known.push("breaking_off");
             report.keys("", &members, &known);
+            if let Some(value) = member(&members, "breaking_off") {
+                breaking_off = read_breaking_off(&mut report, value);
+            }
             if let Some(value) = member(&members, "joining_leaving") {
                 joining_leaving = read_joining(&mut report, "joining_leaving", value, trait_names);
             }
@@ -183,6 +191,52 @@ impl DecisionSettings {
             fear_detour: fear_detour as f32,
             seconds_per_cost,
             joining_leaving,
+            breaking_off,
         })
     }
+}
+
+/// How a mind in the middle of something weighs it again (decided Nov 15, `DECISIONS.md`:
+/// "always thinking"; every 5 game seconds, most minds finishing and the restless breaking off
+/// a lot; "restlessness"). The decisions document's optional
+///
+/// ```json
+/// "breaking_off": { "every_seconds": 5, "carry_on": 0.6 }
+/// ```
+///
+/// Every `every_seconds` of game time after it began, or last weighed it, a mind acting or on
+/// its way somewhere chooses again as if it had nothing in hand, with `carry_on` ÷ its
+/// restlessness ([`Rate::Restlessness`](crate::temperament::Rate::Restlessness)) added to the
+/// score of what it is doing; it breaks off if it chooses something else. A mind held by an act
+/// being done to it doesn't weigh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BreakingOff {
+    /// How often, in game seconds. Above 0.
+    pub every_seconds: f64,
+    /// The pull to carry on, before restlessness. 0 or more.
+    pub carry_on: f32,
+}
+
+/// Reads the `breaking_off` section.
+fn read_breaking_off(report: &mut Report, value: &Json) -> Option<BreakingOff> {
+    let path = "breaking_off";
+    let members = report.object(path, value)?;
+    report.keys(path, members, &["every_seconds", "carry_on"]);
+    let mut field = |key: &str, fits: fn(f64) -> bool, what: &str| {
+        let value = report.required(path, members, key)?;
+        let found = number(value).filter(|found| found.is_finite() && fits(*found));
+        if found.is_none() {
+            report.error(
+                join(path, key),
+                format!("has to be {what}, and is {}", value.to_text()),
+            );
+        }
+        found
+    };
+    let every_seconds = field("every_seconds", |given| given > 0.0, "a number above 0");
+    let carry_on = field("carry_on", |given| given >= 0.0, "a number, 0 or more");
+    Some(BreakingOff {
+        every_seconds: every_seconds?,
+        carry_on: carry_on? as f32,
+    })
 }

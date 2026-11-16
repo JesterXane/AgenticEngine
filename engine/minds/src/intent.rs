@@ -63,6 +63,34 @@ pub enum Doing {
     },
 }
 
+impl Doing {
+    /// The game time what is in hand began, for an act or a journey's leg.
+    pub fn since(&self) -> Option<f64> {
+        match self {
+            Doing::Acting { since, .. } | Doing::Going { since, .. } => Some(*since),
+            Doing::Undecided | Doing::Idle { .. } => None,
+        }
+    }
+
+    /// Whether a choice is what this is doing: the same act on the same one, or a journey to
+    /// the same place.
+    fn is(&self, choice: Choice) -> bool {
+        match (self, choice) {
+            (
+                Doing::Acting {
+                    affordance, target, ..
+                },
+                Choice::Do {
+                    affordance: chosen,
+                    target: on,
+                },
+            ) => *affordance == chosen && *target == on,
+            (Doing::Going { to, .. }, Choice::Go { to: chosen, .. }) => *to == chosen,
+            _ => false,
+        }
+    }
+}
+
 /// How an action ended, as the game reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -83,6 +111,12 @@ pub struct Intent {
     /// Whether an act that holds the one it is done to is being done to this NPC, as [`hold`]
     /// last found it.
     held: bool,
+    /// The game time it last weighed what it is doing, if it has since it began (breaking off;
+    /// [`BreakingOff`](crate::decisions::BreakingOff)).
+    weighed_at: f64,
+    /// How many times it has weighed what it was doing, and how many of those it broke off.
+    weighings: u32,
+    broken_off: u32,
 }
 
 impl Component for Intent {}
@@ -94,6 +128,9 @@ impl Default for Intent {
             doing: Doing::Undecided,
             outcome: None,
             held: false,
+            weighed_at: f64::NEG_INFINITY,
+            weighings: 0,
+            broken_off: 0,
         }
     }
 }
@@ -105,6 +142,9 @@ impl Intent {
             doing,
             outcome: None,
             held: false,
+            weighed_at: f64::NEG_INFINITY,
+            weighings: 0,
+            broken_off: 0,
         }
     }
 
@@ -112,6 +152,16 @@ impl Intent {
     /// does not set off, and a walk it is on is stopped, until the act is done.
     pub fn held(&self) -> bool {
         self.held
+    }
+
+    /// How many times it has weighed what it was doing part-way, since it was made.
+    pub fn weighings(&self) -> u32 {
+        self.weighings
+    }
+
+    /// How many of those it broke off.
+    pub fn broken_off(&self) -> u32 {
+        self.broken_off
     }
 
     /// What the NPC is doing.
@@ -232,9 +282,19 @@ pub fn decide(
 
     npcs.for_each(
         |((intent, stream, whereabouts, percepts, trace, standing), feelings, others)| {
-            if intent.doing != Doing::Undecided {
-                return;
-            }
+            // Weighing what it is doing part-way: every so often after it began or was last
+            // weighed, unless it is held or has an outcome to hear.
+            let weighing = match (settings.breaking_off, intent.doing.since()) {
+                _ if intent.doing == Doing::Undecided => false,
+                (Some(breaking), Some(since)) if !intent.held && intent.outcome.is_none() => {
+                    let last = intent.weighed_at.max(since);
+                    if now - last < breaking.every_seconds - 1.0e-9 {
+                        return;
+                    }
+                    true
+                }
+                _ => return,
+            };
             let (drives, mut moods, traits, temperament) = feelings;
             let (relationships, places, known, episodes, beliefs) = others;
             // How it takes someone in sight to be: as it believes, if it holds beliefs and has
@@ -251,8 +311,11 @@ pub fn decide(
                     None => None,
                 }
             };
-            // Looking round before choosing: cheer is lost to the one seen most better off.
-            if let (Some(envy), Some(moods)) = (affordances.envy(), moods.as_deref_mut()) {
+            // Looking round before choosing: cheer is lost to the one seen most better off. Not
+            // again each time it weighs what it is doing.
+            if let (false, Some(envy), Some(moods)) =
+                (weighing, affordances.envy(), moods.as_deref_mut())
+            {
                 let gap = percepts
                     .iter()
                     .filter_map(|percept| seen_as(&percept))
@@ -343,6 +406,45 @@ pub fn decide(
                 }
                 candidates.extend(ways);
             }
+            // Weighing: the pull to carry on goes to what it is doing, and it keeps at it unless
+            // something else is chosen. If what it is doing is no longer on offer, it keeps at it.
+            if weighing {
+                intent.weighed_at = now;
+                intent.weighings = intent.weighings.saturating_add(1);
+                let restlessness = temperament::of(temperament, Rate::Restlessness).max(1.0e-3);
+                let carry_on = settings
+                    .breaking_off
+                    .map_or(0.0, |breaking| breaking.carry_on);
+                let doing = intent.doing;
+                match candidates
+                    .iter_mut()
+                    .find(|candidate| doing.is(candidate.choice))
+                {
+                    Some(current) => current.score += carry_on / restlessness,
+                    None => return,
+                }
+                let choice = choose(
+                    &candidates,
+                    &affordances,
+                    &settings,
+                    &mut entropy.rng(stream),
+                );
+                if let Some(trace) = trace {
+                    let chances = chances(&candidates, &affordances, &settings);
+                    trace.record(now, choice, &candidates, &chances);
+                }
+                if doing.is(choice) {
+                    return;
+                }
+                intent.broken_off = intent.broken_off.saturating_add(1);
+                let (weighed_at, weighings, broken_off) =
+                    (intent.weighed_at, intent.weighings, intent.broken_off);
+                intent.start(begun(choice, now, here, &geography, &settings));
+                intent.weighed_at = weighed_at;
+                intent.weighings = weighings;
+                intent.broken_off = broken_off;
+                return;
+            }
             let choice = choose(
                 &candidates,
                 &affordances,
@@ -354,31 +456,42 @@ pub fn decide(
                 let chances = chances(&candidates, &affordances, &settings);
                 trace.record(now, choice, &candidates, &chances);
             }
-            intent.start(match choice {
-                Choice::Idle => Doing::Idle {
-                    until: now + settings.idle_seconds,
-                },
-                Choice::Do { affordance, target } => Doing::Acting {
-                    affordance,
-                    target,
-                    since: now,
-                },
-                Choice::Go { to, next } => {
-                    let cost = geography
-                        .links(here)
-                        .iter()
-                        .find(|link| link.to == next)
-                        .map_or(0.0, |link| f64::from(link.cost));
-                    Doing::Going {
-                        to,
-                        next,
-                        since: now,
-                        seconds: cost * settings.seconds_per_cost,
-                    }
-                }
-            });
+            intent.start(begun(choice, now, here, &geography, &settings));
         },
     );
+}
+
+/// What a choice made at `now` in region `here` begins.
+fn begun(
+    choice: Choice,
+    now: f64,
+    here: RegionId,
+    geography: &Geography,
+    settings: &DecisionSettings,
+) -> Doing {
+    match choice {
+        Choice::Idle => Doing::Idle {
+            until: now + settings.idle_seconds,
+        },
+        Choice::Do { affordance, target } => Doing::Acting {
+            affordance,
+            target,
+            since: now,
+        },
+        Choice::Go { to, next } => {
+            let cost = geography
+                .links(here)
+                .iter()
+                .find(|link| link.to == next)
+                .map_or(0.0, |link| f64::from(link.cost));
+            Doing::Going {
+                to,
+                next,
+                since: now,
+                seconds: cost * settings.seconds_per_cost,
+            }
+        }
+    }
 }
 
 /// Counts what the minds awake in each region are doing, into the [`Census`]: how many there
