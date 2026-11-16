@@ -87,3 +87,19 @@ Design questions inside each step are asked as they come up.
 - **The forest bed:** 30 s of an ACE-Step take looped on its own bus, sent to the PCM arena a share a step so the score's rings stay fed.
 - **Effects:** synth patches in code (footfalls, jump, landing and the lantern's clink, the beetle's taps and scrape, the giant's breath and groan, hit, loss, bow), varied per step by a hash, panned by screen position.
 - **Checking it without ears:** `bar-test-shots <folder> listen` plays the scripted run through the engine's own mixer into a WAV and prints the sections and the graph's counters.
+
+## The measure (step 8; Nov 16)
+
+`bar-test-shots <folder> measure`: the scripted run, 1,200 steps at 1080p, as the window draws it (1x MSAA, HDR, the vignette's groups, the sound through the mixer), at render scale 1 (the dev box) and 0.75 (a phone's Medium tier). There is no measured ratio from the dev box's RTX 5070 Ti to a phone, so the times are the dev box's; the budgets that carry to a phone are the owner-approved 3b gate budgets (`DECISIONS.md`, "3b gate budgets") and the phone's 350 MB GPU share (trait 34).
+
+| Measure | Dev box, 1080p | Phone Medium (1440x810) | Budget |
+| --- | --- | --- | --- |
+| GPU frame | median 0.48 ms, 99th percentile 0.67 ms (wall clock 0.63) | median 0.28 ms, 99th percentile 0.48 ms (wall clock 0.40) | |
+| CPU frame (step, sound, scene, submit) | median 0.82 ms; the first frame 122 ms (pipelines compile) | median 0.69 ms | |
+| Overdraw, layers a pixel | mean 3.64 in play (worst 3.95); 4.95 during the fades | the same | 2.75 |
+| Overdraw, peak | 22 | 22 | 8 |
+| Frame cost at worst | 25 passes, 32.6M samples, 161.5 MiB of targets | 25 passes, 18.3M samples, 90.8 MiB | 40, 90M, 490 MiB |
+| GPU memory held (renderer, output target, 1080p swapchain) | 400.6 MiB | 326.5 MiB (98% of the share) | 333.8 MiB (350 MB) |
+
+- **Over budget:** overdraw. Three full-screen layers make most of it: the sky (1.0), the paper grain over the view (1.0) and, in the fades in and out, the fade itself (1.0); the groups' scenery adds about 1.9 (playfield 1.07, trunks 0.53, far trees 0.25, ferns 0.11). Memory at full 1080p is over the phone's share, as the 3b gate found for 1080p HDR generally; the phone's tier (Medium, render scale 0.75) fits, narrowly.
+- **The dev box is shared:** with another session's ComfyUI holding its models (12.4 GB of the 16 GB card), the same frame took about 19 ms, the game's targets crowded out of video memory; with them unloaded, 0.48 ms. The owner's first reports of 7 or 8 frames a second came in part from this.

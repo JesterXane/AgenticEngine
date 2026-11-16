@@ -89,6 +89,7 @@ mod native {
             Some("lose") => return play(&gpu, &folder, true, false),
             Some("listen") => return play(&gpu, &folder, false, true),
             Some("time") => return time(&gpu),
+            Some("measure") => return measure(&gpu),
             Some("figure") => return figure(&gpu, &folder),
             _ => {}
         }
@@ -507,7 +508,11 @@ mod native {
                 times[2].push(t.elapsed().as_secs_f64() * 1000.0);
                 gpu_times.extend(renderer.take_gpu_timings());
                 if [120, 600, 880].contains(&step) {
-                    save(&format!("target/bar-test-shots/time-{step}.png"), size, rgba)?;
+                    save(
+                        &format!("target/bar-test-shots/time-{step}.png"),
+                        size,
+                        rgba,
+                    )?;
                 }
             }
         }
@@ -540,6 +545,214 @@ mod native {
             println!(
                 "{name}: mean {mean:.2} ms, worst {worst:.2} ms over {}",
                 t.len()
+            );
+        }
+        Ok(())
+    }
+
+    /// The scripted run `play` draws, as inputs: hold right; jump when stopped against a step or
+    /// once when the beetle is just ahead; let go before the giant, for the ending.
+    struct Script {
+        holding: bool,
+        jump_held: u32,
+        jumped_beetle: bool,
+    }
+
+    impl Script {
+        fn new() -> Script {
+            Script {
+                holding: false,
+                jump_held: 0,
+                jumped_beetle: false,
+            }
+        }
+
+        fn input(
+            &mut self,
+            game: &bar_test::vignette::Vignette,
+            map: &mut engine_platform::input::ActionMap<bar_test::vignette::Action>,
+            step: u32,
+        ) {
+            use bar_test::vignette::{END, HERO_SIZE};
+            use engine_platform::input::{InputEvent, Key};
+            let hero = &game.hero;
+            let blocked = self.holding && hero.on_ground && hero.vel.0.abs() < 1.0 && step > 40;
+            let beetle_ahead = {
+                let (body, _) = game.beetle.body(&game.ground);
+                (0.0..90.0).contains(&(body.0 - (hero.pos.0 + HERO_SIZE.0)))
+            };
+            let wants_hold = step >= 10 && hero.pos.0 + HERO_SIZE.0 < END - 60.0;
+            if wants_hold != self.holding {
+                self.holding = wants_hold;
+                map.handle(if wants_hold {
+                    InputEvent::KeyDown {
+                        key: Key::ArrowRight,
+                        repeat: false,
+                    }
+                } else {
+                    InputEvent::KeyUp {
+                        key: Key::ArrowRight,
+                    }
+                });
+            }
+            let jump_beetle = !self.jumped_beetle && beetle_ahead && hero.on_ground;
+            if self.jump_held == 0 && (blocked || jump_beetle) {
+                self.jumped_beetle |= jump_beetle;
+                self.jump_held = 12;
+                map.handle(InputEvent::KeyDown {
+                    key: Key::Space,
+                    repeat: false,
+                });
+            } else if self.jump_held > 0 {
+                self.jump_held -= 1;
+                if self.jump_held == 0 {
+                    map.handle(InputEvent::KeyUp { key: Key::Space });
+                }
+            }
+        }
+    }
+
+    /// The bar test's measure (`docs/design/bar-test.md`, step 8): the scripted run, 1,200 steps
+    /// at 1080p, as the window draws it (1x MSAA, HDR, the vignette's groups) at render scale 1
+    /// (the dev box) and 0.75 (a phone's Medium tier), every step drawn. Prints each setting's GPU
+    /// and CPU frame times (median, 99th percentile, worst), the worst overdraw (sampled every 30
+    /// frames) and frame cost against the 3b gate budgets (`DECISIONS.md`, "3b gate budgets"),
+    /// and the GPU memory a phone would hold (the renderer's, its output target, a 1080p
+    /// double-buffered swapchain) against its 350 MB share. GI is out of the vignette, so no GI
+    /// reserve is added.
+    fn measure(gpu: &Gpu) -> Result<(), String> {
+        use bar_test::vignette::{self, Action, VIEW, Vignette};
+        use engine_platform::input::ActionMap;
+        use engine_render::coverage::CoverageSettings;
+        use std::time::Instant;
+        const MIB: f64 = 1024.0 * 1024.0;
+        let stats = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+            format!(
+                "median {:.2} ms, 99th percentile {:.2} ms, worst {:.2} ms over {} frames",
+                at(0.5),
+                at(0.99),
+                v[v.len() - 1],
+                v.len()
+            )
+        };
+        let settings = [
+            ("dev box, render scale 1", 1.0),
+            ("phone Medium, render scale 0.75", 0.75),
+        ];
+        for (name, scale) in settings {
+            let mut renderer = Renderer::with_samples(gpu, 1)?;
+            renderer.set_hdr(gpu, true)?;
+            vignette::load(gpu, &mut renderer)?;
+            renderer.set_gpu_timing(true);
+            let mut map: ActionMap<Action> = ActionMap::new();
+            vignette::bind(&mut map);
+            let mut game = Vignette::new();
+            let mut listener = Listener::new()?;
+            let mut script = Script::new();
+            let size = ((VIEW.0 * scale) as u32, (VIEW.1 * scale) as u32);
+            let target = Target::new(gpu, size);
+            let (mut gpu_ms, mut cpu_ms) = (Vec::new(), Vec::new());
+            let (mut layers, mut peak) = (0.0f64, 0u32);
+            let mut worst: Option<engine_render::coverage::CoverageReport> = None;
+            // The same outside the fades in and out, where a full-screen fade is drawn.
+            let (mut clear_layers, mut clear_peak, mut clear_sum, mut clear_n) =
+                (0.0f64, 0u32, 0.0f64, 0u32);
+            let (mut passes, mut samples, mut memory) = (0usize, 0u64, 0u64);
+            for step in 0..1_200u32 {
+                script.input(&game, &mut map, step);
+                let t = Instant::now();
+                game.step(&map.take_step());
+                listener.step_quiet(&game, u64::from(step) + 1);
+                let frame = game.scene.frame(1.0, VIEW);
+                renderer.render(gpu, &frame, VIEW, &target, vignette::sky());
+                cpu_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                block_on(read_rgba(gpu, &target))?;
+                // The first frames compile pipelines and fill caches.
+                let times = renderer.take_gpu_timings();
+                if step >= 30 {
+                    gpu_ms.extend(times.iter().map(|g| g.frame_ms));
+                }
+                if let Some(cost) = renderer.last_frame_cost() {
+                    passes = passes.max(cost.passes.len());
+                    samples = samples.max(cost.pixels);
+                    memory = memory.max(cost.memory);
+                }
+                if step % 30 == 0 {
+                    let report = renderer.coverage(&frame, VIEW, &CoverageSettings::DEFAULT);
+                    layers = layers.max(report.mean_layers);
+                    peak = peak.max(report.peak);
+                    if game.fade() == 0.0 {
+                        clear_layers = clear_layers.max(report.mean_layers);
+                        clear_peak = clear_peak.max(report.peak);
+                        clear_sum += report.mean_layers;
+                        clear_n += 1;
+                    }
+                    if worst
+                        .as_ref()
+                        .is_none_or(|w| report.mean_layers > w.mean_layers)
+                    {
+                        worst = Some(report);
+                    }
+                }
+            }
+            // A wall-clock check on the GPU timer: the last frame drawn 300 times back to back,
+            // waited for once at the end.
+            let frame = game.scene.frame(1.0, VIEW);
+            let t = Instant::now();
+            for _ in 0..300 {
+                renderer.render(gpu, &frame, VIEW, &target, vignette::sky());
+            }
+            block_on(read_rgba(gpu, &target))?;
+            println!(
+                "  wall clock, the last frame 300 times: {:.2} ms a frame",
+                t.elapsed().as_secs_f64() * 1000.0 / 300.0
+            );
+            let held = renderer.gpu_memory().total()
+                + engine_render::gpu::texture_bytes(&target.texture)
+                + engine_host::hdr_output::swapchain_bytes(
+                    engine_render::wgpu::TextureFormat::Bgra8UnormSrgb,
+                    (VIEW.0 as u32, VIEW.1 as u32),
+                    2,
+                );
+            println!("{name} ({}x{}):", size.0, size.1);
+            println!("  GPU: {}", stats(gpu_ms));
+            println!("  CPU (step, sound, scene, submit): {}", stats(cpu_ms));
+            println!(
+                "  overdraw: worst mean {layers:.2} layers a pixel (budget 2.75), peak {peak} (budget 8)"
+            );
+            println!(
+                "  overdraw outside the fades: mean {:.2}, worst {clear_layers:.2} layers a pixel, peak {clear_peak}",
+                clear_sum / f64::from(clear_n.max(1))
+            );
+            // Where the worst frame's layers come from: each group, then the layers adding most.
+            if let Some(worst) = &worst {
+                for (range, mean) in &worst.groups {
+                    println!("    group {range:?}: {mean:.2} layers a pixel");
+                }
+                let mut by_layer: std::collections::BTreeMap<i32, (f64, usize)> =
+                    std::collections::BTreeMap::new();
+                for item in &worst.items {
+                    let e = by_layer.entry(item.layer).or_insert((0.0, 0));
+                    e.0 += item.covered;
+                    e.1 += 1;
+                }
+                let mut top: Vec<_> = by_layer.into_iter().collect();
+                top.sort_by(|a, b| b.1.0.total_cmp(&a.1.0));
+                for (layer, (covered, n)) in top.iter().take(12) {
+                    println!("    layer {layer}: {covered:.2} screens covered by {n} items");
+                }
+            }
+            println!(
+                "  frame cost at worst: {passes} passes (budget 40), {:.1}M samples (budget 90M), {:.1} MiB of targets (budget 490)",
+                samples as f64 / 1e6,
+                memory as f64 / MIB
+            );
+            println!(
+                "  GPU memory held: {:.1} MiB, against the phone share of 350 MB ({:.1} MiB)",
+                held as f64 / MIB,
+                350e6 / MIB
             );
         }
         Ok(())
