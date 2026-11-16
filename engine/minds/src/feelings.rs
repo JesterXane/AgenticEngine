@@ -174,13 +174,14 @@ pub fn fade_outdoors(
 /// An NPC as the shelter step sees it: where it stands, its drives, when its feelings were last
 /// settled, and its pace.
 type Sheltering<'a> = (
-    Option<&'a Standing>,
+    Option<&'a mut Standing>,
     &'a mut Drives,
     &'a SettledAt,
     Option<&'a Pace>,
 );
 
-/// Fades each mind's out-of-doors drives for the time since its feelings were last settled,
+/// Marks each mind's standing indoors or not ([`Standing::indoors`]), and fades its out-of-doors
+/// drives for the time since its feelings were last settled,
 /// unless it stands indoors: on a building's floor, or anywhere on an inside's map
 /// ([`crate::standing::Ground::indoors`]). A mind with no standing, as in a world with no map, is
 /// out of doors. The game adds it just before `settle_feelings`, which then brings the rest up
@@ -197,9 +198,11 @@ pub fn shelter(
     }
     minds.for_each(|(standing, drives, settled, pace)| {
         let sheltered = standing.is_some_and(|standing| {
-            census
+            let indoors = census
                 .ground_of(standing.map())
-                .is_some_and(|ground| ground.indoors(standing.at()))
+                .is_some_and(|ground| ground.indoors(standing.at()));
+            standing.set_indoors(indoors);
+            indoors
         });
         let pace = pace.copied().unwrap_or_default();
         fade_outdoors(drives, &schema, pace, settled.0, now, sheltered);

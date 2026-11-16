@@ -187,6 +187,9 @@ pub struct Affordance {
     pub seconds: f64,
     /// The change to each of the doer's drives when it is done, in the feelings document's order.
     pub drives: [f32; MAX_DRIVES],
+    /// The further change to each of the doer's drives when it is done standing indoors
+    /// (`"drives_indoors"`; map build 8, decided Nov 16, "Hearths, and shutting from inside").
+    pub drives_indoors: [f32; MAX_DRIVES],
     /// The change to each of the doer's moods when it is done.
     pub moods: [f32; MAX_MOODS],
     /// The change to each drive of the one it is done to (decided Nov 14, `DECISIONS.md`,
@@ -271,6 +274,19 @@ pub struct Appeal {
 }
 
 impl Affordance {
+    /// Applies what it gives a doer standing indoors (`drives_indoors`), scaled as
+    /// [`apply_to`](Affordance::apply_to) scales what it restores.
+    pub fn apply_indoors(&self, drives: Option<&mut Drives>, satisfaction: f32) {
+        change(
+            &self.drives_indoors,
+            &[0.0; MAX_MOODS],
+            drives,
+            None,
+            satisfaction,
+            1.0,
+        );
+    }
+
     /// Applies the effects of having done it to the doer. A drive or mood component the doer
     /// doesn't have is passed as `None` and skipped. Bring the doer's feelings up to the present
     /// first, so a change isn't faded for time before it happened.
@@ -660,6 +676,7 @@ fn read_affordance(
             "offered_by",
             "seconds",
             "drives",
+            "drives_indoors",
             "moods",
             "to_them",
             "regard",
@@ -713,6 +730,15 @@ fn read_affordance(
         path,
         entry,
         "drives",
+        "drive",
+        &feelings.drive_names(),
+        unit,
+    );
+    let drives_indoors = read_named(
+        report,
+        path,
+        entry,
+        "drives_indoors",
         "drive",
         &feelings.drive_names(),
         unit,
@@ -801,6 +827,7 @@ fn read_affordance(
         offered_by: offered_by?,
         seconds: seconds?,
         drives: drives?,
+        drives_indoors: drives_indoors?,
         moods: moods?,
         to_them_drives,
         to_them_moods,

@@ -340,3 +340,81 @@ fn a_walker_opens_a_closed_door_on_its_way_and_takes_the_acts_time() {
         "{through_open} then {through_shut}"
     );
 }
+
+// --- warmth from shutting a door, only for one inside (map build 8; decided Nov 16, "Hearths,
+// and shutting from inside") ---
+
+use engine_minds::feelings::shelter;
+
+/// Closing gives `fed` (the fixture's one drive) only to one standing indoors.
+const INDOOR_ACTS: &str = r#"{ "affordances": [
+    { "action": "open_door", "offered_by": "door", "seconds": 2, "door": "open",
+      "appeal": { "base": 1 } },
+    { "action": "close_door", "offered_by": "door", "seconds": 2, "door": "close",
+      "drives_indoors": { "fed": 0.4 }, "appeal": { "base": 1 } }
+] }"#;
+
+/// An act may say what it does to its doer's drives only when the doer stands indoors.
+#[test]
+fn an_act_may_give_drives_only_indoors() {
+    let acts = affordances(INDOOR_ACTS).unwrap();
+    assert_eq!(acts.get(CLOSE).unwrap().drives_indoors[0], 0.4);
+    assert_eq!(acts.get(OPEN).unwrap().drives_indoors[0], 0.0);
+    let errors =
+        affordances(&INDOOR_ACTS.replace(r#"{ "fed": 0.4 }"#, r#"{ "warmth": 0.4 }"#)).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.path == "affordances[1].drives_indoors.warmth"),
+        "{errors:#?}"
+    );
+}
+
+/// The shelter step marks a standing indoors on a building's floor and not outside it.
+#[test]
+fn the_shelter_step_marks_a_standing_indoors() {
+    let (mut world, _) = world();
+    let inside = world.spawn((Drives::default(), SettledAt(0.0)));
+    world.insert(inside, Standing::new((5.5, 4.5), (0.0, 1.0)));
+    let outside = world.spawn((Drives::default(), SettledAt(0.0)));
+    world.insert(outside, Standing::new((5.5, 6.5), (0.0, -1.0)));
+    let mut schedule = Schedule::new();
+    schedule.add(shelter);
+    schedule.build(&mut world).unwrap();
+    schedule.run(&mut world);
+    assert!(world.get::<Standing>(inside).unwrap().indoors());
+    assert!(!world.get::<Standing>(outside).unwrap().indoors());
+}
+
+/// Shutting the door gives its indoor drive to one standing indoors, and nothing to one outside.
+#[test]
+fn shutting_a_door_warms_only_one_inside() {
+    for indoors in [false, true] {
+        let (mut world, mut schedule) = world();
+        world.insert_resource(affordances(INDOOR_ACTS).unwrap());
+        let door = spawn_doors(&mut world, DOOR)[0];
+        world
+            .resource_mut::<Census>()
+            .unwrap()
+            .ground_mut()
+            .unwrap()
+            .set_door_open("cottage", true);
+        let ada = villager(&mut world, door);
+        world.get_mut::<Standing>(ada).unwrap().set_indoors(indoors);
+        world.resource_mut::<GameTime>().unwrap().seconds = 1.0;
+        schedule.run(&mut world);
+        assert!(matches!(
+            world.get::<Intent>(ada).unwrap().doing(),
+            Doing::Acting {
+                affordance: CLOSE,
+                ..
+            }
+        ));
+        world.get_mut::<Intent>(ada).unwrap().report(Outcome::Done);
+        world.resource_mut::<GameTime>().unwrap().seconds = 3.0;
+        schedule.run(&mut world);
+        assert_eq!(door_open(&world), Some(false));
+        let fed = world.get::<Drives>(ada).unwrap().get(0);
+        assert_eq!(fed, if indoors { 0.4 } else { 0.0 }, "indoors {indoors}");
+    }
+}

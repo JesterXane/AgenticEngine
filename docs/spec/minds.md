@@ -2630,6 +2630,17 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_data.rs` (4, written first and seen failing to build): warmth and privacy in the map village's feelings and not the plan's; a quarrel and a fright raising privacy; the door acts; twenty-one doors in the map village and none in the plan village.
 
+## The walkable village, map build 8, eleventh part: what an act gives only indoors
+
+**Decided** Nov 16 (`DECISIONS.md`, "what restores warmth": "Hearths, and shutting from inside").
+
+- **The affordances document:** an act may say `"drives_indoors": { "<drive>": <change> }`, from −1 to 1 as `drives`: a further change to its doer's drives when the act is done standing indoors. `Affordance::drives_indoors`; `apply_indoors(drives, satisfaction)` applies it, scaled by the doer's temperament as what an act restores is.
+- **Where it lands:** for an act that reaches another or a thing (a door is one), in `land_acts`; for any other, in `act`; each time only if the doer's standing is indoors.
+- **`Standing::indoors()`:** whether it stood indoors when the shelter step last ran (`set_indoors`); a new standing is out of doors until then. The shelter step now marks it each step as it fades the out-of-doors drives.
+- **Mine, not asked (say if any should be otherwise):** the key's name; indoors being as of the shelter step that step, not looked up again when the act lands.
+
+**Tests:** `tests/doors.rs` 3 more (7, written first and seen failing to build): the key read, and refused for a drive the feelings document hasn't; the shelter step marking a standing on the cottage's floor indoors and one outside not; shutting the door giving its indoor drive to a doer marked indoors and nothing to one outside. The last failed once after the code: a door act lands in `land_acts`, not `act`, so it is applied there too.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

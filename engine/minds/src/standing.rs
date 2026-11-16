@@ -48,6 +48,8 @@ pub struct Standing {
     at: (f32, f32),
     /// A unit long.
     facing: (f32, f32),
+    /// Whether it is indoors, as the shelter step last found it (map build 8).
+    indoors: bool,
 }
 
 impl Component for Standing {}
@@ -71,7 +73,20 @@ impl Standing {
             map,
             at,
             facing: unit(facing).unwrap_or((0.0, 1.0)),
+            indoors: false,
         }
+    }
+
+    /// Whether it stands indoors, as the shelter step ([`crate::feelings::shelter`]) last found
+    /// it: on a building's floor, or on an inside's map. A new standing is out of doors until
+    /// then.
+    pub fn indoors(&self) -> bool {
+        self.indoors
+    }
+
+    /// Marks it indoors or not; the shelter step does, each step.
+    pub fn set_indoors(&mut self, indoors: bool) {
+        self.indoors = indoors;
     }
 
     /// The map it is on, by its place among the world's maps.

@@ -602,8 +602,12 @@ type Actor<'a> = (
     Option<&'a mut SettledAt>,
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
-    // The pace its feelings fade at, and its temperament.
-    (Option<&'a Pace>, Option<&'a Temperament>),
+    // The pace its feelings fade at, its temperament, and where it stands.
+    (
+        Option<&'a Pace>,
+        Option<&'a Temperament>,
+        Option<&'a Standing>,
+    ),
 );
 
 /// Ends what is finished: idling whose time is up, an action the game has reported on, and an
@@ -630,7 +634,8 @@ pub fn act(
         return;
     }
     npcs.for_each(
-        |(entity, intent, settled, drives, moods, (pace, temperament))| match intent.doing {
+        |(entity, intent, settled, drives, moods, (pace, temperament, standing))| match intent.doing
+        {
             Doing::Undecided => {}
             Doing::Idle { until } => {
                 if now >= until {
@@ -672,12 +677,17 @@ pub fn act(
                             );
                         }
                         if let Some(affordance) = affordances.get(affordance) {
+                            let satisfaction = temperament::of(temperament, Rate::Satisfaction);
                             affordance.apply_to(
-                                drives,
+                                drives.as_deref_mut(),
                                 moods,
-                                temperament::of(temperament, Rate::Satisfaction),
+                                satisfaction,
                                 temperament::of(temperament, Rate::ActionMood),
                             );
+                            // What it gives only to one standing indoors (map build 8).
+                            if standing.is_some_and(Standing::indoors) {
+                                affordance.apply_indoors(drives, satisfaction);
+                            }
                         }
                         intent.start(Doing::Undecided);
                     }
@@ -906,6 +916,14 @@ pub fn land_acts(
                         satisfaction,
                         action_mood,
                     );
+                    // What it gives only to one standing indoors (map build 8): a door shut from
+                    // inside.
+                    if places
+                        .get(act.doer)
+                        .is_some_and(|(_, _, _, stands)| stands.is_some_and(Standing::indoors))
+                    {
+                        affordance.apply_indoors(drives.as_deref_mut(), satisfaction);
+                    }
                     if affordance.regard_mine != Regard::default()
                         && let Some(relationships) = relationships.as_deref_mut()
                     {
