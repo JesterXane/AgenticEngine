@@ -77,7 +77,7 @@ Design questions inside each step are asked as they come up.
 - **Knees:** the wanderer's boots hang from thighs, bones with no picture since the cloak covers them; its walk, jump and land bend the knees.
 - **2D GI, left out** (`DECISIONS.md`, 2026-11-16, "the bar test leaves 2D GI out"): the engine's GI models a side-on world of solid rock lit at its rims. Over this art the painted ground, made to block light, went black (a 250-unit rim lit only the mound's top, and the grass blades' alpha cast black columns); with nothing blocking, GI only dimmed the playfield, for 4 to 5 ms of GPU a frame at 1080p.
 - **The frame rate** (Nov 16): no MSAA (the art's edges are its pictures' alpha) and dynamic resolution on a 15 ms budget; about 51 frames a second maximized at 4K, from 7 or 8.
-- **Still to do:** the beetle and giant could fold up and down with the scenery.
+- **The characters fold too** (Nov 16): the beetle and the giant fold up into view like the scenery, hinged at their feet, their rims and shadows with them; the wanderer is always on screen.
 
 ## Sound (step 7; Nov 16)
 

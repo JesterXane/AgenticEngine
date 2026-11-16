@@ -1235,9 +1235,14 @@ impl Vignette {
         scene.set_visible(self.rims[0].root, shown);
         scene.set_visible(self.shadows[0].root, shown);
 
+        // The beetle and the giant fold up into view like the scenery, hinged at their feet.
+        let cx = self.camera.view_center().0;
         let beetle = &self.beetle;
         let mut root = Transform::at(beetle.x, self.ground.at(beetle.x));
-        root.scale = (BEETLE_SCALE * beetle.facing, BEETLE_SCALE);
+        root.scale = (
+            BEETLE_SCALE * beetle.facing,
+            BEETLE_SCALE * standing(beetle.x, BEETLE_HALF, cx),
+        );
         let pose = match beetle.turning {
             Some(t) => {
                 thorn_beetle::pose_at(&self.b_skeleton, &self.b_clips, thorn_beetle::TURN, t)
@@ -1259,7 +1264,10 @@ impl Vignette {
             scene.set_visible(*icon, (i as u32) < self.lives);
         }
         let mut root = Transform::at(GIANT_X, FLOOR + GIANT_SINK);
-        root.scale = (-GIANT_SCALE, GIANT_SCALE);
+        root.scale = (
+            -GIANT_SCALE,
+            GIANT_SCALE * standing(GIANT_X, GIANT_HALF, cx),
+        );
         let rigs = [&self.g_rig, &self.rims[2], &self.shadows[2]];
         pose_rig(scene, rigs, root, &self.giant.pose);
         scene.set_visual(self.fade, fade_visual(fade));
@@ -1268,16 +1276,12 @@ impl Vignette {
         // The scenery folds up into view: each piece, hinged at its base, stands as it comes
         // `FOLD_BAND` in from either side of the screen (its own half width counted), and lies down
         // again as it leaves. Its shadow folds with it.
-        let cx = self.camera.view_center().0;
         for card in &self.cards {
             if !card.folds {
                 continue;
             }
             let x = VIEW.0 * 0.5 + (card.hinge.0 - cx) * card.card;
-            let half = card.half * card.card;
-            let shown =
-                ((x + half) / (half + FOLD_BAND)).min((VIEW.0 + half - x) / (half + FOLD_BAND));
-            let up = ramp(shown).max(FOLD_FLAT);
+            let up = standing_at(x, card.half * card.card);
             let mut at = placed(card.hinge, card.scale, card.mirror);
             at.scale.1 *= up;
             set(scene, card.node, at);
@@ -1829,6 +1833,23 @@ fn book(scene: &mut Scene) {
 /// Where on the ferns' card the first clump may stand (its hinge): its left edge then meets the
 /// book's edge as the camera starts.
 const FERN_START: f64 = 700.0;
+
+/// How far up (0 flat, 1 standing) a piece hinged at screen x `x`, `half` screen pixels wide each
+/// way, stands: up as it comes `FOLD_BAND` in from either side of the screen (its own half width
+/// counted), down again as it leaves.
+fn standing_at(x: f64, half: f64) -> f64 {
+    let shown = ((x + half) / (half + FOLD_BAND)).min((VIEW.0 + half - x) / (half + FOLD_BAND));
+    ramp(shown).max(FOLD_FLAT)
+}
+
+/// [`standing_at`] for something on the playfield at world x `x` with the view centred on `cx`.
+fn standing(x: f64, half: f64, cx: f64) -> f64 {
+    standing_at(VIEW.0 * 0.5 + (x - cx), half)
+}
+
+/// The beetle's and the giant's half widths on screen, for their folding.
+const BEETLE_HALF: f64 = 80.0;
+const GIANT_HALF: f64 = 330.0;
 
 /// How far in from a screen edge a piece of scenery takes to fold up (screen pixels), and how
 /// flat it lies before (a sliver, so it never vanishes outright).
