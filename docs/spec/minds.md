@@ -2543,6 +2543,19 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/traveller.rs` (7, written first and seen failing to build): the sheet's size and every frame a cut-out on the foot line; the facings differ, a face shows from the front and none from the back, and the right is the left turned over; each facing's frames differ, lift as they pass, and stride wider from the side; darker and warmer than every villager with an ink line; a seed draws the same sheet; facings from ways; the walk's frames over time. `tests/figure_records.rs` 2 more: the traveller's recipe, and its record. A first drawing put the side view's staff across the face; seen on the render, it was moved forward, and that first record, never committed, was cleared.
 
+## The walkable village, map build 8, fourth part: the map view's ground, buildings and view
+
+**Decided** Nov 15–16 (`DECISIONS.md`: the 480 by 270 view, 32-pixel tiles, "Close in following the player character", placeholders until the art, roofs lifting while the player is inside, big buildings opening into scenes of their own). The showcase's `map_view::MapView`:
+
+- **`MapView::new(village, scene)`** adds each of the village's maps to the scene under a hidden root (`Visual::Group`), with a tile layer each. **`sync(village, scene, seconds)`** shows the map the player stands on and only that one (the last one's tiles cleared and its root hidden), puts the view on the player at zoom 4 (`ZOOM`) with its top left where `engine_glue::view_following` puts a view of `VIEW_TILES` (15 by 8.4375 tiles), teleporting it on a change of map, draws the ground near the view (a tile's margin round it), lifts the roof of a small building whose footprint the player stands in, and shows a door while its ground has it shut. **`view()`** is where it looks.
+- **The ground:** one piece a ground kind, a plain colour (`ground_color`), each colour a 2-by-2 texture of its own from `FIRST_SWATCH` (200) on (`swatch_texture`, `swatch_images`), since a tile's frame is a whole atlas image.
+- **Buildings:** a house or a stall is a floor, an ink line along each edge of its footprint that has a wall (`Map::wall_between`), and a roof; the four big buildings a roofed block; other solid things (the insides' furniture) a plain block inset 2 units, a colour a kind; a door is a block across its doorway's edge. Layers `GROUND_LAYER` 20 to `ROOFS_LAYER` 24, above the plan's.
+- **The village** keeps its maps (`Village::maps`, none for the plan village) and its player (`Village::player`). The showcase depends on `engine-glue` for `view_following` and `map_tiles` (a workspace crate).
+- **Mine, not asked (say if any should be otherwise):** every placeholder colour; walls and doors 3 units thick; the roof colours (houses burnt sienna, stalls straw gold, big buildings deep russet).
+- **Not yet:** the figures, the markings, the panel and the keys (the next parts); loading the swatches into the showcase's atlas.
+
+**Tests:** `tests/map_view.rs` (7, written first and seen failing to build): every ground a colour of its own; the view on the player at zoom 4; the ground in its colours near the view, the cell under the player its ground's; a small building's walls round it but its door (the count over the whole map); every building roofed and a house's roof lifting with the player inside; shut doors drawn and open ones not; inside the inn only the inn's ground and none of the village's buildings.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

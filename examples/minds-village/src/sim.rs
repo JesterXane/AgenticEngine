@@ -256,6 +256,10 @@ pub struct Village {
     ill: Vec<bool>,
     /// What falling ill multiplies each of a pace's multipliers by.
     ill_pace: f32,
+    /// The maps it stands on, by name, the village's first; none for the plan village.
+    maps: Vec<(&'static str, Map)>,
+    /// The player.
+    player: Entity,
 }
 
 impl Village {
@@ -273,8 +277,8 @@ impl Village {
 
     fn built(seed: u64, on_maps: bool) -> Village {
         let mut loaded = parsed("data", Loaded::parse(&documents()));
+        let maps = if on_maps { maps() } else { Vec::new() };
         if on_maps {
-            let maps = maps();
             let named: Vec<(&str, &Map)> = maps.iter().map(|(name, map)| (*name, map)).collect();
             if let Err(why) = loaded.on_maps(&named, EYES, PACE) {
                 panic!("the village's maps don't fit its documents: {why}");
@@ -390,7 +394,20 @@ impl Village {
             own_pace,
             ill,
             ill_pace: people.ill,
+            maps,
+            player,
         }
+    }
+
+    /// The maps the village stands on, by name, the village's own first and then its four
+    /// insides; none for the plan village.
+    pub fn maps(&self) -> &[(&'static str, Map)] {
+        &self.maps
+    }
+
+    /// The player: on the maps, the one who walks the village.
+    pub fn player(&self) -> Entity {
+        self.player
     }
 
     /// A villager's pace now, as the game has set it: its own, halved if it is ill. Steady for
