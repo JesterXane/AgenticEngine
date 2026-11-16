@@ -2641,6 +2641,16 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/doors.rs` 3 more (7, written first and seen failing to build): the key read, and refused for a drive the feelings document hasn't; the shelter step marking a standing on the cottage's floor indoors and one outside not; shutting the door giving its indoor drive to a doer marked indoors and nothing to one outside. The last failed once after the code: a door act lands in `land_acts`, not `act`, so it is applied there too.
 
+## The walkable village, map build 8, twelfth part: the hearths inside, in the map village's data
+
+**Decided** Nov 16 (`DECISIONS.md`, "what restores warmth": "Hearths, and shutting from inside"). **The numbers are mine, provisional.**
+
+- **The insides' hearths** are named after their places in the inside plans and kept maps: `taproom_hearth`, `kitchen_hearth`, `hall_hearth`, `workshop_hearth` (they were all `hearth_1`, and a start document names things uniquely).
+- **The map village's documents** (now six under `data/map/`, the start document among them): a `fireside` kind (4) for the four hearths, each at home in its inside's place; villagers know of them and of the four places (a villager weighs a trip only to a place it knows of); `warm_up` at a fireside, 20 seconds, warmth +0.6; `close_door` gives warmth only indoors (`"drives_indoors": { "warmth": 0.3 }`) and privacy −0.5 anywhere.
+- **Measured** (Nov 16, a game hour at speed 8, release, seeds 1 to 3): 44 to 50 warm-ups an hour; 21 to 68 doors shut and 25 to 72 opened; warmth averaging 0.18 and reaching 0 for some; `private` averaging 0.28 to 0.34; villagers indoors 3% of the time, on an inside's map 1%. Before the insides were known, nobody warmed up and the doors were worked only from outside.
+
+**Tests:** `tests/map_data.rs` 2 more (6, written first and seen failing): each hearth a fireside standing on its inside's map in its place, at home there and known of, with the four places known; the warm-up act at a fireside, and shutting warming only indoors.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

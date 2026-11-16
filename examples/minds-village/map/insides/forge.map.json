@@ -32,7 +32,7 @@
     "aaaaaaaaaaaa"
   ],
   "things": [
-    { "name": "hearth_1", "kind": "hearth", "at": [1, 5], "size": [2, 2], "solid": true },
+    { "name": "workshop_hearth", "kind": "hearth", "at": [1, 5], "size": [2, 2], "solid": true },
     { "name": "bellows_1", "kind": "bellows", "at": [1, 7], "size": [1, 1], "solid": true },
     { "name": "anvil_1", "kind": "anvil", "at": [5, 5], "size": [1, 1], "solid": true },
     { "name": "workbench_1", "kind": "workbench", "at": [8, 2], "size": [1, 3], "solid": true },

@@ -40,7 +40,7 @@
     "aaaaaaaaaaaaaaaaaaaaaa"
   ],
   "things": [
-    { "name": "hearth_1", "kind": "hearth", "at": [9, 1], "size": [4, 1], "solid": true },
+    { "name": "taproom_hearth", "kind": "hearth", "at": [9, 1], "size": [4, 1], "solid": true },
     { "name": "counter_1", "kind": "counter", "at": [15, 3], "size": [1, 5], "solid": true },
     { "name": "barrel_1", "kind": "barrel", "at": [18, 2], "size": [1, 1], "solid": true },
     { "name": "barrel_2", "kind": "barrel", "at": [18, 4], "size": [1, 1], "solid": true },

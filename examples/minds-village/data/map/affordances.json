@@ -1,10 +1,12 @@
 {
   "affordances": [
     { "action": "close_door", "offered_by": "door", "seconds": 2, "door": "close",
-      "drives": { "warmth": 0.5 }, "moods": { "private": -0.5 },
+      "drives_indoors": { "warmth": 0.3 }, "moods": { "private": -0.5 },
       "appeal": { "moods": { "private": 0.8 } } },
     { "action": "open_door", "offered_by": "door", "seconds": 2, "door": "open",
       "drives": { "company": 0.15 } },
+    { "action": "warm_up", "offered_by": "fireside", "seconds": 20,
+      "drives": { "warmth": 0.6 } },
     { "action": "eat", "offered_by": "stall", "seconds": 20,
       "drives": { "fed": 0.7 }, "moods": { "cheerful": 0.1 } },
     { "action": "rest", "offered_by": "hearth", "seconds": 25, "drives": { "rested": 0.7 } },

@@ -123,3 +123,93 @@ fn the_map_village_has_its_doors() {
     assert_eq!(doors_in(&mut Village::on_maps(1)), 21);
     assert_eq!(doors_in(&mut Village::new(1)), 0);
 }
+
+// --- the hearths inside (decided Nov 16, "Hearths, and shutting from inside") ---
+
+use engine_minds::senses::{Census, Kind};
+use engine_minds::standing::Standing;
+
+/// The four insides' hearths, by the names their maps give them, and the places they stand in.
+const FIRESIDES: [(&str, &str); 4] = [
+    ("taproom_hearth", "taproom"),
+    ("kitchen_hearth", "kitchen"),
+    ("hall_hearth", "hall"),
+    ("workshop_hearth", "workshop"),
+];
+
+/// Each inside's hearth is a fireside, a thing of the map village standing on its inside's map,
+/// in its inside's place, and every villager knows of it.
+#[test]
+fn each_insides_hearth_is_a_fireside_on_its_map() {
+    let loaded = map_loaded();
+    let fireside = loaded.world.kind_id("fireside").expect("a fireside kind");
+    // The census lists who is present once a step has run.
+    let mut village = Village::on_maps(1);
+    village.step();
+    let world = village.world();
+    let census = world.resource::<Census>().unwrap();
+    for (name, place) in FIRESIDES {
+        let number = loaded
+            .numbers
+            .named(name)
+            .unwrap_or_else(|| panic!("{name}"));
+        let entity = census
+            .all()
+            .iter()
+            .find(|present| present.number == Some(number))
+            .map(|present| present.entity)
+            .unwrap_or_else(|| panic!("{name} is in the world"));
+        assert_eq!(world.get::<Kind>(entity), Some(&Kind(fireside)), "{name}");
+        let standing = world.get::<Standing>(entity).unwrap();
+        assert!(standing.map() >= 1, "{name} stands on an inside");
+        let ground = census.ground_of(standing.map()).unwrap();
+        assert_eq!(
+            ground.place_at(standing.at()),
+            loaded.geography.region(place),
+            "{name}"
+        );
+        assert!(
+            loaded.start.home(name).is_some(),
+            "{name} has a home in the start document"
+        );
+    }
+    let knows = map_documents().start.split("\"knows\"").nth(1).unwrap();
+    // A villager weighs a trip only to a place it knows of: the four insides too.
+    for place in ["taproom", "kitchen", "hall", "workshop"] {
+        assert!(
+            knows.contains(&format!("\"{place}\"")),
+            "villagers know the {place}"
+        );
+    }
+    for (name, _) in FIRESIDES {
+        assert!(
+            knows.contains(&format!("\"{name}\"")),
+            "villagers know {name}"
+        );
+    }
+}
+
+/// Warming up at a fireside restores warmth; shutting a door warms only one inside it.
+#[test]
+fn warming_up_is_at_a_fireside_and_a_shut_door_warms_only_inside() {
+    let documents = map_documents();
+    let warm = documents
+        .affordances
+        .split("\"action\": \"warm_up\"")
+        .nth(1)
+        .expect("a warm-up act");
+    let warm = &warm[..warm.find("\"action\"").unwrap()];
+    assert!(warm.contains("\"offered_by\": \"fireside\""));
+    assert!(warm.contains("\"warmth\""));
+    let close = documents
+        .affordances
+        .split("\"action\": \"close_door\"")
+        .nth(1)
+        .unwrap();
+    let close = &close[..close.find("\"action\"").unwrap()];
+    assert!(
+        close.contains("\"drives_indoors\": { \"warmth\""),
+        "{close}"
+    );
+    assert!(!close.contains("\"drives\": { \"warmth\""), "{close}");
+}

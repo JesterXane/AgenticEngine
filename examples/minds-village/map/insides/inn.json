@@ -6,7 +6,7 @@
   "steps": [
     { "do": "rect", "ground": "floor", "at": [1, 1], "size": [20, 12] },
     { "do": "area", "name": "taproom", "at": [0, 0], "size": [22, 14] },
-    { "do": "thing", "kind": "hearth", "at": [9, 1], "size": [4, 1] },
+    { "do": "thing", "kind": "hearth", "name": "taproom_hearth", "at": [9, 1], "size": [4, 1] },
     { "do": "thing", "kind": "counter", "at": [15, 3], "size": [1, 5] },
     { "do": "thing", "kind": "barrel", "at": [18, 2] },
     { "do": "thing", "kind": "barrel", "at": [18, 4] },

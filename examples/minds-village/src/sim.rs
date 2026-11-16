@@ -104,12 +104,13 @@ pub fn documents() -> Documents<'static> {
 }
 
 /// The map village's documents (the walkable village, map build 8): the plan village's, but for
-/// five of its own under `data/map/` with warmth, privacy and the doors added (`DECISIONS.md`,
+/// six of its own under `data/map/` with warmth, privacy, the doors and the insides' hearths added (`DECISIONS.md`,
 /// Nov 16, "warmth and privacy"). The plan village keeps the plan's until the map's new script
 /// replaces the plan's.
 pub fn map_documents() -> Documents<'static> {
     Documents {
         world: include_str!("../data/map/world.json"),
+        start: include_str!("../data/map/start.json"),
         feelings: include_str!("../data/map/feelings.json"),
         personalities: include_str!("../data/map/personalities.json"),
         affordances: include_str!("../data/map/affordances.json"),

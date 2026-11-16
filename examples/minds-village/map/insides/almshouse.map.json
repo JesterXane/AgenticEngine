@@ -36,7 +36,7 @@
     "aaaaaaaaaaaaaaaaaa"
   ],
   "things": [
-    { "name": "hearth_1", "kind": "hearth", "at": [16, 5], "size": [1, 2], "solid": true },
+    { "name": "hall_hearth", "kind": "hearth", "at": [16, 5], "size": [1, 2], "solid": true },
     { "name": "table_1", "kind": "table", "at": [6, 5], "size": [6, 2], "solid": true },
     { "name": "seat_1", "kind": "seat", "at": [6, 4], "size": [1, 1], "solid": false },
     { "name": "seat_2", "kind": "seat", "at": [9, 4], "size": [1, 1], "solid": false },
