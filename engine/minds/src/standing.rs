@@ -144,6 +144,9 @@ pub struct Ground {
     /// For each named place the map marks, how far every cell is from it on foot, in tenths of
     /// a tile (a straight step 10, a diagonal 14); `u32::MAX` where no way leads.
     walks: Vec<(u8, Vec<u32>)>,
+    /// For each cell a door between maps is reached from, how far every cell is from it on
+    /// foot, as `walks` (map build 5).
+    to_cells: Vec<((u32, u32), Vec<u32>)>,
 }
 
 impl Ground {
@@ -240,6 +243,7 @@ impl Ground {
             eyes,
             speed: 0.0,
             walks: Vec::new(),
+            to_cells: Vec::new(),
         };
         // How far every cell is from each named place on foot.
         let mut places: Vec<u8> = ground
@@ -392,6 +396,29 @@ impl Ground {
         self.path_where(from, taken, |(x, y)| {
             (x, y) == (i64::from(to.0), i64::from(to.1))
         })
+    }
+
+    /// How far a walk is from a spot to a cell a door between maps is reached from, in tiles,
+    /// from a field worked out when the doors were linked; nothing for another cell or where no
+    /// way leads.
+    pub fn walk_to_cell(&self, from: (f32, f32), to: (u32, u32)) -> Option<f32> {
+        let at = self.cell(from)?;
+        let (_, field) = self.to_cells.iter().find(|(cell, _)| *cell == to)?;
+        let far = field[at];
+        (far != u32::MAX).then(|| far as f32 / 10.0)
+    }
+
+    /// Works out the field of how far every cell is from `to` on foot, for
+    /// [`walk_to_cell`](Ground::walk_to_cell).
+    fn learn_cell(&mut self, to: (u32, u32)) {
+        if to.0 >= self.cols
+            || to.1 >= self.rows
+            || self.to_cells.iter().any(|(cell, _)| *cell == to)
+        {
+            return;
+        }
+        let field = self.distances(&[to.1 as usize * self.cols as usize + to.0 as usize]);
+        self.to_cells.push((to, field));
     }
 
     /// Whether this map has any open cell of a named place.
@@ -871,9 +898,12 @@ pub fn link_maps(
             if ox < 0 || oy < 0 {
                 return Err(format!("{name}: {}'s door opens off the map", thing.name));
             }
+            let outside = (ox as u32, oy as u32);
+            grounds[here].learn_cell(outside);
+            grounds[there].learn_cell(entrance.at);
             links.push(Link {
                 building: thing.name.clone(),
-                outside: (here as u8, (ox as u32, oy as u32)),
+                outside: (here as u8, outside),
                 inside: (there as u8, entrance.at),
             });
         }

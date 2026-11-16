@@ -2470,9 +2470,15 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 - **A walker bound for a place on another map** walks to the door that leads straight onto a map that has the place, or, from an inside, to the door out; opens it if it is closed, taking the opening act's time; goes through, to stand at the cell on the other side (`Standing::cross`), in the place marked there; and walks on there from that moment. If it has come into the place it was going to, the leg is done. `Ground::has_place(place)` and `path_to_cell(from, cell, taken)` serve it.
 - **Mine, not asked:** a way between two insides goes out of the first and in at the second, two doors at most; the door's state is the building's door on the map outside; a walker opening a door between maps isn't seen doing the act.
 
-**Not built yet:** a trip's walk across maps when weighing it (today a place on another map has no walk, so on a map it is no trip, `routes::journeys`); sight and sound through a door between maps; walking up to someone on another map.
+**Not built yet:** sight and sound through a door between maps; walking up to someone on another map.
 
 **Tests** (`tests/maps.rs`, 3 more, 8): a building whose inside is another map linking the two, and a link refused for a missing map or entrance; a walker going in through the open door, standing just inside in the inn, and through the closed one opening it on the way, taking two seconds longer, the door open after; and a walker going out by the door it came in by. The first two did not build before the code; the last was written after it and checked by switching off going out: it failed, and passes with it on. The first run of the closed door's case found a fault of mine, the opening time thrown away each step while bound for a door between maps; fixed.
+
+## The walkable village, map build 5: a trip's walk across maps (`senses`, `standing`, `intent`, `walking`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "what a trip costs on a map": its links plus its walk); across maps, mine. `Census::route(map, place)` gives the doors to go through: none if the place is on that map, one straight onto a map that has it, or, from an inside, out and in at another (two doors at most). `Census::walk_to(standing, place)` adds up the walk along it on each map: to the cell a door is reached from (`Ground::walk_to_cell`, from fields worked out when the doors are linked), through, and on. `decide` weighs a trip with it, so a place on another map is a trip again; `walk` chooses its door by the same route.
+
+**Tests** (`tests/maps.rs`, 1 more, 9): the walk to the inn from the yard is the walk to the cell in front of its door; the walk out from inside is the walk to the entrance; the routes one door each way and none on the same map. It did not build before the code.
 
 ## Open
 

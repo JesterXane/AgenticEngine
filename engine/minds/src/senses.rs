@@ -296,6 +296,54 @@ impl Census {
         &self.links
     }
 
+    /// The doors to go through from map `map` to a place, by their places among the links:
+    /// none if the place is on that map; one straight onto a map that has it; or, from an
+    /// inside, out and in at another (map build 5; two doors at most, mine). Nothing if no way
+    /// leads there.
+    pub fn route(&self, map: u8, place: RegionId) -> Option<Vec<usize>> {
+        let has = |on: u8| {
+            self.ground_of(on)
+                .is_some_and(|ground| ground.has_place(place))
+        };
+        if has(map) {
+            return Some(Vec::new());
+        }
+        let links = &self.links;
+        if let Some(straight) = links.iter().position(|link| {
+            (link.outside.0 == map && has(link.inside.0))
+                || (link.inside.0 == map && has(link.outside.0))
+        }) {
+            return Some(vec![straight]);
+        }
+        let out = links.iter().position(|link| link.inside.0 == map)?;
+        let outside = links[out].outside.0;
+        let into = links
+            .iter()
+            .position(|link| link.outside.0 == outside && has(link.inside.0))?;
+        Some(vec![out, into])
+    }
+
+    /// How far one standing at `standing` walks to the nearest open cell of a place, in tiles,
+    /// through the doors between maps its route takes (decided Nov 15, "what a trip costs on a
+    /// map"); nothing where no way leads.
+    pub fn walk_to(&self, standing: &Standing, place: RegionId) -> Option<f32> {
+        let mut map = standing.map();
+        let mut at = standing.at();
+        let mut walked = 0.0;
+        for index in self.route(map, place)? {
+            let link = &self.links[index];
+            let (near, far) = if link.outside.0 == map {
+                (link.outside, link.inside)
+            } else {
+                (link.inside, link.outside)
+            };
+            walked += self.ground_of(map)?.walk_to_cell(at, near.1)?;
+            map = far.0;
+            at = (far.1.0 as f32 + 0.5, far.1.1 as f32 + 0.5);
+        }
+        Some(walked + self.ground_of(map)?.walk_to(at, place)?)
+    }
+
     /// The first map's ground, in a world built on maps: the ground of a world on one map.
     pub fn ground(&self) -> Option<&Ground> {
         self.grounds.first()

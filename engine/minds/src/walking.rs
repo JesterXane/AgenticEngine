@@ -403,21 +403,8 @@ pub fn walk(
     }
 }
 
-/// The door between maps to go through from map `map` towards a place that isn't on it: one
-/// leading straight onto a map that has the place, or else, from an inside, the one leading out.
-/// Nothing if no door leads on.
+/// The door between maps to go through first from map `map` towards a place that isn't on it,
+/// by the census's route. Nothing if no door leads on.
 fn door_towards(census: &Census, map: u8, place: RegionId) -> Option<usize> {
-    let has = |other: u8| {
-        census
-            .ground_of(other)
-            .is_some_and(|ground| ground.has_place(place))
-    };
-    let links = census.links();
-    links
-        .iter()
-        .position(|link| {
-            (link.outside.0 == map && has(link.inside.0))
-                || (link.inside.0 == map && has(link.outside.0))
-        })
-        .or_else(|| links.iter().position(|link| link.inside.0 == map))
+    census.route(map, place)?.first().copied()
 }

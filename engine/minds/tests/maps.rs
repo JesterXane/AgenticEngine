@@ -437,3 +437,39 @@ fn a_walker_goes_out_by_the_door_it_came_in_by() {
     assert_eq!(standing.at(), (9.5, 7.5), "in front of the inn's door");
     assert_eq!(world.get::<Whereabouts>(walker), Some(&Whereabouts(YARD)));
 }
+
+/// A trip to a place on another map is weighed by its walk too (decided Nov 15, "what a trip
+/// costs on a map"): to the door, through, and on to the place.
+#[test]
+fn the_walk_to_a_place_on_another_map_goes_by_its_door() {
+    let (grounds, links) = linked();
+    let census = Census::with_maps(grounds, links);
+    let outside = Standing::new((2.5, 8.5), (1.0, 0.0));
+    // To the cell in front of the inn's door, and no further: just inside is the inn.
+    let to_door = census
+        .ground_of(OUTSIDE)
+        .unwrap()
+        .walk_to_cell((2.5, 8.5), (9, 7))
+        .unwrap();
+    let walk = census.walk_to(&outside, INN).unwrap();
+    assert!((walk - to_door).abs() < 1.0e-4, "{walk} against {to_door}");
+    assert!(walk > 6.0);
+    // On its own map a place's walk is the map's own.
+    assert_eq!(census.walk_to(&outside, YARD), Some(0.0));
+    // From inside, out to the yard: to the entrance, through, and there.
+    let inside = Standing::on(INSIDE, (7.5, 2.5), (0.0, 1.0));
+    let out = census.walk_to(&inside, YARD).unwrap();
+    let to_entrance = census
+        .ground_of(INSIDE)
+        .unwrap()
+        .walk_to_cell((7.5, 2.5), (4, 6))
+        .unwrap();
+    assert!(
+        (out - to_entrance).abs() < 1.0e-4,
+        "{out} against {to_entrance}"
+    );
+    // The route: one door each way.
+    assert_eq!(census.route(OUTSIDE, INN), Some(vec![0]));
+    assert_eq!(census.route(INSIDE, YARD), Some(vec![0]));
+    assert_eq!(census.route(OUTSIDE, YARD), Some(vec![]));
+}

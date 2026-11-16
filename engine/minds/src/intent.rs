@@ -390,10 +390,9 @@ pub fn decide(
                 };
                 // On a map, how far it would walk to each place from where it stands.
                 let ground = standing.and_then(|standing| census.ground_of(standing.map()));
+                // Through the doors between maps where the place is on another (map build 5).
                 let walks = |region: RegionId| {
-                    ground
-                        .zip(standing)
-                        .and_then(|(ground, standing)| ground.walk_to(standing.at(), region))
+                    standing.and_then(|standing| census.walk_to(standing, region))
                 };
                 let traveller = Traveller {
                     here,
