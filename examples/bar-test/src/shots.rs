@@ -85,8 +85,9 @@ mod native {
         println!("rendering on {}", gpu.adapter.get_info().name);
         // `play` or `lose` as the second argument draws only that scripted run of the vignette.
         match std::env::args().nth(2).as_deref() {
-            Some("play") => return play(&gpu, &folder, false),
-            Some("lose") => return play(&gpu, &folder, true),
+            Some("play") => return play(&gpu, &folder, false, false),
+            Some("lose") => return play(&gpu, &folder, true, false),
+            Some("listen") => return play(&gpu, &folder, false, true),
             Some("figure") => return figure(&gpu, &folder),
             _ => {}
         }
@@ -233,7 +234,108 @@ mod native {
     /// it stands still before the giant for the ending. With
     /// `lose` (into `frames/lose-<n>.png`) it climbs onto the ledge and stands in the beetle's
     /// path until its lives are gone and the vignette restarts.
-    fn play(gpu: &Gpu, folder: &str, lose: bool) -> Result<(), String> {
+    /// `play`'s run through the vignette's mixer (step 7), drawing nothing: the engine's own
+    /// graph at 48 kHz, drained, rendered a step's 800 frames and reported each step as the host
+    /// does on its audio thread, into `listen.wav`, with each change of the score's section and
+    /// the graph's counters printed.
+    struct Listener {
+        graph: engine_audio::Graph,
+        consumer: engine_audio::Consumer,
+        writer: engine_audio::ReportWriter,
+        reader: engine_audio::ReportReader,
+        report: engine_audio::Report,
+        audio: bar_test::sound::Audio,
+        samples: Vec<f32>,
+        section: Option<String>,
+        underruns: u64,
+    }
+
+    const LISTEN_RATE: u32 = 48_000;
+
+    impl Listener {
+        fn new() -> Result<Listener, String> {
+            let config = bar_test::sound::config();
+            let (producer, consumer) = engine_audio::command_queue(16_384);
+            let graph =
+                engine_audio::Graph::new(&config, LISTEN_RATE).map_err(|e| format!("{e:?}"))?;
+            let (writer, reader) = engine_audio::report_channel(graph.layout().music_count());
+            let audio =
+                bar_test::sound::Audio::new(engine_audio::Sender::new(producer), LISTEN_RATE)?;
+            Ok(Listener {
+                graph,
+                consumer,
+                writer,
+                reader,
+                report: engine_audio::Report::default(),
+                audio,
+                samples: Vec::new(),
+                section: None,
+                underruns: 0,
+            })
+        }
+
+        fn step(&mut self, game: &bar_test::vignette::Vignette, step: u64) {
+            for heard in &game.heard {
+                println!("step {step}: {:?}", heard.sound);
+            }
+            let x = game.camera.position().0;
+            self.audio.step(&game.heard, step, x, game.danger());
+            self.graph.drain(&mut self.consumer);
+            let mut block = vec![0.0f32; (LISTEN_RATE / 60) as usize * 2];
+            self.graph.render(&mut block);
+            self.samples.extend(block);
+            self.graph.report(&mut self.writer);
+            self.reader.read(&mut self.report);
+            if let Some([a, b]) = self.audio.players() {
+                self.audio.set_clock(engine_audio::Clock {
+                    now: self.report.frame,
+                    taken: [self.report.taken(a), self.report.taken(b)],
+                });
+            }
+            if self.report.stats.music_underruns != self.underruns {
+                self.underruns = self.report.stats.music_underruns;
+                println!("step {step}: a music player's ring ran dry");
+            }
+            let section = self.audio.section().map(str::to_string);
+            if section != self.section {
+                println!(
+                    "step {step} ({:.2} s): the score's section {:?}, danger {:.2}",
+                    step as f64 / 60.0,
+                    section,
+                    game.danger()
+                );
+                self.section = section;
+            }
+        }
+
+        /// The render as a 16-bit stereo WAV at `path`, and the graph's counters.
+        fn finish(&self, path: &str) -> Result<(), String> {
+            let data: Vec<u8> = self
+                .samples
+                .iter()
+                .flat_map(|&s| engine_audio::sample_to_i16(s).to_le_bytes())
+                .collect();
+            let mut wav = Vec::with_capacity(44 + data.len());
+            wav.extend(b"RIFF");
+            wav.extend((36 + data.len() as u32).to_le_bytes());
+            wav.extend(b"WAVEfmt ");
+            wav.extend(16u32.to_le_bytes());
+            wav.extend(1u16.to_le_bytes());
+            wav.extend(2u16.to_le_bytes());
+            wav.extend(LISTEN_RATE.to_le_bytes());
+            wav.extend((LISTEN_RATE * 4).to_le_bytes());
+            wav.extend(4u16.to_le_bytes());
+            wav.extend(16u16.to_le_bytes());
+            wav.extend(b"data");
+            wav.extend((data.len() as u32).to_le_bytes());
+            wav.extend(data);
+            std::fs::write(path, wav).map_err(|e| e.to_string())?;
+            println!("{path}; the graph's counters: {:?}", self.report.stats);
+            Ok(())
+        }
+    }
+
+    fn play(gpu: &Gpu, folder: &str, lose: bool, listen: bool) -> Result<(), String> {
         use bar_test::vignette::{self, Action, VIEW, Vignette};
         use engine_platform::input::{ActionMap, InputEvent, Key};
         // HDR, as the window draws it: the lantern's light and the bloom need it.
@@ -252,7 +354,10 @@ mod native {
         use bar_test::vignette::{END, FLOOR, HERO_SIZE};
         let name = if lose { "lose" } else { "play" };
         let (mut holding, mut jump_held, mut jumped_beetle) = (false, 0u32, false);
-        for step in 0..1200u32 {
+        let mut listener = if listen { Some(Listener::new()?) } else { None };
+        // Listening runs on through the ending's bow and fade.
+        let steps: u32 = if listen { 1_500 } else { 1_200 };
+        for step in 0..steps {
             let hero = &game.hero;
             let blocked = holding && hero.on_ground && hero.vel.0.abs() < 1.0 && step > 40;
             let beetle_ahead = {
@@ -294,6 +399,10 @@ mod native {
                 }
             }
             game.step(&map.take_step());
+            if let Some(listener) = &mut listener {
+                listener.step(&game, u64::from(step) + 1);
+                continue;
+            }
             if step % 3 == 2 {
                 let target = Target::new(gpu, size);
                 let frame = game.scene.frame(1.0, VIEW);
@@ -301,6 +410,9 @@ mod native {
                 let rgba = block_on(read_rgba(gpu, &target))?;
                 save(&format!("{frames}/{name}-{:03}.png", step / 3), size, rgba)?;
             }
+        }
+        if let Some(listener) = &listener {
+            return listener.finish(&format!("{folder}/listen.wav"));
         }
         println!("{frames}/{name}-*");
         Ok(())
