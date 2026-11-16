@@ -7,8 +7,8 @@
 # listed front to back.
 format = 1
 id = "wanderer-clothes"
-master = "masters/character/bt-wanderer-dressed-1.png"
-master_sha256 = "d3806d93d4a1197be9930c936e37eacd914234b12d3744eec47ec994a1bc91b7"
+master = "masters/character/bt-wanderer-dressed-ink-1.png"
+master_sha256 = "6ed297f66e3fb2702b01686b828d879a6a5a8ab1309eb7db15beb844a0ce3afa"
 class = "character"
 
 [[part]]

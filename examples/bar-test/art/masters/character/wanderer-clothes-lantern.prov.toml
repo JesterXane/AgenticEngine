@@ -39,3 +39,18 @@ crop = [410, 552, 86, 172]
 scale = 5
 outline = [[428, 572], [468, 568], [478, 600], [480, 690], [472, 708], [432, 708], [428, 690], [426, 600]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "wanderer-clothes-lantern-3.png"
+sha256 = "f20cc6efba04734e324267f5e975b82d1469b6355f9664e2922936c6403e760a"
+from = "masters/character/bt-wanderer-dressed-ink-1.png"
+from_sha256 = "6ed297f66e3fb2702b01686b828d879a6a5a8ab1309eb7db15beb844a0ce3afa"
+rig = "wanderer-clothes"
+part = "lantern"
+crop = [410, 552, 86, 172]
+scale = 5
+outline = [[428, 572], [468, 568], [478, 600], [480, 690], [472, 708], [432, 708], [428, 690], [426, 600]]
+extend = []

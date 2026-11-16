@@ -24,3 +24,18 @@ crop = [312, 700, 110, 226]
 scale = 4
 outline = [[326, 716], [406, 716], [402, 910], [332, 910]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "wanderer-body-near-shin-2.png"
+sha256 = "ddabff05a0040948fff9f720bf1dde4c0d96b0c2c555701a32784fc5c13d4e8f"
+from = "masters/character/bt-wanderer-base-ink-1.png"
+from_sha256 = "2b93d86665b6aa2c37bbf26a3a8df1e62c4a9d27de22e591b69c36032d0101d6"
+rig = "wanderer-body"
+part = "near-shin"
+crop = [312, 700, 110, 226]
+scale = 4
+outline = [[326, 716], [406, 716], [402, 910], [332, 910]]
+extend = []

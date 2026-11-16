@@ -24,3 +24,18 @@ crop = [294, 228, 172, 350]
 scale = 2
 outline = [[298, 244], [444, 244], [450, 562], [306, 562]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "wanderer-body-torso-2.png"
+sha256 = "378f94043b836415b008d87ecb2447bcabc07eca69ac5d17f0c41f917d411d86"
+from = "masters/character/bt-wanderer-base-ink-1.png"
+from_sha256 = "2b93d86665b6aa2c37bbf26a3a8df1e62c4a9d27de22e591b69c36032d0101d6"
+rig = "wanderer-body"
+part = "torso"
+crop = [293, 228, 173, 350]
+scale = 2
+outline = [[298, 244], [444, 244], [450, 562], [306, 562]]
+extend = []

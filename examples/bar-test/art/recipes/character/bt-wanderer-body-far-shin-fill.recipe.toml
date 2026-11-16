@@ -14,9 +14,9 @@ seed = 3808
 [model]
 workflow = "templates/flux2-klein-base-4b-inpaint-full.api.json"
 workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
-reference = "9ced6247937e09e1a5444bc32e1cf0caec5817bd158e932811fb1a31dd3a1f6c"
-prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the shin, in soft shadow"
-negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, pattern"
+reference = "a21dc5cbedb4bc77e64d3676e61f0079dbaedd3357f9b6ddd381c9cbecef1b25"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, matching the surrounding painting exactly, seamless, on a plain flat grey background, a slender leg in plain close-fitting dark navy leggings, smooth fabric, the shin, in soft shadow"
+negative = "photograph, 3d render, digital painting, airbrush, lettering, watermark, frame, signature, hard edge, seam, pattern"
 width = 256
 height = 880
 

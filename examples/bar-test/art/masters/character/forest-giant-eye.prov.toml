@@ -24,3 +24,18 @@ crop = [1064, 329, 90, 73]
 scale = 8
 outline = [[1080, 366], [1092, 350], [1110, 345], [1128, 350], [1138, 362], [1132, 377], [1112, 386], [1092, 382]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "forest-giant-eye-2.png"
+sha256 = "817149bda388be0dbd1bf0c7fc27c5261d6c4596ff75b29fd07d7247b499b0f1"
+from = "masters/character/bt-forest-giant-ink-1.png"
+from_sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+rig = "forest-giant"
+part = "eye"
+crop = [1064, 329, 90, 73]
+scale = 8
+outline = [[1080, 366], [1092, 350], [1110, 345], [1128, 350], [1138, 362], [1132, 377], [1112, 386], [1092, 382]]
+extend = []

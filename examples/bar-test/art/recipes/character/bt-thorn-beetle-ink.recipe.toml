@@ -1,0 +1,28 @@
+# A bar test character repainted in the one style (DECISIONS.md, 2026-11-15, "everything repainted
+# in ink and watercolour"): klein's edit with its picked picture as the reference, so its pose (and
+# its rig file) holds. The builder picks.
+format = 1
+id = "bt-thorn-beetle-ink"
+kind = "image"
+class = "character"
+place = "dusk-forest"
+route = "model"
+brief = "The thorn-beetle, exactly as posed, repainted in ink and watercolour."
+seed = 4321
+
+[model]
+workflow = "templates/flux2-klein-base-4b-edit-cutout.api.json"
+workflow_sha256 = "bd1afb57b5ad524b00410ae89592550dd5c2fa913b5c93314fd2b3f80a3ae808"
+reference = "39d8cd8933df2c813c2d224e59ec7f8bedafdc8384fe59f4fadfcd1adc9253a9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents; the same spiny beetle in exactly the same pose, the same legs, thorns, shell and head, the same size and the same place in the picture, only repainted in this style, side-on, on a plain flat light grey background"
+negative = "photograph, 3d render, digital painting, airbrush, smooth gradients, lettering, watermark, frame, signature, different pose, moved, cropped, background scenery"
+width = 1024
+height = 1024
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
+reference = { node = "90", input = "image" }

@@ -6,8 +6,8 @@
 # lifting and lowering the head shows painted cover.
 format = 1
 id = "forest-giant"
-master = "masters/character/bt-forest-giant-1.png"
-master_sha256 = "17e6e6b8ce3a2be804dfe9e4604ead6e811aa54cdfffd5589ac05ff44e1b0f71"
+master = "masters/character/bt-forest-giant-ink-1.png"
+master_sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
 class = "character"
 
 [[part]]

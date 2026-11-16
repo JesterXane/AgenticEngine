@@ -24,3 +24,18 @@ crop = [309, 686, 113, 138]
 scale = 7
 outline = [[357, 690], [439, 728], [420, 760], [390, 770], [360, 775], [350, 800], [348, 818], [312, 818], [320, 780], [340, 760], [345, 740], [335, 725], [345, 715]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "thorn-beetle-near-middle-lower-2.png"
+sha256 = "ac04f07c564936a4ed2b5a7b36464c3726ddcecc286e9a1e255bda3e6686a6ff"
+from = "masters/character/bt-thorn-beetle-ink-1.png"
+from_sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+rig = "thorn-beetle"
+part = "near-middle-lower"
+crop = [308, 687, 115, 138]
+scale = 7
+outline = [[357, 690], [439, 728], [420, 760], [390, 770], [360, 775], [350, 800], [348, 818], [312, 818], [320, 780], [340, 760], [345, 740], [335, 725], [345, 715]]
+extend = []

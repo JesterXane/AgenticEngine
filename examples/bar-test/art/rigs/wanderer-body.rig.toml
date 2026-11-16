@@ -5,8 +5,8 @@
 # far limbs (hidden behind the torso and the near leg) are all painted.
 format = 1
 id = "wanderer-body"
-master = "masters/character/bt-wanderer-base-1.png"
-master_sha256 = "50af442075f2c9a4ef40f6c670a98686bd3cfeec7534fa075985c480ef16fbda"
+master = "masters/character/bt-wanderer-base-ink-1.png"
+master_sha256 = "2b93d86665b6aa2c37bbf26a3a8df1e62c4a9d27de22e591b69c36032d0101d6"
 class = "character"
 
 [[part]]

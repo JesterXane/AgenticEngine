@@ -14,11 +14,11 @@ seed = 4311
 [model]
 workflow = "templates/flux2-klein-base-4b-inpaint.api.json"
 workflow_sha256 = "8d6cced2a4c73fbde0baf74ce9574f673e0e6fb951229eb06f4e7c53eba9588e"
-reference = "5153c186bc7c0cc40874fa7b2e1264304a4343ffee7faf85f3385405a525325e"
-prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
-negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
+reference = "6a013796f0844771c2acc72c8e8d8a63c7d1d86cc1f3f3439ae3fbea8e27b6da"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, matching the surrounding painting exactly, seamless, on a plain flat grey background, a dark purple-black jointed beetle leg with small sharp spines, its segment continuing straight through the joint"
+negative = "photograph, 3d render, digital painting, airbrush, lettering, watermark, frame, signature, hard edge, seam, grass, ground, extra leg, claw"
 width = 960
-height = 720
+height = 736
 
 [model.slots]
 prompt = { node = "74", input = "text" }

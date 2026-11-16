@@ -39,3 +39,18 @@ crop = [52, 426, 1355, 540]
 scale = 1
 outline = [[30, 330], [905, 330], [925, 430], [950, 470], [990, 520], [1030, 600], [1080, 720], [1240, 790], [1400, 790], [1400, 970], [30, 970]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "forest-giant-body-3.png"
+sha256 = "d0ec4732fc8288951e3ee4a980d51174ac050f886e8dd97cdd863f8046f8af20"
+from = "masters/character/bt-forest-giant-ink-1.png"
+from_sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+rig = "forest-giant"
+part = "body"
+crop = [57, 424, 1352, 539]
+scale = 1
+outline = [[30, 330], [905, 330], [925, 430], [950, 470], [990, 520], [1030, 600], [1080, 720], [1240, 790], [1400, 790], [1400, 970], [30, 970]]
+extend = []

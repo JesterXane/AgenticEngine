@@ -24,3 +24,18 @@ crop = [358, 246, 92, 215]
 scale = 4
 outline = [[378, 262], [430, 262], [436, 300], [432, 445], [392, 445], [374, 300]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "wanderer-body-far-upper-arm-2.png"
+sha256 = "b30787d5048c7f3615defcc5eaa0737229ded333c232cdae86aa6c905f89251a"
+from = "masters/character/bt-wanderer-base-ink-1.png"
+from_sha256 = "2b93d86665b6aa2c37bbf26a3a8df1e62c4a9d27de22e591b69c36032d0101d6"
+rig = "wanderer-body"
+part = "far-upper-arm"
+crop = [358, 246, 91, 215]
+scale = 4
+outline = [[378, 262], [430, 262], [436, 300], [432, 445], [392, 445], [374, 300]]
+extend = []

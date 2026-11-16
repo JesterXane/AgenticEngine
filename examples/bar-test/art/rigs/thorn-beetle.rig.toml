@@ -6,8 +6,8 @@
 # far legs' uppers and the head run under the body for the same reason.
 format = 1
 id = "thorn-beetle"
-master = "masters/character/bt-thorn-beetle-1.png"
-master_sha256 = "39d8cd8933df2c813c2d224e59ec7f8bedafdc8384fe59f4fadfcd1adc9253a9"
+master = "masters/character/bt-thorn-beetle-ink-1.png"
+master_sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
 class = "character"
 
 [[part]]

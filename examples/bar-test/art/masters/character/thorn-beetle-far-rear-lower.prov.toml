@@ -24,3 +24,18 @@ crop = [26, 644, 119, 90]
 scale = 8
 outline = [[96, 660], [135, 660], [128, 690], [112, 702], [82, 720], [52, 726], [36, 718], [38, 700], [60, 690], [88, 688]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "thorn-beetle-far-rear-lower-2.png"
+sha256 = "6a013796f0844771c2acc72c8e8d8a63c7d1d86cc1f3f3439ae3fbea8e27b6da"
+from = "masters/character/bt-thorn-beetle-ink-1.png"
+from_sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+rig = "thorn-beetle"
+part = "far-rear-lower"
+crop = [25, 644, 119, 91]
+scale = 8
+outline = [[96, 660], [135, 660], [128, 690], [112, 702], [82, 720], [52, 726], [36, 718], [38, 700], [60, 690], [88, 688]]
+extend = []

@@ -14,10 +14,10 @@ seed = 3809
 [model]
 workflow = "templates/flux2-klein-base-4b-inpaint-full.api.json"
 workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
-reference = "dec495c483509fc6d987fd1b54f6c834d7977a87fcfe0bb1fc8b16fb333ae386"
-prompt = "a luminous hand-painted digital painting, painterly brush strokes, rich deep colour, soft cool dusk light, matching the surrounding painting exactly, seamless, on a plain flat grey background, a soft brown leather shoe seen from the side, laced, in soft shadow"
-negative = "photograph, 3d render, lettering, watermark, frame, signature, hard edge, seam, second shoe, leg, sock"
-width = 896
+reference = "c817a93dd27d7a176cc1e0f3af7dd5f9d103caac1dca0441366a732ae269833e"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, matching the surrounding painting exactly, seamless, on a plain flat grey background, a soft brown leather shoe seen from the side, laced, in soft shadow"
+negative = "photograph, 3d render, digital painting, airbrush, lettering, watermark, frame, signature, hard edge, seam, second shoe, leg, sock"
+width = 912
 height = 688
 
 [model.slots]

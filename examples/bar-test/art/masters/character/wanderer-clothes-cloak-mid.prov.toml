@@ -39,3 +39,18 @@ crop = [276, 434, 222, 282]
 scale = 3
 outline = [[296, 450], [480, 450], [482, 700], [292, 700]]
 extend = []
+
+[[event]]
+kind = "cut"
+actor = "tool"
+date = "2026-11-16"
+master = "wanderer-clothes-cloak-mid-3.png"
+sha256 = "64e70caa37a25e6ca4ba1124b6ea00a071f23e00ecd9aae1063b817950581276"
+from = "masters/character/bt-wanderer-dressed-ink-1.png"
+from_sha256 = "6ed297f66e3fb2702b01686b828d879a6a5a8ab1309eb7db15beb844a0ce3afa"
+rig = "wanderer-clothes"
+part = "cloak-mid"
+crop = [276, 434, 222, 282]
+scale = 3
+outline = [[296, 450], [480, 450], [482, 700], [292, 700]]
+extend = []
