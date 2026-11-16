@@ -425,6 +425,11 @@ pub fn lay_out(text: &str) -> Result<Map, Vec<MapError>> {
                         read_inside(&mut errors, &format!("{path}.inside"), value).map(Some)
                     }
                 };
+                // The map its inside is, if it is a map of its own (map build 5).
+                let elsewhere = member(entry, "inside")
+                    .and_then(|inside| inside.as_object())
+                    .and_then(|inside| member(inside, "map"))
+                    .and_then(|map| map.as_str());
                 if let (Some(Some(door)), Some(solid), Some(size)) = (inside, solid, size) {
                     if !solid {
                         error(
@@ -441,7 +446,7 @@ pub fn lay_out(text: &str) -> Result<Map, Vec<MapError>> {
                     && errors.len() == before
                     && let Err(problem) = match (own, inside) {
                         (own, Some(door)) => editor
-                            .place_building(own, what, place, size, door)
+                            .place_building(own, what, place, size, door, elsewhere)
                             .map(|_| ()),
                         (Some(name), None) => editor.place_named(name, what, place, size, solid),
                         (None, None) => editor.place(what, place, size, solid).map(|_| ()),

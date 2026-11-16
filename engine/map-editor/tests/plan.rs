@@ -482,3 +482,18 @@ fn a_plan_may_say_where_its_map_is_come_into() {
         "{errors:#?}"
     );
 }
+
+/// A building's inside may be a map of its own (map build 5): the plan carries its name.
+#[test]
+fn a_plans_building_may_have_its_inside_on_a_map_of_its_own() {
+    let plan = r#"{ "size": [8, 6], "tile": 32,
+        "grounds": [ { "name": "grass", "letter": "g", "walk": true, "rank": 0 } ],
+        "fill": "grass",
+        "steps": [ { "do": "thing", "kind": "hearth", "name": "inn", "at": [2, 1], "size": [4, 3],
+                     "inside": { "door": ["south", 1], "map": "inn" } } ] }"#;
+    let map = lay_out(plan).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let inn = &map.things()[map.thing_named("inn").unwrap()];
+    assert_eq!(inn.inside_map.as_deref(), Some("inn"));
+    // Solid here: its inside is elsewhere.
+    assert!(!map.walkable(3, 2));
+}

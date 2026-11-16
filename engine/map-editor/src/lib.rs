@@ -321,7 +321,7 @@ impl Editor {
     /// insides"): solid, its footprint floor, walled along its outline but for `door`. It is
     /// named by its kind, as [`Editor::place`] names things, unless it is given a name. Refused
     /// where it wouldn't fit, the name is taken, or the door is further along than its side is
-    /// long.
+    /// long. With `inside_map`, its inside is that map instead, and it stays solid here.
     pub fn place_building(
         &mut self,
         name: Option<&str>,
@@ -329,6 +329,7 @@ impl Editor {
         at: (u32, u32),
         size: (u32, u32),
         door: Door,
+        inside_map: Option<&str>,
     ) -> Result<String, String> {
         if let Some(problem) = door.off_side(size) {
             return Err(format!("its door {problem}"));
@@ -340,7 +341,7 @@ impl Editor {
             size,
             solid: true,
             inside: Some(door),
-            inside_map: None,
+            inside_map: inside_map.map(str::to_owned),
         };
         self.map.clone().add_thing(thing.clone())?;
         self.touch();

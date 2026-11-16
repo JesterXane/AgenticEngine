@@ -194,11 +194,11 @@ fn a_building_with_an_inside_is_put_down_with_its_door() {
     };
     // Named by its kind unless it is given a name, as other things are.
     assert_eq!(
-        editor.place_building(None, "house", (2, 2), (3, 2), south),
+        editor.place_building(None, "house", (2, 2), (3, 2), south, None),
         Ok("house_1".into())
     );
     assert_eq!(
-        editor.place_building(Some("inn"), "inn", (7, 2), (4, 3), south),
+        editor.place_building(Some("inn"), "inn", (7, 2), (4, 3), south, None),
         Ok("inn".into())
     );
     let house = &editor.map().things()[0];
@@ -211,7 +211,7 @@ fn a_building_with_an_inside_is_put_down_with_its_door() {
     // Refused where it wouldn't fit, and for a door further along than its side is long.
     assert!(
         editor
-            .place_building(None, "house", (3, 3), (3, 2), south)
+            .place_building(None, "house", (3, 3), (3, 2), south, None)
             .is_err(),
         "in the first house"
     );
@@ -222,7 +222,7 @@ fn a_building_with_an_inside_is_put_down_with_its_door() {
     };
     assert!(
         editor
-            .place_building(None, "house", (2, 5), (3, 2), far)
+            .place_building(None, "house", (2, 5), (3, 2), far, None)
             .is_err(),
         "the west side is 2 long"
     );
