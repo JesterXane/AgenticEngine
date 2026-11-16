@@ -37,7 +37,7 @@ const BEAT: f64 = 60.0 / BPM;
 
 /// The masters, as kept (`art/masters/music`).
 const CALM_FLAC: &[u8] = include_bytes!("../art/masters/music/bt-score-calm-1.flac");
-const TENSE_FLAC: &[u8] = include_bytes!("../art/masters/music/bt-score-tense-1.flac");
+const TENSE_FLAC: &[u8] = include_bytes!("../art/masters/music/bt-score-tense-strings-1.flac");
 const BED_FLAC: &[u8] = include_bytes!("../art/masters/music/bt-forest-bed-1.flac");
 
 /// A loop cut from a master: its start (seconds), its length, and the crossfade at its seam.
@@ -48,16 +48,17 @@ struct Cut {
 }
 
 /// The cuts, measured on each take's beat grid (the builder's picks, 2026-11-16): calm take 10's
-/// bars fall at 0.293 s and every 2.857 s after, so twelve bars from its second; tense take 6's at
-/// 2.093 s, so eight bars from its sixth, where its pulse has settled; the bed's steady stretch.
+/// bars fall at 0.293 s and every 2.857 s after, so twelve bars from its second; the strings-only
+/// tense take 32's at 0.025 s, so ten bars from its third (the first tense pick's frame drum
+/// ticked every two beats, which the owner heard as a metronome); the bed's steady stretch.
 const CALM: Cut = Cut {
     from: 0.293 + BAR,
     seconds: 12.0 * BAR,
     fade: BEAT,
 };
 const TENSE: Cut = Cut {
-    from: 2.093 + 5.0 * BAR,
-    seconds: 8.0 * BAR,
+    from: 0.025 + 2.0 * BAR,
+    seconds: 10.0 * BAR,
     fade: BEAT,
 };
 const BED: Cut = Cut {
@@ -103,35 +104,45 @@ fn pluck(at: f32, peak: f32, ring: f32) -> Param {
         .exponential_to(0.001, at + ring)
 }
 
-/// A footfall on soft earth and leaf litter: a low thud of filtered noise, a little crunch high
-/// up, and a falling sine for the weight; `low` and `crunch` vary it.
-fn step(name: &str, low: f32, crunch: f32, thump: f32) -> Patch {
+/// A gain rising over `attack` seconds to `peak`, then falling to near silence by `end` (a soft
+/// onset: an instant one reads as a click).
+fn swell(peak: f32, attack: f32, end: f32) -> Param {
+    Param::constant(0.0)
+        .linear_to(peak, attack)
+        .exponential_to(0.001, end)
+}
+
+/// A footfall on soft earth and leaf litter: a low, soft thud of filtered noise, a little rustle of
+/// litter lower and longer than a crunch, and a quiet falling sine for the weight; `low`, `litter`
+/// and `thump` vary it. Every onset is a few milliseconds soft: the first footfalls' bright, instant
+/// crunch, even at a walk's steady pace, read as a metronome (the owner heard one, 2026-11-16).
+fn step(name: &str, low: f32, litter: f32, thump: f32) -> Patch {
     Patch::new(name)
         .layer(
             Layer::noise()
                 .filter(filter(FilterKind::Lowpass, low, 0.7))
-                .gain(decay(0.5, 0.09)),
+                .gain(swell(0.45, 0.006, 0.11)),
         )
         .layer(
             Layer::noise()
-                .filter(filter(FilterKind::Bandpass, crunch, 1.2))
-                .gain(decay(0.12, 0.05)),
+                .filter(filter(FilterKind::Bandpass, litter, 0.8))
+                .gain(swell(0.05, 0.012, 0.09)),
         )
         .layer(
             Layer::wave(
                 Wave::Sine,
                 Param::constant(thump).exponential_to(thump * 0.66, 0.08),
             )
-            .gain(decay(0.25, 0.08)),
+            .gain(swell(0.15, 0.006, 0.09)),
         )
-        .seconds(0.14)
+        .seconds(0.13)
 }
 
 /// The vignette's sound effects (my designs: soft, dry and close, like a storybook read aloud).
 pub fn patches() -> Vec<Patch> {
     vec![
-        step("step-a", 700.0, 3_200.0, 90.0),
-        step("step-b", 520.0, 2_600.0, 80.0),
+        step("step-a", 650.0, 1_900.0, 90.0),
+        step("step-b", 480.0, 1_500.0, 80.0),
         // The cloak's whoosh: noise through a band sweeping up.
         Patch::new("jump")
             .layer(
@@ -171,19 +182,15 @@ pub fn patches() -> Vec<Patch> {
             .layer(Layer::wave(Wave::Sine, Param::constant(3_520.0)).gain(decay(0.06, 0.35)))
             .layer(Layer::wave(Wave::Sine, Param::constant(1_181.0)).gain(decay(0.05, 0.5)))
             .seconds(0.65),
-        // A chitin click: a tick of bright noise over a short square.
+        // A beetle's foot on bark and leaves: a soft, woody tap of band-passed noise (a bright
+        // tick over a tone read as a metronome, the owner heard).
         Patch::new("click")
             .layer(
                 Layer::noise()
-                    .filter(filter(FilterKind::Highpass, 2_800.0, 0.7))
-                    .gain(decay(0.35, 0.025)),
+                    .filter(filter(FilterKind::Bandpass, 1_900.0, 1.4))
+                    .gain(decay(0.3, 0.035)),
             )
-            .layer(
-                Layer::wave(Wave::Square, Param::constant(1_400.0))
-                    .filter(filter(FilterKind::Lowpass, 4_000.0, 0.7))
-                    .gain(decay(0.06, 0.02)),
-            )
-            .seconds(0.04),
+            .seconds(0.045),
         // The beetle turning: legs scraping, a narrow band of noise swelling and dying.
         Patch::new("scrape")
             .layer(
@@ -307,6 +314,12 @@ pub fn patches() -> Vec<Patch> {
         },
     ]
 }
+
+/// The share of the beetle's steps left unheard, so its clicks keep no beat.
+const CLICKS_SKIPPED: f64 = 0.35;
+/// How far past the screen's edge (world pixels) a distant sound fades to its floor, and the floor.
+const FAR_FALLOFF: f64 = 700.0;
+const FAR_FLOOR: f64 = 0.05;
 
 /// The buses' gains while playing; the score's and the bed's at night (the ending's fade).
 const MUSIC_GAIN: f32 = 0.55;
@@ -543,10 +556,10 @@ fn vary(step: u64, salt: u64) -> f64 {
 /// it is heard less off screen (the beetle's and the giant's are; the wanderer is always near).
 fn voicing(sound: Sound) -> (&'static str, f32, f64, bool) {
     match sound {
-        Sound::Step => ("step-a", 0.8, 0.08, false),
+        Sound::Step => ("step-a", 0.5, 0.15, false),
         Sound::Jump => ("jump", 0.9, 0.06, false),
         Sound::Land => ("land", 1.0, 0.06, false),
-        Sound::Click => ("click", 0.5, 0.15, true),
+        Sound::Click => ("click", 0.3, 0.2, true),
         Sound::Scrape => ("scrape", 0.7, 0.1, true),
         Sound::Breath => ("breath", 0.9, 0.05, true),
         Sound::Groan => ("groan", 1.0, 0.03, true),
@@ -642,6 +655,10 @@ impl Audio {
         }
         for (n, h) in heard.iter().enumerate() {
             let salt = n as u64 * 31 + h.sound as u64;
+            // A third of the beetle's steps go unheard, so its feet keep no even beat.
+            if h.sound == Sound::Click && vary(step, salt + 5) < CLICKS_SKIPPED {
+                continue;
+            }
             match h.sound {
                 Sound::Restart => {
                     events.push(MusicEvent::Start);
@@ -752,7 +769,7 @@ impl Audio {
         let off = h.x - camera_x;
         let pan = (off / half).clamp(-1.0, 1.0) * 0.6;
         let far = if distant {
-            (1.0 - (off.abs() - half).max(0.0) / 900.0).clamp(0.12, 1.0)
+            (1.0 - (off.abs() - half).max(0.0) / FAR_FALLOFF).clamp(FAR_FLOOR, 1.0)
         } else {
             1.0
         };
