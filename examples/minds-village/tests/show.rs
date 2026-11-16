@@ -61,8 +61,9 @@ fn opened() -> Showcase {
 fn the_plan_draws_every_road_region_and_villager() {
     let showcase = opened();
     let lines = drawn(showcase.scene());
-    assert_eq!(on_layer(&lines, ROADS_LAYER).len(), 10, "{lines:#?}");
-    assert_eq!(on_layer(&lines, REGIONS_LAYER).len(), 9);
+    // Fourteen roads and thirteen places since the four insides (Nov 16).
+    assert_eq!(on_layer(&lines, ROADS_LAYER).len(), 14, "{lines:#?}");
+    assert_eq!(on_layer(&lines, REGIONS_LAYER).len(), 13);
     assert_eq!(on_layer(&lines, DOTS_LAYER).len(), 50);
     assert!(
         on_layer(&lines, HEAT_LAYER).is_empty(),
@@ -557,7 +558,8 @@ fn a_region_shows_the_kept_picture_the_seed_picks() {
     let showcase = opened();
     let lines = drawn(showcase.scene());
     let regions = on_layer(&lines, REGIONS_LAYER);
-    assert_eq!(regions.len(), 9);
+    // Thirteen since the four insides became places of their own (Nov 16).
+    assert_eq!(regions.len(), 13);
     let mut pictured = 0;
     for name in showcase.village().regions() {
         let texture = region_texture(1, name);
@@ -582,8 +584,8 @@ fn a_region_shows_the_kept_picture_the_seed_picks() {
     assert!(differs);
     assert_eq!(
         on_layer(&lines, STRIPS_LAYER).len(),
-        9,
-        "a strip behind every name"
+        13,
+        "a strip behind every name, thirteen since the four insides (Nov 16)"
     );
 }
 

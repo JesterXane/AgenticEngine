@@ -146,8 +146,8 @@ fn every_link_of_the_village_is_a_road_on_the_plan() {
     let roads = link_segments(&village);
     assert_eq!(
         roads.len(),
-        10,
-        "the geography document's ten links, once each"
+        14,
+        "the geography document's fourteen links (ten, and four to the insides since Nov 16), once each"
     );
     let centre = |name: &str| {
         let rect = region_rect(name).unwrap();

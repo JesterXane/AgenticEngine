@@ -5,7 +5,7 @@
   "fill": "wall",
   "steps": [
     { "do": "rect", "ground": "earth", "at": [1, 1], "size": [10, 8] },
-    { "do": "area", "name": "forge", "at": [0, 0], "size": [12, 10] },
+    { "do": "area", "name": "workshop", "at": [0, 0], "size": [12, 10] },
     { "do": "thing", "kind": "hearth", "at": [1, 5], "size": [2, 2] },
     { "do": "thing", "kind": "bellows", "at": [1, 7] },
     { "do": "thing", "kind": "anvil", "at": [5, 5] },

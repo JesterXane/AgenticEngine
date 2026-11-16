@@ -2512,6 +2512,16 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests** (`tests/player.rs`, 7): keys walking it at two tiles a second, and standing when let go; sliding along the cottage's wall; a villager in the way stopping it; walking into the cottage's closed door opening it, and E shutting and opening it; a click walking it there, and a key cancelling a click; going into the inn's map through its door and out again; and a villager bound for the inn walking round the player in its way. The first six did not build before the code; the last was written after it, the mechanism being the census's. Two of the tests' own first versions were mine and wrong (the first step's time, and pressing E away from the door); corrected.
 
+## The walkable village, map build 8, first part: the village's four insides in its data
+
+**Decided** Nov 15–16 (`DECISIONS.md`: the four big buildings' insides on maps of their own, each a place of its own; the insides kept). The showcase village's geography has four more places, the insides: the **taproom** (the inn's), the **kitchen** (the farmhouse's), the **hall** (the almshouse's) and the **workshop** (the forge's), each linked to the place its building stands in at a cost of 0.5. The kept village map's inn, farmhouse, almshouse and forge have their doors (south, north, west and north, on the side nearest a road) leading to their insides' maps, `examples/minds-village/map/insides/<building>.map.json`; a world built on the village map is built on all five (`Loaded::on_maps`).
+
+**Mine, not asked (say if any should be otherwise):** the places' names, since a place and a thing can't share a name and the buildings are the village's entities (hearths and the forge); their tags (`home` for the first three, `work` for the workshop, touching no chance event, which read only `wild`, `river` and `trade`); the links' cost of 0.5; and the plan view's rectangles for them, beside the places their buildings stand in.
+
+**Not yet:** nobody lives or works inside (homes come with the start states); the village's documents have no door kind, so no door is a thing, until the door acts come with warmth and privacy.
+
+**Tests changed with it:** `tests/on_map.rs` builds the village on its five maps, reads each mind's ground by its own map, counts twenty-one doors (seventeen small, four big), and its several-maps test now holds five grounds and four links. The showcase's tests count thirteen places, fourteen roads and thirteen name strips (`tests/plan.rs`, `show.rs`, `village.rs`). The map editor's village tests expect the big buildings' insides to be their own maps in candidate A, and the insides' places named apart from their buildings. No golden hash moved; the harness's tests pass unchanged.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

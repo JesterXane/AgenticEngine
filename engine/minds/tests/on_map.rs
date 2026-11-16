@@ -50,11 +50,48 @@ const EYES: Eyes = Eyes {
 /// The owner's pace (Nov 15), tiles a game second.
 const SPEED: f32 = 2.0;
 
+/// The four insides the owner kept (Nov 16), by the names the village's buildings give them.
+fn insides() -> Vec<(&'static str, Map)> {
+    [
+        (
+            "inn",
+            include_str!("../../../examples/minds-village/map/insides/inn.map.json"),
+        ),
+        (
+            "farmhouse",
+            include_str!("../../../examples/minds-village/map/insides/farmhouse.map.json"),
+        ),
+        (
+            "almshouse",
+            include_str!("../../../examples/minds-village/map/insides/almshouse.map.json"),
+        ),
+        (
+            "forge",
+            include_str!("../../../examples/minds-village/map/insides/forge.map.json"),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, text)| {
+        (
+            name,
+            Map::parse(text).unwrap_or_else(|errors| panic!("{name}: {errors:#?}")),
+        )
+    })
+    .collect()
+}
+
+/// Puts `loaded` on the village map `village` and the four insides (since Nov 16 the village's
+/// four big buildings have their insides on maps of their own).
+fn place(loaded: &mut Loaded, village: &Map) -> Result<(), String> {
+    let insides = insides();
+    let mut maps: Vec<(&str, &Map)> = vec![("village", village)];
+    maps.extend(insides.iter().map(|(name, map)| (*name, map)));
+    loaded.on_maps(&maps, EYES, SPEED)
+}
+
 fn built_on_map() -> Built {
     let mut loaded = village();
-    loaded
-        .on_map(&kept(), EYES, SPEED)
-        .unwrap_or_else(|error| panic!("{error}"));
+    place(&mut loaded, &kept()).unwrap_or_else(|error| panic!("{error}"));
     loaded
         .build(FixedEntropy::new(1), &WorldSettings::default())
         .unwrap()
@@ -128,12 +165,16 @@ fn every_mind_stands_on_open_ground_in_its_home() {
 fn a_named_thing_stands_where_the_map_has_it_and_the_rest_in_their_home() {
     let Built { mut world, .. } = built_on_map();
     let everything = placed(&mut world);
-    let ground = world.resource::<Census>().unwrap().ground().unwrap();
     let map = kept();
     // Everything with a whereabouts stands somewhere, in its home's named place.
     assert!(everything.len() > 50, "{}", everything.len());
     for (whereabouts, standing) in &everything {
         let standing = standing.expect("everything placed stands somewhere");
+        let ground = world
+            .resource::<Census>()
+            .unwrap()
+            .ground_of(standing.map())
+            .unwrap();
         assert_eq!(
             ground.place_at(standing.at()),
             Some(whereabouts.0),
@@ -158,7 +199,7 @@ fn a_named_thing_stands_where_the_map_has_it_and_the_rest_in_their_home() {
 fn the_same_documents_and_map_place_everyone_the_same_whatever_the_seed() {
     let spots = |seed: u64| -> Vec<(f32, f32)> {
         let mut loaded = village();
-        loaded.on_map(&kept(), EYES, SPEED).unwrap();
+        place(&mut loaded, &kept()).unwrap();
         let Built { world, minds } = loaded
             .build(FixedEntropy::new(seed), &WorldSettings::default())
             .unwrap();
@@ -195,13 +236,13 @@ fn a_map_that_has_no_room_for_someone_s_home_is_refused() {
             }
         }
     }
-    let error = village().on_map(&map, EYES, SPEED).unwrap_err();
+    let error = place(&mut village(), &map).unwrap_err();
     assert!(error.contains("orchard"), "{error}");
     // Nor can a map mark a place the geography doesn't have.
     let mut strange = kept();
     strange.add_area("moon", 'Q').unwrap();
     strange.set_area(0, 0, Some(strange.area_named("moon").unwrap()));
-    let error = village().on_map(&strange, EYES, SPEED).unwrap_err();
+    let error = place(&mut village(), &strange).unwrap_err();
     assert!(error.contains("moon"), "{error}");
 }
 
@@ -239,9 +280,12 @@ fn the_village_walks_its_map() {
     for step in 1..=360 {
         world.resource_mut::<GameTime>().unwrap().seconds = f64::from(step) / 6.0;
         schedule.run(&mut world);
-        let ground = world.resource::<Census>().unwrap().ground().unwrap();
+        let census = world.resource::<Census>().unwrap();
         for mind in &minds {
-            let (x, y) = world.get::<Standing>(mind.entity).unwrap().at();
+            let standing = *world.get::<Standing>(mind.entity).unwrap();
+            let (x, y) = standing.at();
+            // Its own map's ground: the village's, or an inside's.
+            let ground = census.ground_of(standing.map()).unwrap();
             assert!(
                 ground.walkable(x as u32, y as u32),
                 "{} at {x}, {y}",
@@ -299,7 +343,7 @@ fn a_world_with_a_door_kind_is_given_its_doors() {
         start: include_str!("../../../examples/minds-village/data/start.json"),
     };
     let mut loaded = Loaded::parse(&documents).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    loaded.on_map(&kept(), EYES, SPEED).unwrap();
+    place(&mut loaded, &kept()).unwrap();
     let door = loaded.world.kind_id("door").unwrap();
     let Built { mut world, .. } = loaded
         .build(FixedEntropy::new(1), &WorldSettings::default())
@@ -313,7 +357,8 @@ fn a_world_with_a_door_kind_is_given_its_doors() {
         .unwrap()
         .clone();
     let doors = doors_in(&mut world);
-    assert_eq!(doors.len(), 17);
+    // Seventeen small buildings' and, since Nov 16, the four big buildings' doors.
+    assert_eq!(doors.len(), 21);
     for (name, kind, whereabouts, at) in &doors {
         assert_eq!(*kind, engine_minds::senses::Kind(door), "{name}");
         let doorway = ground
@@ -359,39 +404,20 @@ fn doors_in(
     world.remove_resource::<Doors>().unwrap().0
 }
 
-/// A world on several maps (map build 5): the kept village map, its inn's inside given as a map
-/// of its own, an inn room; linked by the inn's door, and everyone placed on the map that has
-/// their home.
+/// A world on several maps (map build 5): the kept village map and the four insides, linked by
+/// the big buildings' doors, and everyone placed on the map that has their home.
 #[test]
 fn a_world_may_be_built_on_several_maps_joined_by_doors() {
-    let village_text = KEPT.replace(
-        r#"{ "name": "inn", "kind": "hearth", "at": [152, 26], "size": [8, 6], "solid": true }"#,
-        r#"{ "name": "inn", "kind": "hearth", "at": [152, 26], "size": [8, 6], "solid": true,
-             "inside": { "door": ["south", 3], "map": "inn" } }"#,
-    );
-    let village_map = Map::parse(&village_text).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    // A room of the green: the geography has no inn yet.
-    let room = Map::parse(
-        r#"{ "tile": 32,
-             "grounds": [ { "name": "floor", "letter": "f", "walk": true, "rank": 0 } ],
-             "ground": ["ffff", "ffff", "ffff"],
-             "areas": [ { "name": "green", "letter": "g" } ],
-             "area": ["gggg", "gggg", "gggg"],
-             "entrance": { "at": [1, 2], "side": "south" } }"#,
-    )
-    .unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let mut loaded = village();
-    loaded
-        .on_maps(&[("village", &village_map), ("inn", &room)], EYES, SPEED)
-        .unwrap_or_else(|error| panic!("{error}"));
-    let Built { world, minds } = loaded
-        .build(FixedEntropy::new(1), &WorldSettings::default())
-        .unwrap();
+    let Built { world, minds } = built_on_map();
     let census = world.resource::<Census>().unwrap();
-    assert_eq!(census.grounds().len(), 2);
-    assert_eq!(census.links().len(), 1);
-    assert_eq!(census.links()[0].inside, (1, (1, 2)));
-    // Everyone's home is on the village map, the first given with it.
+    assert_eq!(census.grounds().len(), 5);
+    assert_eq!(census.links().len(), 4);
+    // Each into the entrance of its inside's map.
+    for (index, link) in census.links().iter().enumerate() {
+        assert_eq!(link.outside.0, 0, "{}", link.building);
+        assert!(link.inside.0 >= 1, "{} {index}", link.building);
+    }
+    // Everyone's home is on the village map: nobody lives inside yet.
     for mind in &minds {
         assert_eq!(
             world.get::<Standing>(mind.entity).unwrap().map(),
@@ -400,11 +426,10 @@ fn a_world_may_be_built_on_several_maps_joined_by_doors() {
             mind.name
         );
     }
-    // A building's inside on a map not given is refused.
-    let mut alone = village();
+    // The village map alone is refused: its buildings' insides are missing.
     assert!(
-        alone
-            .on_maps(&[("village", &village_map)], EYES, SPEED)
+        village()
+            .on_maps(&[("village", &kept())], EYES, SPEED)
             .is_err()
     );
 }

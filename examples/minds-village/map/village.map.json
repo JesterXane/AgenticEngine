@@ -411,14 +411,14 @@
     "................................................................................................................................................................................................................................................................"
   ],
   "things": [
-    { "name": "farmhouse", "kind": "hearth", "at": [52, 92], "size": [7, 5], "solid": true },
+    { "name": "farmhouse", "kind": "hearth", "at": [52, 92], "size": [7, 5], "solid": true, "inside": { "door": ["north", 3], "map": "farmhouse" } },
     { "name": "barley_field", "kind": "field", "at": [31, 116], "size": [1, 1], "solid": false },
     { "name": "millstones", "kind": "field", "at": [100, 94], "size": [7, 6], "solid": true },
-    { "name": "inn", "kind": "hearth", "at": [152, 26], "size": [8, 6], "solid": true },
+    { "name": "inn", "kind": "hearth", "at": [152, 26], "size": [8, 6], "solid": true, "inside": { "door": ["south", 3], "map": "inn" } },
     { "name": "bakery", "kind": "stall", "at": [172, 96], "size": [4, 3], "solid": true, "inside": { "door": ["south", 1] } },
     { "name": "grocer", "kind": "stall", "at": [184, 96], "size": [4, 3], "solid": true, "inside": { "door": ["south", 1] } },
-    { "name": "almshouse", "kind": "hearth", "at": [222, 26], "size": [7, 5], "solid": true },
-    { "name": "forge", "kind": "forge", "at": [226, 160], "size": [6, 5], "solid": true },
+    { "name": "almshouse", "kind": "hearth", "at": [222, 26], "size": [7, 5], "solid": true, "inside": { "door": ["west", 2], "map": "almshouse" } },
+    { "name": "forge", "kind": "forge", "at": [226, 160], "size": [6, 5], "solid": true, "inside": { "door": ["north", 2], "map": "forge" } },
     { "name": "orchard_rows", "kind": "field", "at": [47, 167], "size": [1, 1], "solid": false },
     { "name": "house_1", "kind": "house", "at": [22, 88], "size": [4, 3], "solid": true, "inside": { "door": ["east", 1] } },
     { "name": "house_2", "kind": "house", "at": [30, 88], "size": [4, 3], "solid": true, "inside": { "door": ["east", 1] } },

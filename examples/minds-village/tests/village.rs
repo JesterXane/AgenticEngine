@@ -53,10 +53,11 @@ fn settled() -> Village {
 // --- the village ---
 
 #[test]
-fn the_village_is_fifty_named_villagers_in_nine_regions() {
+fn the_village_is_fifty_named_villagers_in_thirteen_regions() {
     let village = Village::new(1);
     assert_eq!(village.villagers().len(), 50);
-    assert_eq!(village.regions().len(), 9);
+    // Nine, and since Nov 16 the four insides: the taproom, the kitchen, the hall, the workshop.
+    assert_eq!(village.regions().len(), 13);
     assert_eq!(village.villagers()[0].name, "alice");
     for name in ["market", "mill", "farm", "green", "ford", "wood"] {
         assert!(

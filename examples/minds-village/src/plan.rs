@@ -31,8 +31,10 @@ pub const NAME_STRIP: f64 = 32.0;
 pub const FIGURE: (f64, f64) = (32.0, 48.0);
 
 /// Each region's rectangle, laid out as the roads run: the mill between the farm and the market,
-/// and the ford the long way round above them.
-const REGIONS: [(&str, Rect); 9] = [
+/// and the ford the long way round above them. The four insides (the walkable village, map build
+/// 5; Nov 16) sit beside the places their buildings stand in: the taproom under the green, the
+/// kitchen under the farm, the hall under the chapel and the workshop beside the smithy (mine).
+const REGIONS: [(&str, Rect); 13] = [
     ("wood", rect(40.0, 110.0, 230.0, 160.0)),
     ("ford", rect(360.0, 110.0, 230.0, 160.0)),
     ("green", rect(720.0, 100.0, 270.0, 200.0)),
@@ -42,6 +44,10 @@ const REGIONS: [(&str, Rect); 9] = [
     ("market", rect(840.0, 440.0, 290.0, 230.0)),
     ("smithy", rect(1090.0, 780.0, 220.0, 160.0)),
     ("orchard", rect(130.0, 800.0, 250.0, 170.0)),
+    ("taproom", rect(760.0, 312.0, 190.0, 120.0)),
+    ("kitchen", rect(130.0, 676.0, 200.0, 120.0)),
+    ("hall", rect(1090.0, 284.0, 190.0, 120.0)),
+    ("workshop", rect(880.0, 786.0, 190.0, 120.0)),
 ];
 
 const fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {

@@ -213,6 +213,17 @@ fn the_small_buildings_have_an_inside_walked_into_by_its_door() {
         let mut insides = 0;
         for (index, thing) in map.things().iter().enumerate() {
             let small = thing.kind == "house" || thing.kind == "stall";
+            // The four big buildings' insides are maps of their own, in the kept candidate (since
+            // Nov 16); in candidate B they have none.
+            let big = ["inn", "farmhouse", "almshouse", "forge"].contains(&thing.name.as_str());
+            if big && name != "village-b" {
+                assert_eq!(
+                    thing.inside_map.as_deref(),
+                    Some(thing.name.as_str()),
+                    "{name}"
+                );
+                continue;
+            }
             assert_eq!(thing.inside.is_some(), small, "{name}: {}", thing.name);
             let Some(door) = map.door_cell(index) else {
                 continue;
@@ -276,7 +287,14 @@ fn each_inside_is_its_own_place_come_into_by_its_door_and_all_of_it_walked_to() 
         assert_eq!(entrance.side.name(), side, "{name}");
         // Its one named place is its own, and covers every cell that can be walked.
         assert_eq!(map.areas().len(), 1, "{name}");
-        assert_eq!(map.areas()[0].name, name);
+        // Named apart from its building, since a place and a thing can't share a name.
+        let place = match name {
+            "inn" => "taproom",
+            "farmhouse" => "kitchen",
+            "almshouse" => "hall",
+            _ => "workshop",
+        };
+        assert_eq!(map.areas()[0].name, place);
         let seen = reach(&map, entrance.at, &[]);
         let mut floor = 0;
         for y in 0..map.rows() {

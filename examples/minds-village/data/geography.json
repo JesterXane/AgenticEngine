@@ -8,7 +8,11 @@
     { "name": "smithy", "tags": ["work"] },
     { "name": "chapel", "tags": ["home"] },
     { "name": "orchard", "tags": ["work"] },
-    { "name": "wood", "tags": ["wild"] }
+    { "name": "wood", "tags": ["wild"] },
+    { "name": "taproom", "tags": ["home"] },
+    { "name": "kitchen", "tags": ["home"] },
+    { "name": "hall", "tags": ["home"] },
+    { "name": "workshop", "tags": ["work"] }
   ],
   "links": [
     { "between": ["farm", "mill"], "cost": 1 },
@@ -20,7 +24,11 @@
     { "between": ["green", "chapel"], "cost": 1 },
     { "between": ["farm", "orchard"], "cost": 1 },
     { "between": ["ford", "wood"], "cost": 1 },
-    { "between": ["farm", "wood"], "cost": 1.5 }
+    { "between": ["farm", "wood"], "cost": 1.5 },
+    { "between": ["green", "taproom"], "cost": 0.5 },
+    { "between": ["farm", "kitchen"], "cost": 0.5 },
+    { "between": ["chapel", "hall"], "cost": 0.5 },
+    { "between": ["smithy", "workshop"], "cost": 0.5 }
   ],
   "place_feelings": { "half_life_seconds": 900 }
 }

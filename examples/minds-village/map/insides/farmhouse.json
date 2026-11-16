@@ -7,7 +7,7 @@
     { "do": "rect", "ground": "floor", "at": [1, 1], "size": [14, 10] },
     { "do": "rect", "ground": "wall", "at": [1, 6], "size": [6, 1] },
     { "do": "rect", "ground": "wall", "at": [9, 6], "size": [6, 1] },
-    { "do": "area", "name": "farmhouse", "at": [0, 0], "size": [16, 12] },
+    { "do": "area", "name": "kitchen", "at": [0, 0], "size": [16, 12] },
     { "do": "thing", "kind": "hearth", "at": [1, 2], "size": [1, 2] },
     { "do": "thing", "kind": "table", "at": [5, 3], "size": [3, 2] },
     { "do": "thing", "kind": "seat", "at": [4, 3], "solid": false },
