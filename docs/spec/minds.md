@@ -2567,6 +2567,18 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_view.rs` 6 more (13): everyone on the map as their figure where they stand, tinted and shadowed, the player as the traveller; a villager on another map not drawn; a villager under a roof hidden until the player goes in; the player's frames standing and walking; a frame's cell of the sheet; the layer's sort. Written first and seen failing to build. Two expectations of mine were wrong and corrected before the code passed: the sort axis (the engine's sort draws the biggest key first, so a top-down layer sorts along (0, −1); `engine/render/src/sort.rs`), and that every villager is drawn at the start (isabel starts under house_5's roof, checked with a throwaway test).
 
+## The walkable village, map build 8, sixth part: the markings on the map
+
+**Decided** Nov 16 (`DECISIONS.md`, "map build 8, the village on the map": "Act lines", "Ring on the opened villager", "Place washes"; the fear colour came in the fifth part). `MapView::sync` takes a fourth argument, **`Marks { acts, open, heat }`**: the act lines going on, the opened villager by its place in the list, and each named place's feeling as the heatmap shows it.
+
+- **Act lines** (`ACTS_LAYER` 29, over `CASINGS_LAYER` 28): for each act whose two villagers are both drawn, a line in `act_color` from the middle of one figure to the middle of the other over a dark casing, up to `MAX_ACT_LINES`, put there at once. They are a quarter as thick in world units as the plan's, so as thick on the screen at zoom 4.
+- **The ring** (`RING_LAYER` 31, over `RING_EDGE_LAYER` 30): the plan's ring and edge round the opened villager's middle, while it is drawn.
+- **Place washes** (`WASH_LAYER` 25, under the shadows): each row's runs of one named place's cells, a node each, tinted by the overlay's `heat_color` of the feeling about that place; none for a place with no feeling. The village map has them for its nine places, and each inside for its own.
+- **`show::act_lines_of(village)`** is what `Showcase::act_lines` was, now a function of the village alone, so the plan and the map draw the same acts. The plan's solid texture, its line widths and its ring are shared with the map view.
+- **Mine, not asked (say if any should be otherwise):** washes under the figures and over the roofs; the lines' thickness matched on the screen rather than in world units.
+
+**Tests:** `tests/map_view.rs` 3 more (16): an act's line between two villagers, its colour, casing, thickness and ends, and none without an act; the ring round the opened villager; the mill and the market washed in the heatmap's colours over exactly their cells. Written first and seen failing to build; the eleven earlier ones changed only to pass empty marks.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

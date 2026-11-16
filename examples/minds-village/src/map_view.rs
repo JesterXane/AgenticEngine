@@ -16,6 +16,10 @@
 //!   hidden. The player is the traveller, facing its way, walking in frames while it moves. They
 //!   are drawn back to front down the map.
 //!
+//! - **Markings.** A line in its kind's colour for each act between two villagers it can show,
+//!   over a dark casing, as thick on the screen as the plan's; the plan's ring round the opened
+//!   villager; and each named place's cells washed by the heatmap's feeling about it.
+//!
 //! Only the map the player stands on is drawn. Every colour here is the builder's placeholder
 //! (`DECISIONS.md`, "the map view": "Mine, not asked").
 
@@ -33,8 +37,13 @@ use engine_render::transform::Transform;
 
 use crate::figures::{FIGURE_SIZE, Facing, WALK_FRAMES, facing_of, walk_frame};
 use crate::plan::FIGURE;
-use crate::show::{FIGURES_TEXTURE, SHADOWS_TEXTURE, dot_color, figure_cell};
+use crate::show::{
+    ACT_CASING, ACT_LINE, ActLine, FIGURES_TEXTURE, MAX_ACT_LINES, SHADOWS_TEXTURE, SOLID,
+    act_color, casing_color, dot_color, figure_cell, ring_edge_sprite, ring_sprite, solid,
+};
 use crate::sim::{Figure, Village};
+use engine_minds::geography::RegionId;
+use engine_minds_overlay::heat::heat_color;
 
 /// The map view's layers of the world pass, back to front, above the plan's.
 pub const GROUND_LAYER: i32 = 20;
@@ -42,8 +51,25 @@ pub const THINGS_LAYER: i32 = 21;
 pub const WALLS_LAYER: i32 = 22;
 pub const DOORS_LAYER: i32 = 23;
 pub const ROOFS_LAYER: i32 = 24;
-pub const SHADOWS_LAYER: i32 = 25;
-pub const FIGURES_LAYER: i32 = 26;
+pub const WASH_LAYER: i32 = 25;
+pub const SHADOWS_LAYER: i32 = 26;
+pub const FIGURES_LAYER: i32 = 27;
+pub const CASINGS_LAYER: i32 = 28;
+pub const ACTS_LAYER: i32 = 29;
+pub const RING_EDGE_LAYER: i32 = 30;
+pub const RING_LAYER: i32 = 31;
+
+/// What the view marks on the map besides what stands there (`DECISIONS.md`, Nov 16, "Act
+/// lines", "Fear colour on each villager", "Ring on the opened villager", "Place washes").
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Marks<'a> {
+    /// The acts between villagers going on now.
+    pub acts: &'a [ActLine],
+    /// The opened villager, by its place in the village's list.
+    pub open: Option<usize>,
+    /// How each named place is felt about, as the heatmap shows it.
+    pub heat: &'a [(RegionId, f32)],
+}
 
 /// The number of the texture that holds the traveller's sheet, the player's figure.
 pub const TRAVELLER_TEXTURE: u32 = 7;
@@ -201,6 +227,8 @@ struct Drawn {
     roofs: Vec<Roof>,
     /// Each door, by its building's name.
     doors: Vec<(NodeId, String)>,
+    /// The place washes: a run of a row's cells of one named place each, with its place.
+    washes: Vec<(NodeId, RegionId, (f64, f64))>,
 }
 
 /// A figure's sprite, its feet at the node's place.
@@ -229,6 +257,10 @@ pub struct MapView {
     /// Where the player stood at the last sync, and since when it has been walking.
     player_was: Option<(u8, (f32, f32))>,
     walking_since: Option<f64>,
+    /// The lines for acts, each with its casing, hidden while it has no act.
+    lines: Vec<(NodeId, NodeId)>,
+    /// The ring round the opened villager, and its dark edge.
+    ring: (NodeId, NodeId),
 }
 
 impl MapView {
@@ -238,7 +270,7 @@ impl MapView {
         let maps = village
             .maps()
             .iter()
-            .map(|(_, map)| draw_map(map, scene))
+            .map(|(_, map)| draw_map(map, scene, |name| village.region(name)))
             .collect();
         let figures_root = scene.add(
             Pass::World,
@@ -288,6 +320,35 @@ impl MapView {
             // The man's shadow is near enough the traveller's shape, until the art.
             figure_visual(SHADOWS_TEXTURE, figure_cell(Figure::Man), shadow_tint()),
         );
+        let mut under_figures = |layer: i32, visual: Visual| {
+            let node = scene.add(
+                Pass::World,
+                Some(figures_root),
+                layer,
+                visual,
+                Transform::IDENTITY,
+            );
+            scene.set_visible(node, false);
+            node
+        };
+        let lines = (0..MAX_ACT_LINES)
+            .map(|_| {
+                (
+                    under_figures(
+                        ACTS_LAYER,
+                        line_sprite(1.0, act_color(crate::show::ActKind::Other), 0.0),
+                    ),
+                    under_figures(
+                        CASINGS_LAYER,
+                        line_sprite(1.0, casing_color(), ACT_CASING / ZOOM),
+                    ),
+                )
+            })
+            .collect();
+        let ring = (
+            under_figures(RING_LAYER, ring_sprite()),
+            under_figures(RING_EDGE_LAYER, ring_edge_sprite()),
+        );
         let mut sorts: Vec<LayerSort> = scene
             .sorting()
             .iter()
@@ -311,6 +372,8 @@ impl MapView {
             player,
             player_was: None,
             walking_since: None,
+            lines,
+            ring,
         }
     }
 
@@ -321,7 +384,7 @@ impl MapView {
 
     /// Brings the view up to the village as it is now, `seconds` into the game: the map the
     /// player stands on, the view on the player, which doors are shut and which roof is lifted.
-    pub fn sync(&mut self, village: &Village, scene: &mut Scene, seconds: f64) {
+    pub fn sync(&mut self, village: &Village, scene: &mut Scene, seconds: f64, marks: &Marks) {
         let Some(standing) = village.world().get::<Standing>(village.player()).copied() else {
             return;
         };
@@ -394,6 +457,21 @@ impl MapView {
             let shut = ground.and_then(|ground| ground.door_open(building)) == Some(false);
             scene.set_visible(*door, shut);
         }
+        // The place washes, by the heatmap's feeling about each place.
+        for &(wash, region, size) in &drawn.washes {
+            let feeling = marks
+                .heat
+                .iter()
+                .find(|(listed, _)| *listed == region)
+                .map(|(_, feeling)| *feeling);
+            let colour = heat_color(feeling);
+            if colour == Color::TRANSPARENT {
+                scene.set_visible(wash, false);
+                continue;
+            }
+            scene.set_visual(wash, wash_sprite(size, colour));
+            scene.set_visible(wash, true);
+        }
         // The figures: those on this map and not under a roof that is on.
         scene.set_visible(self.figures_root, true);
         let mill = village.region("mill");
@@ -403,7 +481,14 @@ impl MapView {
                 f64::from(standing.at().1) * tile,
             )
         };
-        for (villager, &(figure, shadow)) in village.villagers().iter().zip(&self.villagers) {
+        // Where each villager's figure is drawn, if it is.
+        let mut seen_at: Vec<Option<(f64, f64)>> = vec![None; village.villagers().len()];
+        for ((villager, &(figure, shadow)), seen_slot) in village
+            .villagers()
+            .iter()
+            .zip(&self.villagers)
+            .zip(seen_at.iter_mut())
+        {
             let Some(stands) = village.world().get::<Standing>(villager.entity).copied() else {
                 scene.set_visible(figure, false);
                 scene.set_visible(shadow, false);
@@ -428,6 +513,7 @@ impl MapView {
                 ),
             );
             let (x, y) = place(&stands);
+            *seen_slot = Some((x, y));
             for node in [figure, shadow] {
                 if moved {
                     scene.teleport(node, Transform::at(x, y));
@@ -463,7 +549,73 @@ impl MapView {
                 scene.set_transform(node, Transform::at(x, y));
             }
         }
+        // A line for each act between two villagers both drawn, from the middle of one figure to
+        // the middle of the other, put there at once.
+        let middle = |at: (f64, f64)| (at.0, at.1 - FIGURE.1 / 2.0);
+        let mut shown = marks.acts.iter().filter_map(|act| {
+            let from = (*seen_at.get(act.from)?)?;
+            let to = (*seen_at.get(act.to)?)?;
+            Some((middle(from), middle(to), act.kind))
+        });
+        for &(line, casing) in &self.lines {
+            let Some((from, to, kind)) = shown.next() else {
+                scene.set_visible(line, false);
+                scene.set_visible(casing, false);
+                continue;
+            };
+            let (across, down) = (to.0 - from.0, to.1 - from.1);
+            let length = engine_core::math::sqrt(across * across + down * down);
+            let placed = Transform {
+                translation: from,
+                rotation: engine_core::math::atan2(down, across),
+                ..Transform::IDENTITY
+            };
+            scene.set_visual(line, line_sprite(length, act_color(kind), 0.0));
+            scene.set_visual(
+                casing,
+                line_sprite(length, casing_color(), ACT_CASING / ZOOM),
+            );
+            for node in [line, casing] {
+                scene.teleport(node, placed);
+                scene.set_visible(node, true);
+            }
+        }
+        // The ring round the opened villager's middle, if it is drawn.
+        let ringed = marks
+            .open
+            .and_then(|open| seen_at.get(open).copied().flatten())
+            .map(middle);
+        for node in [self.ring.0, self.ring.1] {
+            scene.set_visible(node, ringed.is_some());
+            if let Some((x, y)) = ringed {
+                scene.teleport(node, Transform::at(x, y));
+            }
+        }
     }
+}
+
+/// A wash over a run of cells, `size` world units, tinted `tint`.
+fn wash_sprite(size: (f64, f64), tint: Color) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: SOLID,
+        source: solid(),
+        size,
+        anchor: (0.0, 0.0),
+        tint,
+    })
+}
+
+/// A line `length` long from the node's place, as thick on the screen as the plan's at
+/// [`ZOOM`], grown by `casing` world units on every side for a casing.
+fn line_sprite(length: f64, tint: Color, casing: f64) -> Visual {
+    let size = (length + 2.0 * casing, ACT_LINE / ZOOM + 2.0 * casing);
+    Visual::Sprite(Sprite {
+        texture: SOLID,
+        source: solid(),
+        size,
+        anchor: (casing / size.0, 0.5),
+        tint,
+    })
 }
 
 /// A shadow's tint, as the plan's.
@@ -473,7 +625,7 @@ fn shadow_tint() -> Color {
 
 /// Adds one map's buildings and things to the scene under a hidden root, and makes its tile
 /// layer.
-fn draw_map(map: &Map, scene: &mut Scene) -> Drawn {
+fn draw_map(map: &Map, scene: &mut Scene, region: impl Fn(&str) -> RegionId) -> Drawn {
     let tile = f64::from(map.tile());
     let root = scene.add(
         Pass::World,
@@ -574,10 +726,36 @@ fn draw_map(map: &Map, scene: &mut Scene) -> Drawn {
             doors.push((node, thing.name.clone()));
         }
     }
+    // The place washes: each row's runs of one named place's cells, hidden until felt about.
+    let mut washes = Vec::new();
+    for y in 0..map.rows() {
+        let mut x = 0;
+        while x < map.cols() {
+            let Some(area) = map.area_at(x, y) else {
+                x += 1;
+                continue;
+            };
+            let start = x;
+            while x < map.cols() && map.area_at(x, y) == Some(area) {
+                x += 1;
+            }
+            let size = (f64::from(x - start) * tile, tile);
+            let visual = wash_sprite(size, Color::TRANSPARENT);
+            let node = add(
+                scene,
+                WASH_LAYER,
+                visual,
+                (f64::from(start) * tile, f64::from(y) * tile),
+            );
+            scene.set_visible(node, false);
+            washes.push((node, region(&map.areas()[usize::from(area)].name), size));
+        }
+    }
     Drawn {
         root,
         tiles,
         roofs,
         doors,
+        washes,
     }
 }

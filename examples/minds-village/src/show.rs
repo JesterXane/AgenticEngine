@@ -72,7 +72,7 @@ pub const CLEAR: Color = Color {
     a: 1.0,
 };
 
-const SOLID: TextureId = TextureId(1);
+pub(crate) const SOLID: TextureId = TextureId(1);
 const RING: TextureId = TextureId(2);
 const SHEET: TextureId = TextureId(3);
 /// The number of the texture that holds the four villager figures.
@@ -225,10 +225,10 @@ pub struct ActLine {
 pub const MAX_ACT_LINES: usize = 16;
 
 /// How thick a line is, in logical pixels.
-const ACT_LINE: f64 = 4.0;
+pub(crate) const ACT_LINE: f64 = 4.0;
 
 /// How far a line's casing reaches past it on every side, in logical pixels.
-const ACT_CASING: f64 = 2.0;
+pub(crate) const ACT_CASING: f64 = 2.0;
 
 /// The colour of the casing under every line: near black, whatever the act.
 pub fn casing_color() -> Color {
@@ -270,7 +270,7 @@ fn cell(column: u32) -> Source {
 }
 
 /// The whole of the solid white texture.
-fn solid() -> Source {
+pub(crate) fn solid() -> Source {
     Source {
         x: 0.0,
         y: 0.0,
@@ -554,7 +554,7 @@ fn block(size: (f64, f64), tint: Color) -> Visual {
 }
 
 /// The ring round the open villager: across and up enough to clear a figure.
-fn ring_sprite() -> Visual {
+pub(crate) fn ring_sprite() -> Visual {
     Visual::Sprite(Sprite {
         texture: RING,
         source: Source {
@@ -571,7 +571,7 @@ fn ring_sprite() -> Visual {
 
 /// The ring's dark edge: the same ring, six pixels wider and taller and near black, drawn
 /// under it, so three pixels of it show all round.
-fn ring_edge_sprite() -> Visual {
+pub(crate) fn ring_edge_sprite() -> Visual {
     Visual::Sprite(Sprite {
         texture: RING,
         source: Source {
@@ -1076,31 +1076,7 @@ impl Showcase {
     /// every villager in the middle of something its data says reaches the one it is done to.
     /// A talk is not one.
     pub fn act_lines(&self) -> Vec<ActLine> {
-        let world = self.village.world();
-        let Some(acts) = world.resource::<Affordances>() else {
-            return Vec::new();
-        };
-        let villagers = self.village.villagers();
-        let mut lines = Vec::new();
-        for (from, villager) in villagers.iter().enumerate() {
-            let Some(Doing::Acting {
-                affordance, target, ..
-            }) = world.get::<Intent>(villager.entity).map(Intent::doing)
-            else {
-                continue;
-            };
-            let Some(act) = acts.get(affordance).filter(|act| act.reaches_other()) else {
-                continue;
-            };
-            if let Some(to) = villagers.iter().position(|other| other.entity == target) {
-                lines.push(ActLine {
-                    from,
-                    to,
-                    kind: ActKind::of(&act.action),
-                });
-            }
-        }
-        lines
+        act_lines_of(&self.village)
     }
 
     /// Puts every figure exactly where the village has it now, with no blending from where it
@@ -1259,4 +1235,35 @@ impl Showcase {
         }
         texts
     }
+}
+
+/// The acts between villagers going on now, in the village's order of who is doing them: every
+/// villager in the middle of something its data says reaches the one it is done to. A talk is
+/// not one. The plan's and the map's lines are drawn from these.
+pub fn act_lines_of(village: &Village) -> Vec<ActLine> {
+    let world = village.world();
+    let Some(acts) = world.resource::<Affordances>() else {
+        return Vec::new();
+    };
+    let villagers = village.villagers();
+    let mut lines = Vec::new();
+    for (from, villager) in villagers.iter().enumerate() {
+        let Some(Doing::Acting {
+            affordance, target, ..
+        }) = world.get::<Intent>(villager.entity).map(Intent::doing)
+        else {
+            continue;
+        };
+        let Some(act) = acts.get(affordance).filter(|act| act.reaches_other()) else {
+            continue;
+        };
+        if let Some(to) = villagers.iter().position(|other| other.entity == target) {
+            lines.push(ActLine {
+                from,
+                to,
+                kind: ActKind::of(&act.action),
+            });
+        }
+    }
+    lines
 }

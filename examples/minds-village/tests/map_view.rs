@@ -8,8 +8,8 @@ use engine_minds::senses::Census;
 use engine_minds::standing::Standing;
 use engine_render::scene::{DrawItem, Scene, Visual};
 use minds_village::map_view::{
-    DOORS_LAYER, GROUND_LAYER, MapView, ROOFS_LAYER, VIEW_TILES, WALLS_LAYER, ZOOM, ground_color,
-    swatch_texture,
+    DOORS_LAYER, GROUND_LAYER, MapView, Marks, ROOFS_LAYER, VIEW_TILES, WALLS_LAYER, ZOOM,
+    ground_color, swatch_texture,
 };
 use minds_village::sim::Village;
 #[cfg(target_arch = "wasm32")]
@@ -32,7 +32,7 @@ fn drawn() -> (Village, Scene, MapView) {
     let village = Village::on_maps(1);
     let mut scene = Scene::new();
     let mut view = MapView::new(&village, &mut scene);
-    view.sync(&village, &mut scene, 0.0);
+    view.sync(&village, &mut scene, 0.0, &Marks::default());
     (village, scene, view)
 }
 
@@ -196,7 +196,7 @@ fn a_small_buildings_roof_lifts_while_the_player_is_inside() {
         .get_mut::<Standing>(player)
         .unwrap()
         .stand((door_x as f32 + 0.5, door_y as f32 + 0.5));
-    view.sync(&village, &mut scene, 0.1);
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
     assert_eq!(
         on_layer(&scene, ROOFS_LAYER).len(),
         small.len() + big - 1,
@@ -235,7 +235,7 @@ fn a_closed_door_is_drawn_and_an_open_one_is_not() {
         }
         ground.set_door_open(&names[0], true);
     }
-    view.sync(&village, &mut scene, 0.1);
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
     assert_eq!(closed(&village), names.len() - 1);
     assert_eq!(on_layer(&scene, DOORS_LAYER).len(), names.len() - 1);
 }
@@ -260,7 +260,7 @@ fn inside_a_big_building_the_view_shows_its_own_map() {
         .get_mut::<Standing>(player)
         .unwrap()
         .cross(inn_map, (entrance.0 as f32 + 0.5, entrance.1 as f32 + 0.5));
-    view.sync(&village, &mut scene, 0.1);
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
     let inn = &village.maps()[usize::from(inn_map)].1;
     let inn_swatches: Vec<_> = inn
         .grounds()
@@ -398,7 +398,7 @@ fn a_villager_on_another_map_is_not_drawn() {
         .get_mut::<Standing>(entity)
         .unwrap()
         .cross(1, (2.5, 2.5));
-    view.sync(&village, &mut scene, 0.1);
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
     assert_eq!(on_layer(&scene, FIGURES_LAYER).len(), before - 1);
 }
 
@@ -415,7 +415,7 @@ fn a_villager_under_a_roof_is_hidden_until_the_player_is_inside_too() {
         .get_mut::<Standing>(entity)
         .unwrap()
         .stand(inside);
-    view.sync(&village, &mut scene, 0.1);
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
     let at = feet(&village, *village.world().get::<Standing>(entity).unwrap());
     let shown = |scene: &Scene| {
         on_layer(scene, FIGURES_LAYER)
@@ -430,7 +430,7 @@ fn a_villager_under_a_roof_is_hidden_until_the_player_is_inside_too() {
         .get_mut::<Standing>(player)
         .unwrap()
         .stand((door_x as f32 + 0.5, door_y as f32 + 0.5));
-    view.sync(&village, &mut scene, 0.2);
+    view.sync(&village, &mut scene, 0.2, &Marks::default());
     assert!(shown(&scene), "seen with the roof lifted");
 }
 
@@ -464,7 +464,7 @@ fn the_player_faces_its_way_and_walks_in_frames() {
             stands.face((-1.0, 0.0));
             stands.stand((x - 0.2, y));
         }
-        view.sync(&village, &mut scene, seconds);
+        view.sync(&village, &mut scene, seconds, &Marks::default());
         let walking = seconds - 0.2;
         assert_eq!(
             source(&scene).source,
@@ -473,7 +473,7 @@ fn the_player_faces_its_way_and_walks_in_frames() {
         );
     }
     // Stopped: the passing frame, still facing west.
-    view.sync(&village, &mut scene, 0.5);
+    view.sync(&village, &mut scene, 0.5, &Marks::default());
     assert_eq!(source(&scene).source, traveller_cell(Facing::West, 1));
 }
 
@@ -505,4 +505,169 @@ fn the_figures_are_sorted_down_the_map() {
             .any(|sort| sort.layers.contains(&FIGURES_LAYER) && sort.axis == (0.0, -1.0)),
         "{sorts:?}"
     );
+}
+
+// --- the markings (the walkable village, map build 8, sixth part) ---
+
+use engine_minds::geography::RegionId;
+use engine_minds_overlay::heat::heat_color;
+use minds_village::map_view::{
+    ACTS_LAYER, CASINGS_LAYER, RING_EDGE_LAYER, RING_LAYER, WASH_LAYER, ZOOM as MAP_ZOOM,
+};
+use minds_village::show::{ActKind, ActLine, act_color, casing_color};
+
+/// Two villagers who stand on the village's map and under no roof, by their place in the list.
+fn two_in_the_open(village: &Village) -> (usize, usize) {
+    let map = village_map(village);
+    let open: Vec<usize> = village
+        .villagers()
+        .iter()
+        .enumerate()
+        .filter(|(_, villager)| {
+            let stands = village.world().get::<Standing>(villager.entity).unwrap();
+            let (x, y) = (stands.at().0.floor() as u32, stands.at().1.floor() as u32);
+            !small_buildings(map).into_iter().any(|index| {
+                let thing = &map.things()[index];
+                x >= thing.at.0
+                    && y >= thing.at.1
+                    && x < thing.at.0 + thing.size.0
+                    && y < thing.at.1 + thing.size.1
+            })
+        })
+        .map(|(at, _)| at)
+        .collect();
+    (open[0], open[1])
+}
+
+/// The middle of a villager's figure, where its lines and its ring are.
+fn middle(village: &Village, at: usize) -> (f64, f64) {
+    let standing = *village
+        .world()
+        .get::<Standing>(village.villagers()[at].entity)
+        .unwrap();
+    let (x, y) = feet(village, standing);
+    (x, y - FIGURE.1 / 2.0)
+}
+
+/// An act between two villagers is a line in its kind's colour from the middle of the one doing
+/// it to the middle of the other, over a dark casing, as thick on the screen as on the plan.
+#[test]
+fn an_act_between_two_villagers_is_a_line_between_them() {
+    let (village, mut scene, mut view) = drawn();
+    let (from, to) = two_in_the_open(&village);
+    let acts = [ActLine {
+        from,
+        to,
+        kind: ActKind::Quarrel,
+    }];
+    view.sync(
+        &village,
+        &mut scene,
+        0.1,
+        &Marks {
+            acts: &acts,
+            ..Marks::default()
+        },
+    );
+    let lines = on_layer(&scene, ACTS_LAYER);
+    let casings = on_layer(&scene, CASINGS_LAYER);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(casings.len(), 1);
+    let line = sprite_of(&lines[0]);
+    assert_eq!(line.tint, act_color(ActKind::Quarrel));
+    assert_eq!(sprite_of(&casings[0]).tint, casing_color());
+    // Four screen pixels thick at zoom 4: one world unit.
+    assert_eq!(line.size.1 * MAP_ZOOM, 4.0);
+    let (a, b) = (middle(&village, from), middle(&village, to));
+    let start = origin(&lines[0]);
+    assert!(
+        (start.0 - a.0).abs() < 1.0e-6 && (start.1 - a.1).abs() < 1.0e-6,
+        "{start:?} {a:?}"
+    );
+    let end = lines[0].transform.apply((line.size.0, 0.0));
+    assert!(
+        (end.0 - b.0).abs() < 1.0e-3 && (end.1 - b.1).abs() < 1.0e-3,
+        "{end:?} {b:?}"
+    );
+    // With no act, no line.
+    view.sync(&village, &mut scene, 0.2, &Marks::default());
+    assert!(on_layer(&scene, ACTS_LAYER).is_empty());
+    assert!(on_layer(&scene, CASINGS_LAYER).is_empty());
+}
+
+/// The opened villager has the plan's ring round its middle, over a dark edge.
+#[test]
+fn the_opened_villager_has_a_ring() {
+    let (village, mut scene, mut view) = drawn();
+    assert!(on_layer(&scene, RING_LAYER).is_empty());
+    let (open, _) = two_in_the_open(&village);
+    view.sync(
+        &village,
+        &mut scene,
+        0.1,
+        &Marks {
+            open: Some(open),
+            ..Marks::default()
+        },
+    );
+    let rings = on_layer(&scene, RING_LAYER);
+    let edges = on_layer(&scene, RING_EDGE_LAYER);
+    assert_eq!((rings.len(), edges.len()), (1, 1));
+    let at = middle(&village, open);
+    assert_eq!(origin(&rings[0]), at);
+    assert_eq!(origin(&edges[0]), at);
+}
+
+/// The place washes: each named place's cells tinted by the heatmap's feeling about it, in the
+/// overlay's colours; a place with no feeling isn't washed.
+#[test]
+fn a_place_is_washed_by_how_it_is_felt_about() {
+    let (village, mut scene, mut view) = drawn();
+    assert!(on_layer(&scene, WASH_LAYER).is_empty());
+    let (mill, market) = (village.region("mill"), village.region("market"));
+    let heat: [(RegionId, f32); 2] = [(mill, -0.8), (market, 0.4)];
+    view.sync(
+        &village,
+        &mut scene,
+        0.1,
+        &Marks {
+            heat: &heat,
+            ..Marks::default()
+        },
+    );
+    let washes = on_layer(&scene, WASH_LAYER);
+    let map = village_map(&village);
+    let tile = f64::from(map.tile());
+    // The cells each wash covers, by its colour.
+    let mut covered: Vec<(u32, u32, bool)> = Vec::new();
+    for wash in &washes {
+        let sprite = sprite_of(wash);
+        let feared = sprite.tint == heat_color(Some(-0.8));
+        assert!(
+            feared || sprite.tint == heat_color(Some(0.4)),
+            "{:?}",
+            sprite.tint
+        );
+        let (x, y) = origin(wash);
+        let (cell_x, cell_y) = ((x / tile).round() as u32, (y / tile).round() as u32);
+        assert_eq!(sprite.size.1, tile);
+        for along in 0..(sprite.size.0 / tile).round() as u32 {
+            covered.push((cell_x + along, cell_y, feared));
+        }
+    }
+    let mill_area = map.area_named("mill").unwrap();
+    let market_area = map.area_named("market").unwrap();
+    let mut expected: Vec<(u32, u32, bool)> = Vec::new();
+    for y in 0..map.rows() {
+        for x in 0..map.cols() {
+            match map.area_at(x, y) {
+                Some(area) if area == mill_area => expected.push((x, y, true)),
+                Some(area) if area == market_area => expected.push((x, y, false)),
+                _ => {}
+            }
+        }
+    }
+    covered.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(covered, expected);
 }
