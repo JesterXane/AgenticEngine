@@ -2240,7 +2240,7 @@ So at the equinox the sun rises as the day begins; at midsummer it is already a 
 **Mine, not asked (say if any should be otherwise):**
 - **A leg ends at the next place's open cell nearest the walker,** the first in reading order among the nearest. Journeys to a thing or a person, and a free cell beside a thing, come with the next parts.
 - **For now a walker counts as in the place it left until it gets to the next,** as before maps. The owner's "in no place" for open country is not built yet: rather than give a mind a region meaning "none" (which would cut the decided limit of 256 regions to 255), the systems where a place matters will go by the map and the eyes one by one, in the parts after this.
-- **What a journey costs when a mind weighs it is still the geography's link cost,** not the length of the walk.
+- **What a journey costs when a mind weighs it was at first the geography's link cost alone;** since the owner's answer of Nov 15 the walk adds to it on a map (below, "what a trip costs").
 - **Walkers passed through each other at first;** since the sixth part they step round (below).
 
 **Tests** (`tests/walking.rs`, 6): the way round a fence to the market's nearest cell, on open ground, of the length of its steps, and none when the market is walled off; two tiles in the first second, facing the way, still counted in the mill and not moved by the timer; arriving when the way is walked, then in the market and standing still; a leg with no way failing; a pace that makes no sense refused; and without a map the timer moving a mind on time. `tests/on_map.rs` has one more (7): the showcase village on its kept map walks for a game minute, never off open ground, each mind not on its way standing in its region, and at least five having gone some way. They did not build before the code existed. `tests/setup.rs` counts twenty-five systems.
@@ -2381,6 +2381,20 @@ In the harness's village (`cargo test --release -p engine-minds-harness` with a 
 The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a ceiling so that the steadiest break off rarely ("the steadiest"), its number measured and reported: **1.1, mine**, the lowest that leaves ordinary minds at about 1 in 20. A ceiling from 1.25 up changed nothing: the steadiest are steady not only by their pull but because the same words lower impulsiveness, which makes their choosing all but certain (my reading, not traced). The village's documents take these numbers when the showcase goes onto the map.
 
 **Tests** (`tests/breaking_off.rs`, 2 more, 6): the ceiling keeping a steady mind's pull below what it would be, so it breaks off; and the ceiling read, left out, and refused at 0. The restless test changed with the rule: its pull is 0.5, which an ordinary mind keeps to and one of restlessness 2, at 0.5 ÷ √2, does not; it was 0.6 under the first rule. The ceiling test's first pull, 0.3, sat so near the gap it was weighed against that even a near-certain choice broke off on its seed; it is 0.35.
+
+## The walkable village, map build 4, ninth part: what a trip costs on a map (`routes::journeys`, `standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "what a trip costs on a map": "Both: links plus walk"). On a map a trip a mind weighs costs `travel` × the route's link cost, as before, plus **`travel_per_tile` × the tiles it would walk** from where it stands to the nearest open cell of the place. A place it can't walk to is not a trip. Off a map only the link cost counts.
+
+- **`Ground::walk_to(from, place)`** reads the walk from a field worked out once when the ground is made: for each named place the map marks, how far every cell is from it on foot over open cells (a straight step 1, a diagonal 1.4, never across a corner). Weighing a trip is then a look-up, not a search. For the kept village map, nine fields of 49,152 cells: about 1.8 MB.
+- **`Traveller::walks`**, given by `decide` to a mind with a standing in a world on a map.
+- **`travel_per_tile`** in the decisions document, optional, 0 or more, 0 if left out: without it nothing changes, and no golden hash moved. Its number for the village is mine, tuned with the showcase on the map.
+
+**Not the same "nearest", flagged for the owner:** `walk_to` measures the walk to the place's cell nearest **on foot**, while a walker's way (`path_to`, map build 4) heads for its free cell nearest **in a straight line**. Round an obstacle the two differ: in the test's map, 18 tiles against a way of 20.1. Making walkers head for the cell nearest on foot would be a change to walking of its own.
+
+**Mine, not asked:** that a place with no walk is no trip on a map; the field's steps of 1 and 1.4.
+
+**Tests:** `tests/walking.rs` 1 more (10): the walk to the market round a fence, 18 tiles, shorter than the way a walker takes; 0 inside the place; none where it is walled off. `tests/decisions_routes.rs` 3 more: a trip costing its links and 0.01 a tile of its walk, and nothing more without the weight; a place it can't walk to not offered; and the key read, left out, and refused below 0. They did not build before the code. Seventeen hand-built settings say `travel_per_tile: 0.0` and four travellers `walks: None`. Two of the walking test's first checks were mine and wrong (the walk is not the way's length round an obstacle, and from two cells not mirror images the walks differ); they were corrected to what the field means.
 
 ## Open
 

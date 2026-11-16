@@ -352,3 +352,26 @@ fn a_walker_goes_round_one_standing_in_its_way() {
         "{way:?}"
     );
 }
+
+// --- how far a walk is, for weighing a trip (decided Nov 15, `DECISIONS.md`, "what a trip
+// costs on a map": the link cost plus a smaller weight per tile walked) ---
+
+#[test]
+fn the_walk_to_a_place_is_as_long_as_its_way() {
+    let ground = ground(false);
+    let way = ground.path_to(START, MARKET, &[]).unwrap();
+    let walk = ground.walk_to(START, MARKET).expect("a walk to the market");
+    // Read from a field worked out once: a straight step 1, a diagonal 1.4. The nearest market
+    // cell on foot is round the fence's foot, cell 20 of row 10: five diagonals and eleven
+    // straight steps, 18 tiles. A walker's way still heads for the cell nearest in a straight
+    // line, cell 20 of row 5, and is the longer for it.
+    assert!((walk - 18.0).abs() < 1.0e-4, "{walk}");
+    assert!(
+        walk < Walking::length_of(&way),
+        "{walk} against {}",
+        Walking::length_of(&way)
+    );
+    // From inside the place, nothing; from where there is no way, no walk.
+    assert_eq!(ground.walk_to((25.5, 5.5), MARKET), Some(0.0));
+    assert_eq!(self::ground(true).walk_to(START, MARKET), None);
+}

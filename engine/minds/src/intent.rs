@@ -387,11 +387,20 @@ pub fn decide(
                 let believed = |number: EntityNumber| {
                     beliefs.and_then(|beliefs| beliefs.of(number, now, &belief_rates))
                 };
+                // On a map, how far it would walk to each place from where it stands.
+                let ground = census.ground();
+                let walks = |region: RegionId| {
+                    ground
+                        .zip(standing)
+                        .and_then(|(ground, standing)| ground.walk_to(standing.at(), region))
+                };
                 let traveller = Traveller {
                     here,
                     known,
                     places,
                     believed: beliefs.is_some().then_some(&believed),
+                    walks: (ground.is_some() && standing.is_some())
+                        .then_some(&walks as &dyn Fn(RegionId) -> Option<f32>),
                 };
                 let mut ways = journeys(&traveller, &doer, &surroundings, &entity_of, &settings);
                 // Setting off is joined as an act is: every way out of here gains the pull of

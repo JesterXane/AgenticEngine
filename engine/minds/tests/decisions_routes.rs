@@ -106,6 +106,7 @@ fn settings() -> DecisionSettings {
         seconds_per_cost: 120.0,
         joining_leaving: None,
         breaking_off: None,
+        travel_per_tile: 0.0,
     }
 }
 
@@ -268,6 +269,17 @@ impl Mind {
 
     /// The journeys open to this mind from home. `bob` is the entity that is number 6, if any.
     fn journeys(&self, bob: Option<Entity>) -> Vec<Candidate> {
+        self.journeys_walking(bob, None, &settings())
+    }
+
+    /// The journeys open to this mind from home, with how far it would walk to each place, as on
+    /// a map.
+    fn journeys_walking(
+        &self,
+        bob: Option<Entity>,
+        walks: Option<&dyn Fn(RegionId) -> Option<f32>>,
+        settings: &DecisionSettings,
+    ) -> Vec<Candidate> {
         let (geography, numbers, affordances) = (geography(), numbers(), affordances());
         let surroundings = Surroundings {
             geography: &geography,
@@ -280,6 +292,7 @@ impl Mind {
             known: &self.known,
             places: Some(&self.places),
             believed: None,
+            walks,
         };
         let doer = Doer {
             drives: Some(&self.drives),
@@ -288,7 +301,7 @@ impl Mind {
             relationships: Some(&self.relationships),
         };
         let entity_of = |number: EntityNumber| (number == BOB).then_some(bob).flatten();
-        journeys(&traveller, &doer, &surroundings, &entity_of, &settings())
+        journeys(&traveller, &doer, &surroundings, &entity_of, settings)
     }
 }
 
@@ -438,6 +451,7 @@ fn the_place_and_travel_weights_scale_their_terms() {
         known: &mind.known,
         places: Some(&mind.places),
         believed: None,
+        walks: None,
     };
     let doer = Doer {
         drives: Some(&mind.drives),
@@ -451,4 +465,72 @@ fn the_place_and_travel_weights_scale_their_terms() {
     let candidates = journeys(&traveller, &doer, &surroundings, &|_| None, &weights);
     // 2 x 0.5 - 0.5 x 2.
     assert!(close(going_to(&candidates, MARKET).unwrap().score, 0.0));
+}
+
+// --- on a map, the walk too (decided Nov 15, `DECISIONS.md`, "what a trip costs on a map":
+// the link cost plus a smaller weight per tile walked) ---
+
+#[test]
+fn on_a_map_a_trip_costs_its_links_and_its_walk() {
+    let mind = Mind::new().knowing(&[1, 2, 3]);
+    let walking = DecisionSettings {
+        travel_per_tile: 0.01,
+        ..settings()
+    };
+    // Twenty tiles to the lane, forty to the market, sixty to the field.
+    let walks = |region: RegionId| match region {
+        LANE => Some(20.0),
+        MARKET => Some(40.0),
+        FIELD => Some(60.0),
+        _ => None,
+    };
+    let plain = mind.journeys_walking(None, None, &walking);
+    let on_map = mind.journeys_walking(None, Some(&walks), &walking);
+    for (region, tiles) in [(LANE, 20.0), (MARKET, 40.0), (FIELD, 60.0)] {
+        let before = going_to(&plain, region).unwrap().score;
+        let after = going_to(&on_map, region).unwrap().score;
+        assert!(
+            close(before - after, 0.01 * tiles),
+            "{region:?}: {before} {after}"
+        );
+    }
+    // Without a weight per tile the walk costs nothing.
+    let free = mind.journeys_walking(None, Some(&walks), &settings());
+    assert!(close(
+        going_to(&free, MARKET).unwrap().score,
+        going_to(&plain, MARKET).unwrap().score
+    ));
+}
+
+#[test]
+fn on_a_map_a_place_it_cannot_walk_to_is_not_a_trip() {
+    let mind = Mind::new().knowing(&[1, 3]);
+    let walks = |region: RegionId| (region == LANE).then_some(5.0);
+    let on_map = mind.journeys_walking(None, Some(&walks), &settings());
+    assert!(going_to(&on_map, LANE).is_some());
+    assert!(going_to(&on_map, MARKET).is_none(), "{on_map:?}");
+}
+
+#[test]
+fn the_decisions_document_may_weigh_each_tile_walked() {
+    let document = |extra: &str| {
+        format!(
+            r#"{{ "need": 1, "idle_score": 0, "idle_seconds": 60, "intent_temperature": 0.5,
+                 "target_temperature": 0.8, "place": 1, "travel": 0.1, "fear_detour": 3,
+                 "seconds_per_cost": 100 {extra} }}"#
+        )
+    };
+    let read = DecisionSettings::parse(&document(r#", "travel_per_tile": 0.02"#)).unwrap();
+    assert!(close(read.travel_per_tile, 0.02));
+    assert_eq!(
+        DecisionSettings::parse(&document(""))
+            .unwrap()
+            .travel_per_tile,
+        0.0
+    );
+    let errors = DecisionSettings::parse(&document(r#", "travel_per_tile": -1"#)).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error.path == "travel_per_tile"),
+        "{errors:#?}"
+    );
 }

@@ -131,6 +131,9 @@ pub struct Traveller<'a> {
     /// `DECISIONS.md`, "organic events, build 9"): what an act done to them at the journey's
     /// end is hoped to be worth is read from this.
     pub believed: Option<&'a dyn Fn(EntityNumber) -> Option<Shown>>,
+    /// On a map, how far it would walk to each place, in tiles, or nothing where no way leads
+    /// (decided Nov 15, `DECISIONS.md`, "what a trip costs on a map").
+    pub walks: Option<&'a dyn Fn(RegionId) -> Option<f32>>,
 }
 
 /// The best score the NPC would get in `region` now, among the affordances offered by named
@@ -205,6 +208,14 @@ pub fn journeys(
         ) else {
             continue;
         };
+        // On a map, a place it can't walk to is no trip, and the walk adds to the cost.
+        let walked = match traveller.walks {
+            Some(walks) => match walks(region) {
+                Some(tiles) => tiles,
+                None => continue,
+            },
+            None => 0.0,
+        };
         let feeling = traveller
             .places
             .map_or(0.0, |places| places.feeling(region, surroundings.time));
@@ -214,7 +225,9 @@ pub fn journeys(
                 to: region,
                 next: way.next,
             },
-            score: hoped + settings.place * feeling - settings.travel * way.cost,
+            score: hoped + settings.place * feeling
+                - settings.travel * way.cost
+                - settings.travel_per_tile * walked,
         });
     }
     candidates

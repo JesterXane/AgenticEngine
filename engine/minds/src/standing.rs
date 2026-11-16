@@ -13,6 +13,9 @@
 //! Nothing here moves a mind or changes what it perceives yet: those come next, and read this.
 
 use engine_behavior::path::{Graph, NavGrid, StepCosts, WALL, astar};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use engine_core::math::{acos, sqrt};
 use engine_ecs::component::Component;
 use engine_map::Map;
@@ -101,6 +104,59 @@ pub struct Ground {
     nav: NavGrid,
     /// How fast minds walk on it, in tiles a game second; nothing until it is set.
     speed: f32,
+    /// For each named place the map marks, how far every cell is from it on foot, in tenths of
+    /// a tile (a straight step 10, a diagonal 14); `u32::MAX` where no way leads.
+    walks: Vec<(u8, Vec<u32>)>,
+}
+
+/// How far each cell is on foot from the nearest of `sources`, in tenths of a tile: a straight
+/// step 10, a diagonal 14 and never across a corner, over open cells only.
+fn distances(open: &[bool], cols: usize, sources: &[usize]) -> Vec<u32> {
+    let mut far = vec![u32::MAX; open.len()];
+    let mut queue = BinaryHeap::new();
+    for &source in sources {
+        far[source] = 0;
+        queue.push(Reverse((0_u32, source)));
+    }
+    let rows = open.len() / cols.max(1);
+    while let Some(Reverse((reached, cell))) = queue.pop() {
+        if reached > far[cell] {
+            continue;
+        }
+        let (x, y) = ((cell % cols) as i64, (cell / cols) as i64);
+        for (dx, dy) in [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ] {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= cols as i64 || ny >= rows as i64 {
+                continue;
+            }
+            let next = ny as usize * cols + nx as usize;
+            if !open[next] {
+                continue;
+            }
+            let diagonal = dx != 0 && dy != 0;
+            if diagonal
+                && !(open[y as usize * cols + nx as usize] && open[ny as usize * cols + x as usize])
+            {
+                continue;
+            }
+            let step = if diagonal { 14 } else { 10 };
+            let through = reached + step;
+            if through < far[next] {
+                far[next] = through;
+                queue.push(Reverse((through, next)));
+            }
+        }
+    }
+    far
 }
 
 impl Ground {
@@ -157,7 +213,7 @@ impl Ground {
             .filter(|thing| thing.solid)
             .map(|thing| (thing.at, thing.size))
             .collect();
-        Ok(Ground {
+        let mut ground = Ground {
             cols: map.cols(),
             rows: map.rows(),
             open,
@@ -174,7 +230,28 @@ impl Ground {
                     .expect("a map has a cell for every cost, and none is 0")
             },
             speed: 0.0,
-        })
+            walks: Vec::new(),
+        };
+        // How far every cell is from each named place on foot.
+        let mut places: Vec<u8> = ground
+            .place
+            .iter()
+            .copied()
+            .filter(|&place| place != NOWHERE)
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        let cols = ground.cols as usize;
+        ground.walks = places
+            .into_iter()
+            .map(|place| {
+                let sources: Vec<usize> = (0..ground.open.len())
+                    .filter(|&cell| ground.open[cell] && ground.place[cell] == place)
+                    .collect();
+                (place, distances(&ground.open, cols, &sources))
+            })
+            .collect();
+        Ok(ground)
     }
 
     /// How many cells across.
@@ -185,6 +262,17 @@ impl Ground {
     /// How many cells down.
     pub fn rows(&self) -> u32 {
         self.rows
+    }
+
+    /// How far a walk is from a spot to the nearest open cell of a named place, in tiles, as a
+    /// field worked out once when the ground was made (a straight step 1, a diagonal 1.4): 0
+    /// inside it, and nothing if no way leads there or the place isn't marked. For weighing a
+    /// trip (decided Nov 15, `DECISIONS.md`, "what a trip costs on a map").
+    pub fn walk_to(&self, from: (f32, f32), place: RegionId) -> Option<f32> {
+        let cell = self.cell(from)?;
+        let (_, field) = self.walks.iter().find(|(held, _)| *held == place.0)?;
+        let far = field[cell];
+        (far != u32::MAX).then(|| far as f32 / 10.0)
     }
 
     /// How fast minds walk on it, in tiles a game second.

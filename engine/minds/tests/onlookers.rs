@@ -131,6 +131,7 @@ fn settings() -> DecisionSettings {
         seconds_per_cost: 12.0,
         joining_leaving: None,
         breaking_off: None,
+        travel_per_tile: 0.0,
     }
 }
 

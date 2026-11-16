@@ -76,6 +76,10 @@ pub struct DecisionSettings {
     /// How a mind in the middle of something weighs it again, and may break off, if it does
     /// (decided Nov 15, `DECISIONS.md`).
     pub breaking_off: Option<BreakingOff>,
+    /// On a map, the weight of each tile of a trip's walk, added to its link cost (decided Nov
+    /// 15, `DECISIONS.md`, "what a trip costs on a map"). 0 or more; 0 if the document leaves it
+    /// out.
+    pub travel_per_tile: f32,
 }
 
 impl DecisionSettings {
@@ -133,11 +137,23 @@ impl DecisionSettings {
         let mut values = [0.0_f64; 9];
         let mut joining_leaving = None;
         let mut breaking_off = None;
+        let mut travel_per_tile = 0.0;
         if let Some(Json::Object(members)) = report.document(text) {
             let mut known = KEYS.to_vec();
             known.push("joining_leaving");
             known.push("breaking_off");
+            known.push("travel_per_tile");
             report.keys("", &members, &known);
+            if member(&members, "travel_per_tile").is_some() {
+                travel_per_tile = read_number(
+                    &mut report,
+                    &members,
+                    "travel_per_tile",
+                    |given| given >= 0.0,
+                    "a number, 0 or more",
+                )
+                .unwrap_or(0.0) as f32;
+            }
             if let Some(value) = member(&members, "breaking_off") {
                 breaking_off = read_breaking_off(&mut report, value);
             }
@@ -192,6 +208,7 @@ impl DecisionSettings {
             seconds_per_cost,
             joining_leaving,
             breaking_off,
+            travel_per_tile,
         })
     }
 }
