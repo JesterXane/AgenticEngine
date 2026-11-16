@@ -228,6 +228,27 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
     - **Tests:** two in the file, written first and seen failing: the order and each tile's colour before and after measuring, and again after the target changes; and a blind sheet not ranked.
 - **Not built:** critic notes on tiles, flagging the recipes that touch a subject rule for the owner's review (Q33; the page shows every recipe's own citations, not the rule's), changing a finished round, and seeing new variants without restarting the server.
 
+## The part cutter (`cargo xtask asset-parts <art> <rig id>`, `xtask/src/parts.rs`)
+
+**Decided** (Nov 13, `DECISIONS.md`, "The part cutter fits M15 as derived masters"; design: `docs/design/bar-test.md`, "The part cutter"). The feather: Nov 16, "Track G, M15: a per-part feather in a rig file" and "Track G, M15's feather: the details".
+- **The rig file,** `rigs/<id>.rig.toml`, names the master (its path in the art folder and its SHA-256), the class the parts go under, and the parts front to back. Each part has `id`, `parent`, `pivot` and `outline` in the master's pixels. A part may also give `exclude` (a gap in it), `extend` (area it covers when it moves that the picture never showed) and `feather`.
+- **The cut:** a part's pixels are those inside its outline that the master shows opaque (alpha 128 and up) and that no part in front of it took. Its hidden region is the rest of its outline the master shows opaque (a part in front covers it), plus its own pixels within 2 pixels of a part in front, plus its extension.
+- **What is written:**
+    - Each part becomes a derived master, `masters/<class>/<rig>-<part>-<n>.png`: its pixels opaque on a flat grey ground (alpha 254), its hidden region transparent for an inpainting workflow to paint, cropped and scaled up by a whole number.
+    - Each is traced by a `cut` event in `<rig>-<part>.prov.toml`.
+    - Its mask, `rigs/<rig>-<part>.mask.png`, is the master's size. The alpha is the silhouette: the master's alpha on the part's pixels, 255 on its hidden region. The grey channels are the feather (white for none).
+    - The same cut again changes nothing; a changed one is the next number.
+- **The feather:**
+    - `feather` is a width in master pixels: decimals allowed, above 0 and at most 256 (`MAX_FEATHER`).
+    - Over the part's mask, the mask's grey eases with smoothstep from 0 at an inner seam to 255 at `feather` pixels in, by straight-line distance. The distance is an exact distance transform (Felzenszwalb and Huttenlocher, "Distance Transforms of Sampled Functions", 2012, section 3). The outline doesn't change.
+    - An inner seam is an edge of the mask where the pixel just outside (left, right, above or below) is opaque in the master, so it belongs to another part, whichever lies in front. An edge against a clear pixel, or the picture's own edge, is the outer silhouette and stays hard.
+    - **Paint behind:** every feathered pixel must be covered by the mask (own pixels or hidden region) of a part behind it. Otherwise `try_cut` stops the whole cut before anything is written, naming the part, how many such pixels it has and the first, so the rig's author adds an `extend` on a part behind.
+    - The derived master is unchanged by a feather. The `cut` event records `feather`. A changed feather (or one taken away) adds a new `cut` event for the same file, and the mask is written anew. A changed feather also changes the rig's hash.
+    - **Loading:** the mask's alpha is still what a loader un-mixes an edge's colour by. The loader then multiplies the alpha it draws by the grey, so a soft master edge draws its alpha times the feather. The bar test's `cutout::picture` does this. Old masks are white and draw as before, and an old loader draws a feathered part with hard edges.
+    - **Mine, not asked:** the seam lying half a pixel outside the mask's edge pixels (so a pixel beside the seam is 1 pixel from it and gets the ramp's value at half a pixel); rounding the ramp to whole grey levels; the problem's wording; a log that doesn't read gaining no event for a changed feather.
+- **Not covered by a feather:** an edge that is part of the subject's outline, such as the deer's white throat swinging out past the chest (harvest-1621's `deer-rig.md` §19).
+- **Tests:** in `xtask/src/parts.rs`. The seven feather tests were written before their code and seen failing: reading the width; the ramp along the inner seam only; parts without seams or a feather unchanged; straight-line distance; the mask's grey and alpha; a feather with no paint behind it stopping the cut; and the cut event recording the feather. The two cutter tests from before still pass, 9 in all. `examples/bar-test/src/cutout.rs` has two (a white mask cuts as before; the grey is a feather drawn after un-mixing).
+
 ## OKLab and ΔEOK (`color`, wave 2)
 
 **Decided** (Nov 10, `DECISIONS.md`, "Track G wave 2, M15 the asset pipeline", Q24 and Q25): checks use ΔEOK; the cube root is a new `engine_core::math::cbrt` over libm; 8-bit input goes through a 256-entry sRGB-to-linear table.
