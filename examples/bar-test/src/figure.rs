@@ -256,7 +256,7 @@ pub const PARTS: [Part; 21] = [
         (370.0, 465.0),
         (276, 434, 222, 282),
         3,
-        "masters/character/bt-wanderer-clothes-cloak-mid-fill-3.png",
+        "masters/character/bt-wanderer-clothes-cloak-mid-fill-4.png",
         true
     ),
     cloth!(

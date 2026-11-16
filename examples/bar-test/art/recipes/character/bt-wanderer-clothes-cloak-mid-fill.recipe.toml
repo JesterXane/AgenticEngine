@@ -1,7 +1,7 @@
 # Paints the hidden region of the rebuilt wanderer's cloak-mid, the area another garment covers in the
 # picked dressed picture (docs/design/bar-test.md, "The part cutter"; DECISIONS.md, 2026-11-15,
 # "the wanderer rebuilt as a rigged body with simulated clothing"). The reference is the cut part;
-# the template keeps its own pixels exactly and repaints its hidden area from noise (a large hole inside it).
+# the template keeps its own pixels exactly and repaints its hidden area from noise; seeded, the holes took the colour of the hand and lantern beside them, and the prompt keeps sleeves, cuffs and panels out.
 format = 1
 id = "bt-wanderer-clothes-cloak-mid-fill"
 kind = "image"
@@ -15,8 +15,8 @@ seed = 3955
 workflow = "templates/flux2-klein-base-4b-inpaint-full.api.json"
 workflow_sha256 = "637ece49d220fb4b74754122dc1ad9bbbe4513b7bde941f027f3f50ecfe70caf"
 reference = "64e70caa37a25e6ca4ba1124b6ea00a071f23e00ecd9aae1063b817950581276"
-prompt = "an ink and watercolour storybook illustration, fine confident ink linework, loose transparent watercolour washes, muted indigo, teal and moss palette with warm amber accents, matching the surrounding painting exactly, seamless, the part painted solid and opaque all the way to its outline, on a plain flat grey background, a deep blue hooded travelling cloak of soft heavy wool, its folds hanging straight down, the cloth continuing smoothly, at the waist"
-negative = "photograph, 3d render, digital painting, airbrush, paper, cream paper, blank paper, unpainted areas, white gaps, lettering, watermark, frame, signature, hard edge, seam, hand, lantern, light, glow, green, cape"
+prompt = "an ink and watercolour storybook illustration, fine confident ink linework, loose transparent watercolour washes, muted indigo, teal and moss palette with warm amber accents, matching the surrounding painting exactly, seamless, the part painted solid and opaque all the way to its outline, on a plain flat grey background, a deep blue hooded travelling cloak of soft heavy wool, its folds hanging straight down, the cloth continuing smoothly, at the waist, one smooth sweep of teal-grey wool hanging in long vertical folds, nothing else"
+negative = "photograph, 3d render, digital painting, airbrush, paper, cream paper, blank paper, unpainted areas, white gaps, lettering, watermark, frame, signature, hard edge, seam, hand, lantern, light, glow, green, cape, sleeve, cuff, arm, pleats, pleated panel, skirt, hood, amber, orange"
 width = 672
 height = 848
 

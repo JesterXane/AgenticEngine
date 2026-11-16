@@ -1394,7 +1394,7 @@ const BUSHES: [Piece; 7] = [
         (93.0, 165.0, 912.0, 667.0)
     ),
 ];
-/// The floor's strips, and where each one's grass line is (row).
+/// The floor's strips, and where each one's solid sod starts (row): its grass tufts stand above.
 const STRIPS: [(Piece, f64); 3] = [
     (
         piece!(
@@ -1402,7 +1402,7 @@ const STRIPS: [(Piece, f64); 3] = [
             "masters/backdrop/bt-ink-ground-1.png",
             (27.0, 321.0, 1303.0, 551.0)
         ),
-        378.0,
+        386.0,
     ),
     (
         piece!(
@@ -1410,7 +1410,7 @@ const STRIPS: [(Piece, f64); 3] = [
             "masters/backdrop/bt-ink-ground-2.png",
             (10.0, 270.0, 1334.0, 524.0)
         ),
-        340.0,
+        344.0,
     ),
     (
         piece!(
@@ -1418,7 +1418,7 @@ const STRIPS: [(Piece, f64); 3] = [
             "masters/backdrop/bt-ink-ground-3.png",
             (68.0, 313.0, 1280.0, 558.0)
         ),
-        341.0,
+        344.0,
     ),
 ];
 /// The mound's picture, and its size.
