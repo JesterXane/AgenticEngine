@@ -102,6 +102,7 @@ fn a_map_says_what_stands_where() {
             size: (2, 1),
             solid: true,
             inside: None,
+            inside_map: None,
         }
     );
     // A thing is one cell and solid unless it says otherwise.
@@ -260,6 +261,7 @@ fn things_can_be_put_down_moved_and_taken_away() {
         size: (1, 1),
         solid: true,
         inside: None,
+        inside_map: None,
     };
     assert_eq!(map.add_thing(well.clone()), Ok(2));
     assert!(!map.walkable(5, 3));
@@ -529,6 +531,7 @@ fn a_building_whose_door_is_off_its_side_is_not_put_down() {
             along: 2,
             open: false,
         }),
+        inside_map: None,
     };
     let problem = map.add_thing(shed.clone()).unwrap_err();
     assert!(problem.contains("along"), "{problem}");
@@ -607,4 +610,78 @@ fn a_door_starts_closed_unless_the_map_says_it_is_open() {
     ))
     .unwrap_err();
     assert!(has(&errors, "things[0].inside.open"), "{errors:#?}");
+}
+
+// --- an inside on a map of its own (decided Nov 15, `DECISIONS.md`, "map build 5, insides": "A
+// map document of its own"; the document's shape is mine) ---
+
+use engine_map::Entrance;
+
+/// The house of `HOUSE` with its inside on the map called "house_inside": it stays solid here,
+/// its door on its outline leading there.
+fn house_elsewhere() -> Map {
+    Map::parse(&HOUSE.replace(
+        r#""inside": { "door": ["south", 1] }"#,
+        r#""inside": { "door": ["south", 1], "map": "house_inside" }"#,
+    ))
+    .unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+#[test]
+fn a_buildings_inside_may_be_on_a_map_of_its_own() {
+    let map = house_elsewhere();
+    let index = map.thing_named("house_1").unwrap();
+    let building = &map.things()[index];
+    assert_eq!(building.inside_map.as_deref(), Some("house_inside"));
+    // Solid here, with no floor and no walls: its inside is elsewhere.
+    assert!(!map.walkable(2, 2));
+    assert!(map.blocks_sight(2, 2));
+    assert!(!map.wall_between((2, 3), (2, 4)));
+    // Its door is still on its outline, where one goes in.
+    assert_eq!(map.door_cell(index), Some((2, 3)));
+    // Written out and read back; written only where there is one.
+    let written = map.to_text();
+    assert!(written.contains(r#""map": "house_inside""#), "{written}");
+    assert_eq!(Map::parse(&written).unwrap(), map);
+    assert!(!house().to_text().contains("\"map\""));
+    // Its name has to be a name.
+    let errors = Map::parse(&HOUSE.replace(
+        r#""inside": { "door": ["south", 1] }"#,
+        r#""inside": { "door": ["south", 1], "map": 3 }"#,
+    ))
+    .unwrap_err();
+    assert!(has(&errors, "things[0].inside.map"), "{errors:#?}");
+}
+
+/// A room of five cells by four with its entrance in the middle of its south side.
+const ROOM: &str = r#"{ "tile": 32,
+  "grounds": [ { "name": "floor", "letter": "f", "walk": true, "rank": 0 },
+               { "name": "wall", "letter": "w", "walk": false, "rank": 1 } ],
+  "ground": ["wwwww", "wfffw", "wfffw", "wwfww"],
+  "entrance": { "at": [2, 3], "side": "south" } }"#;
+
+#[test]
+fn a_map_may_have_an_entrance_from_another() {
+    let room = Map::parse(ROOM).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert_eq!(
+        room.entrance(),
+        Some(Entrance {
+            at: (2, 3),
+            side: Side::South
+        })
+    );
+    assert_eq!(Map::parse(&room.to_text()).unwrap(), room);
+    assert_eq!(house().entrance(), None);
+    assert!(!house().to_text().contains("entrance"));
+    // Its cell has to be on the map and walkable, and its side one of the four.
+    for (bad, why) in [
+        (r#""at": [9, 3]"#, "off the map"),
+        (r#""at": [0, 0]"#, "on a wall"),
+    ] {
+        let text = ROOM.replace(r#""at": [2, 3]"#, bad);
+        let errors = Map::parse(&text).unwrap_err();
+        assert!(has(&errors, "entrance.at"), "{why}: {errors:#?}");
+    }
+    let errors = Map::parse(&ROOM.replace(r#""side": "south""#, r#""side": "down""#)).unwrap_err();
+    assert!(has(&errors, "entrance.side"), "{errors:#?}");
 }

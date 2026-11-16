@@ -284,6 +284,7 @@ impl Editor {
             size,
             solid,
             inside: None,
+            inside_map: None,
         };
         self.map.clone().add_thing(thing.clone())?;
         self.touch();
@@ -309,6 +310,7 @@ impl Editor {
             size,
             solid,
             inside: None,
+            inside_map: None,
         };
         self.map.clone().add_thing(thing.clone())?;
         self.touch();
@@ -338,6 +340,7 @@ impl Editor {
             size,
             solid: true,
             inside: Some(door),
+            inside_map: None,
         };
         self.map.clone().add_thing(thing.clone())?;
         self.touch();

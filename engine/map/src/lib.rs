@@ -95,6 +95,18 @@ pub struct Thing {
     /// "Thin walls along cell edges"), its door: its whole footprint is floor, walled along its
     /// outline but for the door. Nothing for anything else.
     pub inside: Option<Door>,
+    /// For a building whose inside is a map of its own (decided Nov 15, "A map document of its
+    /// own"), that map's name: `"map": "inn"` in its inside. The building is then solid here, its
+    /// door on its outline the way in. Nothing for anything else.
+    pub inside_map: Option<String>,
+}
+
+/// Where a map that is a building's inside is come into: the floor cell just inside its door,
+/// and the side it is gone out by. `"entrance": { "at": [x, y], "side": "south" }`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entrance {
+    pub at: (u32, u32),
+    pub side: Side,
 }
 
 /// A side of a cell or of a building.
@@ -155,6 +167,11 @@ impl Door {
 }
 
 impl Thing {
+    /// Whether it is solid here: solid, and with no floor of its own on this map.
+    fn blocks(&self) -> bool {
+        self.solid && (self.inside.is_none() || self.inside_map.is_some())
+    }
+
     /// The cell inside the building that its door opens from, if it has one.
     pub fn door_cell(&self) -> Option<(u32, u32)> {
         let door = self.inside?;
@@ -171,7 +188,7 @@ impl Thing {
     /// Whether stepping from `from` to the cell beside it, `to`, crosses this building's outline
     /// anywhere but its door. Only a building with an inside has walls.
     fn walls(&self, from: (u32, u32), to: (u32, u32)) -> bool {
-        if self.inside.is_none() {
+        if self.inside.is_none() || self.inside_map.is_some() {
             return false;
         }
         let (a, b) = (self.covers(from.0, from.1), self.covers(to.0, to.1));
@@ -219,6 +236,8 @@ pub struct Map {
     /// Each cell's named place, or [`NOWHERE`].
     named: Vec<u8>,
     things: Vec<Thing>,
+    /// Where it is come into from another map, for a map that is a building's inside.
+    entrance: Option<Entrance>,
 }
 
 fn good_letter(letter: char) -> bool {
@@ -451,6 +470,7 @@ impl Map {
             areas: Vec::new(),
             named: vec![NOWHERE; count],
             things: Vec::new(),
+            entrance: None,
         })
     }
 
@@ -474,7 +494,9 @@ impl Map {
         report.keys(
             "",
             members,
-            &["tile", "grounds", "ground", "areas", "area", "things"],
+            &[
+                "tile", "grounds", "ground", "areas", "area", "things", "entrance",
+            ],
         );
 
         let tile = match member(members, "tile") {
@@ -753,6 +775,25 @@ impl Map {
                                 report_inside(&mut report, &join(&path, "inside"), value).map(Some)
                             }
                         };
+                        let inside_map = match member(entry, "inside")
+                            .and_then(|inside| inside.as_object())
+                            .and_then(|inside| member(inside, "map"))
+                        {
+                            None => Some(None),
+                            Some(value) => match value.as_str().filter(|name| !name.is_empty()) {
+                                Some(name) => Some(Some(name.to_owned())),
+                                None => {
+                                    report.error(
+                                        join(&join(&path, "inside"), "map"),
+                                        format!(
+                                            "has to be the name of a map, and is {}",
+                                            value.to_text()
+                                        ),
+                                    );
+                                    None
+                                }
+                            },
+                        };
                         let name = name.filter(|name| {
                             let taken = things.iter().any(|earlier| &earlier.name == name);
                             if taken {
@@ -763,8 +804,14 @@ impl Map {
                             }
                             !taken
                         });
-                        let (Some(kind), Some(at), Some(size), Some(solid), Some(inside)) =
-                            (kind, place, size, solid, inside)
+                        let (
+                            Some(kind),
+                            Some(at),
+                            Some(size),
+                            Some(solid),
+                            Some(inside),
+                            Some(inside_map),
+                        ) = (kind, place, size, solid, inside, inside_map)
                         else {
                             continue;
                         };
@@ -789,6 +836,7 @@ impl Map {
                             size,
                             solid,
                             inside,
+                            inside_map,
                         };
                         if let Some((cols, rows)) = size_of(&ground)
                             && (at.0 + size.0 > cols || at.1 + size.1 > rows)
@@ -821,6 +869,34 @@ impl Map {
             }
         }
 
+        // Where it is come into from another map, if it is a building's inside: on the map, and
+        // on ground that can be walked with nothing solid on it.
+        let entrance = match member(members, "entrance") {
+            None => None,
+            Some(value) => {
+                let entrance = read_entrance(&mut report, value);
+                if let (Some(entrance), Some((cols, rows, cells))) = (entrance, ground.as_ref()) {
+                    let (x, y) = entrance.at;
+                    let open = x < *cols
+                        && y < *rows
+                        && grounds
+                            .get(usize::from(cells[(y * cols + x) as usize]))
+                            .is_some_and(|ground| ground.walk)
+                        && !things
+                            .iter()
+                            .any(|thing| thing.blocks() && thing.covers(x, y));
+                    if !open {
+                        report.error(
+                            "entrance.at",
+                            format!(
+                                "is [{x}, {y}], and has to be a cell of the map that can be walked"
+                            ),
+                        );
+                    }
+                }
+                entrance
+            }
+        };
         if !report.errors.is_empty() {
             return Err(report.errors);
         }
@@ -834,6 +910,7 @@ impl Map {
             areas,
             named: named.expect("no problems, so the places were read"),
             things,
+            entrance,
         })
     }
 
@@ -904,18 +981,27 @@ impl Map {
                 thing.solid,
                 // Written only for a building with an inside.
                 thing.inside.map_or(String::new(), |door| format!(
-                    ", \"inside\": {{ \"door\": [\"{}\", {}]{} }}",
+                    ", \"inside\": {{ \"door\": [\"{}\", {}]{}{} }}",
                     door.side.name(),
                     door.along,
-                    if door.open { ", \"open\": true" } else { "" }
+                    if door.open { ", \"open\": true" } else { "" },
+                    thing
+                        .inside_map
+                        .as_ref()
+                        .map_or(String::new(), |map| format!(", \"map\": {}", json::quote(map)))
                 ))
             ));
         }
-        out.push_str(if self.things.is_empty() {
-            "]\n}\n"
-        } else {
-            "\n  ]\n}\n"
-        });
+        out.push_str(if self.things.is_empty() { "]" } else { "\n  ]" });
+        if let Some(entrance) = self.entrance {
+            out.push_str(&format!(
+                ",\n  \"entrance\": {{ \"at\": [{}, {}], \"side\": \"{}\" }}",
+                entrance.at.0,
+                entrance.at.1,
+                entrance.side.name()
+            ));
+        }
+        out.push_str("\n}\n");
         out
     }
 
@@ -1008,7 +1094,7 @@ impl Map {
             && !self
                 .things
                 .iter()
-                .any(|thing| thing.solid && thing.inside.is_none() && thing.covers(x, y))
+                .any(|thing| thing.blocks() && thing.covers(x, y))
     }
 
     /// Whether a thin wall stands between two cells side by side (decided Nov 15, "thin walls
@@ -1017,6 +1103,11 @@ impl Map {
     pub fn wall_between(&self, from: (u32, u32), to: (u32, u32)) -> bool {
         let across = from.0.abs_diff(to.0) + from.1.abs_diff(to.1);
         across == 1 && self.things.iter().any(|thing| thing.walls(from, to))
+    }
+
+    /// Where it is come into from another map, if it is a building's inside.
+    pub fn entrance(&self) -> Option<Entrance> {
+        self.entrance
     }
 
     /// The cell inside a thing that its door opens from, if it is a building with an inside.
@@ -1032,7 +1123,7 @@ impl Map {
             || self
                 .things
                 .iter()
-                .any(|thing| thing.solid && thing.inside.is_none() && thing.covers(x, y))
+                .any(|thing| thing.blocks() && thing.covers(x, y))
     }
 
     /// Changes a cell's ground. False, and nothing changed, off the map or for a ground the
@@ -1170,7 +1261,7 @@ pub fn read_inside(value: &Json) -> Result<Door, Vec<(String, String)>> {
     };
     let mut problems: Vec<(String, String)> = entry
         .iter()
-        .filter(|(key, _)| key != "door" && key != "open")
+        .filter(|(key, _)| key != "door" && key != "open" && key != "map")
         .map(|(key, _)| (key.clone(), "isn't a key an inside has".to_owned()))
         .collect();
     let Some(door) = member(entry, "door") else {
@@ -1230,4 +1321,46 @@ fn report_inside(report: &mut Report, path: &str, value: &Json) -> Option<Door> 
             None
         }
     }
+}
+
+/// Reads a map's `entrance`: `{ "at": [x, y], "side": "south" }`.
+fn read_entrance(report: &mut Report, value: &Json) -> Option<Entrance> {
+    let Some(entry) = value.as_object() else {
+        report.error(
+            "entrance",
+            format!("has to be an object, and is {}", value.kind()),
+        );
+        return None;
+    };
+    report.keys("entrance", entry, &["at", "side"]);
+    let at = match member(entry, "at") {
+        None => {
+            report.error("entrance.at", "is missing");
+            None
+        }
+        Some(value) => report.pair("entrance.at", value, 0, u64::from(MOST_CELLS)),
+    };
+    let side = match member(entry, "side") {
+        None => {
+            report.error("entrance.side", "is missing");
+            None
+        }
+        Some(value) => {
+            let side = value.as_str().and_then(Side::named);
+            if side.is_none() {
+                report.error(
+                    "entrance.side",
+                    format!(
+                        "has to be north, east, south or west, and is {}",
+                        value.to_text()
+                    ),
+                );
+            }
+            side
+        }
+    };
+    Some(Entrance {
+        at: at?,
+        side: side?,
+    })
 }
