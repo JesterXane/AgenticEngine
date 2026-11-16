@@ -385,6 +385,36 @@ fn seed_hidden(px: &[Px], src: &[u8], (w, h): (u32, u32)) -> Vec<[u8; 3]> {
     seed
 }
 
+/// [`cut`], refused where a part's feather would show what is behind the rig: each feathered
+/// pixel (its feather under 255) must have a part behind it whose mask covers it, its own pixels
+/// or its hidden region (`DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details").
+/// The rig's author fixes one with an `extend` on a part behind. One problem a part, naming how
+/// many such pixels it has and the first (row by row).
+pub fn try_cut(rig: &Rig, master: &Image) -> Result<Vec<Cut>, Vec<String>> {
+    let cuts = cut(rig, master);
+    let (w, _) = master.size();
+    let mut problems = Vec::new();
+    for (k, (part, one)) in rig.parts.iter().zip(&cuts).enumerate() {
+        let bare: Vec<usize> = (0..one.feather.len())
+            .filter(|&i| one.mask[i] > 0 && one.feather[i] < 255)
+            .filter(|&i| !cuts[k + 1..].iter().any(|behind| behind.mask[i] > 0))
+            .collect();
+        if let Some(&first) = bare.first() {
+            let (x, y) = (first as u32 % w, first as u32 / w);
+            problems.push(format!(
+                "`{}`: {} feathered pixels have no part behind painted under them (the first at {x}, {y}); give a part behind an `extend` there",
+                part.id,
+                bare.len()
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(cuts)
+    } else {
+        Err(problems)
+    }
+}
+
 /// Cuts every part of `rig` from `master` (see the module's notes).
 pub fn cut(rig: &Rig, master: &Image) -> Vec<Cut> {
     let (w, h) = master.size();
@@ -557,7 +587,15 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
     let class_dir = art.join("masters").join(&rig.class);
     let rigs_dir = art.join("rigs");
     let mut lines = Vec::new();
-    for (part, cut) in rig.parts.iter().zip(cut(&rig, &image)) {
+    // Every part is cut and checked before anything is written.
+    let cuts = try_cut(&rig, &image).map_err(|problems| {
+        format!(
+            "{}: the cut is stopped:\n{}",
+            rig_path.display(),
+            problems.join("\n")
+        )
+    })?;
+    for (part, cut) in rig.parts.iter().zip(cuts) {
         let asset = format!("{}-{}", rig.id, part.id);
         let png = Image::new(cut.size, cut.rgba.clone())?.encode_png()?;
         let sha = hex_digest(&png);
@@ -750,6 +788,35 @@ mod tests {
         assert_eq!(at(9, 9), ramp(1.0, 8.0));
         // Pixel (2, 6): 4 down to the seam row, 8 across.
         assert_eq!(at(2, 6), ramp(4.0, 8.0));
+    }
+
+    #[test]
+    fn a_feather_with_no_paint_behind_it_stops_the_cut() {
+        // The back part starts at x 18, so the front part's ramp at x 16 and 17 has nothing
+        // painted under it: the picture behind would show through.
+        let rig = Rig::parse(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [20, 0], [20, 3], [0, 3]]\nfeather = 4\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[18, 0], [40, 0], [40, 3], [18, 3]]\n",
+        )
+        .unwrap();
+        let problems = match try_cut(&rig, &opaque(40, 3)) {
+            Ok(_) => panic!("cut"),
+            Err(problems) => problems,
+        };
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains(
+                "`front`: 6 feathered pixels have no part behind painted under them (the first at 16, 0); give a part behind an `extend` there"
+            ),
+            "{problems:?}"
+        );
+        // Extended under the ramp, the back part paints it, and the cut goes ahead.
+        let fixed = Rig::parse(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [20, 0], [20, 3], [0, 3]]\nfeather = 4\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[18, 0], [40, 0], [40, 3], [18, 3]]\nextend = [[14, 0], [18, 0], [18, 3], [14, 3]]\n",
+        )
+        .unwrap();
+        assert!(try_cut(&fixed, &opaque(40, 3)).is_ok());
+        // Without a feather, nothing is checked.
+        assert!(try_cut(&block_rig(40, 3, 20, "", ""), &opaque(40, 3)).is_ok());
     }
 
     #[test]
