@@ -22,7 +22,7 @@ use crate::Part;
 use crate::affordances::Affordances;
 use crate::beliefs::{Beliefs, believe, share_beliefs};
 use crate::catalogue::{Catalogue, TraitTally, give_temperament, tally_traits};
-use crate::catching::{MoodsCaught, catch_moods};
+use crate::catching::{Crowding, MoodsCaught, catch_moods, crowd};
 use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
 use crate::decisions::{
@@ -448,6 +448,7 @@ impl Loaded {
         world.insert_resource(self.episodes);
         world.insert_resource(self.events.clone());
         world.insert_resource(MoodsCaught::default());
+        world.insert_resource(Crowding::default());
         world.insert_resource(Holding::default());
         world.insert_resource(TierTable::default());
         world.insert_resource(GossipTally::default());
@@ -590,7 +591,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 28] = [
+pub const SYSTEMS: [&str; 29] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -607,6 +608,7 @@ pub const SYSTEMS: [&str; 28] = [
     "hear",
     "remember",
     "perceive",
+    "crowd",
     "believe",
     "socialize",
     "share_beliefs",
@@ -669,11 +671,13 @@ pub fn add_systems(schedule: &mut Schedule) {
             .after("remember")
             .tick_rates(mind_rates()),
     );
+    // A crowd in sight raises the moods it raises (map build 8), every step.
+    schedule.add(crowd.in_set(SENSES_SET).after("perceive"));
     // Each mind that holds beliefs looks at those in sight.
     schedule.add(
         believe
             .in_set(SENSES_SET)
-            .after("perceive")
+            .after("crowd")
             .tick_rates(mind_rates()),
     );
     schedule.add(

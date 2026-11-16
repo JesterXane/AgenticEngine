@@ -425,9 +425,21 @@ pub struct FeelingsSchema {
     mood_events: Vec<MoodOnEvents>,
     /// How each mood catches, mood for mood with `moods`.
     mood_catches: Vec<MoodCatch>,
+    /// How a crowd raises each mood, if it does, mood for mood with `moods`.
+    mood_crowds: Vec<Option<MoodCrowd>>,
     traits: Vec<String>,
     /// The rate a belief of someone in sight closes on what is seen, if minds hold beliefs.
     belief_linger: Option<f64>,
+}
+
+/// How a crowd raises a mood (the walkable village, map build 8; decided Nov 16, "Five or more").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoodCrowd {
+    /// How many others in sight make a crowd: minds or the player, not things.
+    pub from: u32,
+    /// How much the mood rises a second with just `from` in sight; with more, that much more
+    /// for each one past it.
+    pub per_second: f32,
 }
 
 /// How a mood catches between minds that are together.
@@ -474,6 +486,7 @@ impl FeelingsSchema {
             moods: Vec::new(),
             mood_events: Vec::new(),
             mood_catches: Vec::new(),
+            mood_crowds: Vec::new(),
             traits: Vec::new(),
             belief_linger: None,
         };
@@ -500,7 +513,11 @@ impl FeelingsSchema {
                 &mut taken,
                 Some(&mut says),
             );
-            (schema.mood_events, schema.mood_catches) = says.into_iter().unzip();
+            for (on_events, catching, crowding) in says {
+                schema.mood_events.push(on_events);
+                schema.mood_catches.push(catching);
+                schema.mood_crowds.push(crowding);
+            }
             if let Some(items) = report.array("", &members, "traits") {
                 too_many(&mut report, "traits", items.len(), MAX_TRAITS);
                 for (index, item) in items.iter().enumerate() {
@@ -582,6 +599,17 @@ impl FeelingsSchema {
             .unwrap_or(MoodCatch::NONE)
     }
 
+    /// How a crowd raises a mood (map build 8), or nothing for a mood that doesn't say and for
+    /// one there isn't.
+    pub fn mood_crowd(&self, mood: usize) -> Option<MoodCrowd> {
+        self.mood_crowds.get(mood).copied().flatten()
+    }
+
+    /// Whether any mood rises in a crowd.
+    pub fn moods_crowd(&self) -> bool {
+        self.mood_crowds.iter().any(Option::is_some)
+    }
+
     /// Whether any mood catches.
     pub fn moods_catch(&self) -> bool {
         self.mood_catches
@@ -625,7 +653,7 @@ fn read_fading(
     key: &str,
     most: usize,
     taken: &mut Vec<(String, String)>,
-    mut says: Option<&mut Vec<(MoodOnEvents, MoodCatch)>>,
+    mut says: Option<&mut Vec<(MoodOnEvents, MoodCatch, Option<MoodCrowd>)>>,
 ) -> Vec<Fading> {
     let mut list = Vec::new();
     let Some(items) = report.array("", members, key) else {
@@ -644,6 +672,7 @@ fn read_fading(
                 "rate_per_second",
                 "events",
                 "catches",
+                "crowded",
             ]
         } else {
             &["name", "half_life_seconds", "rate_per_second", "outdoors"]
@@ -660,6 +689,12 @@ fn read_fading(
         let catching = match (&says, member(entry, "catches")) {
             (Some(_), Some(value)) => read_mood_catch(report, &join(&path, "catches"), value),
             _ => Some(MoodCatch::NONE),
+        };
+        let crowding = match (&says, member(entry, "crowded")) {
+            (Some(_), Some(value)) => {
+                read_mood_crowd(report, &join(&path, "crowded"), value).map(Some)
+            }
+            _ => Some(None),
         };
         // Only a drive may fade out of doors alone; a mood's `outdoors` is an unknown key above.
         let outdoors = match (&says, member(entry, "outdoors")) {
@@ -679,7 +714,8 @@ fn read_fading(
             Some(on_events),
             Some(catching),
             Some(outdoors),
-        ) = (name, rate, on_events, catching, outdoors)
+            Some(crowding),
+        ) = (name, rate, on_events, catching, outdoors, crowding)
         {
             list.push(Fading {
                 name,
@@ -687,11 +723,47 @@ fn read_fading(
                 outdoors,
             });
             if let Some(says) = says.as_deref_mut() {
-                says.push((on_events, catching));
+                says.push((on_events, catching, crowding));
             }
         }
     }
     list
+}
+
+/// Reads how a crowd raises a mood, reporting every problem in it.
+fn read_mood_crowd(report: &mut Report, path: &str, value: &Json) -> Option<MoodCrowd> {
+    let entry = report.object(path, value)?;
+    report.keys(path, entry, &["from", "per_second"]);
+    let from = report.required(path, entry, "from").and_then(|value| {
+        let from =
+            number(value).filter(|from| *from >= 1.0 && from.fract() == 0.0 && *from <= 1.0e6);
+        if from.is_none() {
+            report.error(
+                join(path, "from"),
+                format!(
+                    "has to be a whole number, 1 or more, and is {}",
+                    value.to_text()
+                ),
+            );
+        }
+        from.map(|from| from as u32)
+    });
+    let per_second = report
+        .required(path, entry, "per_second")
+        .and_then(|value| {
+            let rate = number(value).filter(|rate| *rate >= 0.0 && rate.is_finite());
+            if rate.is_none() {
+                report.error(
+                    join(path, "per_second"),
+                    format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                );
+            }
+            rate.map(|rate| rate as f32)
+        });
+    Some(MoodCrowd {
+        from: from?,
+        per_second: per_second?,
+    })
 }
 
 /// Reads what a mood does to events, reporting every problem in it.

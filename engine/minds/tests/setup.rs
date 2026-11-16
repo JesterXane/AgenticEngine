@@ -514,7 +514,8 @@ fn the_systems_are_listed_in_the_order_they_run() {
     // Twenty-six the same day, when `hear` came after `witness`.
     // Twenty-seven since Nov 16, when `move_player` came after `walk`; twenty-eight with `shelter`
     // after it.
-    assert_eq!(SYSTEMS.len(), 28);
+    // Twenty-nine with `crowd` after `perceive`.
+    assert_eq!(SYSTEMS.len(), 29);
     assert_eq!(SYSTEMS[0], "advance_entropy");
     assert_eq!(SYSTEMS[2], "hold");
     assert_eq!(SYSTEMS[3], "walk");
@@ -525,14 +526,14 @@ fn the_systems_are_listed_in_the_order_they_run() {
     assert_eq!(SYSTEMS[10], "show_minds");
     assert_eq!(SYSTEMS[12], "witness");
     assert_eq!(SYSTEMS[13], "hear");
-    assert_eq!(SYSTEMS[16], "believe");
-    assert_eq!(SYSTEMS[18], "share_beliefs");
-    assert_eq!(SYSTEMS[19], "tell_news");
-    assert_eq!(SYSTEMS[21], "land_acts");
-    assert_eq!(SYSTEMS[22], "onlook");
-    assert_eq!(SYSTEMS[23], "remember_acts");
-    assert_eq!(SYSTEMS[24], "show_doings");
-    assert_eq!(SYSTEMS[27], "survey_place_feelings");
+    assert_eq!(SYSTEMS[17], "believe");
+    assert_eq!(SYSTEMS[19], "share_beliefs");
+    assert_eq!(SYSTEMS[20], "tell_news");
+    assert_eq!(SYSTEMS[22], "land_acts");
+    assert_eq!(SYSTEMS[23], "onlook");
+    assert_eq!(SYSTEMS[24], "remember_acts");
+    assert_eq!(SYSTEMS[25], "show_doings");
+    assert_eq!(SYSTEMS[28], "survey_place_feelings");
     let mut schedule = Schedule::new();
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);

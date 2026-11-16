@@ -199,3 +199,81 @@ pub fn catch_moods(
         },
     );
 }
+
+/// The game time crowds last raised moods up to. A resource [`crowd`] keeps; a world starts
+/// with the default, and the first run only notes the time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Crowding {
+    at: Option<f64>,
+}
+
+/// A mind as crowds raise its moods: who, what it sees, its moods, and what its feelings are
+/// settled with.
+type Crowded<'a> = (
+    Entity,
+    Option<&'a Percepts>,
+    &'a mut Moods,
+    Option<&'a mut SettledAt>,
+    Option<&'a Pace>,
+    Option<&'a mut Drives>,
+);
+
+/// Raises the moods a crowd raises (the walkable village, map build 8; decided Nov 16, "Five or
+/// more"): while a mind sees at least a mood's `from` others, minds or the player and not things,
+/// the mood rises by its `per_second` times (how many − `from` + 1) for each second since the
+/// last run. A mind's feelings are brought up to the present first, so it fades before it
+/// rises. It needs the [`GameTime`], [`FeelingsSchema`] and [`Crowding`] resources; time that
+/// stands still, runs back or isn't a number raises nothing.
+pub fn crowd(
+    time: Res<GameTime>,
+    schema: Res<FeelingsSchema>,
+    mut crowding: ResMut<Crowding>,
+    mut minds: Query<Crowded<'_>>,
+) {
+    let now = time.seconds;
+    if !now.is_finite() {
+        return;
+    }
+    let dt = crowding.at.map_or(0.0, |at| now - at);
+    crowding.at = Some(now);
+    if dt <= 0.0 || !schema.moods_crowd() {
+        return;
+    }
+    // Everyone with moods is someone to be crowded by.
+    let mut people: Vec<Entity> = Vec::new();
+    minds.for_each(|(entity, ..)| people.push(entity));
+    people.sort_unstable();
+    minds.for_each(|(_, percepts, moods, mut settled, pace, mut drives)| {
+        let Some(percepts) = percepts else {
+            return;
+        };
+        let others = percepts
+            .iter()
+            .filter(|seen| seen.player || people.binary_search(&seen.entity).is_ok())
+            .count() as u32;
+        let mut settled_now = false;
+        for mood in 0..schema.moods().len() {
+            let Some(crowded) = schema.mood_crowd(mood) else {
+                continue;
+            };
+            if others < crowded.from {
+                continue;
+            }
+            if !settled_now {
+                if let Some(settled) = settled.as_deref_mut() {
+                    settle_to(
+                        now,
+                        &schema,
+                        pace.copied().unwrap_or_default(),
+                        settled,
+                        drives.as_deref_mut(),
+                        Some(&mut *moods),
+                    );
+                }
+                settled_now = true;
+            }
+            let past = (others - crowded.from + 1) as f32;
+            moods.add(mood, crowded.per_second * past * dt as f32);
+        }
+    });
+}

@@ -2608,6 +2608,18 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/warmth.rs` (5, written first and seen failing to build): the key read for drives and refused for moods and for a word; the settling leaving an outdoors drive and the fade moving it only in the open; indoors on a house's floor and all over the inn, not outside a door; over a game minute in the showcase village (with warmth added to its documents in the test) one in the market loses warmth at its own pace and ones in a house and the inn keep it; the step's place in the schedule. Two expectations of mine were corrected before it passed: a smooth fade, where each mind fades at its own pace; and an exact match, where sixty settles and one differ by rounding (a millionth). `tests/setup.rs` counts twenty-eight systems.
 
+## The walkable village, map build 8, ninth part: a mood that rises in a crowd
+
+**Decided** Nov 16 (`DECISIONS.md`, "map build 8, warmth and privacy": being crowded raises the want of privacy; "Five or more", rising more the more there are past five; "In the engine, as data").
+
+- **The feelings document:** a mood may say `"crowded": { "from": 5, "per_second": 0.01 }`: `from` a whole number, 1 or more; `per_second` a number, 0 or more; both needed (a drive may not say it). `FeelingsSchema::mood_crowd(mood)` and `moods_crowd()`; `data::MoodCrowd { from, per_second }`.
+- **`catching::crowd`**, a new step after `perceive`: for each mind that perceives, the others it sees are counted (minds, anything with moods, and the player; not things); while there are at least a mood's `from`, the mood rises by `per_second` × (how many − `from` + 1) × the seconds since the step last ran (the `Crowding` resource notes the time; the first run only notes it). The mind's feelings are settled to the present first.
+- **The schedule:** twenty-nine systems, `crowd` between `perceive` and `believe`, every step.
+- **Mine, not asked (say if any should be otherwise):** the key's name and shape; anything with moods counting as one of the crowd; the rise being linear in the count past `from`; the step running every step rather than at the minds' tick rates.
+- **Not yet:** the village's privacy mood and its numbers (the next part, measured and put to the owner).
+
+**Tests:** `tests/crowding.rs` (4, written first and seen failing to build): the key read, and refused for a drive, a nought, a fraction, a negative rate, a missing rate and an unknown key; four others no crowd, five at the rate, seven at three times it; the player counting and things not; the step's place. One expectation of mine corrected before it passed: a missing key is reported at its own path. `tests/setup.rs` counts twenty-nine systems.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
