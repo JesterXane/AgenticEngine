@@ -101,6 +101,7 @@ fn a_map_says_what_stands_where() {
             at: (1, 0),
             size: (2, 1),
             solid: true,
+            inside: None,
         }
     );
     // A thing is one cell and solid unless it says otherwise.
@@ -258,6 +259,7 @@ fn things_can_be_put_down_moved_and_taken_away() {
         at: (5, 3),
         size: (1, 1),
         solid: true,
+        inside: None,
     };
     assert_eq!(map.add_thing(well.clone()), Ok(2));
     assert!(!map.walkable(5, 3));
@@ -388,4 +390,126 @@ fn a_ground_may_say_it_cannot_be_seen_through() {
     let bad = text.replace(r#""see_through": false"#, r#""see_through": "no""#);
     let errors = Map::parse(&bad).unwrap_err();
     assert!(has(&errors, "grounds[1].see_through"), "{errors:#?}");
+}
+
+// --- insides: thin walls along a building's outline, and its door (decided Nov 15,
+// `DECISIONS.md`, "map build 5, insides": "Thin walls along cell edges") ---
+
+use engine_map::{Door, Side};
+
+/// Six cells by five of grass, with a house of four by three at cells 1 to 4, rows 1 to 3,
+/// that has an inside and a door in its south side, one cell along from its west end (so in
+/// cell 2 of row 3); and a shed at cell 5 of row 0 that is solid as before. A door is written
+/// by its side and how far along it, so it moves with its building.
+const HOUSE: &str = r#"{ "tile": 32,
+  "grounds": [ { "name": "grass", "letter": "g", "walk": true, "rank": 0 } ],
+  "ground": ["gggggg", "gggggg", "gggggg", "gggggg", "gggggg"],
+  "things": [
+    { "name": "house_1", "kind": "house", "at": [1, 1], "size": [4, 3],
+      "inside": { "door": ["south", 1] } },
+    { "name": "shed", "kind": "shed", "at": [5, 0] }
+  ] }"#;
+
+fn house() -> Map {
+    Map::parse(HOUSE).unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+#[test]
+fn a_building_may_have_an_inside_with_a_door() {
+    let map = house();
+    let house = &map.things()[map.thing_named("house_1").unwrap()];
+    assert_eq!(
+        house.inside,
+        Some(Door {
+            side: Side::South,
+            along: 1
+        })
+    );
+    assert_eq!(map.things()[map.thing_named("shed").unwrap()].inside, None);
+    assert_eq!(
+        map.door_cell(map.thing_named("house_1").unwrap()),
+        Some((2, 3))
+    );
+    assert_eq!(map.door_cell(map.thing_named("shed").unwrap()), None);
+    // Its floor can be walked and seen across; the solid shed can be neither.
+    for (x, y) in [(1, 1), (4, 3), (2, 2)] {
+        assert!(map.walkable(x, y), "{x}, {y}");
+        assert!(!map.blocks_sight(x, y), "{x}, {y}");
+    }
+    assert!(!map.walkable(5, 0));
+}
+
+#[test]
+fn its_outline_is_walled_but_for_its_door() {
+    let map = house();
+    // Across the west wall, the north wall and the east wall.
+    assert!(map.wall_between((0, 2), (1, 2)));
+    assert!(map.wall_between((2, 0), (2, 1)));
+    assert!(map.wall_between((4, 2), (5, 2)));
+    // Either way round.
+    assert!(map.wall_between((1, 2), (0, 2)));
+    // Through the door, and nowhere else on the south side.
+    assert!(!map.wall_between((2, 3), (2, 4)));
+    assert!(map.wall_between((3, 3), (3, 4)));
+    assert!(map.wall_between((1, 3), (1, 4)));
+    // Inside, and outside, no walls.
+    assert!(!map.wall_between((1, 1), (2, 1)));
+    assert!(!map.wall_between((2, 2), (2, 3)));
+    assert!(!map.wall_between((0, 0), (1, 0)));
+    // Cells that aren't side by side have no wall between them to speak of.
+    assert!(!map.wall_between((0, 0), (1, 1)));
+    assert!(!map.wall_between((0, 0), (3, 0)));
+}
+
+#[test]
+fn a_door_writes_out_and_reads_back() {
+    let map = house();
+    let written = map.to_text();
+    assert!(
+        written.contains(r#""inside": { "door": ["south", 1] }"#),
+        "{written}"
+    );
+    assert_eq!(Map::parse(&written).unwrap(), map);
+    // A thing without one says nothing of it.
+    assert_eq!(written.matches("inside").count(), 1, "{written}");
+}
+
+#[test]
+fn every_problem_in_a_door_is_reported() {
+    let bad = |inside: &str| {
+        Map::parse(&HOUSE.replace(r#"{ "door": ["south", 1] }"#, inside)).unwrap_err()
+    };
+    // Further along than the side is long: the south side is four cells, the west side three.
+    let errors = bad(r#"{ "door": ["south", 4] }"#);
+    assert!(has(&errors, "things[0].inside.door"), "{errors:#?}");
+    assert!(has(
+        &bad(r#"{ "door": ["west", 3] }"#),
+        "things[0].inside.door"
+    ));
+    assert!(Map::parse(&HOUSE.replace(r#"["south", 1]"#, r#"["west", 2]"#)).is_ok());
+    // A side that isn't one of the four, and a door of the wrong shape.
+    assert!(has(
+        &bad(r#"{ "door": ["up", 1] }"#),
+        "things[0].inside.door"
+    ));
+    assert!(has(&bad(r#"{ "door": [2, 3] }"#), "things[0].inside.door"));
+    // Without a door, and with a key it doesn't know.
+    assert!(has(&bad(r#"{ }"#), "things[0].inside.door"));
+    assert!(has(
+        &bad(r#"{ "door": ["south", 1], "roof": 1 }"#),
+        "things[0].inside.roof"
+    ));
+    // Only something solid, a building, has an inside.
+    let open = HOUSE.replace(r#""size": [4, 3],"#, r#""size": [4, 3], "solid": false,"#);
+    assert!(has(&Map::parse(&open).unwrap_err(), "things[0].inside"));
+}
+
+#[test]
+fn a_door_moves_with_its_building() {
+    let mut map = house();
+    let index = map.thing_named("house_1").unwrap();
+    assert!(map.move_thing(index, (0, 0)));
+    assert_eq!(map.door_cell(index), Some((1, 2)));
+    assert!(!map.wall_between((1, 2), (1, 3)));
+    assert!(map.wall_between((2, 2), (2, 3)));
 }

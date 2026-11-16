@@ -35,14 +35,17 @@ A game's map as data: what each cell's ground is, which named place a cell belon
 - `ground_at(x, y)`, `area_at(x, y)`, `thing_at(x, y)`: what a cell is, which named place it belongs to, and the first thing covering it. Nothing off the map.
 - `area_named(name)`, `thing_named(name)`.
 - `walkable(x, y)`: the cell's ground can be walked on and no solid thing covers it.
-- `blocks_sight(x, y)`: the cell's ground can't be seen through, or a solid thing covers it. Off the map nothing does.
+- `blocks_sight(x, y)`: the cell's ground can't be seen through, or a solid thing without an inside covers it. Off the map nothing does.
+- `wall_between(a, b)`: whether a thin wall stands between two cells side by side (below). `door_cell(index)`: the cell inside a building that its door opens from.
+
+**Insides** (decided Nov 15, `DECISIONS.md`, "map build 5, insides": "Thin walls along cell edges"). A solid thing may have an inside: `"inside": { "door": ["south", 1] }`. Its whole footprint is then floor, walked and seen across as its ground allows, with thin walls along its outline but for the door: a gap in the named side, so many cells along it from its west or north end. `Thing::inside` is `Option<Door { side, along }>`, `Side` is `North`, `East`, `South` or `West`. A door is written by its side and how far along it (mine), so it moves with its building and can't be off its outline. Refused: an inside on a thing that isn't solid; a door further along than its side is long; a side that isn't one of the four; a door of another shape; an inside with no door; and a key it doesn't know. Written only for a building with an inside. `walkable` no longer counts such a building's cells as solid; `fits` still keeps two solid things, insides or not, from sharing a cell.
 - `set_ground(x, y, ground)`, `set_area(x, y, area)`, `add_area(name, letter)`.
 - `add_thing(thing)`, `move_thing(index, to)`, `remove_thing(index)`: each refused, with nothing changed, where the result would break a rule of the document.
 
 ## Mine, not asked (say if any should be otherwise)
 
 - **The document is JSON with rows of letters,** like the engine's other documents, so a map can be read and compared as text. The editor writes it; nobody is expected to type one.
-- **A thing is a rectangle of cells with a kind and a name.** What a kind means (a house, a stall, a door) is the game's. Doors, insides and who a house belongs to are not in the document yet: they come with the builds that need them (map build 5, and the routines builds).
+- **A thing is a rectangle of cells with a kind and a name.** What a kind means (a house, a stall, a door) is the game's. Who a house belongs to is not in the document yet (insides and doors are, below): they come with the builds that need them (map build 5, and the routines builds).
 - **`walk` is yes or no,** as the owner chose: there is no cost of walking.
 - **The key is called `see_through`,** and a ground is seen through unless it says otherwise, so no map written before it changes.
 - **`rank` lives in the map's grounds,** so the tile layer and the map agree on which ground is cut against which.
@@ -60,8 +63,8 @@ Each is made once from a map; a map that changes afterwards is read again. **Tes
 ## Not built
 
 - The map editor, and the assistant that lays a map out from a brief.
-- Doors and insides; more than one map (a building's inside as a map of its own).
+- More than one map (a building's inside as a map of its own: the inn, the farmhouse, the almshouse and the forge, decided Nov 15).
 
 ## Tests
 
-`tests/map.rs`, 11, native, Nov 15, all passing (the eleventh, a ground that can't be seen through, what blocks sight, and its key written only when false): a small map's ground, named places and things read back; walking; fifteen problems in one bad document each at its path, with what is not JSON, an empty document, mismatched place rows and a thing off the map; two things sharing a name or a cell; a written map reading back the same and writing the same text twice; changing ground, places and adding a place; putting down, moving and taking away things; and a new map of 256 by 192 cells written and read back. They did not build before the code existed.
+`tests/map.rs`, 16 since insides (five more: a building with an inside and its door, walkable and seen across; its outline walled but for its door; a door written out and read back; every problem in a door; a door moving with its building; they did not build before the code), native, Nov 15, all passing (the eleventh, a ground that can't be seen through, what blocks sight, and its key written only when false): a small map's ground, named places and things read back; walking; fifteen problems in one bad document each at its path, with what is not JSON, an empty document, mismatched place rows and a thing off the map; two things sharing a name or a cell; a written map reading back the same and writing the same text twice; changing ground, places and adding a place; putting down, moving and taking away things; and a new map of 256 by 192 cells written and read back. They did not build before the code existed.

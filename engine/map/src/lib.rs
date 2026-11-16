@@ -91,9 +91,85 @@ pub struct Thing {
     pub size: (u32, u32),
     /// Whether it blocks walking.
     pub solid: bool,
+    /// For a building with an inside (decided Nov 15, `DECISIONS.md`, "map build 5, insides":
+    /// "Thin walls along cell edges"), its door: its whole footprint is floor, walled along its
+    /// outline but for the door. Nothing for anything else.
+    pub inside: Option<Door>,
+}
+
+/// A side of a cell or of a building.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    North,
+    East,
+    South,
+    West,
+}
+
+impl Side {
+    /// Its name in a map document.
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::North => "north",
+            Side::East => "east",
+            Side::South => "south",
+            Side::West => "west",
+        }
+    }
+
+    /// The side of this name.
+    pub fn named(name: &str) -> Option<Side> {
+        [Side::North, Side::East, Side::South, Side::West]
+            .into_iter()
+            .find(|side| side.name() == name)
+    }
+}
+
+/// A building's door: a gap in one side of its outline, `along` cells from that side's west or
+/// north end. Written `"door": ["south", 1]`, so it moves with its building.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Door {
+    pub side: Side,
+    pub along: u32,
 }
 
 impl Thing {
+    /// The cell inside the building that its door opens from, if it has one.
+    pub fn door_cell(&self) -> Option<(u32, u32)> {
+        let door = self.inside?;
+        let (x, y) = self.at;
+        let (wide, tall) = self.size;
+        Some(match door.side {
+            Side::North => (x + door.along, y),
+            Side::South => (x + door.along, y + tall - 1),
+            Side::West => (x, y + door.along),
+            Side::East => (x + wide - 1, y + door.along),
+        })
+    }
+
+    /// Whether stepping from `from` to the cell beside it, `to`, crosses this building's outline
+    /// anywhere but its door. Only a building with an inside has walls.
+    fn walls(&self, from: (u32, u32), to: (u32, u32)) -> bool {
+        if self.inside.is_none() {
+            return false;
+        }
+        let (a, b) = (self.covers(from.0, from.1), self.covers(to.0, to.1));
+        if a == b {
+            return false;
+        }
+        // The cell inside, and the way out of it.
+        let (inner, outer) = if a { (from, to) } else { (to, from) };
+        let out_by = match (
+            i64::from(outer.0) - i64::from(inner.0),
+            i64::from(outer.1) - i64::from(inner.1),
+        ) {
+            (0, -1) => Side::North,
+            (1, 0) => Side::East,
+            (0, 1) => Side::South,
+            _ => Side::West,
+        };
+        !(self.door_cell() == Some(inner) && self.inside.map(|door| door.side) == Some(out_by))
+    }
     fn covers(&self, x: u32, y: u32) -> bool {
         x >= self.at.0
             && y >= self.at.1
@@ -609,7 +685,11 @@ impl Map {
                             );
                             continue;
                         };
-                        report.keys(&path, entry, &["name", "kind", "at", "size", "solid"]);
+                        report.keys(
+                            &path,
+                            entry,
+                            &["name", "kind", "at", "size", "solid", "inside"],
+                        );
                         let need = |report: &mut Report, key: &str| {
                             let found = member(entry, key);
                             if found.is_none() {
@@ -646,6 +726,12 @@ impl Map {
                                 flag
                             }
                         };
+                        let inside = match member(entry, "inside") {
+                            None => Some(None),
+                            Some(value) => {
+                                read_inside(&mut report, &join(&path, "inside"), value).map(Some)
+                            }
+                        };
                         let name = name.filter(|name| {
                             let taken = things.iter().any(|earlier| &earlier.name == name);
                             if taken {
@@ -656,11 +742,35 @@ impl Map {
                             }
                             !taken
                         });
-                        let (Some(kind), Some(at), Some(size), Some(solid)) =
-                            (kind, place, size, solid)
+                        let (Some(kind), Some(at), Some(size), Some(solid), Some(inside)) =
+                            (kind, place, size, solid, inside)
                         else {
                             continue;
                         };
+                        if let Some(door) = inside {
+                            if !solid {
+                                report.error(
+                                    join(&path, "inside"),
+                                    "is for a building, which is solid, and this thing isn't",
+                                );
+                                continue;
+                            }
+                            let long = match door.side {
+                                Side::North | Side::South => size.0,
+                                Side::East | Side::West => size.1,
+                            };
+                            if door.along >= long {
+                                report.error(
+                                    join(&join(&path, "inside"), "door"),
+                                    format!(
+                                        "is {} cells along its {} side, which is {long} long",
+                                        door.along,
+                                        door.side.name()
+                                    ),
+                                );
+                                continue;
+                            }
+                        }
                         // Named or not, it has to fit the map and stand clear of the solid.
                         let thing = Thing {
                             name: name.clone().unwrap_or_default(),
@@ -668,6 +778,7 @@ impl Map {
                             at,
                             size,
                             solid,
+                            inside,
                         };
                         if let Some((cols, rows)) = size_of(&ground)
                             && (at.0 + size.0 > cols || at.1 + size.1 > rows)
@@ -772,7 +883,7 @@ impl Map {
         out.push_str("  \"things\": [");
         for (at, thing) in self.things.iter().enumerate() {
             out.push_str(&format!(
-                "{}\n    {{ \"name\": {}, \"kind\": {}, \"at\": [{}, {}], \"size\": [{}, {}], \"solid\": {} }}",
+                "{}\n    {{ \"name\": {}, \"kind\": {}, \"at\": [{}, {}], \"size\": [{}, {}], \"solid\": {}{} }}",
                 if at > 0 { "," } else { "" },
                 json::quote(&thing.name),
                 json::quote(&thing.kind),
@@ -780,7 +891,13 @@ impl Map {
                 thing.at.1,
                 thing.size.0,
                 thing.size.1,
-                thing.solid
+                thing.solid,
+                // Written only for a building with an inside.
+                thing.inside.map_or(String::new(), |door| format!(
+                    ", \"inside\": {{ \"door\": [\"{}\", {}] }}",
+                    door.side.name(),
+                    door.along
+                ))
             ));
         }
         out.push_str(if self.things.is_empty() {
@@ -880,7 +997,20 @@ impl Map {
             && !self
                 .things
                 .iter()
-                .any(|thing| thing.solid && thing.covers(x, y))
+                .any(|thing| thing.solid && thing.inside.is_none() && thing.covers(x, y))
+    }
+
+    /// Whether a thin wall stands between two cells side by side (decided Nov 15, "thin walls
+    /// along cell edges"): one is inside a building with an inside and the other outside it, and
+    /// the step between them isn't its door. Nothing between cells that aren't side by side.
+    pub fn wall_between(&self, from: (u32, u32), to: (u32, u32)) -> bool {
+        let across = from.0.abs_diff(to.0) + from.1.abs_diff(to.1);
+        across == 1 && self.things.iter().any(|thing| thing.walls(from, to))
+    }
+
+    /// The cell inside a thing that its door opens from, if it is a building with an inside.
+    pub fn door_cell(&self, index: usize) -> Option<(u32, u32)> {
+        self.things.get(index)?.door_cell()
     }
 
     /// Whether a cell stops the eyes: its ground can't be seen through, or a solid thing
@@ -891,7 +1021,7 @@ impl Map {
             || self
                 .things
                 .iter()
-                .any(|thing| thing.solid && thing.covers(x, y))
+                .any(|thing| thing.solid && thing.inside.is_none() && thing.covers(x, y))
     }
 
     /// Changes a cell's ground. False, and nothing changed, off the map or for a ground the
@@ -1001,4 +1131,43 @@ impl Map {
 
 fn size_of(ground: &Option<(u32, u32, Vec<u8>)>) -> Option<(u32, u32)> {
     ground.as_ref().map(|(cols, rows, _)| (*cols, *rows))
+}
+
+/// Reads a thing's `inside`: `{ "door": [side, along] }`. That the door is on its building's
+/// outline is checked with the building's size.
+fn read_inside(report: &mut Report, path: &str, value: &Json) -> Option<Door> {
+    let Some(entry) = value.as_object() else {
+        report.error(
+            path,
+            format!("has to be an object, and is {}", value.kind()),
+        );
+        return None;
+    };
+    report.keys(path, entry, &["door"]);
+    let door_path = join(path, "door");
+    let Some(door) = member(entry, "door") else {
+        report.error(door_path, "is missing");
+        return None;
+    };
+    let parts = door.as_array().filter(|parts| parts.len() == 2);
+    let side = parts
+        .and_then(|parts| parts[0].as_str())
+        .and_then(Side::named);
+    let along = parts
+        .and_then(|parts| parts[1].as_u64())
+        .filter(|along| *along < u64::from(MOST_CELLS))
+        .map(|along| along as u32);
+    match (side, along) {
+        (Some(side), Some(along)) => Some(Door { side, along }),
+        _ => {
+            report.error(
+                door_path,
+                format!(
+                    "has to be a side (north, east, south or west) and how many cells along it, such as [\"south\", 1], and is {}",
+                    door.to_text()
+                ),
+            );
+            None
+        }
+    }
 }

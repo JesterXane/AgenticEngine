@@ -283,6 +283,7 @@ impl Editor {
             at,
             size,
             solid,
+            inside: None,
         };
         self.map.clone().add_thing(thing.clone())?;
         self.touch();
@@ -307,6 +308,7 @@ impl Editor {
             at,
             size,
             solid,
+            inside: None,
         };
         self.map.clone().add_thing(thing.clone())?;
         self.touch();
