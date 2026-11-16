@@ -32,7 +32,7 @@ use crate::decisions::{
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, hear, witness};
-use crate::feelings::{GameTime, newborn, settle_feelings};
+use crate::feelings::{GameTime, newborn, settle_feelings, shelter};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
 use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
@@ -590,12 +590,13 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 27] = [
+pub const SYSTEMS: [&str; 28] = [
     "advance_entropy",
     "tally_traits",
     "hold",
     "walk",
     "move_player",
+    "shelter",
     "finish_on_time",
     "settle_feelings",
     "catch_moods",
@@ -634,10 +635,12 @@ pub fn add_systems(schedule: &mut Schedule) {
     schedule.add(walk.in_set(decisions).after("hold"));
     // The player walks too, where a game gives one a control (map build 6); every step.
     schedule.add(move_player.in_set(decisions).after("walk"));
+    // Who stands under a roof, for the drives that fade only out of doors (map build 8).
+    schedule.add(shelter.in_set(decisions).after("move_player"));
     schedule.add(
         finish_on_time
             .in_set(decisions)
-            .after("move_player")
+            .after("shelter")
             .tick_rates(mind_rates()),
     );
     schedule.add(

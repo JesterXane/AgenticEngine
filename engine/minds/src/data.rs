@@ -370,6 +370,10 @@ pub struct Fading {
     pub name: String,
     /// The rate in the spec's `v × e^(−λΔt)`, per second of game time. Zero never fades.
     pub rate_per_second: f64,
+    /// For a drive, whether it fades only out of doors: it holds still while its NPC stands
+    /// sheltered (`"outdoors": true`; the walkable village, map build 8, warmth). Never for a
+    /// mood.
+    pub outdoors: bool,
 }
 
 /// The feelings document: the drives, moods and traits a game names.
@@ -385,6 +389,9 @@ pub struct Fading {
 /// - A **drive** is how satisfied it is, from 0 to 1, fading toward 0.
 /// - A **mood** is how strongly it is felt, from 0 to 1, fading toward 0.
 /// - A **trait** is how much of it an NPC has, from 0 to 1. It doesn't fade.
+///
+/// A drive may say `"outdoors": true`: it fades only while its NPC stands out of doors, and
+/// holds still while it is sheltered (see [`crate::feelings::shelter`]).
 ///
 /// A rate is given as `half_life_seconds` or as `rate_per_second`, never both. No two of the
 /// names may match, across all three lists, since later documents use a name alone.
@@ -639,7 +646,7 @@ fn read_fading(
                 "catches",
             ]
         } else {
-            &["name", "half_life_seconds", "rate_per_second"]
+            &["name", "half_life_seconds", "rate_per_second", "outdoors"]
         };
         report.keys(&path, entry, known);
         let name = report
@@ -654,12 +661,30 @@ fn read_fading(
             (Some(_), Some(value)) => read_mood_catch(report, &join(&path, "catches"), value),
             _ => Some(MoodCatch::NONE),
         };
-        if let (Some(name), Some(rate_per_second), Some(on_events), Some(catching)) =
-            (name, rate, on_events, catching)
+        // Only a drive may fade out of doors alone; a mood's `outdoors` is an unknown key above.
+        let outdoors = match (&says, member(entry, "outdoors")) {
+            (None, Some(Json::Bool(outdoors))) => Some(*outdoors),
+            (None, Some(value)) => {
+                report.error(
+                    join(&path, "outdoors"),
+                    format!("has to be true or false, and is {}", value.to_text()),
+                );
+                None
+            }
+            _ => Some(false),
+        };
+        if let (
+            Some(name),
+            Some(rate_per_second),
+            Some(on_events),
+            Some(catching),
+            Some(outdoors),
+        ) = (name, rate, on_events, catching, outdoors)
         {
             list.push(Fading {
                 name,
                 rate_per_second,
+                outdoors,
             });
             if let Some(says) = says.as_deref_mut() {
                 says.push((on_events, catching));

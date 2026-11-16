@@ -22,6 +22,8 @@ use engine_ecs::schedule::Res;
 use crate::data::{Fading, FeelingsSchema, MAX_DRIVES, MAX_MOODS, MAX_TRAITS, PersonalityClass};
 use crate::entropy::{Entropy, NpcRng, NpcStream};
 use crate::pace::Pace;
+use crate::senses::Census;
+use crate::standing::Standing;
 
 /// A value after `seconds` of fading at `rate_per_second`: the spec's `v × e^(−λΔt)`.
 ///
@@ -132,6 +134,10 @@ macro_rules! fading_component {
             pub fn settle(&mut self, rates: &[Fading], pace: f32, from: f64, to: f64) {
                 let pace = f64::from(pace);
                 for (value, fading) in self.values.iter_mut().zip(rates) {
+                    // A drive that fades only out of doors is faded by the shelter step alone.
+                    if fading.outdoors {
+                        continue;
+                    }
                     *value = fade_between(*value, fading.rate_per_second * pace, from, to);
                 }
             }
@@ -141,6 +147,64 @@ macro_rules! fading_component {
 
 fading_component!(Drives);
 fading_component!(Moods);
+
+/// Fades the drives that fade only out of doors (`"outdoors": true`) from game time `from` to
+/// `to`, at `pace`, if the NPC is out in the open; under a roof they hold still (the walkable
+/// village, map build 8; decided Nov 16, "All outdoors"). The general settling
+/// ([`settle_to`]) never fades them.
+pub fn fade_outdoors(
+    drives: &mut Drives,
+    schema: &FeelingsSchema,
+    pace: Pace,
+    from: f64,
+    to: f64,
+    sheltered: bool,
+) {
+    if sheltered {
+        return;
+    }
+    let rate = f64::from(pace.drives_rate());
+    for (value, fading) in drives.values.iter_mut().zip(schema.drives()) {
+        if fading.outdoors {
+            *value = fade_between(*value, fading.rate_per_second * rate, from, to);
+        }
+    }
+}
+
+/// An NPC as the shelter step sees it: where it stands, its drives, when its feelings were last
+/// settled, and its pace.
+type Sheltering<'a> = (
+    Option<&'a Standing>,
+    &'a mut Drives,
+    &'a SettledAt,
+    Option<&'a Pace>,
+);
+
+/// Fades each mind's out-of-doors drives for the time since its feelings were last settled,
+/// unless it stands indoors: on a building's floor, or anywhere on an inside's map
+/// ([`crate::standing::Ground::indoors`]). A mind with no standing, as in a world with no map, is
+/// out of doors. The game adds it just before `settle_feelings`, which then brings the rest up
+/// to the same time; it needs the [`GameTime`], [`FeelingsSchema`] and [`Census`] resources.
+pub fn shelter(
+    time: Res<GameTime>,
+    schema: Res<FeelingsSchema>,
+    census: Res<Census>,
+    mut minds: Query<Sheltering<'_>>,
+) {
+    let now = time.seconds;
+    if now.is_nan() {
+        return;
+    }
+    minds.for_each(|(standing, drives, settled, pace)| {
+        let sheltered = standing.is_some_and(|standing| {
+            census
+                .ground_of(standing.map())
+                .is_some_and(|ground| ground.indoors(standing.at()))
+        });
+        let pace = pace.copied().unwrap_or_default();
+        fade_outdoors(drives, &schema, pace, settled.0, now, sheltered);
+    });
+}
 
 /// The game time, in seconds, at which an NPC's drives and moods were last brought up to date.
 #[derive(Clone, Copy, Debug, PartialEq)]

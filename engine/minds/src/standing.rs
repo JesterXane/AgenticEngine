@@ -137,6 +137,8 @@ pub struct Ground {
     walls: Vec<u8>,
     /// The region each cell belongs to, or [`NOWHERE`].
     place: Vec<u8>,
+    /// Whether each cell is indoors: a building's floor, or any cell of an inside's map.
+    indoors: Vec<bool>,
     eyes: Eyes,
 
     /// How fast minds walk on it, in tiles a game second; nothing until it is set.
@@ -154,6 +156,16 @@ impl Ground {
     /// with `eyes`. Refused if the map marks a place the geography has no region for, or the
     /// eyes' width isn't above 0 and at most 360 degrees, or their reach or nearness isn't a
     /// distance.
+    /// Whether a spot is indoors (decided Nov 16, "All outdoors"): on a building's floor, or on
+    /// an inside's map. Off the ground it is out of doors.
+    pub fn indoors(&self, at: (f32, f32)) -> bool {
+        let (x, y) = (at.0.floor(), at.1.floor());
+        if x < 0.0 || y < 0.0 || x >= self.cols as f32 || y >= self.rows as f32 {
+            return false;
+        }
+        self.indoors[y as usize * self.cols as usize + x as usize]
+    }
+
     pub fn from_map(map: &Map, geography: &Geography, eyes: Eyes) -> Result<Ground, String> {
         if !(eyes.degrees > 0.0 && eyes.degrees <= 360.0) {
             return Err(format!(
@@ -197,6 +209,15 @@ impl Ground {
                 );
             }
         }
+        // Indoors: every cell of an inside's map, and each building's floor on another map.
+        let mut indoors = vec![map.entrance().is_some(); count];
+        for thing in map.things().iter().filter(|thing| thing.inside.is_some()) {
+            for y in thing.at.1..(thing.at.1 + thing.size.1).min(map.rows()) {
+                for x in thing.at.0..(thing.at.0 + thing.size.0).min(map.cols()) {
+                    indoors[y as usize * map.cols() as usize + x as usize] = true;
+                }
+            }
+        }
         let solids = map
             .things()
             .iter()
@@ -223,6 +244,7 @@ impl Ground {
             opaque,
             solids,
             walls,
+            indoors,
             doors: map
                 .things()
                 .iter()

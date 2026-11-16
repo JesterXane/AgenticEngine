@@ -2594,6 +2594,20 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_show.rs` (10, written first and seen failing to build): opening on the map; Tab both ways; the arrows and WASD walking; a click on a villager opening its mind without walking; a click on the ground walking there; a click on a button not walking; E at a door; the keys bound; screen and world points; the textures. One expectation of mine was wrong: that someone stands in view away from the buttons at the start; the test now stands a villager beside the player first. `tests/figure_records.rs`: the traveller's recipe seed is the one drawn.
 
+## The walkable village, map build 8, eighth part: a need that falls only out of doors
+
+**Decided** Nov 16 (`DECISIONS.md`, "map build 8, warmth and privacy": "All outdoors", "Half in 5 game minutes", "In the engine, as data").
+
+- **The feelings document:** a drive may say `"outdoors": true` (true or false; a mood may not). `Fading::outdoors` holds it.
+- **The general settling** (`settle_to`, and so every place that settles feelings) never fades such a drive. **`feelings::shelter`**, a new step, fades it for the time since the mind's feelings were last settled (`SettledAt`), at the mind's own pace, unless the mind stands indoors; `fade_outdoors(drives, schema, pace, from, to, sheltered)` is that fade.
+- **Indoors** (`Ground::indoors(at)`): every cell of an inside's map (one with an entrance), and the footprint of every building with an inside on any map. A mind with no standing, as in a world with no map, is out of doors.
+- **The schedule:** `shelter` runs after `move_player` and before `finish_on_time` and `settle_feelings`: twenty-eight systems.
+- **Why not a flag on the drives:** a first try kept "sheltered" in the `Drives` component, and `tests/feelings.rs`'s check of the spec's 128 bytes for the three components failed. The size stands; the step does the fading instead, which leaves the components and the eight callers of `settle_to` as they were.
+- **Mine, not asked (say if any should be otherwise):** the key's name; a mind with no map being out of doors; the fade running in its own step rather than in the settling.
+- **Not yet:** warmth in the village's data, and what restores it (shutting a door), with privacy: the next part.
+
+**Tests:** `tests/warmth.rs` (5, written first and seen failing to build): the key read for drives and refused for moods and for a word; the settling leaving an outdoors drive and the fade moving it only in the open; indoors on a house's floor and all over the inn, not outside a door; over a game minute in the showcase village (with warmth added to its documents in the test) one in the market loses warmth at its own pace and ones in a house and the inn keep it; the step's place in the schedule. Two expectations of mine were corrected before it passed: a smooth fade, where each mind fades at its own pace; and an exact match, where sixty settles and one differ by rounding (a millionth). `tests/setup.rs` counts twenty-eight systems.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
