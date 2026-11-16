@@ -42,7 +42,7 @@ pub use eye::{
 pub use flipbooks::{Animated, Clips, ScaledDt, advance_clock, animate, show_frames};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
 pub use lifetimes::{Lifetime, lifetimes};
-pub use maps::{map_nav, map_ranks, map_solids, map_tiles};
+pub use maps::{map_nav, map_ranks, map_solids, map_tiles, view_following};
 pub use paths::{
     Nav, Path, PathBudget, PathKinds, PathRequest, PathSteer, follow_paths, plan_paths,
 };

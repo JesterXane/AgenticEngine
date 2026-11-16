@@ -33,6 +33,7 @@ pub mod inspect;
 mod intent;
 pub mod known;
 pub mod pace;
+pub mod player;
 mod part;
 pub mod places;
 pub mod relationships;

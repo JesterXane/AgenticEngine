@@ -467,3 +467,7 @@ Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passe
 ## Maps (`maps`; the walkable village, map build 2)
 
 `map_tiles`, `map_ranks`, `map_solids` and `map_nav` read a game's map (`engine-map`) into the renderer's tile grid, collision and the path grid. They are described with the map, in `docs/spec/map.md`, "Read into the parts that use it". Not track G's: added for Living Minds' walkable village (`DECISIONS.md`, 2026-11-15, "the walkable village").
+
+### The view following the player (map build 6)
+
+`view_following(at, view, map)` gives the top-left corner, in tiles, of a view of `view` tiles that follows someone at `at` on a map of `map` cells: centred on them and kept within the map's edges, or, on a map smaller than the view (an inside), the map centred in it (decided Nov 15, "Close in following the player character that you are moving"; 480 by 270 art pixels is 15 tiles by 8.4375 at 32-pixel tiles). Tested in `tests/maps.rs` (4): the middle, the corners, and a small map.

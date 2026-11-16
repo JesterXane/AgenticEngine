@@ -68,3 +68,20 @@ pub fn map_nav(map: &Map) -> NavGrid {
     NavGrid::new(map.cols(), map.rows(), costs, StepCosts::default())
         .expect("a map has a cell for every cost, and no cost is 0")
 }
+
+/// Where a view of `view` tiles across and down that follows someone at `at` (in tiles) puts its
+/// top-left corner, on a map of `map` cells: centred on them, and kept within the map's edges;
+/// on a map smaller than the view, as an inside may be, the map centred in it instead (the
+/// walkable village, map build 6; decided Nov 15, "Close in following the player character that
+/// you are moving").
+pub fn view_following(at: (f32, f32), view: (f32, f32), map: (u32, u32)) -> (f32, f32) {
+    let along = |at: f32, view: f32, map: u32| {
+        let map = map as f32;
+        if map <= view {
+            (map - view) / 2.0
+        } else {
+            (at - view / 2.0).clamp(0.0, map - view)
+        }
+    };
+    (along(at.0, view.0, map.0), along(at.1, view.1, map.1))
+}

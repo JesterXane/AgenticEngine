@@ -108,3 +108,23 @@ fn paths_are_found_round_what_cannot_be_walked() {
     // Into the pond there is no way.
     assert!(astar(&nav, nav.index(0, 3), nav.index(2, 2), 1_000).is_err());
 }
+
+// --- the view following the player (the walkable village, map build 6; decided Nov 15,
+// `DECISIONS.md`: "Close in following the player character that you are moving", a 480 by 270
+// view, 15 tiles by about 8 at 32-pixel tiles) ---
+
+use engine_glue::view_following;
+
+#[test]
+fn the_view_is_centred_on_the_player_and_kept_within_the_map() {
+    // 15 tiles by 8.4375, the owner's view, on the village's 256 by 192.
+    let view = (15.0, 8.4375);
+    let map = (256, 192);
+    // In the middle: centred on the player.
+    assert_eq!(view_following((100.0, 50.0), view, map), (92.5, 45.78125));
+    // At the map's corners: the view stops at its edges.
+    assert_eq!(view_following((1.0, 1.0), view, map), (0.0, 0.0));
+    assert_eq!(view_following((255.5, 191.5), view, map), (241.0, 183.5625));
+    // On a map smaller than the view, as an inside may be, the map is centred in it.
+    assert_eq!(view_following((3.0, 3.0), view, (12, 6)), (-1.5, -1.21875));
+}

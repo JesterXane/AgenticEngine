@@ -468,6 +468,30 @@ impl Ground {
         }
     }
 
+    /// Whether a step between two cells side by side can be taken: the one stepped to is on the
+    /// map and can be walked, and no wall stands between. A closed door doesn't stop it (it is
+    /// opened on the way).
+    pub fn step_open(&self, a: (i64, i64), b: (i64, i64)) -> bool {
+        b.0 >= 0 && b.1 >= 0 && self.walkable(b.0 as u32, b.1 as u32) && !self.walled(a, b)
+    }
+
+    /// The cells either side of a building's doorway: the one inside and the one outside.
+    pub fn doorway_cells(&self, building: &str) -> Option<((i64, i64), (i64, i64))> {
+        self.doors
+            .iter()
+            .find(|(name, ..)| name == building)
+            .map(|&(_, inner, outer, _)| (inner, outer))
+    }
+
+    /// The buildings whose doorway a cell is on, either side of the door.
+    pub fn doors_at(&self, cell: (i64, i64)) -> Vec<&str> {
+        self.doors
+            .iter()
+            .filter(|(_, inner, outer, _)| *inner == cell || *outer == cell)
+            .map(|(name, ..)| name.as_str())
+            .collect()
+    }
+
     /// The building whose closed door a step between two cells side by side goes through, if
     /// it does.
     pub fn closed_door_between(&self, a: (i64, i64), b: (i64, i64)) -> Option<&str> {

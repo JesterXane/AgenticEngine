@@ -2498,6 +2498,20 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests** (`tests/on_map.rs`, 1 more, 9): the showcase village's documents on the kept map, its inn given an inside as a small room of the green, build a world with two grounds and one link, the link into the room at its entrance, and every mind on the village map where its home is; and the village map alone refused, its inn's inside missing. It did not build before the code.
 
+## The walkable village, map build 6: the player character (`player`)
+
+**Decided** Nov 15–16 (`DECISIONS.md`: "A character you walk around"; "Walk, look, open minds"; the player's controls, pace, minds and doors, and bumping). The game fills a `PlayerControl` from its keys and clicks (`hold(keys)`, `click(cell)`, `press_door()` for E); `move_player` walks the player on the minds' ground at the ground's pace, 2 tiles a game second in the village, as a villager.
+
+- **Keys** walk it directly, each way of the move tried on its own so it slides along a wall it walks into; it doesn't step onto a cell another stands on. **A click** walks it by the shortest way to the cell, round those standing in it; a key held cancels a click-walk.
+- **Doors:** walking into a closed door opens it, and it stays open; E opens or shuts a door the player stands at, either side, and the door of a building whose inside is another map from the cell in front of it or from the inside's entrance. Walking into such a building at its door goes through onto its inside's map (opening the door first if shut); walking out of an inside by its entrance goes back out.
+- **The player is in the named place under its feet.** It is counted by the census as anyone is, so villagers see it and step round it.
+- **Opening a mind is the game's,** by a click on a villager.
+- `Ground::step_open`, `doors_at` and `doorway_cells` serve it.
+
+**Mine, not asked:** the player module is in `engine-minds`, since the player stands on the minds' ground; a game without the minds would want it moved. A player's first step only notes the time, as the minds' other systems do. Walking into a closed door opens it in the same step.
+
+**Tests** (`tests/player.rs`, 7): keys walking it at two tiles a second, and standing when let go; sliding along the cottage's wall; a villager in the way stopping it; walking into the cottage's closed door opening it, and E shutting and opening it; a click walking it there, and a key cancelling a click; going into the inn's map through its door and out again; and a villager bound for the inn walking round the player in its way. The first six did not build before the code; the last was written after it, the mechanism being the census's. Two of the tests' own first versions were mine and wrong (the first step's time, and pressing E away from the door); corrected.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
