@@ -65,7 +65,9 @@ Then the thirteen routines builds go on from where they stopped (start states an
 
 - **Map build 1, the tile layer:** built (`docs/spec/render.md`, "Tile layers").
 - **Map build 2, the map as data:** built. The map document and its crate (`docs/spec/map.md`); the map read into the tile grid, collision and the path grid (`engine-glue`, `maps`); the editor's logic, the assistant's plans, and the editor's program (`docs/spec/map-editor.md`). The owner kept candidate A as the showcase village's map (`examples/minds-village/map/village.map.json`). The editor's window has not been run by a person yet.
-- **Map builds 3 to 8:** not built.
+- **Map builds 3 and 4:** built (`docs/spec/minds.md`, "The walkable village, map build 3" to "map build 4, ninth part").
+- **Map build 5, insides:** thin walls and doors built in the map, the minds and the editor; the village's houses and stalls have doors; doors open or closed on the ground. Doors as things villagers act on, and insides on maps of their own: below.
+- **Map builds 6 to 8:** not built.
 
 ## Map builds 3 and 4, as decided (Nov 15)
 
@@ -91,6 +93,22 @@ The owner's answers (`DECISIONS.md`, "map build 3, where a mind stands" and "map
 6. **Breaking off:** the choice is run again every few seconds for a mind in the middle of something, with a bonus for carrying on that its trait sets.
 
 Asked before each is built: which acts are loud and how far they carry; how often a mind reconsiders and how large the bonus is; the rate's name and what moves it.
+
+## Map build 5, the rest: doors acted on, and insides on maps of their own (Nov 15)
+
+Decided (`DECISIONS.md`, Nov 15, "map build 5, insides" and the rows after it): the inn, the farmhouse, the almshouse and the forge have insides on maps of their own, each a named place of its own; walls are thin, along cell edges; every door is open or closed, opened and shut by acts villagers choose; a closed door is heard through and not seen through, an open one seen through as far as the eyes reach, onto the other map too.
+
+**How I mean to build it (mine, for the owner to change):**
+
+1. **Within reach is not across a wall.** A cell beside the one acted on counts only if no wall or closed door stands between (for a corner, if a way round it is open). Today an act can be done across a wall.
+2. **Doors are things.** For a world on a map whose world document has a kind called `door`, setup gives each building's doorway an entity of that kind, standing in the doorway's inside cell, in the place marked there, knowing which building it belongs to. It is perceived and acted on as any thing is.
+3. **Opening and closing are acts.** An affordance may say `"door": "open"` or `"door": "close"`: when such an act on a door is done, the door is so. It is on offer only where it would change something: opening at a closed door, closing at an open one. Its appeal is the game's, through what the affordances document can already weigh (moods, needs, traits); privacy, air and warmth are for the village's data.
+4. **Going through a closed door opens it on the way:** a walker whose next step crosses a closed doorway stops, takes the opening act's time, and the door is open; then it walks on. Whether it shuts the door behind it is a choice like any other.
+5. **Several maps.** A map document may name doors that lead to another map (`"to": ["inn.map.json", "front"]`, say). A standing gains the map it is on; the census holds a ground per map; sight, hearing, reach and walking compare positions on the same map only, and cross a door between maps as the owner decided: sound at its through-walls reach through a closed door, sight through an open one by laying the far map against the doorway. A way to a place on another map goes to the door, through it, and on.
+6. **The four insides** are laid out by the map assistant from a written brief each, kept or changed by the owner as the village was; their places are four new regions in the geography, and with them the village's data changes (the harness's and showcase's numbers move, and are explained).
+
+Asked before each is built where it is not settled: the doors' acts' numbers and appeals in the village's data; whose homes move into the four new places (with the start states); and anything the insides' briefs leave open.
+
 
 ## Questions for the owner
 
