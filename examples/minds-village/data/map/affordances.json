@@ -6,7 +6,7 @@
     { "action": "open_door", "offered_by": "door", "seconds": 2, "door": "open",
       "drives": { "company": 0.15 } },
     { "action": "warm_up", "offered_by": "fireside", "seconds": 20,
-      "drives": { "warmth": 0.6 } },
+      "drives": { "warmth": 1.0 }, "appeal": { "needs": { "warmth": 0.5 } } },
     { "action": "eat", "offered_by": "stall", "seconds": 20,
       "drives": { "fed": 0.7 }, "moods": { "cheerful": 0.1 } },
     { "action": "rest", "offered_by": "hearth", "seconds": 25, "drives": { "rested": 0.7 } },
