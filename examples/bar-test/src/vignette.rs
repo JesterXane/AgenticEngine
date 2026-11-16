@@ -68,6 +68,11 @@ pub const GRAVITY: f64 = 3300.0;
 /// How fast the figure eases into and out of its stride (its walking share a second), and how long
 /// a landing's squash lasts.
 const STRIDE_EASE: f64 = 6.0;
+/// How fast the wanderer gathers speed and sheds it (world units a second squared), and the speed
+/// below which it walks rather than runs.
+const ACCELERATION: f64 = 650.0;
+const DECELERATION: f64 = 1800.0;
+const WALK_SPEED: f64 = 130.0;
 const LANDING: f64 = 0.35;
 
 /// Layers, back to front: the sky, the far trees, the mid trunks, the floor and ledge art, the
@@ -302,8 +307,11 @@ pub struct Hero {
     coyote: f64,
     /// 1 facing right, −1 left.
     pub facing: f64,
-    /// The distance walked, in the figure's master pixels: its stride is driven by it.
-    travelled: f64,
+    /// Where it is in its stride (`figure::advance`, from the distance it covers).
+    phase: f64,
+    /// Its acceleration along its facing this step (−1 to 1), and that eased for the lean.
+    urge: f64,
+    eased_urge: f64,
     /// How far into its stride it is (0 standing, 1 walking).
     walking: f64,
     /// Seconds since it left the ground, while airborne.
@@ -540,7 +548,9 @@ fn hero_at_start(skeleton: &Skeleton) -> Hero {
         on_ground: true,
         coyote: COYOTE,
         facing: 1.0,
-        travelled: 0.0,
+        phase: 0.0,
+        urge: 0.0,
+        eased_urge: 0.0,
         walking: 0.0,
         airborne: None,
         landing: 0.0,
@@ -760,7 +770,17 @@ impl Vignette {
         let was_on_ground = self.hero.on_ground;
         {
             let hero = &mut self.hero;
-            hero.vel.0 = run * RUN;
+            // Speed builds over about half a second (so a walk breaks into a run) and falls
+            // faster; turning about is quick.
+            let wanted = run * RUN;
+            let rate = if wanted.abs() > hero.vel.0.abs() && wanted * hero.vel.0 >= 0.0 {
+                ACCELERATION
+            } else {
+                DECELERATION
+            };
+            let before = hero.vel.0;
+            hero.vel.0 += (wanted - hero.vel.0).clamp(-rate * dt, rate * dt);
+            hero.urge = ((hero.vel.0.abs() - before.abs()) / (ACCELERATION * dt)).clamp(-1.0, 1.0);
             if run != 0.0 {
                 hero.facing = run.signum();
             }
@@ -876,9 +896,11 @@ impl Vignette {
         // its time in the air; a landing's squash; then its clothes swung over the pose.
         {
             let hero = &mut self.hero;
-            hero.travelled += (hero.vel.0 * dt).abs() / HERO_SCALE;
+            let pace = ((hero.vel.0.abs() - WALK_SPEED) / (RUN - WALK_SPEED)).clamp(0.0, 1.0);
+            hero.phase = figure::advance(hero.phase, (hero.vel.0 * dt).abs() / HERO_SCALE, pace);
+            hero.eased_urge += (hero.urge - hero.eased_urge) * (dt * 8.0).min(1.0);
             let wants = if hero.on_ground {
-                f64::from(u8::from(run != 0.0))
+                (hero.vel.0.abs() / WALK_SPEED).min(1.0)
             } else {
                 hero.walking
             };
@@ -898,8 +920,10 @@ impl Vignette {
                 0.0
             };
             let motion = Motion {
-                travelled: hero.travelled,
+                phase: hero.phase,
                 walking: hero.walking,
+                pace,
+                urge: hero.eased_urge,
                 airborne: hero.airborne,
                 landing: squash,
                 time: self.time,

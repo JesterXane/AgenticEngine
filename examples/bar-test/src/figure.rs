@@ -12,12 +12,15 @@
 //! cloak and the cape are bands on bone chains and [`Clothes`] swings them, the hood and the lantern,
 //! with the engine's secondary motion.
 //!
-//! [`pose`] walks it by the distance it has travelled, so a planted foot never slides: each leg is
-//! on the ground for half a stride, its foot moving back exactly as far as the body moves on, then
-//! swings forward in an arc; the hips drop as the stride lengthens (so the knees bend) and bob at
-//! each footfall; the arms swing against the legs; each leg is solved to its foot by two-bone IK
-//! (circle intersection, the knee forward), worked in the figure's own frame. In the air the legs
-//! tuck; landing squashes the hips onto bent knees.
+//! [`pose`] moves it by its place in its stride ([`advance`], from the distance covered), so a
+//! planted foot never slides, blending a walk into a run by its pace: walking, a long stance with
+//! both feet down at once, the hips vaulting over the planted foot, the heel striking first and the
+//! foot rolling onto its toe; running, a short stance and a flight, deeper knees, more lean,
+//! pumping elbows. The torso leans with its acceleration and rocks with each push-off; the head
+//! nods a beat behind the hips and the forearms follow the upper arms; a slow variation keeps the
+//! strides from repeating exactly; standing, the weight drifts and the head looks about. Each leg
+//! is solved to its foot by two-bone IK (circle intersection, the knee forward), worked in the
+//! figure's own frame. In the air the legs tuck; landing squashes the hips onto bent knees.
 
 use crate::cutout::{Joint, Part, Rig};
 use engine_core::math::{atan2, cos, sin, sqrt};
@@ -308,32 +311,95 @@ pub const RIG: Rig = Rig {
 /// How it moves this step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
-    /// The distance it has walked, master pixels (only its growth matters).
-    pub travelled: f64,
-    /// How far into walking it is: 0 standing, 1 walking (blend it over a few steps).
+    /// Where it is in its stride, 0 to 1 a stride of two footfalls (from [`advance`]).
+    pub phase: f64,
+    /// How far into its stride it is: 0 standing, 1 moving (blend it over a few steps).
     pub walking: f64,
+    /// How fast it goes: 0 a walk, 1 a run.
+    pub pace: f64,
+    /// Its acceleration along its facing, −1 (stopping hard) to 1 (setting off hard).
+    pub urge: f64,
     /// Seconds since it left the ground, while airborne.
     pub airborne: Option<f64>,
     /// How hard it is landing: 0 none, 1 the deepest squash.
     pub landing: f64,
-    /// Seconds since it started, for its breathing.
+    /// Seconds since it started, for its breathing and the variation in its rhythm.
     pub time: f64,
 }
 
-/// How far the body travels a footfall (master pixels): about half its height, a light jog.
-pub const STEP: f64 = 420.0;
-/// The share of a stride each foot is down; less than half, so both are briefly off the ground.
-const STANCE: f64 = 0.34;
-/// The hips' drop at a footfall (so the leg reaches with a bent knee), how much further they give
-/// at mid-stance, how high they rise in the flight, how high a swinging foot lifts, the forward
-/// lean, the arms' swing and the elbows' bend.
-const DROP: f64 = 38.0;
-const GIVE: f64 = 12.0;
-const RISE: f64 = 30.0;
-const LIFT: f64 = 120.0;
-const LEAN: f64 = 0.1;
-const ARM_SWING: f64 = 0.4;
-const ELBOW: f64 = 0.6;
+/// A gait's shape: how far a footfall carries the body, the share of the stride each foot is down,
+/// how far the hips are lowered, how much they bob, how high a swinging foot lifts, the lean, the
+/// arms' swing and the elbows' bend, and the heel strike and toe-off.
+#[derive(Clone, Copy)]
+struct Gait {
+    step: f64,
+    stance: f64,
+    drop: f64,
+    bob: f64,
+    lift: f64,
+    lean: f64,
+    swing: f64,
+    elbow: f64,
+    heel: f64,
+    toe: f64,
+}
+
+/// A walk: a long stance (both feet down at once), the hips vaulting over the planted foot.
+const WALK: Gait = Gait {
+    step: 300.0,
+    stance: 0.62,
+    drop: 12.0,
+    bob: 14.0,
+    lift: 55.0,
+    lean: 0.03,
+    swing: 0.28,
+    elbow: 0.15,
+    heel: 0.22,
+    toe: 0.45,
+};
+/// A run: a short stance and a flight between, deeper knees, more lean, pumping elbows.
+const RUN: Gait = Gait {
+    step: 420.0,
+    stance: 0.34,
+    drop: 38.0,
+    bob: 30.0,
+    lift: 120.0,
+    lean: 0.11,
+    swing: 0.42,
+    elbow: 0.5,
+    heel: 0.1,
+    toe: 0.55,
+};
+
+fn mix(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+impl Gait {
+    fn at(pace: f64) -> Gait {
+        let t = smooth(pace);
+        Gait {
+            step: mix(WALK.step, RUN.step, t),
+            stance: mix(WALK.stance, RUN.stance, t),
+            drop: mix(WALK.drop, RUN.drop, t),
+            bob: mix(WALK.bob, RUN.bob, t),
+            lift: mix(WALK.lift, RUN.lift, t),
+            lean: mix(WALK.lean, RUN.lean, t),
+            swing: mix(WALK.swing, RUN.swing, t),
+            elbow: mix(WALK.elbow, RUN.elbow, t),
+            heel: mix(WALK.heel, RUN.heel, t),
+            toe: mix(WALK.toe, RUN.toe, t),
+        }
+    }
+}
+
+/// The stride's phase after covering `distance` (master pixels) at `pace`: a stride is two
+/// footfalls of the gait's step, so a planted foot moves back exactly as the body moves on whatever
+/// the pace.
+pub fn advance(phase: f64, distance: f64, pace: f64) -> f64 {
+    (phase + distance / (2.0 * Gait::at(pace).step)).rem_euclid(1.0)
+}
+
 /// The landing's deepest squash of the hips.
 const SQUASH: f64 = 90.0;
 
@@ -400,26 +466,42 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
     let index = |id: &str| RIG.index(id);
     let part = |id: &str| RIG.part(id).1.pivot;
     let w = motion.walking.clamp(0.0, 1.0);
-    // The stride's phase for the near leg (a stride is two footfalls); the far leg is half on.
-    let phase = (motion.travelled / (2.0 * STEP)).rem_euclid(1.0);
-    let breath = sin(TAU * motion.time / 2.4);
-    let tuck = motion.airborne.map_or(0.0, |t| smooth(t / 0.15));
+    let g = Gait::at(motion.pace.clamp(0.0, 1.0));
+    let run = smooth(motion.pace.clamp(0.0, 1.0));
+    let phase = motion.phase;
+    let t = motion.time;
+    let breath = sin(TAU * t / 2.4);
+    let tuck = motion.airborne.map_or(0.0, |a| smooth(a / 0.15));
+    // A slow variation, so no two strides are quite the same.
+    let vary = 1.0 + 0.12 * sin(t * 0.71) * sin(t * 0.43 + 1.0);
 
-    // The hips: lowered and giving through each footfall, rising in the flight between; squashed
-    // landing; breathing.
+    // The hips through a footfall (half a stride): walking, highest as the body passes over the
+    // planted foot and lowest as the next heel strikes; running, giving at mid-stance and rising
+    // in the flight between.
     let torso = index("torso");
     let half = (phase * 2.0).rem_euclid(1.0);
-    let down = 2.0 * STANCE;
-    let jog = if half < down {
-        DROP + GIVE * sin(PI * half / down)
+    let walk_bob = -g.bob * cos(TAU * half);
+    let down = 2.0 * RUN.stance;
+    let run_bob = if half < down {
+        0.4 * g.bob * sin(PI * half / down)
     } else {
-        DROP - RISE * sin(PI * (half - down) / (1.0 - down))
+        -g.bob * sin(PI * (half - down) / (1.0 - down))
     };
-    let drop = jog * w + SQUASH * motion.landing - 2.0 * breath * (1.0 - w);
+    let bob = mix(walk_bob, run_bob, run) * vary;
+    // Standing, the weight drifts slowly from foot to foot.
+    let idle = (1.0 - w) * (1.0 - tuck);
+    let sway = idle * 0.018 * sin(TAU * t / 5.3);
+    let drop = (g.drop + bob) * w + SQUASH * motion.landing - 2.0 * breath * idle;
     pose.local[torso].translation.1 += drop - 20.0 * tuck;
-    pose.local[torso].rotation = LEAN * w + 0.04 * motion.landing;
-    // The head stays level.
-    pose.local[index("head")].rotation = -0.8 * pose.local[torso].rotation + 0.01 * breath;
+    // The lean: more running, more setting off, back when stopping; a rock with each push-off.
+    let rock = 0.02 * w * sin(TAU * half + 0.6);
+    pose.local[torso].rotation =
+        g.lean * w + 0.07 * motion.urge + rock + sway + 0.04 * motion.landing;
+    // The head stays level, nodding a beat behind the hips, and looks about now and then standing.
+    let nod = 0.035 * w * sin(TAU * half - 1.1) * vary;
+    let look = idle * 0.05 * sin(TAU * t / 7.7) * sin(TAU * t / 3.1);
+    pose.local[index("head")].rotation =
+        -0.85 * pose.local[torso].rotation + nod + look + 0.01 * breath;
 
     // Each foot's target, in the figure's frame (the ground at y 0): planted moving back, swinging
     // forward and up; in the air, tucked; standing, under its hip.
@@ -427,17 +509,32 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
     for (n, leg) in LEGS.iter().enumerate() {
         let p = (phase + 0.5 * n as f64).rem_euclid(1.0);
         // Down, the foot moves back exactly as far as the body goes on; up, it swings forward.
-        let reach = STANCE * 2.0 * STEP;
-        let (stride_x, lift) = if p < STANCE {
-            (reach * 0.5 - reach * (p / STANCE), 0.0)
+        let reach = g.stance * 2.0 * g.step;
+        let (stride_x, lift, roll) = if p < g.stance {
+            let u = p / g.stance;
+            // Heel first (toe up), flat through the middle, onto the toe at the end.
+            let roll = -g.heel * smooth(1.0 - u / 0.2) + g.toe * smooth((u - 0.7) / 0.3);
+            (reach * 0.5 - reach * u, 0.0, roll)
         } else {
-            let u = (p - STANCE) / (1.0 - STANCE);
-            (-reach * 0.5 + reach * smooth(u), LIFT * sin(PI * u))
+            let u = (p - g.stance) / (1.0 - g.stance);
+            let roll = g.toe * (1.0 - smooth(u / 0.4)) + 0.2 * sin(PI * u)
+                - g.heel * smooth((u - 0.75) / 0.25);
+            (
+                -reach * 0.5 + reach * smooth(u),
+                g.lift * sin(PI * u) * vary,
+                roll,
+            )
         };
         let (hip, knee, ankle) = (part(leg.thigh), part(leg.shin), part(leg.foot));
         let sole = ROOT.1 - ankle.1;
         let rest = (ankle.0 - ROOT.0, ankle.1 - ROOT.1);
-        let walk = (rest.0 + stride_x * w, rest.1 - lift * w);
+        // Rolling onto the toe lifts the ankle.
+        let lifted = if p < g.stance {
+            60.0 * roll.max(0.0)
+        } else {
+            0.0
+        };
+        let walk = (rest.0 + stride_x * w, rest.1 - (lift + lifted) * w);
         let tucked = if n == 0 {
             (40.0, -sole - 130.0)
         } else {
@@ -485,30 +582,28 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
             (ankle.0 - knee.0, ankle.1 - knee.1),
             foot_at,
         );
-        // The foot flat on the ground, its toe dropping a little as it swings.
+        // The foot level with the ground, then rolled: heel strike, toe-off, toe down in the swing.
         let world = skeleton.world(&pose, root);
         let shin_angle = atan2(world[index(leg.shin)].m[1], world[index(leg.shin)].m[0]);
-        let toe = if p < STANCE {
-            0.0
-        } else {
-            0.35 * sin(PI * (p - STANCE) / (1.0 - STANCE)) * w
-        };
-        pose.local[index(leg.foot)].rotation = -shin_angle + toe - 0.3 * tuck;
+        pose.local[index(leg.foot)].rotation = -shin_angle + roll * w - 0.3 * tuck;
     }
 
-    // The arms swing against the legs (the near arm back as the near leg goes forward), elbows
-    // bent for the jog; in the air drawn back a little, elbows bent up.
-    let near_forward = cos(TAU * phase);
-    // The far arm, behind the body, swings less forward and bends less, so its elbow stays tucked
-    // behind the chest rather than poking out ahead of it with the forearm level.
-    for (upper, fore, sign, reach, elbow) in [
-        ("near-upper-arm", "near-forearm", 1.0, 1.0, ELBOW),
-        ("far-upper-arm", "far-forearm", -1.0, 0.45, ELBOW * 0.5),
+    // The arms swing against the legs (the near arm back as the near leg goes forward), the
+    // forearms following a beat behind; walking loose, running bent and pumping; in the air drawn
+    // back a little, elbows bent up. The far arm, behind the body, swings less forward and bends
+    // less, so its elbow stays tucked behind the chest.
+    for (upper, fore, sign, reach, bend) in [
+        ("near-upper-arm", "near-forearm", 1.0, 0.6, 1.0),
+        ("far-upper-arm", "far-forearm", -1.0, 0.45, 0.5),
     ] {
-        let swing = ARM_SWING * w * near_forward * sign;
+        let swing = g.swing * w * cos(TAU * phase) * sign * vary;
         let swing = if swing < 0.0 { swing * reach } else { swing };
-        pose.local[index(upper)].rotation = swing * (1.0 - tuck) + 0.3 * tuck - 0.01 * breath;
-        pose.local[index(fore)].rotation = -(0.15 + elbow * w) * (1.0 - tuck) - 0.9 * tuck;
+        let follow = 0.12 * w * cos(TAU * phase - 0.9) * sign;
+        let idle_hang = idle * 0.03 * sin(TAU * t / 4.1 + sign);
+        pose.local[index(upper)].rotation =
+            (swing + idle_hang) * (1.0 - tuck) + 0.3 * tuck - 0.01 * breath;
+        pose.local[index(fore)].rotation =
+            (-(0.15 + g.elbow * bend * w) + follow * bend) * (1.0 - tuck) - 0.9 * tuck;
     }
     pose
 }

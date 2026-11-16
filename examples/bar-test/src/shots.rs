@@ -245,31 +245,53 @@ mod native {
         let mut game = Vignette::new();
         let size = ((VIEW.0 * 0.5) as u32, (VIEW.1 * 0.5) as u32);
         let frames = format!("{folder}/frames");
-        let (jumps, name): (&[u32], &str) = if lose {
-            (&[392], "lose")
-        } else {
-            (&[70, 392, 520, 690], "play")
-        };
+        // The script reacts to the game, as a player would: it holds right, jumps once when it is
+        // stopped against a step (and, in `play`, once more to clear the beetle when near it),
+        // and lets go on the mound's top (`lose`, to stand in the beetle's way) or before the
+        // giant (`play`, for the ending).
+        use bar_test::vignette::{END, FLOOR, HERO_SIZE};
+        let name = if lose { "lose" } else { "play" };
+        let (mut holding, mut jump_held, mut jumped_beetle) = (false, 0u32, false);
         for step in 0..1200u32 {
-            if step == 10 {
-                map.handle(InputEvent::KeyDown {
-                    key: Key::ArrowRight,
-                    repeat: false,
+            let hero = &game.hero;
+            let blocked = holding && hero.on_ground && hero.vel.0.abs() < 1.0 && step > 40;
+            let beetle_ahead = {
+                let (body, _) = game.beetle.body(&game.ground);
+                let gap = body.0 - (hero.pos.0 + HERO_SIZE.0);
+                (0.0..90.0).contains(&gap)
+            };
+            let on_mound = hero.on_ground && hero.pos.1 + HERO_SIZE.1 < FLOOR - 120.0;
+            let wants_hold = if lose {
+                step >= 10 && !on_mound
+            } else {
+                step >= 10 && hero.pos.0 + HERO_SIZE.0 < END - 60.0
+            };
+            if wants_hold != holding {
+                holding = wants_hold;
+                map.handle(if holding {
+                    InputEvent::KeyDown {
+                        key: Key::ArrowRight,
+                        repeat: false,
+                    }
+                } else {
+                    InputEvent::KeyUp {
+                        key: Key::ArrowRight,
+                    }
                 });
             }
-            if (lose && step == 440) || (!lose && step == 830) {
-                map.handle(InputEvent::KeyUp {
-                    key: Key::ArrowRight,
-                });
-            }
-            if jumps.contains(&step) {
+            let jump_beetle = !lose && !jumped_beetle && beetle_ahead && hero.on_ground;
+            if jump_held == 0 && (blocked || jump_beetle) {
+                jumped_beetle |= jump_beetle;
+                jump_held = 12;
                 map.handle(InputEvent::KeyDown {
                     key: Key::Space,
                     repeat: false,
                 });
-            }
-            if jumps.contains(&(step.wrapping_sub(12))) {
-                map.handle(InputEvent::KeyUp { key: Key::Space });
+            } else if jump_held > 0 {
+                jump_held -= 1;
+                if jump_held == 0 {
+                    map.handle(InputEvent::KeyUp { key: Key::Space });
+                }
             }
             game.step(&map.take_step());
             if step % 3 == 2 {
@@ -302,22 +324,26 @@ mod native {
         let rig = add_rig(&mut scene, Pass::World, None, 1, at, &skeleton);
         add_slots(&mut scene, &rig, &RIG.slots(), &[&RIG.skin()]);
         scene.teleport_view(View::new((TILE.0 * 0.5, TILE.1 * 0.5), 1.0));
-        // The vignette's run speed (200 a second at its scale of 0.137) in master pixels.
-        let speed = 200.0 / 0.137;
         let frames = format!("{folder}/frames");
-        let (mut travelled, mut walking) = (0.0, 0.0);
+        let mut travelled = 0.0;
         let mut clothes = Clothes::new(&skeleton, SCALE);
+        // As the vignette drives it (its speeds in world units at its scale of 0.137): speed
+        // gathering from a stand through a walk into a run, held, then shed.
+        let (mut speed, mut phase, mut urge) = (0.0_f64, 0.0, 0.0);
         for i in 0..165u32 {
             let t = f64::from(i) / 30.0;
-            let moving = (1.0..3.0).contains(&t);
-            walking = if moving {
-                (walking + 0.2_f64).min(1.0)
-            } else {
-                (walking - 0.2_f64).max(0.0)
-            };
-            if moving {
-                travelled += speed / 30.0;
-            }
+            let dt = 1.0 / 30.0;
+            let wanted = if (1.0..3.0).contains(&t) { 330.0 } else { 0.0 };
+            let rate = if wanted > speed { 650.0 } else { 1800.0 };
+            let before = speed;
+            speed += (wanted - speed).clamp(-rate * dt, rate * dt);
+            let pushed = ((speed - before) / (650.0 * dt)).clamp(-1.0, 1.0);
+            urge += (pushed - urge) * (dt * 8.0).min(1.0);
+            let pace = ((speed - 130.0) / 200.0).clamp(0.0, 1.0);
+            let distance = speed * dt / 0.137;
+            phase = figure::advance(phase, distance, pace);
+            travelled += distance;
+            let walking = (speed / 130.0).min(1.0);
             let airborne = (3.3..3.9).contains(&t).then_some(t - 3.3);
             let landing = if (3.9..4.3).contains(&t) {
                 1.0 - (t - 3.9) / 0.4
@@ -326,8 +352,10 @@ mod native {
             };
             let lift = airborne.map_or(0.0, |a| 4.0 * 220.0 * (a / 0.6) * (1.0 - a / 0.6));
             let motion = Motion {
-                travelled,
+                phase,
                 walking,
+                pace,
+                urge,
                 airborne,
                 landing,
                 time: t,
