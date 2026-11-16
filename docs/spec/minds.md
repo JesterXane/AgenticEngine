@@ -2390,11 +2390,19 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 - **`Traveller::walks`**, given by `decide` to a mind with a standing in a world on a map.
 - **`travel_per_tile`** in the decisions document, optional, 0 or more, 0 if left out: without it nothing changes, and no golden hash moved. Its number for the village is mine, tuned with the showcase on the map.
 
-**Not the same "nearest", flagged for the owner:** `walk_to` measures the walk to the place's cell nearest **on foot**, while a walker's way (`path_to`, map build 4) heads for its free cell nearest **in a straight line**. Round an obstacle the two differ: in the test's map, 18 tiles against a way of 20.1. Making walkers head for the cell nearest on foot would be a change to walking of its own.
+**Not the same "nearest", flagged for the owner:** `walk_to` measures the walk to the place's cell nearest **on foot**, while a walker's way (`path_to`, map build 4) heads for its free cell nearest **in a straight line**. Round an obstacle the two differ: in the test's map, 18 tiles against a way of 20.1. Since the owner's answer of Nov 15 ("nearest on foot") walkers head for the cell nearest on foot too (below).
 
 **Mine, not asked:** that a place with no walk is no trip on a map; the field's steps of 1 and 1.4.
 
 **Tests:** `tests/walking.rs` 1 more (10): the walk to the market round a fence, 18 tiles, shorter than the way a walker takes; 0 inside the place; none where it is walled off. `tests/decisions_routes.rs` 3 more: a trip costing its links and 0.01 a tile of its walk, and nothing more without the weight; a place it can't walk to not offered; and the key read, left out, and refused below 0. They did not build before the code. Seventeen hand-built settings say `travel_per_tile: 0.0` and four travellers `walks: None`. Two of the walking test's first checks were mine and wrong (the walk is not the way's length round an obstacle, and from two cells not mirror images the walks differ); they were corrected to what the field means.
+
+## Walkers head for the cell nearest on foot (`standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 5, insides": "Yes, nearest on foot"). A walker's way (`Ground::path_to`, `path_beside`) ends at the free cell of the place, or beside the one acted on, that is **nearest on foot**, the first in reading order among the nearest: one search from where the walker stands over the cells not taken, ending at the first such cell it reaches. It was the cell nearest in a straight line, reached by A* on `engine-behavior`'s grid. Ways round obstacles are shorter, and a way is as long as the walk a trip is costed by (`walk_to`), but for a diagonal measuring 1.4 in the field and the square root of 2 on the way.
+
+- **One set of steps for every walk:** `Ground`'s steps (a straight step 10 tenths, a diagonal 14, over open cells and never across a corner) serve both the search and the distance fields, so the thin walls of map build 5 go in one place. The grid from `engine-behavior` and its view that kept taken cells clear are gone from `standing`; `routes` still uses `engine-behavior`'s A* over the region graph.
+
+**Tests:** `tests/walking.rs` 1 more (11): a way ending at the market's cell nearest on foot, round the fence's foot, as long as the walk. It failed before the code (20.1 against 18). Three tests changed with the rule: the way round the fence, the walker's arrival, and the next free cell when the nearest is taken now end at cells 20 of rows 10, 10 and 9, where they ended at cells 20 of rows 5, 5 and 4. The new test's own first guess at the cell was mine and wrong (row 6, which is 19.6 tiles on foot).
 
 ## Open
 

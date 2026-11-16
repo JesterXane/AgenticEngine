@@ -155,10 +155,11 @@ fn the_way_to_a_place_goes_round_what_cannot_be_walked() {
     let way = ground
         .path_to(START, MARKET, &[])
         .expect("a way to the market");
-    // It starts where the walker stands and ends in the middle of the market's nearest open
-    // cell, which is cell 20 of the walker's row.
+    // It starts where the walker stands and ends in the middle of the market's open cell nearest
+    // on foot, round the fence's foot: cell 20 of row 10. Until the owner's answer of Nov 15
+    // ("nearest on foot") it was the cell nearest in a straight line, cell 20 of the walker's row.
     assert_eq!(way.first(), Some(&START));
-    assert_eq!(way.last(), Some(&(20.5, 5.5)));
+    assert_eq!(way.last(), Some(&(20.5, 10.5)));
     // Every point is on open ground, and it passes the fence below its foot.
     for &(x, y) in &way {
         assert!(ground.walkable(x as u32, y as u32), "{x}, {y}");
@@ -215,11 +216,12 @@ fn it_gets_there_when_the_way_is_walked_and_is_then_in_the_next_place() {
         world.get::<Intent>(walker).unwrap().outcome(),
         Some(Outcome::Done)
     );
-    assert_eq!(at(&world, walker), (20.5, 5.5));
+    // At the cell nearest on foot (since Nov 15; it was cell 20 of row 5 before).
+    assert_eq!(at(&world, walker), (20.5, 10.5));
     assert_eq!(world.get::<Whereabouts>(walker).unwrap().0, MARKET);
     // Standing still once there, however long the leg is left unfinished.
     play_to(&mut world, &mut schedule, arrives + 3.0);
-    assert_eq!(at(&world, walker), (20.5, 5.5));
+    assert_eq!(at(&world, walker), (20.5, 10.5));
 }
 
 #[test]
@@ -296,10 +298,10 @@ fn a_way_goes_round_taken_cells_and_ends_on_a_free_one() {
         way.iter().all(|&(x, y)| (x as u32, y as u32) != (7, 5)),
         "{way:?}"
     );
-    // With the market's nearest cell taken, the way ends on the next nearest, the first of
-    // the two in reading order.
-    let way = ground.path_to(START, MARKET, &[(20, 5)]).unwrap();
-    assert_eq!(way.last(), Some(&(20.5, 4.5)));
+    // With the market's nearest cell on foot taken, the way ends on the next nearest, cells 20
+    // of rows 9 and 11, each 18.4 tiles: the first of the two in reading order.
+    let way = ground.path_to(START, MARKET, &[(20, 10)]).unwrap();
+    assert_eq!(way.last(), Some(&(20.5, 9.5)));
 }
 
 /// A walker at a spot, setting off for the market at game time 0.
@@ -374,4 +376,21 @@ fn the_walk_to_a_place_is_as_long_as_its_way() {
     // From inside the place, nothing; from where there is no way, no walk.
     assert_eq!(ground.walk_to((25.5, 5.5), MARKET), Some(0.0));
     assert_eq!(self::ground(true).walk_to(START, MARKET), None);
+}
+
+/// Walkers head for the cell nearest on foot (decided Nov 15, `DECISIONS.md`, "map build 5,
+/// insides": "Yes, nearest on foot"), so a way is as long as the walk a trip is costed by.
+#[test]
+fn a_way_ends_at_the_places_cell_nearest_on_foot() {
+    let ground = ground(false);
+    let way = ground.path_to(START, MARKET, &[]).unwrap();
+    let walk = ground.walk_to(START, MARKET).unwrap();
+    let length = Walking::length_of(&way);
+    // The way starts at the walker's spot, the middle of its cell, so it measures as the field,
+    // but for a diagonal: 1.4 in the field and the square root of 2 on the way.
+    assert!((length - walk).abs() < 0.1, "{length} against {walk}");
+    let &(x, y) = way.last().unwrap();
+    assert_eq!(ground.place_at((x, y)), Some(MARKET));
+    // Round the fence's foot: five diagonals and eleven straight steps to cell 20 of row 10.
+    assert_eq!((x, y), (20.5, 10.5));
 }

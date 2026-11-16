@@ -12,7 +12,6 @@
 //!
 //! Nothing here moves a mind or changes what it perceives yet: those come next, and read this.
 
-use engine_behavior::path::{Graph, NavGrid, StepCosts, WALL, astar};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -100,63 +99,12 @@ pub struct Ground {
     /// The region each cell belongs to, or [`NOWHERE`].
     place: Vec<u8>,
     eyes: Eyes,
-    /// The grid paths are found on: every open cell costs the same (decided Nov 15).
-    nav: NavGrid,
+
     /// How fast minds walk on it, in tiles a game second; nothing until it is set.
     speed: f32,
     /// For each named place the map marks, how far every cell is from it on foot, in tenths of
     /// a tile (a straight step 10, a diagonal 14); `u32::MAX` where no way leads.
     walks: Vec<(u8, Vec<u32>)>,
-}
-
-/// How far each cell is on foot from the nearest of `sources`, in tenths of a tile: a straight
-/// step 10, a diagonal 14 and never across a corner, over open cells only.
-fn distances(open: &[bool], cols: usize, sources: &[usize]) -> Vec<u32> {
-    let mut far = vec![u32::MAX; open.len()];
-    let mut queue = BinaryHeap::new();
-    for &source in sources {
-        far[source] = 0;
-        queue.push(Reverse((0_u32, source)));
-    }
-    let rows = open.len() / cols.max(1);
-    while let Some(Reverse((reached, cell))) = queue.pop() {
-        if reached > far[cell] {
-            continue;
-        }
-        let (x, y) = ((cell % cols) as i64, (cell / cols) as i64);
-        for (dx, dy) in [
-            (1, 0),
-            (-1, 0),
-            (0, 1),
-            (0, -1),
-            (1, 1),
-            (1, -1),
-            (-1, 1),
-            (-1, -1),
-        ] {
-            let (nx, ny) = (x + dx, y + dy);
-            if nx < 0 || ny < 0 || nx >= cols as i64 || ny >= rows as i64 {
-                continue;
-            }
-            let next = ny as usize * cols + nx as usize;
-            if !open[next] {
-                continue;
-            }
-            let diagonal = dx != 0 && dy != 0;
-            if diagonal
-                && !(open[y as usize * cols + nx as usize] && open[ny as usize * cols + x as usize])
-            {
-                continue;
-            }
-            let step = if diagonal { 14 } else { 10 };
-            let through = reached + step;
-            if through < far[next] {
-                far[next] = through;
-                queue.push(Reverse((through, next)));
-            }
-        }
-    }
-    far
 }
 
 impl Ground {
@@ -221,14 +169,6 @@ impl Ground {
             solids,
             place,
             eyes,
-            nav: {
-                let costs = (0..map.rows())
-                    .flat_map(|y| (0..map.cols()).map(move |x| (x, y)))
-                    .map(|(x, y)| if map.walkable(x, y) { 1 } else { WALL })
-                    .collect();
-                NavGrid::new(map.cols(), map.rows(), costs, StepCosts::default())
-                    .expect("a map has a cell for every cost, and none is 0")
-            },
             speed: 0.0,
             walks: Vec::new(),
         };
@@ -241,14 +181,13 @@ impl Ground {
             .collect();
         places.sort_unstable();
         places.dedup();
-        let cols = ground.cols as usize;
         ground.walks = places
             .into_iter()
             .map(|place| {
                 let sources: Vec<usize> = (0..ground.open.len())
                     .filter(|&cell| ground.open[cell] && ground.place[cell] == place)
                     .collect();
-                (place, distances(&ground.open, cols, &sources))
+                (place, ground.distances(&sources))
             })
             .collect();
         Ok(ground)
@@ -360,7 +299,72 @@ impl Ground {
         })
     }
 
-    /// The way from a spot to the nearest open cell, not taken, for which `goal` holds.
+    /// The steps from `cell`: each cell a step leads to, with the step's cost in tenths of a
+    /// tile (a straight step 10, a diagonal 14), over open cells and never across a corner.
+    /// Every walk on the ground goes by these.
+    fn steps(&self, cell: usize, out: &mut Vec<(usize, u32)>) {
+        out.clear();
+        let cols = self.cols as i64;
+        let (x, y) = ((cell as i64) % cols, (cell as i64) / cols);
+        let open = |x: i64, y: i64| {
+            x >= 0
+                && y >= 0
+                && x < cols
+                && y < i64::from(self.rows)
+                && self.open[(y * cols + x) as usize]
+        };
+        for (dx, dy) in [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ] {
+            let (nx, ny) = (x + dx, y + dy);
+            if !open(nx, ny) {
+                continue;
+            }
+            let diagonal = dx != 0 && dy != 0;
+            if diagonal && !(open(nx, y) && open(x, ny)) {
+                continue;
+            }
+            out.push(((ny * cols + nx) as usize, if diagonal { 14 } else { 10 }));
+        }
+    }
+
+    /// How far each cell is on foot from the nearest of `sources`, in tenths of a tile;
+    /// `u32::MAX` where no way leads.
+    fn distances(&self, sources: &[usize]) -> Vec<u32> {
+        let mut far = vec![u32::MAX; self.open.len()];
+        let mut queue = BinaryHeap::new();
+        for &source in sources {
+            far[source] = 0;
+            queue.push(Reverse((0_u32, source)));
+        }
+        let mut next = Vec::new();
+        while let Some(Reverse((reached, cell))) = queue.pop() {
+            if reached > far[cell] {
+                continue;
+            }
+            self.steps(cell, &mut next);
+            for &(to, step) in &next {
+                let through = reached + step;
+                if through < far[to] {
+                    far[to] = through;
+                    queue.push(Reverse((through, to)));
+                }
+            }
+        }
+        far
+    }
+
+    /// The way from a spot to the open cell, not taken, for which `goal` holds that is nearest
+    /// on foot (decided Nov 15, `DECISIONS.md`, "map build 5, insides": "nearest on foot"), the
+    /// first in reading order among the nearest: one search from where the walker stands, over
+    /// the cells not taken, ending at the first such cell it reaches.
     fn path_where(
         &self,
         from: (f32, f32),
@@ -372,40 +376,60 @@ impl Ground {
             return None;
         }
         let cols = self.cols as usize;
-        let mut blocked: Vec<u32> = taken
+        let mut blocked: Vec<usize> = taken
             .iter()
             .filter(|&&(x, y)| x < self.cols && y < self.rows)
-            .map(|&(x, y)| y * self.cols + x)
-            .filter(|&node| node as usize != start)
+            .map(|&(x, y)| y as usize * cols + x as usize)
+            .filter(|&cell| cell != start)
             .collect();
         blocked.sort_unstable();
         blocked.dedup();
-        let (fx, fy) = ((start % cols) as i64, (start / cols) as i64);
-        let mut best: Option<(i64, usize)> = None;
-        for cell in 0..self.open.len() {
-            let (x, y) = ((cell % cols) as i64, (cell / cols) as i64);
-            if !self.open[cell] || !goal((x, y)) || blocked.binary_search(&(cell as u32)).is_ok() {
+        let is_goal = |cell: usize| {
+            goal(((cell % cols) as i64, (cell / cols) as i64))
+                && blocked.binary_search(&cell).is_err()
+        };
+        let mut far = vec![u32::MAX; self.open.len()];
+        let mut came = vec![usize::MAX; self.open.len()];
+        let mut queue = BinaryHeap::new();
+        far[start] = 0;
+        queue.push(Reverse((0_u32, start)));
+        let mut next = Vec::new();
+        let mut end = None;
+        while let Some(Reverse((reached, cell))) = queue.pop() {
+            if reached > far[cell] {
                 continue;
             }
-            let far = (x - fx) * (x - fx) + (y - fy) * (y - fy);
-            if best.is_none_or(|(least, _)| far < least) {
-                best = Some((far, cell));
+            if is_goal(cell) {
+                end = Some(cell);
+                break;
+            }
+            self.steps(cell, &mut next);
+            for &(to, step) in &next {
+                if blocked.binary_search(&to).is_ok() {
+                    continue;
+                }
+                let through = reached + step;
+                if through < far[to] {
+                    far[to] = through;
+                    came[to] = cell;
+                    queue.push(Reverse((through, to)));
+                }
             }
         }
-        let (_, end) = best?;
-        let around = Around {
-            nav: &self.nav,
-            blocked: &blocked,
-        };
-        let found = astar(&around, start as u32, end as u32, self.cols * self.rows).ok()?;
-        let middle = |node: u32| {
-            let (x, y) = self.nav.cell(node);
-            (x as f32 + 0.5, y as f32 + 0.5)
-        };
+        let end = end?;
+        let middle = |cell: usize| ((cell % cols) as f32 + 0.5, (cell / cols) as f32 + 0.5);
+        let mut cells = vec![end];
+        while let Some(&last) = cells.last() {
+            if last == start {
+                break;
+            }
+            cells.push(came[last]);
+        }
+        cells.reverse();
         let mut way = vec![from];
-        way.extend(found.nodes.iter().skip(1).map(|&node| middle(node)));
-        if found.nodes.len() == 1 {
-            way.push(middle(found.nodes[0]));
+        way.extend(cells.iter().skip(1).map(|&cell| middle(cell)));
+        if cells.len() == 1 {
+            way.push(middle(start));
         }
         Some(way)
     }
@@ -535,39 +559,5 @@ impl Ground {
     /// is seen.
     pub fn sees_thing(&self, who: &Standing, at: (u32, u32), size: (u32, u32)) -> bool {
         self.sees_spot(who, Self::nearest(who, at, size))
-    }
-}
-
-/// The map's path grid with some cells kept clear of: those others stand on or are bound for.
-struct Around<'a> {
-    nav: &'a NavGrid,
-    /// Sorted.
-    blocked: &'a [u32],
-}
-
-impl Graph for Around<'_> {
-    fn node_count(&self) -> u32 {
-        self.nav.node_count()
-    }
-
-    fn neighbors(&self, node: u32, out: &mut Vec<(u32, u32)>) {
-        let from = out.len();
-        self.nav.neighbors(node, out);
-        let mut keep = from;
-        for at in from..out.len() {
-            if self.blocked.binary_search(&out[at].0).is_err() {
-                out[keep] = out[at];
-                keep += 1;
-            }
-        }
-        out.truncate(keep);
-    }
-
-    fn heuristic(&self, from: u32, to: u32) -> u32 {
-        self.nav.heuristic(from, to)
-    }
-
-    fn passable(&self, node: u32) -> bool {
-        self.nav.passable(node)
     }
 }
