@@ -11,6 +11,11 @@
 //!   across its doorway; an open one is not.
 //! - **Other things** (the furniture of the insides) are plain blocks in a colour a kind.
 //!
+//! - **Figures.** Each villager on the player's map stands as its figure, its feet at its place,
+//!   tinted by its fear of the mill as on the plan, with a shadow; one under a roof that is on is
+//!   hidden. The player is the traveller, facing its way, walking in frames while it moves. They
+//!   are drawn back to front down the map.
+//!
 //! Only the map the player stands on is drawn. Every colour here is the builder's placeholder
 //! (`DECISIONS.md`, "the map view": "Mine, not asked").
 
@@ -22,10 +27,14 @@ use engine_render::color::Color;
 use engine_render::flipbook::FrameImage;
 use engine_render::image::Image;
 use engine_render::scene::{NodeId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::sort::LayerSort;
 use engine_render::tiles::{TileArt, TileKind, TileLayer};
 use engine_render::transform::Transform;
 
-use crate::sim::Village;
+use crate::figures::{FIGURE_SIZE, Facing, WALK_FRAMES, facing_of, walk_frame};
+use crate::plan::FIGURE;
+use crate::show::{FIGURES_TEXTURE, SHADOWS_TEXTURE, dot_color, figure_cell};
+use crate::sim::{Figure, Village};
 
 /// The map view's layers of the world pass, back to front, above the plan's.
 pub const GROUND_LAYER: i32 = 20;
@@ -33,6 +42,23 @@ pub const THINGS_LAYER: i32 = 21;
 pub const WALLS_LAYER: i32 = 22;
 pub const DOORS_LAYER: i32 = 23;
 pub const ROOFS_LAYER: i32 = 24;
+pub const SHADOWS_LAYER: i32 = 25;
+pub const FIGURES_LAYER: i32 = 26;
+
+/// The number of the texture that holds the traveller's sheet, the player's figure.
+pub const TRAVELLER_TEXTURE: u32 = 7;
+
+/// Where a frame of the traveller is in its sheet: a figure's size, a row a facing and a column
+/// a frame of the walk.
+pub fn traveller_cell(facing: Facing, step: usize) -> Rect {
+    let (width, height) = (f64::from(FIGURE_SIZE.0), f64::from(FIGURE_SIZE.1));
+    Rect {
+        x: width * (step % WALK_FRAMES) as f64,
+        y: height * f64::from(facing.row()),
+        width,
+        height,
+    }
+}
 
 /// How many tiles the view shows, across and down: 480 by 270 art pixels of 32-pixel tiles
 /// (`DECISIONS.md`, Nov 15, "Keep 480 by 270: 15 by 8 tiles").
@@ -177,12 +203,32 @@ struct Drawn {
     doors: Vec<(NodeId, String)>,
 }
 
+/// A figure's sprite, its feet at the node's place.
+fn figure_visual(texture: u32, source: Rect, tint: Color) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: TextureId(texture),
+        source,
+        size: FIGURE,
+        anchor: (0.5, 1.0),
+        tint,
+    })
+}
+
 /// The map view: the map the player stands on, close in on the player.
 pub struct MapView {
     maps: Vec<Drawn>,
     /// The map shown now.
     shown: Option<u8>,
     view: View,
+    /// The node the figures and their shadows hang from.
+    figures_root: NodeId,
+    /// Each villager's figure and shadow, in the village's order.
+    villagers: Vec<(NodeId, NodeId)>,
+    /// The player's figure and shadow.
+    player: (NodeId, NodeId),
+    /// Where the player stood at the last sync, and since when it has been walking.
+    player_was: Option<(u8, (f32, f32))>,
+    walking_since: Option<f64>,
 }
 
 impl MapView {
@@ -194,10 +240,77 @@ impl MapView {
             .iter()
             .map(|(_, map)| draw_map(map, scene))
             .collect();
+        let figures_root = scene.add(
+            Pass::World,
+            None,
+            FIGURES_LAYER,
+            Visual::Group,
+            Transform::IDENTITY,
+        );
+        // Each figure sorts on its own, not as one unit under the root.
+        scene.set_sort_root(figures_root, false);
+        scene.set_visible(figures_root, false);
+        let pair = |scene: &mut Scene, figure: Visual, shadow: Visual| {
+            let shadow = scene.add(
+                Pass::World,
+                Some(figures_root),
+                SHADOWS_LAYER,
+                shadow,
+                Transform::IDENTITY,
+            );
+            let figure = scene.add(
+                Pass::World,
+                Some(figures_root),
+                FIGURES_LAYER,
+                figure,
+                Transform::IDENTITY,
+            );
+            (figure, shadow)
+        };
+        let villagers = village
+            .villagers()
+            .iter()
+            .map(|villager| {
+                pair(
+                    scene,
+                    figure_visual(FIGURES_TEXTURE, figure_cell(villager.figure), Color::WHITE),
+                    figure_visual(SHADOWS_TEXTURE, figure_cell(villager.figure), shadow_tint()),
+                )
+            })
+            .collect();
+        let player = pair(
+            scene,
+            figure_visual(
+                TRAVELLER_TEXTURE,
+                traveller_cell(Facing::South, walk_frame(None)),
+                Color::WHITE,
+            ),
+            // The man's shadow is near enough the traveller's shape, until the art.
+            figure_visual(SHADOWS_TEXTURE, figure_cell(Figure::Man), shadow_tint()),
+        );
+        let mut sorts: Vec<LayerSort> = scene
+            .sorting()
+            .iter()
+            .filter(|sort| !sort.layers.contains(&FIGURES_LAYER))
+            .cloned()
+            .collect();
+        sorts.push(LayerSort {
+            layers: FIGURES_LAYER..=FIGURES_LAYER,
+            axis: (0.0, -1.0),
+            view_depth: false,
+        });
+        scene
+            .set_sorting(sorts)
+            .expect("one sorted layer of figures");
         MapView {
             maps,
             shown: None,
             view: View::new((0.0, 0.0), ZOOM),
+            figures_root,
+            villagers,
+            player,
+            player_was: None,
+            walking_since: None,
         }
     }
 
@@ -257,14 +370,20 @@ impl MapView {
         };
         drawn.tiles.sync(scene, near, seconds);
         // A roof lifts while the player stands on its building's floor.
-        let (x, y) = standing.at();
-        let cell = (x.floor() as i64, y.floor() as i64);
+        let within = |at: (f32, f32), corner: (u32, u32), size: (u32, u32)| {
+            let cell = (at.0.floor() as i64, at.1.floor() as i64);
+            cell.0 >= i64::from(corner.0)
+                && cell.1 >= i64::from(corner.1)
+                && cell.0 < i64::from(corner.0 + size.0)
+                && cell.1 < i64::from(corner.1 + size.1)
+        };
+        let mut roofed: Vec<((u32, u32), (u32, u32))> = Vec::new();
         for &(roof, at, size) in &drawn.roofs {
-            let under = cell.0 >= i64::from(at.0)
-                && cell.1 >= i64::from(at.1)
-                && cell.0 < i64::from(at.0 + size.0)
-                && cell.1 < i64::from(at.1 + size.1);
-            scene.set_visible(roof, !under);
+            let lifted = within(standing.at(), at, size);
+            scene.set_visible(roof, !lifted);
+            if !lifted {
+                roofed.push((at, size));
+            }
         }
         // A door is drawn while it is shut.
         let ground = village
@@ -275,7 +394,81 @@ impl MapView {
             let shut = ground.and_then(|ground| ground.door_open(building)) == Some(false);
             scene.set_visible(*door, shut);
         }
+        // The figures: those on this map and not under a roof that is on.
+        scene.set_visible(self.figures_root, true);
+        let mill = village.region("mill");
+        let place = |standing: &Standing| {
+            (
+                f64::from(standing.at().0) * tile,
+                f64::from(standing.at().1) * tile,
+            )
+        };
+        for (villager, &(figure, shadow)) in village.villagers().iter().zip(&self.villagers) {
+            let Some(stands) = village.world().get::<Standing>(villager.entity).copied() else {
+                scene.set_visible(figure, false);
+                scene.set_visible(shadow, false);
+                continue;
+            };
+            let seen = stands.map() == on
+                && !roofed
+                    .iter()
+                    .any(|&(corner, size)| within(stands.at(), corner, size));
+            scene.set_visible(figure, seen);
+            scene.set_visible(shadow, seen);
+            if !seen {
+                continue;
+            }
+            let fear = (-village.feeling(villager.entity, mill)).max(0.0);
+            scene.set_visual(
+                figure,
+                figure_visual(
+                    FIGURES_TEXTURE,
+                    figure_cell(villager.figure),
+                    dot_color(fear),
+                ),
+            );
+            let (x, y) = place(&stands);
+            for node in [figure, shadow] {
+                if moved {
+                    scene.teleport(node, Transform::at(x, y));
+                } else {
+                    scene.set_transform(node, Transform::at(x, y));
+                }
+            }
+        }
+        // The player: walking while it moved since the last sync.
+        let here = (on, standing.at());
+        let walked = self.player_was.is_some_and(|was| was != here);
+        self.player_was = Some(here);
+        if walked {
+            self.walking_since.get_or_insert(seconds);
+        } else {
+            self.walking_since = None;
+        }
+        let frame = walk_frame(self.walking_since.map(|since| seconds - since));
+        let (figure, shadow) = self.player;
+        scene.set_visual(
+            figure,
+            figure_visual(
+                TRAVELLER_TEXTURE,
+                traveller_cell(facing_of(standing.facing()), frame),
+                Color::WHITE,
+            ),
+        );
+        let (x, y) = place(&standing);
+        for node in [figure, shadow] {
+            if moved {
+                scene.teleport(node, Transform::at(x, y));
+            } else {
+                scene.set_transform(node, Transform::at(x, y));
+            }
+        }
     }
+}
+
+/// A shadow's tint, as the plan's.
+fn shadow_tint() -> Color {
+    Color::linear(1.0, 1.0, 1.0, 0.95)
 }
 
 /// Adds one map's buildings and things to the scene under a hidden root, and makes its tile

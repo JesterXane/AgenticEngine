@@ -2556,6 +2556,17 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_view.rs` (7, written first and seen failing to build): every ground a colour of its own; the view on the player at zoom 4; the ground in its colours near the view, the cell under the player its ground's; a small building's walls round it but its door (the count over the whole map); every building roofed and a house's roof lifting with the player inside; shut doors drawn and open ones not; inside the inn only the inn's ground and none of the village's buildings.
 
+## The walkable village, map build 8, fifth part: the figures on the map
+
+**Decided** Nov 16 (`DECISIONS.md`: "Fear colour on each villager", roofs lifting while the player is inside, the traveller in four facings with a walk cycle). `MapView` now also draws:
+
+- **Each villager** on the player's map as its figure (`show::figure_cell`, `FIGURE`, feet at its place: its standing times the tile), tinted by its fear of the mill with the plan's `dot_color`, with its shadow on `SHADOWS_LAYER` (25). One on another map, or under a roof that is on (in the footprint of a house or stall the player isn't in), is hidden: at the start isabel, in house_5.
+- **The player** as the traveller (`TRAVELLER_TEXTURE`, 7; `traveller_cell(facing, frame)`), facing `facing_of` its standing's facing; while it moved since the last sync it shows the walk's frames from when it started moving (`walk_frame`), and the passing frame when still. Its shadow is the man's until the art.
+- **`FIGURES_LAYER`** (26) sorts along (0, −1), so figures lower on the map draw in front; their root node is not a sort root, so each sorts on its own.
+- **Not yet:** loading the traveller's sheet and the swatches into the showcase's atlas, and the player's shadow of its own.
+
+**Tests:** `tests/map_view.rs` 6 more (13): everyone on the map as their figure where they stand, tinted and shadowed, the player as the traveller; a villager on another map not drawn; a villager under a roof hidden until the player goes in; the player's frames standing and walking; a frame's cell of the sheet; the layer's sort. Written first and seen failing to build. Two expectations of mine were wrong and corrected before the code passed: the sort axis (the engine's sort draws the biggest key first, so a top-down layer sorts along (0, −1); `engine/render/src/sort.rs`), and that every villager is drawn at the start (isabel starts under house_5's roof, checked with a throwaway test).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
