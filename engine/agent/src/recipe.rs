@@ -12,6 +12,7 @@
 use crate::Error;
 use crate::bible::{Bible, Domain, TextKind};
 use crate::check::{Outcome, Report, TextItem};
+use crate::color::Oklab;
 use crate::doc::{self, Entry, Item, Table};
 use crate::layers::Target;
 use crate::load::{
@@ -187,6 +188,32 @@ pub struct Subject {
     pub why: String,
 }
 
+/// What a recipe wants its picture's colours to be (`DECISIONS.md`, 2026-11-15, "Track G, M15: a
+/// colour target on a recipe, and contact sheets ranked by it", and "Track G, M15's colour
+/// target: the details"): colours in OKLab, how near a pixel must be to one of them, and the share
+/// of the subject expected that near. Light and dark colours are listed to cover shading. It ranks
+/// a recipe's variants on the contact sheet and never fails one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColourTarget {
+    pub colours: Vec<Oklab>,
+    /// The OKLab distance (ΔEOK) within which a pixel counts as one of the colours.
+    pub near: f64,
+    /// The share of the subject expected near the colours, from 0 to 1.
+    pub share: f64,
+    /// Colours the subject should not have, if the recipe names any.
+    pub avoid: Option<Avoid>,
+}
+
+/// A colour target's colours to avoid: the colours, their own distance, and the most of the
+/// subject allowed near them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Avoid {
+    pub colours: Vec<Oklab>,
+    pub near: f64,
+    /// The most of the subject allowed near these colours, from 0 to 1.
+    pub share: f64,
+}
+
 /// A recipe, read with [`Recipe::parse`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recipe {
@@ -203,6 +230,8 @@ pub struct Recipe {
     /// The recipe's own GPU-time budget, in place of its class's.
     pub gpu_seconds: Option<u32>,
     pub route: Route,
+    /// The colours the picture should have, if the recipe names a target.
+    pub colour_target: Option<ColourTarget>,
     hash: u64,
 }
 
@@ -397,6 +426,86 @@ fn read_code(e: &Entry) -> Result<Code, Error> {
     Ok(Code { function, params })
 }
 
+/// A number from `low` to `high`, both included.
+fn within(e: &Entry, key: &str, low: f64, high: f64) -> Result<f64, Error> {
+    let n = number(e, key)?;
+    if (low..=high).contains(&n) {
+        Ok(n)
+    } else {
+        Err(Error::at(
+            e.line,
+            format!("`{key}` must be from {low} to {high}, not {n}"),
+        ))
+    }
+}
+
+/// The colours, distance and share of a `[colour_target]` or its `avoid` table.
+fn read_colours<'t>(e: &'t Entry, at: &str) -> Result<(Vec<Oklab>, f64, f64, Fields<'t>), Error> {
+    let mut f = Fields::new(table(e, at)?, format!("`[{at}]`"), e.line);
+    let colours_entry = f.require("colours")?;
+    let Item::Array(list) = &colours_entry.item else {
+        return Err(Error::at(
+            colours_entry.line,
+            "`colours` must be an array of colours, each written { l, a, b }",
+        ));
+    };
+    if list.items.is_empty() {
+        return Err(Error::at(
+            colours_entry.line,
+            "`colours` must list at least one colour",
+        ));
+    }
+    let mut colours = Vec::new();
+    for item in &list.items {
+        let Item::Table(colour) = &item.item else {
+            return Err(Error::at(
+                item.line,
+                "a colour in `colours` must be a table, written { l, a, b } in OKLab",
+            ));
+        };
+        let mut c = Fields::new(colour, "a colour in `colours`".into(), item.line);
+        let l = within(c.require("l")?, "l", 0.0, 1.0)?;
+        let a = within(c.require("a")?, "a", -0.5, 0.5)?;
+        let b = within(c.require("b")?, "b", -0.5, 0.5)?;
+        c.finish()?;
+        colours.push(Oklab { l, a, b });
+    }
+    let near_entry = f.require("near")?;
+    let near = number(near_entry, "near")?;
+    if !(near > 0.0 && near <= 1.0) {
+        return Err(Error::at(
+            near_entry.line,
+            format!("`near` must be above 0 and at most 1, not {near}"),
+        ));
+    }
+    let share = within(f.require("share")?, "share", 0.0, 1.0)?;
+    Ok((colours, near, share, f))
+}
+
+/// `[colour_target]`, with its optional `[colour_target.avoid]`.
+fn read_colour_target(e: &Entry) -> Result<ColourTarget, Error> {
+    let (colours, near, share, mut f) = read_colours(e, "colour_target")?;
+    let avoid = match f.take("avoid") {
+        None => None,
+        Some(avoid) => {
+            let (colours, near, share, rest) = read_colours(avoid, "colour_target.avoid")?;
+            rest.finish()?;
+            Some(Avoid {
+                colours,
+                near,
+                share,
+            })
+        }
+    };
+    f.finish()?;
+    Ok(ColourTarget {
+        colours,
+        near,
+        share,
+        avoid,
+    })
+}
+
 impl Recipe {
     /// Reads a recipe. Errors name their line: a wrong format version, an unknown key, a value of
     /// the wrong kind, a slot without its value or a value without its slot.
@@ -509,6 +618,16 @@ impl Recipe {
                 ));
             }
         };
+        let colour_target = match f.take("colour_target") {
+            None => None,
+            Some(e) if kind != Kind::Image => {
+                return Err(Error::at(
+                    e.line,
+                    "only an image recipe has a `[colour_target]`",
+                ));
+            }
+            Some(e) => Some(read_colour_target(e)?),
+        };
         f.finish()?;
         Ok(Recipe {
             id: recipe_id,
@@ -520,6 +639,7 @@ impl Recipe {
             seed,
             gpu_seconds,
             route,
+            colour_target,
             hash: doc::content_hash(doc),
         })
     }

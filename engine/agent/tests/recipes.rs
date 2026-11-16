@@ -8,6 +8,7 @@
 
 use engine_agent::bible::Bible;
 use engine_agent::check::Outcome;
+use engine_agent::color::Oklab;
 use engine_agent::doc;
 use engine_agent::layers::Target;
 use engine_agent::pipeline::Pipeline;
@@ -1081,4 +1082,159 @@ fn a_code_recipes_params_have_one_written_form() {
     );
     // A model recipe has no code call.
     assert!(recipe(BOTTLE).code().is_none());
+}
+
+// ---------------------------------------------------------------------------------------------
+// A colour target (`DECISIONS.md`, 2026-11-15, "Track G, M15: a colour target on a recipe, and
+// contact sheets ranked by it", and "Track G, M15's colour target: the details")
+// ---------------------------------------------------------------------------------------------
+
+/// A colour target for the bottle: two wanted colours, and one to avoid.
+const TARGET: &str = "\n[colour_target]\n\
+    colours = [{ l = 0.55, a = 0.02, b = 0.04 }, { l = 0.35, a = 0.01, b = 0.03 }]\n\
+    near = 0.06\n\
+    share = 0.6\n\
+    \n[colour_target.avoid]\n\
+    colours = [{ l = 0.6, a = 0.12, b = 0.1 }]\n\
+    near = 0.08\n\
+    share = 0.02\n";
+
+/// The bottle with `target` after it.
+fn targeted(target: &str) -> String {
+    format!("{BOTTLE}{target}")
+}
+
+#[test]
+fn a_recipe_without_a_colour_target_has_none() {
+    assert_eq!(recipe(BOTTLE).colour_target, None);
+    assert_eq!(recipe(LAMP).colour_target, None);
+}
+
+#[test]
+fn a_colour_target_reads_its_colours_its_distance_and_its_share() {
+    let bottle = recipe(&targeted(TARGET));
+    let target = bottle.colour_target.as_ref().expect("a colour target");
+    assert_eq!(
+        target.colours,
+        [
+            Oklab {
+                l: 0.55,
+                a: 0.02,
+                b: 0.04
+            },
+            Oklab {
+                l: 0.35,
+                a: 0.01,
+                b: 0.03
+            },
+        ]
+    );
+    assert_eq!((target.near, target.share), (0.06, 0.6));
+    let avoid = target.avoid.as_ref().expect("colours to avoid");
+    assert_eq!(
+        avoid.colours,
+        [Oklab {
+            l: 0.6,
+            a: 0.12,
+            b: 0.1
+        }]
+    );
+    assert_eq!((avoid.near, avoid.share), (0.08, 0.02));
+    // The avoid list is optional, and whole numbers read as numbers.
+    let plain = recipe(&targeted(
+        "\n[colour_target]\ncolours = [{ l = 1, a = 0, b = 0 }]\nnear = 0.05\nshare = 1\n",
+    ));
+    let target = plain.colour_target.unwrap();
+    assert_eq!(target.avoid, None);
+    assert_eq!(
+        (target.colours[0].l, target.near, target.share),
+        (1.0, 0.05, 1.0)
+    );
+    // The target is part of the recipe's content.
+    assert_ne!(
+        recipe(&targeted(TARGET)).content_hash(),
+        recipe(BOTTLE).content_hash()
+    );
+}
+
+#[test]
+fn a_code_recipe_may_have_a_colour_target() {
+    let lamp = recipe(&format!("{LAMP}{TARGET}"));
+    assert!(lamp.colour_target.is_some());
+}
+
+#[test]
+fn a_colour_target_is_read_strictly() {
+    let line = |text: &str, start: &str| line_of(text, start);
+    // `near` is needed; so are the colours and the share.
+    for key in ["colours", "near", "share"] {
+        let first = TARGET
+            .lines()
+            .find(|l| l.starts_with(&format!("{key} = ")))
+            .unwrap();
+        let text = targeted(&TARGET.replacen(&format!("{first}\n"), "", 1));
+        let (at, said) = refusal(&text);
+        assert!(said.contains(&format!("needs `{key}`")), "{key}: {said}");
+        assert!(at > 0, "{key}");
+    }
+    let cases: [(&str, &str, &str); 9] = [
+        ("colours = [{", "colours = []", "at least one colour"),
+        (
+            "colours = [{",
+            "colours = [{ l = 0.5, a = 0.0 }]",
+            "needs `b`",
+        ),
+        (
+            "colours = [{",
+            "colours = [{ l = 0.5, a = 0.0, b = 0.0, c = 1.0 }]",
+            "unknown key `c`",
+        ),
+        (
+            "colours = [{",
+            "colours = [{ l = 1.5, a = 0.0, b = 0.0 }]",
+            "`l` must be from 0 to 1",
+        ),
+        (
+            "colours = [{",
+            "colours = [{ l = 0.5, a = 0.7, b = 0.0 }]",
+            "`a` must be from -0.5 to 0.5",
+        ),
+        ("colours = [{", "colours = [\"grey\"]", "must be a table"),
+        ("near = ", "near = 0.0", "`near` must be above 0"),
+        ("share = ", "share = 1.5", "`share` must be from 0 to 1"),
+        ("share = ", "share = \"most\"", "`share` must be a number"),
+    ];
+    for (start, with, want) in cases {
+        // Each case changes the wanted colours' line only, so the avoid list stays valid.
+        let text = targeted(&TARGET.replacen(
+            TARGET.lines().find(|l| l.starts_with(start)).unwrap(),
+            with,
+            1,
+        ));
+        let (at, said) = refusal(&text);
+        assert!(said.contains(want), "{with}: {said}");
+        assert_eq!(at, line(&text, with), "{with}");
+    }
+    // The avoid list is read the same way.
+    let text = targeted(&TARGET.replace("share = 0.02", "share = -0.1"));
+    let (_, said) = refusal(&text);
+    assert!(said.contains("`share` must be from 0 to 1"), "{said}");
+    let text = targeted(&format!("{TARGET}extra = 1\n"));
+    let (at, said) = refusal(&text);
+    assert!(said.contains("unknown key `extra`"), "{said}");
+    assert_eq!(at, line(&text, "extra = 1"));
+    let text = targeted(&TARGET.replace("near = 0.06", "near = 0.06\nwant = 1"));
+    let (_, said) = refusal(&text);
+    assert!(said.contains("unknown key `want`"), "{said}");
+}
+
+#[test]
+fn only_a_picture_has_a_colour_target() {
+    let text = format!("{CHIME}{TARGET}");
+    let (at, said) = refusal(&text);
+    assert!(
+        said.contains("only an image recipe has a `[colour_target]`"),
+        "{said}"
+    );
+    assert_eq!(at, line_of(&text, "[colour_target]"));
 }
