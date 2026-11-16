@@ -2470,7 +2470,7 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 - **A walker bound for a place on another map** walks to the door that leads straight onto a map that has the place, or, from an inside, to the door out; opens it if it is closed, taking the opening act's time; goes through, to stand at the cell on the other side (`Standing::cross`), in the place marked there; and walks on there from that moment. If it has come into the place it was going to, the leg is done. `Ground::has_place(place)` and `path_to_cell(from, cell, taken)` serve it.
 - **Mine, not asked:** a way between two insides goes out of the first and in at the second, two doors at most; the door's state is the building's door on the map outside; a walker opening a door between maps isn't seen doing the act.
 
-**Not built yet:** sight and sound through a door between maps; walking up to someone on another map.
+**Not built yet:** walking up to someone on another map. Sight and sound through a door between maps: below.
 
 **Tests** (`tests/maps.rs`, 3 more, 8): a building whose inside is another map linking the two, and a link refused for a missing map or entrance; a walker going in through the open door, standing just inside in the inn, and through the closed one opening it on the way, taking two seconds longer, the door open after; and a walker going out by the door it came in by. The first two did not build before the code; the last was written after it and checked by switching off going out: it failed, and passes with it on. The first run of the closed door's case found a fault of mine, the opening time thrown away each step while bound for a door between maps; fixed.
 
@@ -2479,6 +2479,18 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 **Decided** Nov 15 (`DECISIONS.md`, "what a trip costs on a map": its links plus its walk); across maps, mine. `Census::route(map, place)` gives the doors to go through: none if the place is on that map, one straight onto a map that has it, or, from an inside, out and in at another (two doors at most). `Census::walk_to(standing, place)` adds up the walk along it on each map: to the cell a door is reached from (`Ground::walk_to_cell`, from fields worked out when the doors are linked), through, and on. `decide` weighs a trip with it, so a place on another map is a trip again; `walk` chooses its door by the same route.
 
 **Tests** (`tests/maps.rs`, 1 more, 9): the walk to the inn from the yard is the walk to the cell in front of its door; the walk out from inside is the walk to the entrance; the routes one door each way and none on the same map. It did not build before the code.
+
+## The walkable village, map build 5: seeing and hearing through a door between maps (`senses`, `events`, `standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`: a closed door is heard through and not seen through; through an open one the eyes see "as far as the eyes reach, through the doorway", onto the other map too). How is mine:
+
+- **`Census::sees(who, (map, spot))`:** on `who`'s own map, as the ground sees. On the map a door joins to its own, only if that door is open: the far map is laid against the doorway, its way out turned to carry on the near map's way in (`Doorway`), and the spot is seen if it is within the eyes' width and reach (`Ground::in_view`), the line to it crosses the threshold within the doorway, and nothing is in the way on either map. Perceiving uses it for those on another map, so one in the yard looking in at the inn's open door perceives one inside, and the other way.
+- **`Census::heard_through(hearer, (map, spot))`:** how far a sound on the other map is by way of the door (from the sound to the cell inside it, a tile through, and from the cell outside to the hearer), and whether the way is clear (the door open, nothing in the way either side). `hear` gives it the sound's whole reach if clear and its through-walls reach if not; the hearer turns to the door (`Census::doorway`).
+- **A link knows its doors' sides** (`Link::sides`).
+
+**Not built:** an event at a spot (the wolf's attack, a fire) seen through a door between maps; only acts between two, through perceiving, are.
+
+**Tests** (`tests/maps.rs`, 4 more, 13): seeing in and out through the open door, not through the shut one, not looking away, not past the doorway's side, and on the same map as the ground; a sound's way through the door and whether it is clear; one in the yard and one in the inn perceiving each other through the open door and not the shut one; and a brawl in the inn heard in the yard through the shut door at six tiles, not at fourteen, the hearer turning to the door. The first two did not build before the code and the last two failed before it.
 
 ## Open
 

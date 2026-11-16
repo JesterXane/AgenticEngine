@@ -809,34 +809,54 @@ pub fn hear(
                 let Some(spot) = event.spot else {
                     continue;
                 };
-                // Heard on its own map; through a door between maps comes later.
                 let Some(ground) = census.ground_of(standing.map()) else {
                     continue;
                 };
-                if event.spot_map != standing.map()
-                    || event.passes_by(entity)
-                    || event.reaches(
-                        whereabouts.0,
-                        Some(&*standing),
-                        asleep,
-                        percepts,
-                        Some(ground),
-                    )
-                {
-                    continue;
-                }
-                let at = standing.at();
-                let (across, down) = (spot.0 - at.0, spot.1 - at.1);
-                let far = engine_core::math::sqrt(f64::from(across * across + down * down)) as f32;
-                let reach = if ground.clear_between(at, spot) {
-                    carries.tiles
+                // On another map, heard through the door between them, if one joins them, and
+                // turned to that door (map build 5).
+                if event.spot_map != standing.map() {
+                    let Some((far, clear)) = census.heard_through(standing, (event.spot_map, spot))
+                    else {
+                        continue;
+                    };
+                    let reach = if clear {
+                        carries.tiles
+                    } else {
+                        carries.through_walls
+                    };
+                    if event.passes_by(entity) || far > reach {
+                        continue;
+                    }
+                    let at = standing.at();
+                    if let Some(door) = census.doorway(standing.map(), event.spot_map) {
+                        standing.face((door.0 - at.0, door.1 - at.1));
+                    }
                 } else {
-                    carries.through_walls
-                };
-                if far > reach {
-                    continue;
+                    if event.passes_by(entity)
+                        || event.reaches(
+                            whereabouts.0,
+                            Some(&*standing),
+                            asleep,
+                            percepts,
+                            Some(ground),
+                        )
+                    {
+                        continue;
+                    }
+                    let at = standing.at();
+                    let (across, down) = (spot.0 - at.0, spot.1 - at.1);
+                    let far =
+                        engine_core::math::sqrt(f64::from(across * across + down * down)) as f32;
+                    let reach = if ground.clear_between(at, spot) {
+                        carries.tiles
+                    } else {
+                        carries.through_walls
+                    };
+                    if far > reach {
+                        continue;
+                    }
+                    standing.face((across, down));
                 }
-                standing.face((across, down));
                 if asleep && !roused {
                     commands.signal(entity, Roused);
                     roused = true;

@@ -29,6 +29,8 @@ use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::places::Whereabouts;
 use crate::relationships::Relationships;
 use crate::standing::{DoorOf, Ground, Link, Standing};
+use engine_core::math::sqrt;
+use engine_map::Side;
 
 /// The set the perception and event systems go in, for `in_set`, `after` and `before`.
 pub const SENSES_SET: &str = "minds.senses";
@@ -321,6 +323,99 @@ impl Census {
             .iter()
             .position(|link| link.outside.0 == outside && has(link.inside.0))?;
         Some(vec![out, into])
+    }
+
+    /// The door between two maps, if one joins them: its place among the links.
+    fn link_between(&self, a: u8, b: u8) -> Option<&Link> {
+        self.links.iter().find(|link| {
+            (link.outside.0, link.inside.0) == (a, b) || (link.outside.0, link.inside.0) == (b, a)
+        })
+    }
+
+    /// Whether a link's door is open: the building's door on the map outside.
+    fn link_open(&self, link: &Link) -> bool {
+        self.ground_of(link.outside.0)
+            .and_then(|ground| ground.door_open(&link.building))
+            == Some(true)
+    }
+
+    /// Whether `who` sees a spot on a map (map build 5): on its own map as its ground sees it;
+    /// on the map a door joins to its own, only through that door, open, as far as its eyes
+    /// reach (decided Nov 15, "how far one sees through an open one": as through any opening).
+    /// The far map is laid against the doorway, its way out turned to the near map's way in;
+    /// the line from `who` to the spot must pass through the doorway, with nothing in the way
+    /// on either side (mine).
+    pub fn sees(&self, who: &Standing, (map, at): (u8, (f32, f32))) -> bool {
+        if map == who.map() {
+            return self
+                .ground_of(map)
+                .is_some_and(|ground| ground.sees(who, at));
+        }
+        let Some(link) = self.link_between(who.map(), map) else {
+            return false;
+        };
+        if !self.link_open(link) {
+            return false;
+        }
+        let (Some(near), Some(far)) = (self.ground_of(who.map()), self.ground_of(map)) else {
+            return false;
+        };
+        let door = Doorway::of(link, who.map());
+        // The spot as the near map would have it.
+        let seen = door.to_near(at);
+        if !near.in_view(who, seen) {
+            return false;
+        }
+        // Where the line crosses the threshold: within the doorway, and between them.
+        let (vx, vy) = who.at();
+        let (dx, dy) = door.near_out;
+        let along =
+            |p: (f32, f32)| (p.0 - door.near_threshold.0) * dx + (p.1 - door.near_threshold.1) * dy;
+        let (from, to) = (along((vx, vy)), along(seen));
+        if from * to >= 0.0 {
+            return false;
+        }
+        let share = from / (from - to);
+        let cross = (vx + (seen.0 - vx) * share, vy + (seen.1 - vy) * share);
+        let aside =
+            (cross.0 - door.near_threshold.0) * -dy + (cross.1 - door.near_threshold.1) * dx;
+        if aside.abs() > 0.5 {
+            return false;
+        }
+        near.clear_between(who.at(), cross) && far.clear_between(door.to_far(cross), at)
+    }
+
+    /// For a sound on another map than the hearer's, joined to it by a door (map build 5): how
+    /// far it is through the door (from the sound to the cell inside the door on its map, a
+    /// tile through, and from the cell outside it to the hearer), and whether the way is clear,
+    /// the door open and nothing in the way on either side; nothing on the hearer's own map or
+    /// one no door joins. A closed door is heard through as a wall (decided Nov 15).
+    pub fn heard_through(
+        &self,
+        hearer: &Standing,
+        (map, at): (u8, (f32, f32)),
+    ) -> Option<(f32, bool)> {
+        if map == hearer.map() {
+            return None;
+        }
+        let link = self.link_between(hearer.map(), map)?;
+        let door = Doorway::of(link, hearer.map());
+        let (near, far) = (self.ground_of(hearer.map())?, self.ground_of(map)?);
+        let length = |a: (f32, f32), b: (f32, f32)| {
+            let (x, y) = (b.0 - a.0, b.1 - a.1);
+            sqrt(f64::from(x * x + y * y)) as f32
+        };
+        let distance = length(at, door.far_cell) + 1.0 + length(door.near_cell, hearer.at());
+        let clear = self.link_open(link)
+            && far.clear_between(at, door.far_cell)
+            && near.clear_between(door.near_cell, hearer.at());
+        Some((distance, clear))
+    }
+
+    /// The middle of the cell by the door to map `to`, on map `from`: where one on `from` hears a
+    /// sound through it come from.
+    pub fn doorway(&self, from: u8, to: u8) -> Option<(f32, f32)> {
+        Some(Doorway::of(self.link_between(from, to)?, from).near_cell)
     }
 
     /// How far one standing at `standing` walks to the nearest open cell of a place, in tiles,
@@ -634,8 +729,13 @@ pub fn perceive(census: Res<Census>, numbers: Res<EntityNumbers>, mut npcs: Quer
                     .iter()
                     .zip(&census.stands)
                     .filter(|(present, stands)| match eyes {
+                        // On another map, through a door between them (map build 5).
                         Some((ground, standing)) => stands.is_some_and(|stands| {
-                            stands.map() == standing.map() && ground.sees(standing, stands.at())
+                            if stands.map() == standing.map() {
+                                ground.sees(standing, stands.at())
+                            } else {
+                                census.sees(standing, (stands.map(), stands.at()))
+                            }
                         }),
                         None => present.region == region,
                     })
@@ -673,4 +773,91 @@ pub fn perceive(census: Res<Census>, numbers: Res<EntityNumbers>, mut npcs: Quer
             }
         },
     );
+}
+
+/// A door between maps as one side of it sees it: the near map is the looker's.
+struct Doorway {
+    /// The middle of the cell by the door on each map.
+    near_cell: (f32, f32),
+    far_cell: (f32, f32),
+    /// The middle of the threshold, on the near map, and the way out of the near cell across it.
+    near_threshold: (f32, f32),
+    near_out: (f32, f32),
+    /// The same on the far map.
+    far_threshold: (f32, f32),
+    far_out: (f32, f32),
+}
+
+/// A side as the way out across it.
+fn way(side: Side) -> (f32, f32) {
+    match side {
+        Side::North => (0.0, -1.0),
+        Side::East => (1.0, 0.0),
+        Side::South => (0.0, 1.0),
+        Side::West => (-1.0, 0.0),
+    }
+}
+
+impl Doorway {
+    /// The door of `link` as seen from map `near`.
+    fn of(link: &Link, near: u8) -> Doorway {
+        let middle = |cell: (u32, u32)| (cell.0 as f32 + 0.5, cell.1 as f32 + 0.5);
+        // On the map outside, the cell outside the door is crossed into going out of the
+        // building; on the inside's map, the entrance is crossed out of.
+        let out_a = way(link.sides.0);
+        let out_b = way(link.sides.1);
+        let cell_a = middle(link.outside.1);
+        let cell_b = middle(link.inside.1);
+        // Going in from outside crosses against the building's way out; the threshold is half a
+        // cell from each cell, towards the other.
+        let a = (
+            cell_a,
+            (cell_a.0 - out_a.0 * 0.5, cell_a.1 - out_a.1 * 0.5),
+            (-out_a.0, -out_a.1),
+        );
+        let b = (
+            cell_b,
+            (cell_b.0 + out_b.0 * 0.5, cell_b.1 + out_b.1 * 0.5),
+            out_b,
+        );
+        let (n, f) = if link.outside.0 == near {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        Doorway {
+            near_cell: n.0,
+            near_threshold: n.1,
+            near_out: n.2,
+            far_cell: f.0,
+            far_threshold: f.1,
+            far_out: f.2,
+        }
+    }
+
+    /// A spot on the far map as the near map would have it: the far map laid against the
+    /// doorway, its way across turned to carry on the near map's.
+    fn to_near(&self, at: (f32, f32)) -> (f32, f32) {
+        // Crossing from near to far goes along near_out, and on the far map along -far_out.
+        let from = (-self.far_out.0, -self.far_out.1);
+        let to = self.near_out;
+        let (c, s) = (from.0 * to.0 + from.1 * to.1, from.0 * to.1 - from.1 * to.0);
+        let (x, y) = (at.0 - self.far_threshold.0, at.1 - self.far_threshold.1);
+        (
+            self.near_threshold.0 + c * x - s * y,
+            self.near_threshold.1 + s * x + c * y,
+        )
+    }
+
+    /// A spot on the near map as the far map would have it.
+    fn to_far(&self, at: (f32, f32)) -> (f32, f32) {
+        let from = self.near_out;
+        let to = (-self.far_out.0, -self.far_out.1);
+        let (c, s) = (from.0 * to.0 + from.1 * to.1, from.0 * to.1 - from.1 * to.0);
+        let (x, y) = (at.0 - self.near_threshold.0, at.1 - self.near_threshold.1);
+        (
+            self.far_threshold.0 + c * x - s * y,
+            self.far_threshold.1 + s * x + c * y,
+        )
+    }
 }

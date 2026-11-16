@@ -271,6 +271,7 @@ fn a_loud_thing_on_one_map_is_not_heard_on_another_yet() {
 // --- crossing between maps by a door (map build 5; `docs/design/minds-village-map.md`, "Map
 // build 5, the rest", step 5) ---
 
+use engine_map::Side;
 use engine_minds::decisions::{Doing, Intent, Outcome, finish_on_time};
 use engine_minds::feelings::GameTime;
 use engine_minds::standing::{Link, link_maps};
@@ -298,6 +299,7 @@ fn a_building_whose_inside_is_another_map_links_the_two() {
             building: "inn".into(),
             outside: (OUTSIDE, (9, 7)),
             inside: (INSIDE, (4, 6)),
+            sides: (Side::South, Side::South),
         }]
     );
     // A building whose inside's map isn't given, or a map without an entrance, is refused.
@@ -472,4 +474,142 @@ fn the_walk_to_a_place_on_another_map_goes_by_its_door() {
     assert_eq!(census.route(OUTSIDE, INN), Some(vec![0]));
     assert_eq!(census.route(INSIDE, YARD), Some(vec![0]));
     assert_eq!(census.route(OUTSIDE, YARD), Some(vec![]));
+}
+
+// --- seeing and hearing through a door between maps (decided Nov 15, `DECISIONS.md`: a closed
+// door is heard through and not seen through; through an open one the eyes see as far as they
+// reach, onto the other map too) ---
+
+fn linked_census(open: bool) -> Census {
+    let (grounds, links) = linked();
+    let mut census = Census::with_maps(grounds, links);
+    census
+        .ground_of_mut(OUTSIDE)
+        .unwrap()
+        .set_door_open("inn", open);
+    census
+}
+
+#[test]
+fn through_an_open_door_one_sees_onto_the_other_map() {
+    let census = linked_census(true);
+    // In the yard two cells south of the cell in front of the inn's door, looking north at it.
+    let looking_in = Standing::new((9.5, 9.5), (0.0, -1.0));
+    // In the room, three cells in from the entrance and one to the east.
+    let within = (INSIDE, (5.5, 3.5));
+    assert!(census.sees(&looking_in, within));
+    // Not through a closed door; not looking away; not far past the eyes' reach.
+    assert!(!linked_census(false).sees(&looking_in, within));
+    let looking_away = Standing::new((9.5, 9.5), (0.0, 1.0));
+    assert!(!census.sees(&looking_away, within));
+    // From inside, looking out through the open door at someone in the yard.
+    let looking_out = Standing::on(INSIDE, (4.5, 5.5), (0.0, 1.0));
+    assert!(census.sees(&looking_out, (OUTSIDE, (9.5, 9.5))));
+    assert!(!linked_census(false).sees(&looking_out, (OUTSIDE, (9.5, 9.5))));
+    // Not through the inn's wall, beside the door: off to the side of the doorway.
+    let beside = Standing::new((5.5, 7.5), (1.0, 0.0));
+    assert!(!census.sees(&beside, within));
+    // On the same map the census sees as the ground does.
+    assert!(census.sees(&looking_in, (OUTSIDE, (9.5, 8.5))));
+}
+
+#[test]
+fn a_loud_thing_is_heard_through_a_door_between_maps() {
+    let census = linked_census(false);
+    let spot = (INSIDE, (5.5, 3.5));
+    // From the sound to the entrance, a cell through the door, and on to the hearer.
+    let near = Standing::new((9.5, 9.5), (-1.0, 0.0));
+    let (far, clear) = census.heard_through(&near, spot).unwrap();
+    assert!(
+        (far - (10.0_f32.sqrt() + 1.0 + 2.0)).abs() < 1.0e-3,
+        "{far}"
+    );
+    assert!(!clear, "the door is shut");
+    // Through the open door, with nothing in the way either side, it is clear.
+    let (_, clear) = linked_census(true).heard_through(&near, spot).unwrap();
+    assert!(clear);
+    // From the same map it is no business of this.
+    assert!(
+        census
+            .heard_through(&Standing::on(INSIDE, (1.5, 1.5), (1.0, 0.0)), spot)
+            .is_none()
+    );
+}
+
+#[test]
+fn one_in_the_yard_perceives_one_in_the_inn_through_its_open_door() {
+    let census = |open: bool| linked_census(open);
+    for open in [true, false] {
+        let mut world = World::new();
+        world.insert_resource(numbers());
+        world.insert_resource(census(open));
+        let mut schedule = Schedule::new();
+        schedule.add(take_census.in_set(SENSES_SET));
+        schedule.add(perceive.in_set(SENSES_SET).after("take_census"));
+        schedule.build(&mut world).unwrap();
+        let ada = npc(&mut world, 2, YARD, Standing::new((9.5, 9.5), (0.0, -1.0)));
+        let bob = npc(
+            &mut world,
+            3,
+            INN,
+            Standing::on(INSIDE, (5.5, 3.5), (0.0, 1.0)),
+        );
+        schedule.run(&mut world);
+        assert_eq!(seen_by(&world, ada).contains(&bob), open, "open: {open}");
+        assert_eq!(seen_by(&world, bob).contains(&ada), open, "open: {open}");
+    }
+}
+
+#[test]
+fn a_brawl_in_the_inn_is_heard_in_the_yard_through_its_shut_door() {
+    use engine_minds::data::FeelingsSchema;
+    use engine_minds::events::{EventKindId, EventKinds, Happened, hear, witness};
+    use engine_minds::feelings::{GameTime, Moods, SettledAt};
+    let feelings = FeelingsSchema::parse(
+        r#"{ "drives": [ { "name": "fed", "rate_per_second": 0 } ],
+             "moods": [ { "name": "afraid", "rate_per_second": 0 } ], "traits": [] }"#,
+    )
+    .unwrap();
+    let kinds = EventKinds::parse(
+        r#"{ "events": [ { "name": "brawl", "moods": { "afraid": 0.4 },
+                           "loud": { "tiles": 20, "through_walls": 12 } } ] }"#,
+        &feelings,
+    )
+    .unwrap();
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(kinds);
+    world.insert_resource(feelings);
+    world.insert_resource(numbers());
+    world.insert_resource(geography());
+    world.insert_resource(linked_census(false));
+    let mut schedule = Schedule::new();
+    schedule.add(witness.in_set(SENSES_SET));
+    schedule.add(hear.in_set(SENSES_SET).after("witness"));
+    schedule.build(&mut world).unwrap();
+    let listener = |world: &mut World, at: (f32, f32)| {
+        world.spawn((
+            Whereabouts(YARD),
+            Standing::new(at, (-1.0, 0.0)),
+            Percepts::default(),
+            Moods::default(),
+            SettledAt(0.0),
+        ))
+    };
+    // About six tiles by way of the door; and about fourteen, past the twelve a shut door lets a
+    // sound carry.
+    let near = listener(&mut world, (9.5, 9.5));
+    let far = listener(&mut world, (19.5, 9.5));
+    world.send_message(Happened::of_kind(EventKindId(0), INN).at_spot_on(INSIDE, (5.5, 3.5)));
+    world.resource_mut::<GameTime>().unwrap().seconds = 1.0;
+    schedule.run(&mut world);
+    let afraid = |world: &World, who: Entity| world.get::<Moods>(who).unwrap().get(0);
+    assert!(
+        (afraid(&world, near) - 0.2).abs() < 1.0e-4,
+        "{}",
+        afraid(&world, near)
+    );
+    assert_eq!(afraid(&world, far), 0.0);
+    // It turns to the door the sound came through.
+    assert_eq!(world.get::<Standing>(near).unwrap().facing(), (0.0, -1.0));
 }

@@ -773,9 +773,15 @@ impl Ground {
     }
 
     fn sees_spot(&self, who: &Standing, what: (f32, f32)) -> bool {
+        self.in_view(who, what) && self.clear_between(who.at, what)
+    }
+
+    /// Whether a spot is within `who`'s eyes, as far as their width, reach and nearness go,
+    /// whatever stands between: for a look through a door between maps.
+    pub fn in_view(&self, who: &Standing, what: (f32, f32)) -> bool {
         let (across, down) = (what.0 - who.at.0, what.1 - who.at.1);
         let far = sqrt(f64::from(across * across + down * down)) as f32;
-        let in_view = if far <= self.eyes.near {
+        if far <= self.eyes.near {
             true
         } else if far <= self.eyes.reach {
             // The angle between the way it faces and the way to the spot.
@@ -784,8 +790,7 @@ impl Ground {
             turn <= self.eyes.degrees / 2.0
         } else {
             false
-        };
-        in_view && self.clear_between(who.at, what)
+        }
     }
 
     /// Whether `who` can see a thing that covers `size` cells from the cell `at`: its nearest
@@ -850,6 +855,9 @@ pub struct Link {
     pub building: String,
     pub outside: (u8, (u32, u32)),
     pub inside: (u8, (u32, u32)),
+    /// The side the building's door is in, on the map outside, and the side the inside's
+    /// entrance is gone out by: the ways out on each map.
+    pub sides: (Side, Side),
 }
 
 /// The grounds of a world's maps, given by name in their order, and the doors between them
@@ -905,6 +913,7 @@ pub fn link_maps(
                 building: thing.name.clone(),
                 outside: (here as u8, outside),
                 inside: (there as u8, entrance.at),
+                sides: (door.side, entrance.side),
             });
         }
     }
