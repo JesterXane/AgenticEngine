@@ -43,14 +43,14 @@ const EYES: Eyes = Eyes {
 
 /// Twenty cells by ten of grass, the yard, with the inn, eight by six at cells 6 to 13, rows 1
 /// to 6, its inside on the map "inn" and its door in its south side.
-fn yard() -> Ground {
+fn yard_map() -> Map {
     let rows = |row: &str| {
         (0..10)
             .map(|_| format!("\"{row}\""))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let map = Map::parse(&format!(
+    Map::parse(&format!(
         r#"{{ "tile": 32,
              "grounds": [ {{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }} ],
              "ground": [{}],
@@ -61,15 +61,18 @@ fn yard() -> Ground {
         rows(&"g".repeat(20)),
         rows(&"y".repeat(20))
     ))
-    .unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let mut ground = Ground::from_map(&map, &geography(), EYES).unwrap();
+    .unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+fn yard() -> Ground {
+    let mut ground = Ground::from_map(&yard_map(), &geography(), EYES).unwrap();
     ground.set_speed(2.0).unwrap();
     ground
 }
 
 /// The inn's room: ten cells by eight of floor inside a wall a cell thick, all of it the inn,
 /// with a pillar at cell 4 of row 4 and its entrance at cell 4 of row 6, gone out by the south.
-fn room() -> Ground {
+fn room_map() -> Map {
     let ground = [
         "wwwwwwwwww",
         "wffffffffw",
@@ -87,7 +90,7 @@ fn room() -> Ground {
             .join(", ")
     };
     let area: Vec<&str> = (0..8).map(|_| "iiiiiiiiii").collect();
-    let map = Map::parse(&format!(
+    Map::parse(&format!(
         r#"{{ "tile": 32,
              "grounds": [ {{ "name": "floor", "letter": "f", "walk": true, "rank": 0 }},
                           {{ "name": "wall", "letter": "w", "walk": false, "rank": 1,
@@ -101,8 +104,11 @@ fn room() -> Ground {
         rows(&ground),
         rows(&area)
     ))
-    .unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let mut ground = Ground::from_map(&map, &geography(), EYES).unwrap();
+    .unwrap_or_else(|errors| panic!("{errors:#?}"))
+}
+
+fn room() -> Ground {
+    let mut ground = Ground::from_map(&room_map(), &geography(), EYES).unwrap();
     ground.set_speed(2.0).unwrap();
     ground
 }
@@ -260,4 +266,174 @@ fn a_loud_thing_on_one_map_is_not_heard_on_another_yet() {
     let afraid = |world: &World, who: Entity| world.get::<Moods>(who).unwrap().get(0);
     assert!((afraid(&world, inside) - 0.2).abs() < 1.0e-4);
     assert_eq!(afraid(&world, outside), 0.0);
+}
+
+// --- crossing between maps by a door (map build 5; `docs/design/minds-village-map.md`, "Map
+// build 5, the rest", step 5) ---
+
+use engine_minds::decisions::{Doing, Intent, Outcome, finish_on_time};
+use engine_minds::feelings::GameTime;
+use engine_minds::standing::{Link, link_maps};
+use engine_minds::walking::{Walking, walk};
+
+/// The yard and the inn's room, linked: their grounds and the link by the inn's door.
+fn linked() -> (Vec<Ground>, Vec<Link>) {
+    let (yard, room) = (yard_map(), room_map());
+    let (mut grounds, links) =
+        link_maps(&[("village", &yard), ("inn", &room)], &geography(), EYES).unwrap();
+    for ground in &mut grounds {
+        ground.set_speed(2.0).unwrap();
+    }
+    (grounds, links)
+}
+
+#[test]
+fn a_building_whose_inside_is_another_map_links_the_two() {
+    let (grounds, links) = linked();
+    assert_eq!(grounds.len(), 2);
+    // The inn's door is in its south side three along: from cell 9 of row 6, out to row 7.
+    assert_eq!(
+        links,
+        vec![Link {
+            building: "inn".into(),
+            outside: (OUTSIDE, (9, 7)),
+            inside: (INSIDE, (4, 6)),
+        }]
+    );
+    // A building whose inside's map isn't given, or a map without an entrance, is refused.
+    let (yard, room) = (yard_map(), room_map());
+    assert!(link_maps(&[("village", &yard)], &geography(), EYES).is_err());
+    let doorless = Map::parse(&room.to_text().replace(
+        ",\n  \"entrance\": { \"at\": [4, 6], \"side\": \"south\" }",
+        "",
+    ))
+    .unwrap();
+    assert!(
+        link_maps(
+            &[("village", &yard), ("inn", &doorless)],
+            &geography(),
+            EYES
+        )
+        .is_err()
+    );
+}
+
+fn walking_world(open: bool) -> (World, Schedule) {
+    use engine_minds::affordances::Affordances;
+    use engine_minds::data::FeelingsSchema;
+    let feelings = FeelingsSchema::parse(
+        r#"{ "drives": [ { "name": "fed", "rate_per_second": 0 } ], "moods": [], "traits": [] }"#,
+    )
+    .unwrap();
+    let schema = WorldSchema::parse(
+        r#"{ "kinds": [ { "name": "npc", "max": 4 }, { "name": "door", "max": 4 } ] }"#,
+    )
+    .unwrap();
+    let acts = Affordances::parse(
+        r#"{ "affordances": [ { "action": "open_door", "offered_by": "door", "seconds": 2,
+                                "door": "open" } ] }"#,
+        &schema,
+        &feelings,
+    )
+    .unwrap();
+    let (grounds, links) = linked();
+    let mut census = Census::with_maps(grounds, links);
+    census
+        .ground_of_mut(OUTSIDE)
+        .unwrap()
+        .set_door_open("inn", open);
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(census);
+    world.insert_resource(acts);
+    let decisions = engine_minds::Part::Decisions.set_name();
+    let mut schedule = Schedule::new();
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(walk.in_set(decisions).after("take_census"));
+    schedule.add(finish_on_time.in_set(decisions).after("walk"));
+    schedule.build(&mut world).unwrap();
+    (world, schedule)
+}
+
+/// A walker in the yard west of the inn, setting off for the inn at game time 0.
+fn to_the_inn(world: &mut World) -> Entity {
+    let entity = world.spawn((
+        Whereabouts(YARD),
+        Standing::new((2.5, 8.5), (1.0, 0.0)),
+        Walking::default(),
+    ));
+    world.insert(
+        entity,
+        Intent::new(Doing::Going {
+            to: INN,
+            next: INN,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    );
+    entity
+}
+
+/// Plays a step a tenth of a second until the walker is there, or `seconds` pass.
+fn arrives(
+    world: &mut World,
+    schedule: &mut Schedule,
+    walker: Entity,
+    seconds: f64,
+) -> Option<f64> {
+    for step in 1..=(seconds * 10.0) as u32 {
+        let now = f64::from(step) / 10.0;
+        world.resource_mut::<GameTime>().unwrap().seconds = now;
+        schedule.run(world);
+        if world.get::<Intent>(walker).unwrap().outcome() == Some(Outcome::Done) {
+            return Some(now);
+        }
+    }
+    None
+}
+
+#[test]
+fn a_walker_goes_through_the_door_onto_the_other_map() {
+    let (mut world, mut schedule) = walking_world(true);
+    let walker = to_the_inn(&mut world);
+    let open = arrives(&mut world, &mut schedule, walker, 30.0).expect("it gets in");
+    let standing = *world.get::<Standing>(walker).unwrap();
+    assert_eq!(standing.map(), INSIDE);
+    assert_eq!(world.get::<Whereabouts>(walker), Some(&Whereabouts(INN)));
+    // Just inside, at the entrance.
+    assert_eq!(standing.at(), (4.5, 6.5));
+    // Through the closed door it opens it on the way, which takes the act's two seconds.
+    let (mut world, mut schedule) = walking_world(false);
+    let walker = to_the_inn(&mut world);
+    let shut = arrives(&mut world, &mut schedule, walker, 30.0).expect("it gets in");
+    assert!((shut - open - 2.0).abs() < 0.25, "{open} then {shut}");
+    let census = world.resource::<Census>().unwrap();
+    assert_eq!(
+        census.ground_of(OUTSIDE).unwrap().door_open("inn"),
+        Some(true)
+    );
+}
+
+#[test]
+fn a_walker_goes_out_by_the_door_it_came_in_by() {
+    let (mut world, mut schedule) = walking_world(true);
+    let walker = world.spawn((
+        Whereabouts(INN),
+        Standing::on(INSIDE, (7.5, 2.5), (0.0, 1.0)),
+        Walking::default(),
+    ));
+    world.insert(
+        walker,
+        Intent::new(Doing::Going {
+            to: YARD,
+            next: YARD,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    );
+    arrives(&mut world, &mut schedule, walker, 30.0).expect("it gets out");
+    let standing = *world.get::<Standing>(walker).unwrap();
+    assert_eq!(standing.map(), OUTSIDE);
+    assert_eq!(standing.at(), (9.5, 7.5), "in front of the inn's door");
+    assert_eq!(world.get::<Whereabouts>(walker), Some(&Whereabouts(YARD)));
 }

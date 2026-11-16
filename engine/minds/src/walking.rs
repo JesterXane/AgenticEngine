@@ -39,6 +39,8 @@ pub struct Walking {
     moved_at: f64,
     /// The game time it reached a closed door on its way and began opening it, if it is.
     opening: Option<f64>,
+    /// The door between maps it is walking to, to go through, by its place among the links.
+    crossing: Option<usize>,
 }
 
 impl Component for Walking {}
@@ -93,6 +95,7 @@ impl Walking {
         self.up_to = None;
         self.travelled = 0.0;
         self.opening = None;
+        self.crossing = None;
     }
 
     /// The first closed door on the way: how far along the way it is reached (the start of the
@@ -127,7 +130,10 @@ fn through_doors(
     opening_seconds: f64,
 ) -> (f32, Option<String>) {
     let Some((at, building)) = walking.closed_door(ground) else {
-        walking.opening = None;
+        // Not opening a door on the way; one between maps is opened where it is reached.
+        if walking.crossing.is_none() {
+            walking.opening = None;
+        }
         return (far, None);
     };
     if far < at {
@@ -277,15 +283,42 @@ pub fn walk(
             walking.clear();
             return;
         };
-        // A new leg: find its way, or fail it.
+        // A new leg: find its way, or fail it. A place on another map is gone to by a door
+        // between maps: walk to it, go through, and walk on there (map build 5).
         if walking.to != Some(next) || walking.way.is_empty() {
-            match ground.path_to(standing.at(), next, &others(&taken, entity, map)) {
+            let crossing = if ground.has_place(next) {
+                None
+            } else {
+                match door_towards(census_now, map, next) {
+                    Some(link) => Some(link),
+                    None => {
+                        walking.clear();
+                        intent.report(Outcome::Failed);
+                        return;
+                    }
+                }
+            };
+            let avoid = others(&taken, entity, map);
+            let way = match crossing {
+                None => ground.path_to(standing.at(), next, &avoid),
+                Some(link) => {
+                    let link = &census_now.links()[link];
+                    let near = if link.outside.0 == map {
+                        link.outside.1
+                    } else {
+                        link.inside.1
+                    };
+                    ground.path_to_cell(standing.at(), near, &avoid)
+                }
+            };
+            match way {
                 Some(way) => {
                     if let Some(&end) = way.last() {
                         taken.push((entity, map, cell(end)));
                     }
                     walking.to = Some(next);
                     walking.way = way;
+                    walking.crossing = crossing;
                 }
                 None => {
                     walking.clear();
@@ -312,6 +345,50 @@ pub fn walk(
         let (point, direction) = walking.along(far);
         standing.stand(point);
         standing.face(direction);
+        if far >= walking.length()
+            && let Some(index) = walking.crossing
+        {
+            // At the door between maps: open it if it is shut, taking the opening act's time,
+            // then go through onto the other map and walk on from there.
+            let link = &census_now.links()[index];
+            let (outside_map, building) = (link.outside.0, link.building.as_str());
+            let shut = census_now
+                .ground_of(outside_map)
+                .and_then(|ground| ground.door_open(building))
+                == Some(false);
+            if shut {
+                let began = *walking.opening.get_or_insert(now);
+                if now - began < opening_seconds {
+                    return;
+                }
+                to_open.push((outside_map, building.to_owned()));
+            }
+            let (to_map, to_cell) = if link.outside.0 == map {
+                link.inside
+            } else {
+                link.outside
+            };
+            let spot = (to_cell.0 as f32 + 0.5, to_cell.1 as f32 + 0.5);
+            standing.cross(to_map, spot);
+            if let Some(place) = census_now
+                .ground_of(to_map)
+                .and_then(|ground| ground.place_at(spot))
+            {
+                whereabouts.0 = place;
+            }
+            // The walk on the other map starts from here and now.
+            intent.put_off((now - since).max(0.0));
+            walking.clear();
+            walking.to = Some(next);
+            if census_now
+                .ground_of(to_map)
+                .is_some_and(|ground| ground.place_at(spot) == Some(next))
+            {
+                whereabouts.0 = next;
+                intent.report(Outcome::Done);
+            }
+            return;
+        }
         if far >= walking.length() {
             whereabouts.0 = next;
             walking.clear();
@@ -324,4 +401,23 @@ pub fn walk(
             ground.set_door_open(&building, true);
         }
     }
+}
+
+/// The door between maps to go through from map `map` towards a place that isn't on it: one
+/// leading straight onto a map that has the place, or else, from an inside, the one leading out.
+/// Nothing if no door leads on.
+fn door_towards(census: &Census, map: u8, place: RegionId) -> Option<usize> {
+    let has = |other: u8| {
+        census
+            .ground_of(other)
+            .is_some_and(|ground| ground.has_place(place))
+    };
+    let links = census.links();
+    links
+        .iter()
+        .position(|link| {
+            (link.outside.0 == map && has(link.inside.0))
+                || (link.inside.0 == map && has(link.outside.0))
+        })
+        .or_else(|| links.iter().position(|link| link.inside.0 == map))
 }

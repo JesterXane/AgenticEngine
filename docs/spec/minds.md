@@ -2462,6 +2462,18 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 
 **Tests** (`tests/maps.rs`, 5): a standing's map; the census's grounds; minds on different maps not seeing each other whatever their places, and those on the same map seeing each other; a way on the walker's own map; and a loud thing on one map not heard on another. `tests/acts.rs` 1 more (15): an act coming to nothing when the other is put on another map. The first four did not build before the code; the last two were written after it and checked by running them with each same-map check switched off: both failed, and pass with them on.
 
+## The walkable village, map build 5: walking between maps by a door (`standing`, `senses`, `walking`)
+
+Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-map.md`, "Map build 5, the rest", step 5).
+
+- **Doors between maps:** `link_maps(maps, geography, eyes)` takes a world's maps by name, in order, and gives their grounds and a `Link` for each building whose inside is a map of its own: the building, the cell in front of its door on its map, and its inside's entrance cell. Refused if a building's inside names a map not given, or that map has no entrance. `Census::with_maps(grounds, links)` and `links()`.
+- **A walker bound for a place on another map** walks to the door that leads straight onto a map that has the place, or, from an inside, to the door out; opens it if it is closed, taking the opening act's time; goes through, to stand at the cell on the other side (`Standing::cross`), in the place marked there; and walks on there from that moment. If it has come into the place it was going to, the leg is done. `Ground::has_place(place)` and `path_to_cell(from, cell, taken)` serve it.
+- **Mine, not asked:** a way between two insides goes out of the first and in at the second, two doors at most; the door's state is the building's door on the map outside; a walker opening a door between maps isn't seen doing the act.
+
+**Not built yet:** a trip's walk across maps when weighing it (today a place on another map has no walk, so on a map it is no trip, `routes::journeys`); sight and sound through a door between maps; walking up to someone on another map.
+
+**Tests** (`tests/maps.rs`, 3 more, 8): a building whose inside is another map linking the two, and a link refused for a missing map or entrance; a walker going in through the open door, standing just inside in the inn, and through the closed one opening it on the way, taking two seconds longer, the door open after; and a walker going out by the door it came in by. The first two did not build before the code; the last was written after it and checked by switching off going out: it failed, and passes with it on. The first run of the closed door's case found a fault of mine, the opening time thrown away each step while bound for a door between maps; fixed.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

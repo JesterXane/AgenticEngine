@@ -28,7 +28,7 @@ use crate::gossip::ChattedAt;
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::places::Whereabouts;
 use crate::relationships::Relationships;
-use crate::standing::{DoorOf, Ground, Standing};
+use crate::standing::{DoorOf, Ground, Link, Standing};
 
 /// The set the perception and event systems go in, for `in_set`, `after` and `before`.
 pub const SENSES_SET: &str = "minds.senses";
@@ -197,6 +197,8 @@ pub struct Census {
     /// with a standing perceives what its eyes see on its map (the walkable village, map builds
     /// 3 and 5).
     grounds: Vec<Ground>,
+    /// The doors between the maps (map build 5).
+    links: Vec<Link>,
     /// What each mind counted shows of itself, in the order counted.
     showing: Vec<(Entity, Shown)>,
     /// What the minds awake in each region are doing, for the regions that have any.
@@ -278,6 +280,20 @@ impl Census {
             grounds,
             ..Census::default()
         }
+    }
+
+    /// A census for a world on several maps with doors between them (map build 5).
+    pub fn with_maps(grounds: Vec<Ground>, links: Vec<Link>) -> Census {
+        Census {
+            grounds,
+            links,
+            ..Census::default()
+        }
+    }
+
+    /// The doors between the maps.
+    pub fn links(&self) -> &[Link] {
+        &self.links
     }
 
     /// The first map's ground, in a world built on maps: the ground of a world on one map.

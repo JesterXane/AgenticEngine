@@ -79,6 +79,12 @@ impl Standing {
         self.map
     }
 
+    /// Goes through a door onto another map, to stand at `at` there, facing as it was.
+    pub fn cross(&mut self, map: u8, at: (f32, f32)) {
+        self.map = map;
+        self.at = at;
+    }
+
     /// Where it stands, in tiles.
     pub fn at(&self) -> (f32, f32) {
         self.at
@@ -375,6 +381,24 @@ impl Ground {
     /// cell; the first in reading order among the nearest. Nothing if the spot isn't on open
     /// ground, the place has no free open cell, or there is no way.
     ///
+    /// The way from a spot to one cell, as [`path_to`](Ground::path_to) gives it, going round
+    /// the `taken` cells; nothing if it is taken or can't be reached.
+    pub fn path_to_cell(
+        &self,
+        from: (f32, f32),
+        to: (u32, u32),
+        taken: &[(u32, u32)],
+    ) -> Option<Vec<(f32, f32)>> {
+        self.path_where(from, taken, |(x, y)| {
+            (x, y) == (i64::from(to.0), i64::from(to.1))
+        })
+    }
+
+    /// Whether this map has any open cell of a named place.
+    pub fn has_place(&self, place: RegionId) -> bool {
+        self.walks.iter().any(|(held, _)| *held == place.0)
+    }
+
     /// `taken` are the cells others stand on or are bound for (decided Nov 15, villagers step
     /// round one another and don't stop on an occupied cell).
     pub fn path_to(
@@ -789,4 +813,70 @@ pub fn spawn_doors(world: &mut World, kind: KindId) -> Vec<Entity> {
             ))
         })
         .collect()
+}
+
+/// A door between two maps (map build 5): the building whose inside is the other map, the cell
+/// in front of its door on the map it stands on, and the cell just inside on its inside's map,
+/// each with its map's place among the world's maps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub building: String,
+    pub outside: (u8, (u32, u32)),
+    pub inside: (u8, (u32, u32)),
+}
+
+/// The grounds of a world's maps, given by name in their order, and the doors between them
+/// (decided Nov 15, `DECISIONS.md`, "map build 5, insides": an inside on "a map document of its
+/// own"): each building whose inside is a map of its own is linked to that map's entrance.
+/// Refused if a building's inside names a map not given, that map has no entrance, or a ground
+/// can't be made ([`Ground::from_map`]).
+pub fn link_maps(
+    maps: &[(&str, &Map)],
+    geography: &Geography,
+    eyes: Eyes,
+) -> Result<(Vec<Ground>, Vec<Link>), String> {
+    let mut grounds = Vec::with_capacity(maps.len());
+    for (name, map) in maps {
+        grounds
+            .push(Ground::from_map(map, geography, eyes).map_err(|why| format!("{name}: {why}"))?);
+    }
+    let mut links = Vec::new();
+    for (here, (name, map)) in maps.iter().enumerate() {
+        for thing in map.things() {
+            let Some(inside) = thing.inside_map.as_deref() else {
+                continue;
+            };
+            let Some(there) = maps.iter().position(|(other, _)| *other == inside) else {
+                return Err(format!(
+                    "{name}: {} has its inside on the map {inside:?}, which isn't given",
+                    thing.name
+                ));
+            };
+            let Some(entrance) = maps[there].1.entrance() else {
+                return Err(format!(
+                    "{inside}: is the inside of {} on {name}, and has no entrance",
+                    thing.name
+                ));
+            };
+            let (Some(door), Some((x, y))) = (thing.inside, thing.door_cell()) else {
+                continue;
+            };
+            let (x, y) = (i64::from(x), i64::from(y));
+            let (ox, oy) = match door.side {
+                Side::North => (x, y - 1),
+                Side::East => (x + 1, y),
+                Side::South => (x, y + 1),
+                Side::West => (x - 1, y),
+            };
+            if ox < 0 || oy < 0 {
+                return Err(format!("{name}: {}'s door opens off the map", thing.name));
+            }
+            links.push(Link {
+                building: thing.name.clone(),
+                outside: (here as u8, (ox as u32, oy as u32)),
+                inside: (there as u8, entrance.at),
+            });
+        }
+    }
+    Ok((grounds, links))
 }
