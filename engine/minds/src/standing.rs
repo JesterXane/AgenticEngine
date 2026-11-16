@@ -24,6 +24,11 @@ use crate::geography::{Geography, RegionId};
 /// A cell's place when it belongs to none.
 const NOWHERE: u8 = u8::MAX;
 
+/// A thin wall along a cell's east edge.
+const EAST_WALL: u8 = 1;
+/// A thin wall along a cell's south edge.
+const SOUTH_WALL: u8 = 2;
+
 /// How far apart the points tried along a line of sight are, in tiles.
 const LOOK_STEP: f32 = 0.2;
 
@@ -94,8 +99,11 @@ pub struct Ground {
     /// Whether each cell blocks the eyes: its ground can't be seen through, or a solid thing
     /// stands on it.
     opaque: Vec<bool>,
-    /// The solid things' rectangles: a corner cell and a size.
+    /// The solid things' rectangles, but for buildings with an inside: a corner cell and a size.
     solids: Vec<((u32, u32), (u32, u32))>,
+    /// The thin walls along each cell's east and south edges ([`EAST_WALL`], [`SOUTH_WALL`]),
+    /// from buildings with an inside (decided Nov 15, "thin walls along cell edges").
+    walls: Vec<u8>,
     /// The region each cell belongs to, or [`NOWHERE`].
     place: Vec<u8>,
     eyes: Eyes,
@@ -158,8 +166,21 @@ impl Ground {
         let solids = map
             .things()
             .iter()
-            .filter(|thing| thing.solid)
+            .filter(|thing| thing.solid && thing.inside.is_none())
             .map(|thing| (thing.at, thing.size))
+            .collect();
+        let walls = (0..map.rows())
+            .flat_map(|y| (0..map.cols()).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let mut walls = 0;
+                if map.wall_between((x, y), (x + 1, y)) {
+                    walls |= EAST_WALL;
+                }
+                if map.wall_between((x, y), (x, y + 1)) {
+                    walls |= SOUTH_WALL;
+                }
+                walls
+            })
             .collect();
         let mut ground = Ground {
             cols: map.cols(),
@@ -167,6 +188,7 @@ impl Ground {
             open,
             opaque,
             solids,
+            walls,
             place,
             eyes,
             speed: 0.0,
@@ -299,6 +321,19 @@ impl Ground {
         })
     }
 
+    /// Whether a thin wall stands between two cells side by side, given as column and row.
+    fn walled(&self, a: (i64, i64), b: (i64, i64)) -> bool {
+        let cols = i64::from(self.cols);
+        let at = |x: i64, y: i64| self.walls[(y * cols + x) as usize];
+        match (b.0 - a.0, b.1 - a.1) {
+            (1, 0) => at(a.0, a.1) & EAST_WALL != 0,
+            (-1, 0) => at(b.0, b.1) & EAST_WALL != 0,
+            (0, 1) => at(a.0, a.1) & SOUTH_WALL != 0,
+            (0, -1) => at(b.0, b.1) & SOUTH_WALL != 0,
+            _ => false,
+        }
+    }
+
     /// The steps from `cell`: each cell a step leads to, with the step's cost in tenths of a
     /// tile (a straight step 10, a diagonal 14), over open cells and never across a corner.
     /// Every walk on the ground goes by these.
@@ -329,6 +364,18 @@ impl Ground {
             }
             let diagonal = dx != 0 && dy != 0;
             if diagonal && !(open(nx, y) && open(x, ny)) {
+                continue;
+            }
+            // Not through a wall, nor past a wall's end on a diagonal.
+            let walled = if diagonal {
+                self.walled((x, y), (nx, y))
+                    || self.walled((x, y), (x, ny))
+                    || self.walled((nx, y), (nx, ny))
+                    || self.walled((x, ny), (nx, ny))
+            } else {
+                self.walled((x, y), (nx, ny))
+            };
+            if walled {
                 continue;
             }
             out.push(((ny * cols + nx) as usize, if diagonal { 14 } else { 10 }));
@@ -499,16 +546,36 @@ impl Ground {
         let (across, down) = (to.0 - from.0, to.1 - from.1);
         let far = sqrt(f64::from(across * across + down * down)) as f32;
         let (first, last) = (self.cell(from), self.cell(to));
-        let steps = (far / LOOK_STEP).ceil() as u32;
-        for step in 1..steps {
+        let steps = (far / LOOK_STEP).ceil().max(1.0) as u32;
+        let cols = self.cols as usize;
+        let place = |cell: usize| ((cell % cols) as i64, (cell / cols) as i64);
+        let mut before = first;
+        for step in 1..=steps {
             let along = step as f32 / steps as f32;
             let spot = (from.0 + across * along, from.1 + down * along);
             let Some(cell) = self.cell(spot) else {
+                before = None;
                 continue;
             };
-            if self.opaque[cell] && Some(cell) != first && Some(cell) != last {
+            if step < steps && self.opaque[cell] && Some(cell) != first && Some(cell) != last {
                 return false;
             }
+            if let Some(was) = before
+                && was != cell
+            {
+                let (a, b) = (place(was), place(cell));
+                let blocked = if a.0 != b.0 && a.1 != b.1 {
+                    let by_x = self.walled(a, (b.0, a.1)) || self.walled((b.0, a.1), b);
+                    let by_y = self.walled(a, (a.0, b.1)) || self.walled((a.0, b.1), b);
+                    by_x && by_y
+                } else {
+                    self.walled(a, b)
+                };
+                if blocked {
+                    return false;
+                }
+            }
+            before = Some(cell);
         }
         true
     }

@@ -2404,6 +2404,18 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 
 **Tests:** `tests/walking.rs` 1 more (11): a way ending at the market's cell nearest on foot, round the fence's foot, as long as the walk. It failed before the code (20.1 against 18). Three tests changed with the rule: the way round the fence, the walker's arrival, and the next free cell when the nearest is taken now end at cells 20 of rows 10, 10 and 9, where they ended at cells 20 of rows 5, 5 and 4. The new test's own first guess at the cell was mine and wrong (row 6, which is 19.6 tiles on foot).
 
+## The walkable village, map build 5, second part: the minds and thin walls (`standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 5, insides": "Thin walls along cell edges"; walking, sight and hearing are blocked by an edge wall, and a doorway is a gap in one). A building with an inside (`docs/spec/map.md`, "Insides") is floor for the minds, with its walls kept on the ground as each cell's east and south edges.
+
+- **Walking** (`Ground`'s steps, so ways, `path_beside` and the distance fields alike): no step through a wall; a diagonal step not past a wall's end, as it is not past a corner. A walker goes in and out by the door, and a walk is measured round the walls.
+- **Sight** (`clear_between`, and so `sees`, `sees_thing` and perceiving): where a line of sight passes from one cell to the next it may not cross a wall. Passing exactly by a corner, it is blocked only if both ways round the corner are walled (mine). Close by is no help through a wall.
+- **Hearing** reads the same `clear_between`, so a sound through a wall carries its `through_walls` reach.
+- **A building with an inside isn't one of the ground's solid rectangles,** so what stands inside it is seen where it stands, not by the building's near side.
+- **Its named place is whatever the map marks there:** in the test, the cottage is its own place; the village's houses lie in the place around them until the map says otherwise.
+
+**Tests** (`tests/walls.rs`, 5): the floor walked and in its own place; a walker going in and out by the door, never through a wall or past a wall's end; a walk measured round the walls; eyes not seeing through a wall, from afar or close by, but through the door and all round inside; and the same "between" for hearing. Three failed before the code; the floor test held already from the map's own change, and the hearing test was added with the code.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
