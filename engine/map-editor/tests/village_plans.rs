@@ -48,9 +48,10 @@ fn the_kept_map_is_candidate_a_as_it_was_laid_out() {
     assert_eq!(kept, lay_out(PLANS[0].1).unwrap());
 }
 
-/// Every cell that can be walked to from `from`, stepping across sides, with the grounds in
-/// `shut` counted as not walkable. (A walker may also step diagonally, but never across a
-/// corner, so what it can reach is the same.)
+/// Every cell that can be walked to from `from`, stepping across sides but not through a thin
+/// wall (since insides, Nov 15), with the grounds in `shut` counted as not walkable. (A walker
+/// may also step diagonally, but never across a corner nor past a wall's end, so what it can
+/// reach is the same.)
 fn reach(map: &Map, from: (u32, u32), shut: &[&str]) -> Vec<bool> {
     let open = |x: u32, y: u32| {
         map.walkable(x, y)
@@ -66,17 +67,22 @@ fn reach(map: &Map, from: (u32, u32), shut: &[&str]) -> Vec<bool> {
             continue;
         }
         seen[at] = true;
+        let mut step = |to: (u32, u32)| {
+            if !map.wall_between((x, y), to) {
+                waiting.push(to);
+            }
+        };
         if x > 0 {
-            waiting.push((x - 1, y));
+            step((x - 1, y));
         }
         if y > 0 {
-            waiting.push((x, y - 1));
+            step((x, y - 1));
         }
         if x + 1 < map.cols() {
-            waiting.push((x + 1, y));
+            step((x + 1, y));
         }
         if y + 1 < map.rows() {
-            waiting.push((x, y + 1));
+            step((x, y + 1));
         }
     }
     seen
@@ -192,5 +198,41 @@ fn the_river_is_crossed_at_the_ford_and_the_bridge_and_nowhere_else() {
         );
         let by_ford = reach(&map, west, &["bridge"]);
         assert!(reaches(&map, &by_ford, east), "{name}: no way by the ford");
+    }
+}
+
+/// The small buildings lift their roofs and have an inside; the inn, the farmhouse, the
+/// almshouse and the forge open into a scene of their own (decided Nov 15, `DECISIONS.md`, "map
+/// build 5, insides"), which comes with more than one map, so they stay solid here. Every inside
+/// is walked into by its door, which opens onto ground that can be walked from the green.
+#[test]
+fn the_small_buildings_have_an_inside_walked_into_by_its_door() {
+    for (name, map) in maps() {
+        let start = beside(&map, "farmhouse");
+        let seen = reach(&map, start, &[]);
+        let mut insides = 0;
+        for (index, thing) in map.things().iter().enumerate() {
+            let small = thing.kind == "house" || thing.kind == "stall";
+            assert_eq!(thing.inside.is_some(), small, "{name}: {}", thing.name);
+            let Some(door) = map.door_cell(index) else {
+                continue;
+            };
+            insides += 1;
+            // Every cell of its floor is reached, so by its door.
+            for y in thing.at.1..thing.at.1 + thing.size.1 {
+                for x in thing.at.0..thing.at.0 + thing.size.0 {
+                    assert!(
+                        reaches(&map, &seen, (x, y)),
+                        "{name}: {} at {x}, {y} can't be reached",
+                        thing.name
+                    );
+                }
+            }
+            assert!(reaches(&map, &seen, door), "{name}: {}", thing.name);
+        }
+        assert_eq!(
+            insides, 17,
+            "{name}: fifteen houses, the bakery and the grocer"
+        );
     }
 }
