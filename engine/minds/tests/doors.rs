@@ -260,3 +260,83 @@ fn a_closed_door_is_opened_and_an_open_one_is_not_opened_again() {
     schedule.run(&mut world);
     assert_eq!(door_open(&world), Some(false));
 }
+
+// --- going through a closed door opens it on the way (decided Nov 15, "what opens and shuts a
+// door", as I read it: going somewhere includes opening the door on the way) ---
+
+use engine_minds::decisions::finish_on_time;
+use engine_minds::walking::{Walking, walk};
+
+fn walking_world() -> (World, Schedule) {
+    let (mut world, _) = world();
+    let decisions = Part::Decisions.set_name();
+    let mut schedule = Schedule::new();
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(walk.in_set(decisions).after("take_census"));
+    schedule.add(finish_on_time.in_set(decisions).after("walk"));
+    schedule
+        .build(&mut world)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    (world, schedule)
+}
+
+/// A walker in the yard north of the cottage, setting off into it at game time 0.
+fn walker(world: &mut World) -> Entity {
+    let entity = world.spawn((
+        Whereabouts(YARD),
+        Standing::new((5.5, 1.5), (0.0, 1.0)),
+        Walking::default(),
+    ));
+    world.insert(
+        entity,
+        Intent::new(Doing::Going {
+            to: COTTAGE,
+            next: COTTAGE,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    );
+    entity
+}
+
+/// Plays to `seconds`, a step a tenth of a second; the game time it got there, if it did.
+fn arrival(
+    world: &mut World,
+    schedule: &mut Schedule,
+    walker: Entity,
+    seconds: f64,
+) -> Option<f64> {
+    for step in 1..=(seconds * 10.0) as u32 {
+        let now = f64::from(step) / 10.0;
+        world.resource_mut::<GameTime>().unwrap().seconds = now;
+        schedule.run(world);
+        if world.get::<Intent>(walker).unwrap().outcome() == Some(Outcome::Done) {
+            return Some(now);
+        }
+    }
+    None
+}
+
+#[test]
+fn a_walker_opens_a_closed_door_on_its_way_and_takes_the_acts_time() {
+    // Through the open door first, for the time the walk takes.
+    let (mut world, mut schedule) = walking_world();
+    world
+        .resource_mut::<Census>()
+        .unwrap()
+        .ground_mut()
+        .unwrap()
+        .set_door_open("cottage", true);
+    let open = walker(&mut world);
+    let through_open = arrival(&mut world, &mut schedule, open, 30.0).expect("it gets in");
+    // Then through the closed door: it gets in, the door is open after, and it took the opening
+    // act's two seconds longer.
+    let (mut world, mut schedule) = walking_world();
+    let shut = walker(&mut world);
+    let through_shut = arrival(&mut world, &mut schedule, shut, 30.0).expect("it gets in");
+    assert_eq!(door_open(&world), Some(true));
+    assert!(
+        (through_shut - through_open - 2.0).abs() < 0.15,
+        "{through_open} then {through_shut}"
+    );
+}

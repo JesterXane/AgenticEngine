@@ -403,6 +403,17 @@ impl Ground {
         }
     }
 
+    /// The building whose closed door a step between two cells side by side goes through, if
+    /// it does.
+    pub fn closed_door_between(&self, a: (i64, i64), b: (i64, i64)) -> Option<&str> {
+        self.doors
+            .iter()
+            .find(|(_, inner, outer, open)| {
+                !open && ((*inner, *outer) == (a, b) || (*inner, *outer) == (b, a))
+            })
+            .map(|(name, ..)| name.as_str())
+    }
+
     /// Whether the eyes are stopped between two cells side by side: a thin wall, or a closed
     /// door.
     fn shut(&self, a: (i64, i64), b: (i64, i64)) -> bool {

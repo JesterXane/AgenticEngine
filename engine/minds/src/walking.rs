@@ -15,14 +15,15 @@ use engine_core::math::sqrt;
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
 use engine_ecs::query::Query;
-use engine_ecs::schedule::Res;
+use engine_ecs::schedule::{Res, ResMut};
 
+use crate::affordances::Affordances;
 use crate::decisions::{Doing, Intent, Outcome};
 use crate::feelings::GameTime;
 use crate::geography::RegionId;
 use crate::places::Whereabouts;
 use crate::senses::Census;
-use crate::standing::Standing;
+use crate::standing::{Ground, Standing};
 
 /// A walker's way on the current leg: the place it is walking to and the points it passes, from
 /// where it stood when it set off. A component, which minds on a map have; empty when not
@@ -36,6 +37,8 @@ pub struct Walking {
     up_to: Option<Entity>,
     travelled: f32,
     moved_at: f64,
+    /// The game time it reached a closed door on its way and began opening it, if it is.
+    opening: Option<f64>,
 }
 
 impl Component for Walking {}
@@ -89,7 +92,53 @@ impl Walking {
         self.way.clear();
         self.up_to = None;
         self.travelled = 0.0;
+        self.opening = None;
     }
+
+    /// The first closed door on the way: how far along the way it is reached (the start of the
+    /// step through it) and its building.
+    fn closed_door(&self, ground: &Ground) -> Option<(f32, String)> {
+        let cell = |spot: (f32, f32)| (spot.0.floor() as i64, spot.1.floor() as i64);
+        let mut far = 0.0;
+        for pair in self.way.windows(2) {
+            let (a, b) = (cell(pair[0]), cell(pair[1]));
+            if a != b
+                && let Some(name) = ground.closed_door_between(a, b)
+            {
+                return Some((far, name.to_owned()));
+            }
+            far += between(pair[0], pair[1]);
+        }
+        None
+    }
+}
+
+/// How far a walker gets by `far` tiles along its way, given the closed doors on it: it stops
+/// at the first one until it has opened it (decided Nov 15, "what opens and shuts a door", as
+/// read: going somewhere includes opening the door on the way). `reached` is the game time it
+/// would reach the door. Gives how far it is, and the door to open now, if its opening is done;
+/// and how long it has stood opening, to put off what it is doing by.
+fn through_doors(
+    walking: &mut Walking,
+    ground: &Ground,
+    far: f32,
+    reached: impl Fn(f32) -> f64,
+    now: f64,
+    opening_seconds: f64,
+) -> (f32, Option<String>) {
+    let Some((at, building)) = walking.closed_door(ground) else {
+        walking.opening = None;
+        return (far, None);
+    };
+    if far < at {
+        return (far, None);
+    }
+    let began = *walking.opening.get_or_insert_with(|| reached(at).min(now));
+    if now - began >= opening_seconds {
+        walking.opening = None;
+        return (at, Some(building));
+    }
+    (at, None)
 }
 
 /// A mind that walks.
@@ -107,8 +156,21 @@ type Walker<'a> = (
 /// `finish_on_time`, and **without tick rates**: where a walker stands is wanted every step. It
 /// needs the [`GameTime`] and [`Census`] resources, and reads where everyone stands from the census as
 /// [`take_census`](crate::senses::take_census) last took it: in `setup::add_systems`, a step before. In a world with no map it does nothing.
-pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_>>) {
-    let Some(ground) = census.ground() else {
+pub fn walk(
+    time: Res<GameTime>,
+    mut census: ResMut<Census>,
+    affordances: Res<Affordances>,
+    mut minds: Query<Walker<'_>>,
+) {
+    // How long opening a door takes: the first act that opens one, or no time at all.
+    let opening_seconds = affordances
+        .all()
+        .iter()
+        .find(|affordance| affordance.door == Some(true))
+        .map_or(0.0, |affordance| affordance.seconds);
+    let mut to_open: Vec<String> = Vec::new();
+    let census_now = &*census;
+    let Some(ground) = census_now.ground() else {
         return;
     };
     let now = time.seconds;
@@ -177,8 +239,12 @@ pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_
             let passed = (now - walking.moved_at).max(0.0);
             walking.moved_at = now;
             intent.put_off(passed);
-            walking.travelled =
-                (walking.travelled + ground.speed() * passed as f32).min(walking.length());
+            let going = (walking.travelled + ground.speed() * passed as f32).min(walking.length());
+            let (far, open) = through_doors(walking, ground, going, |_| now, now, opening_seconds);
+            if let Some(building) = open {
+                to_open.push(building);
+            }
+            walking.travelled = far;
             let (point, direction) = walking.along(walking.travelled);
             standing.stand(point);
             standing.face(direction);
@@ -213,7 +279,21 @@ pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_
                 }
             }
         }
-        let far = ground.speed() * (now - since).max(0.0) as f32;
+        let speed = ground.speed();
+        let walked = speed * (now - since).max(0.0) as f32;
+        let (far, open) = through_doors(
+            walking,
+            ground,
+            walked,
+            |at| since + f64::from(at / speed),
+            now,
+            opening_seconds,
+        );
+        if let Some(building) = open {
+            // The time it stood opening the door puts off the rest of its walk.
+            intent.put_off(opening_seconds);
+            to_open.push(building);
+        }
         let (point, direction) = walking.along(far);
         standing.stand(point);
         standing.face(direction);
@@ -223,4 +303,10 @@ pub fn walk(time: Res<GameTime>, census: Res<Census>, mut minds: Query<Walker<'_
             intent.report(Outcome::Done);
         }
     });
+    // The doors opened on the way this step are open from now.
+    if let Some(ground) = census.ground_mut() {
+        for building in to_open {
+            ground.set_door_open(&building, true);
+        }
+    }
 }

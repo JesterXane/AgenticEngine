@@ -2440,9 +2440,17 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 - **Opening and closing are acts.** An affordance may say `"door": "open"` or `"close"` (`Affordance::door`, `Some(true)` or `Some(false)`). It is possible only where it would change something: opening at a closed door, closing at an open one (`Knowledge::door_open`, which `decide` fills from the census). It reaches its target, so `land_acts` lands it, and done on a door it opens or closes it on the ground (`land_acts` now changes the census).
 - **What a door act is worth** is the game's, by the appeal the affordances document already weighs. The village's documents have no door kind yet, so the village has no doors as things.
 
-**Not built yet:** a walker opening a closed door on its way (step 4 of the design).
+**A walker opening a closed door on its way:** below.
 
 **Tests** (`tests/doors.rs`, 3): a doorway given a door standing in it; the `door` key read and a wrong one refused; and a villager opening a closed door, then closing it, never opening it again while open. They did not build before the code. `tests/on_map.rs` 1 more (8): the showcase village's documents with a door kind are given seventeen doors on the kept map, each in its doorway's place; without the kind, none. It failed before setup gave them. Hand-built knowledge in five test files says `door_open: None`.
+
+## The walkable village, map build 5: going through a closed door opens it (`walking`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "what opens and shuts a door"), as I read it: going somewhere includes opening the door on the way. A walker, on a journey's leg or walking up to the one it acts on, whose next step crosses a closed doorway stops before it, stands there for the opening act's time, and the door is open; then it walks on, the rest of its walk put off by that time. The opening act's time is the first affordance with `"door": "open"`, or none if there is none. `Ground::closed_door_between(a, b)` names the building whose closed door a step crosses. `walk` now reads the affordances and changes the census; the doors opened in a step are open from the next.
+
+**Mine, not asked:** the walker opening a door on its way isn't seen by others as the act; closing it behind is a choice like any other, not part of the walk.
+
+**Tests** (`tests/doors.rs`, 1 more, 4): a walker into the cottage through its closed door gets in, the door is open after, and it took the opening act's two seconds longer than through the open door. It failed before the code.
 
 ## Open
 
