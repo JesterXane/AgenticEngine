@@ -732,3 +732,21 @@ fn on_a_map_an_act_comes_to_nothing_if_the_other_has_walked_off() {
     assert!(close(drive(&world, ada, COMPANY), 0.5));
     assert_eq!(regard(&world, bob, ada), Regard::default());
 }
+
+/// On several maps (map build 5), an act reaches only one on the same map, however near their
+/// numbers.
+#[test]
+fn on_a_map_an_act_comes_to_nothing_if_the_other_is_on_another_map() {
+    let (mut world, mut schedule, ada, bob) = comforting_on_map((1.5, 2.5), (2.5, 2.5));
+    play(&mut world, &mut schedule, 1, 4);
+    assert_eq!(acting(&world, ada), Some((COMFORT, bob)));
+    // Bob is put on the second map at the same spot half way through.
+    world.insert(bob, Standing::on(1, (2.5, 2.5), (-1.0, 0.0)));
+    play(&mut world, &mut schedule, 5, 12);
+    assert!(
+        close(mood(&world, bob, AFRAID), 0.6),
+        "{}",
+        mood(&world, bob, AFRAID)
+    );
+    assert!(close(drive(&world, ada, COMPANY), 0.5));
+}

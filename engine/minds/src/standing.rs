@@ -43,6 +43,8 @@ const LOOK_STEP: f32 = 0.2;
 /// Where something stands on the map, in tiles from the map's corner, and the way it faces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Standing {
+    /// The map it is on, by its place among the world's maps: 0 for the first (map build 5).
+    map: u8,
     at: (f32, f32),
     /// A unit long.
     facing: (f32, f32),
@@ -59,10 +61,22 @@ fn unit(way: (f32, f32)) -> Option<(f32, f32)> {
 impl Standing {
     /// Standing at `at`, facing `facing`; south if that is no direction at all.
     pub fn new(at: (f32, f32), facing: (f32, f32)) -> Standing {
+        Standing::on(0, at, facing)
+    }
+
+    /// Standing on the world's map of this place among its maps (map build 5), at `at`, facing
+    /// `facing`.
+    pub fn on(map: u8, at: (f32, f32), facing: (f32, f32)) -> Standing {
         Standing {
+            map,
             at,
             facing: unit(facing).unwrap_or((0.0, 1.0)),
         }
+    }
+
+    /// The map it is on, by its place among the world's maps.
+    pub fn map(&self) -> u8 {
+        self.map
     }
 
     /// Where it stands, in tiles.
@@ -737,34 +751,40 @@ pub struct DoorOf(pub String);
 
 impl Component for DoorOf {}
 
-/// Gives each doorway on the census's ground a door (map build 5;
+/// Gives each doorway on the census's grounds a door (map build 5;
 /// `docs/design/minds-village-map.md`, "Map build 5, the rest", step 2): an entity of `kind`,
 /// standing in the middle of the doorway's inside cell, facing out, in the named place marked
 /// there, knowing which building's door it is ([`DoorOf`]). A doorway in no named place is given
 /// none. Nothing without a ground. The doors, in the ground's order of buildings.
 pub fn spawn_doors(world: &mut World, kind: KindId) -> Vec<Entity> {
-    let Some(ground) = world.resource::<Census>().and_then(Census::ground) else {
+    let Some(census) = world.resource::<Census>() else {
         return Vec::new();
     };
-    // Each door: its building, where it stands, which way is out, and its place.
-    type Door = (String, (f32, f32), (f32, f32), RegionId);
-    let doors: Vec<Door> = ground
-        .doors
+    // Each door: its map, its building, where it stands, which way is out, and its place.
+    type Door = (u8, String, (f32, f32), (f32, f32), RegionId);
+    let doors: Vec<Door> = census
+        .grounds()
         .iter()
-        .filter_map(|(name, inner, outer, _)| {
-            let at = (inner.0 as f32 + 0.5, inner.1 as f32 + 0.5);
-            let out = ((outer.0 - inner.0) as f32, (outer.1 - inner.1) as f32);
-            let place = ground.place_at(at)?;
-            Some((name.clone(), at, out, place))
+        .enumerate()
+        .flat_map(|(map, ground)| {
+            ground
+                .doors
+                .iter()
+                .filter_map(move |(name, inner, outer, _)| {
+                    let at = (inner.0 as f32 + 0.5, inner.1 as f32 + 0.5);
+                    let out = ((outer.0 - inner.0) as f32, (outer.1 - inner.1) as f32);
+                    let place = ground.place_at(at)?;
+                    Some((map as u8, name.clone(), at, out, place))
+                })
         })
         .collect();
     doors
         .into_iter()
-        .map(|(name, at, out, place)| {
+        .map(|(map, name, at, out, place)| {
             world.spawn((
                 Whereabouts(place),
                 Kind(kind),
-                Standing::new(at, out),
+                Standing::on(map, at, out),
                 DoorOf(name),
             ))
         })

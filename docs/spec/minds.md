@@ -2452,6 +2452,16 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 
 **Tests** (`tests/doors.rs`, 1 more, 4): a walker into the cottage through its closed door gets in, the door is open after, and it took the opening act's two seconds longer than through the open door. It failed before the code.
 
+## The walkable village, map build 5: minds on several maps (`standing`, `senses`, `events`, `intent`, `walking`, `chance`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "map build 5, insides": an inside on a map of its own, "the engine learns to hold several maps at once"); how is mine (`docs/design/minds-village-map.md`, "Map build 5, the rest", step 5). This part holds the maps apart; crossing by a door comes next.
+
+- **A standing says which map it is on:** `Standing::on(map, at, facing)` and `map()`, the map by its place among the world's maps; `Standing::new` is the first map.
+- **The census holds a ground for each map:** `Census::with_grounds`, `grounds()`, `ground_of(map)` and `ground_of_mut(map)`. `ground()` and `with_ground` are the first map's, as for a world on one map. A door counted knows its map (`Census::door`).
+- **Everything compares places on the same map only:** perceiving (nothing on another map is seen); an act landing (the two on the same map and within reach); witnessing a spot and hearing a loud thing (an event's map, `Happened::spot_map` and `at_spot_on`; a seen act's `Seen::at` carries the doer's map); walking (a way on the walker's own map, the cells kept clear only those on it, and nobody walked up to on another); a trip's walk (the walker's own map); and chance events (the subject's map, or the first map that has the drawn place). Doors on every map are given (`spawn_doors`).
+
+**Tests** (`tests/maps.rs`, 5): a standing's map; the census's grounds; minds on different maps not seeing each other whatever their places, and those on the same map seeing each other; a way on the walker's own map; and a loud thing on one map not heard on another. `tests/acts.rs` 1 more (15): an act coming to nothing when the other is put on another map. The first four did not build before the code; the last two were written after it and checked by running them with each same-map check switched off: both failed, and pass with them on.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

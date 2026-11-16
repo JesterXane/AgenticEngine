@@ -479,6 +479,8 @@ pub struct Happened {
     pub apart: [Option<Entity>; 2],
     /// Where on the map it happened, in a world on a map; nothing elsewhere.
     pub spot: Option<(f32, f32)>,
+    /// The map it happened on, by its place among the world's maps (map build 5).
+    pub spot_map: u8,
 }
 
 impl Happened {
@@ -515,16 +517,22 @@ impl Happened {
                 .any(|percept| self.apart.contains(&Some(percept.entity))),
             _ => match (ground, standing, self.spot) {
                 (Some(ground), Some(standing), Some(spot)) => {
-                    !asleep && ground.sees(standing, spot)
+                    !asleep && standing.map() == self.spot_map && ground.sees(standing, spot)
                 }
                 _ => self.region == here,
             },
         }
     }
 
-    /// Says where on the map it happened.
-    pub fn at_spot(mut self, spot: (f32, f32)) -> Happened {
+    /// Says where on the map it happened: the first of the world's maps.
+    pub fn at_spot(self, spot: (f32, f32)) -> Happened {
+        self.at_spot_on(0, spot)
+    }
+
+    /// Says where it happened: on the map of this place among the world's maps, at `spot`.
+    pub fn at_spot_on(mut self, map: u8, spot: (f32, f32)) -> Happened {
         self.spot = Some(spot);
+        self.spot_map = map;
         self
     }
 
@@ -537,6 +545,7 @@ impl Happened {
             extra: Witnessing::default(),
             apart: [None; 2],
             spot: None,
+            spot_map: 0,
         }
     }
 
@@ -549,6 +558,7 @@ impl Happened {
             extra: effects,
             apart: [None; 2],
             spot: None,
+            spot_map: 0,
         }
     }
 
@@ -645,8 +655,13 @@ pub fn witness(
         )| {
             let mut roused = false;
             for (event, effects) in &events {
-                if !event.reaches(whereabouts.0, standing, asleep, percepts, census.ground())
-                    || event.passes_by(entity)
+                if !event.reaches(
+                    whereabouts.0,
+                    standing,
+                    asleep,
+                    percepts,
+                    standing.and_then(|standing| census.ground_of(standing.map())),
+                ) || event.passes_by(entity)
                 {
                     continue;
                 }
@@ -761,10 +776,10 @@ pub fn hear(
     mut commands: Commands,
     mut npcs: Query<Hearer<'_>>,
 ) {
-    let Some(ground) = census.ground() else {
+    if census.grounds().is_empty() {
         happened.read().for_each(drop);
         return;
-    };
+    }
     // The loud events with a spot, with how far each carries and its moods.
     let loud: Vec<(Happened, Loud, Witnessing)> = happened
         .read()
@@ -794,7 +809,12 @@ pub fn hear(
                 let Some(spot) = event.spot else {
                     continue;
                 };
-                if event.passes_by(entity)
+                // Heard on its own map; through a door between maps comes later.
+                let Some(ground) = census.ground_of(standing.map()) else {
+                    continue;
+                };
+                if event.spot_map != standing.map()
+                    || event.passes_by(entity)
                     || event.reaches(
                         whereabouts.0,
                         Some(&*standing),

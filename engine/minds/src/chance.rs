@@ -193,28 +193,41 @@ pub fn chance_events(
         }
         let drawn = kind.regions[rng.below(kind.regions.len() as u32) as usize];
         // On a map: where its subject stands, or the middle of the drawn place.
-        let (region, spot) = match census.ground() {
-            Some(ground) => {
-                let subject = kind.about.and_then(|about| {
+        // On several maps (map build 5): the subject's own map, or the first map that has the
+        // drawn place.
+        let (region, spot) = if census.grounds().is_empty() {
+            (drawn, None)
+        } else {
+            let subject = kind.about.and_then(|about| {
+                census
+                    .all()
+                    .iter()
+                    .find(|present| present.number == Some(about))
+                    .and_then(|present| census.standing_of(present.entity))
+            });
+            match subject {
+                Some(standing) => (
                     census
-                        .all()
+                        .ground_of(standing.map())
+                        .and_then(|ground| ground.place_at(standing.at()))
+                        .unwrap_or(drawn),
+                    Some((standing.map(), standing.at())),
+                ),
+                None => (
+                    drawn,
+                    census
+                        .grounds()
                         .iter()
-                        .find(|present| present.number == Some(about))
-                        .and_then(|present| census.standing_of(present.entity))
-                });
-                match subject {
-                    Some(standing) => (
-                        ground.place_at(standing.at()).unwrap_or(drawn),
-                        Some(standing.at()),
-                    ),
-                    None => (drawn, ground.middle_of(drawn)),
-                }
+                        .enumerate()
+                        .find_map(|(map, ground)| {
+                            ground.middle_of(drawn).map(|spot| (map as u8, spot))
+                        }),
+                ),
             }
-            None => (drawn, None),
         };
         let mut event = Happened::of_kind(kind.kind, region);
-        if let Some(spot) = spot {
-            event = event.at_spot(spot);
+        if let Some((map, spot)) = spot {
+            event = event.at_spot_on(map, spot);
         }
         if let Some(about) = kind.about {
             event = event.about(about);

@@ -566,8 +566,13 @@ fn offer(
             let seen = events
                 .iter()
                 .filter(|(_, wakes, apart, event)| {
-                    event.reaches(whereabouts.0, standing, asleep, percepts, census.ground())
-                        && (!asleep || *wakes)
+                    event.reaches(
+                        whereabouts.0,
+                        standing,
+                        asleep,
+                        percepts,
+                        standing.and_then(|standing| census.ground_of(standing.map())),
+                    ) && (!asleep || *wakes)
                         && !apart.contains(&Some(npc))
                 })
                 .map(|&(episode, _, _, _)| episode);

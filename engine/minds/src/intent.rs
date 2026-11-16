@@ -389,7 +389,7 @@ pub fn decide(
                     beliefs.and_then(|beliefs| beliefs.of(number, now, &belief_rates))
                 };
                 // On a map, how far it would walk to each place from where it stands.
-                let ground = census.ground();
+                let ground = standing.and_then(|standing| census.ground_of(standing.map()));
                 let walks = |region: RegionId| {
                     ground
                         .zip(standing)
@@ -715,8 +715,9 @@ pub struct Seen {
     pub regard: Regard,
     /// How much more a witness takes it for being fond of the one it was done to.
     pub sides: f32,
-    /// Where on the map the doer stood, in a world on a map: where it is seen and heard from.
-    pub at: Option<(f32, f32)>,
+    /// Where on the map the doer stood, in a world on a map: where it is seen and heard from: the
+    /// map, by its place among the world's maps, and the spot.
+    pub at: Option<(u8, (f32, f32))>,
 }
 
 /// An NPC as an act lands on it. Naming `Asleep` reaches sleepers.
@@ -776,9 +777,12 @@ pub fn land_acts(
                     target: &Whereabouts,
                     doer_stands: Option<&Standing>,
                     target_stands: Option<&Standing>| {
-        match (census.ground(), doer_stands, target_stands) {
-            (Some(ground), Some(mine), Some(theirs)) => {
-                ground.within_reach(mine.at(), ground.footprint(theirs.at()))
+        match (doer_stands, target_stands) {
+            (Some(mine), Some(theirs)) if !census.grounds().is_empty() => {
+                mine.map() == theirs.map()
+                    && census.ground_of(mine.map()).is_some_and(|ground| {
+                        ground.within_reach(mine.at(), ground.footprint(theirs.at()))
+                    })
             }
             _ => doer.0 == target.0,
         }
@@ -810,8 +814,10 @@ pub fn land_acts(
         let Some(opens) = affordances.get(act.affordance).and_then(|done| done.door) else {
             continue;
         };
-        if let Some(name) = census.door_of(act.target).map(str::to_owned)
-            && let Some(ground) = census.ground_mut()
+        if let Some((map, name)) = census
+            .door(act.target)
+            .map(|(map, name)| (map, name.to_owned()))
+            && let Some(ground) = census.ground_of_mut(map)
         {
             ground.set_door_open(&name, opens);
         }
@@ -889,9 +895,9 @@ pub fn land_acts(
                             fear: sight.regard.fear * kept,
                         },
                         sides: sight.sides,
-                        at: places
-                            .get(act.doer)
-                            .and_then(|(_, _, _, stands)| stands.map(Standing::at)),
+                        at: places.get(act.doer).and_then(|(_, _, _, stands)| {
+                            stands.map(|stands| (stands.map(), stands.at()))
+                        }),
                     });
                 }
                 if is_doer {
@@ -960,8 +966,8 @@ pub fn onlook(
     for sight in &seen {
         if let Some(kind) = sight.what {
             let mut event = Happened::of_kind(kind, sight.region).apart_from(sight.by, sight.to);
-            if let Some(spot) = sight.at {
-                event = event.at_spot(spot);
+            if let Some((map, spot)) = sight.at {
+                event = event.at_spot_on(map, spot);
             }
             if let Some(about) = sight.about {
                 event = event.about(about);
@@ -971,8 +977,8 @@ pub fn onlook(
         // And who it was done to, as a memory of its own.
         if let Some(kind) = sight.what_to {
             let mut event = Happened::of_kind(kind, sight.region).apart_from(sight.by, sight.to);
-            if let Some(spot) = sight.at {
-                event = event.at_spot(spot);
+            if let Some((map, spot)) = sight.at {
+                event = event.at_spot_on(map, spot);
             }
             if let Some(about) = sight.about_to {
                 event = event.about(about);

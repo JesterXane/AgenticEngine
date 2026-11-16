@@ -189,13 +189,14 @@ impl Present {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Census {
     present: Vec<Present>,
-    /// The doors counted, and whose each is (map build 5).
-    doors: Vec<(Entity, String)>,
+    /// The doors counted, the map each is on, and whose each is (map build 5).
+    doors: Vec<(Entity, u8, String)>,
     /// Where each of `present` stands, in a world on a map, in the same order.
     stands: Vec<Option<Standing>>,
-    /// The map's ground, in a world built on one: then a mind with a standing perceives what
-    /// its eyes see (the walkable village, map build 3).
-    ground: Option<Ground>,
+    /// The maps' grounds, in a world built on maps, by each map's place among them: then a mind
+    /// with a standing perceives what its eyes see on its map (the walkable village, map builds
+    /// 3 and 5).
+    grounds: Vec<Ground>,
     /// What each mind counted shows of itself, in the order counted.
     showing: Vec<(Entity, Shown)>,
     /// What the minds awake in each region are doing, for the regions that have any.
@@ -267,33 +268,60 @@ impl Census {
     /// A census for a world on a map: minds with a standing perceive by their eyes on this
     /// ground.
     pub fn with_ground(ground: Ground) -> Census {
+        Census::with_grounds(vec![ground])
+    }
+
+    /// A census for a world on several maps (map build 5), their grounds in the order of the
+    /// maps' places among them.
+    pub fn with_grounds(grounds: Vec<Ground>) -> Census {
         Census {
-            ground: Some(ground),
+            grounds,
             ..Census::default()
         }
     }
 
-    /// The map's ground, in a world built on one.
+    /// The first map's ground, in a world built on maps: the ground of a world on one map.
     pub fn ground(&self) -> Option<&Ground> {
-        self.ground.as_ref()
+        self.grounds.first()
     }
 
-    /// The map's ground, to change a door on it.
+    /// The first map's ground, to change a door on it.
     pub fn ground_mut(&mut self) -> Option<&mut Ground> {
-        self.ground.as_mut()
+        self.grounds.first_mut()
+    }
+
+    /// Every map's ground, by the map's place among them.
+    pub fn grounds(&self) -> &[Ground] {
+        &self.grounds
+    }
+
+    /// The ground of the map of this place among them.
+    pub fn ground_of(&self, map: u8) -> Option<&Ground> {
+        self.grounds.get(usize::from(map))
+    }
+
+    /// The ground of the map of this place among them, to change a door on it.
+    pub fn ground_of_mut(&mut self, map: u8) -> Option<&mut Ground> {
+        self.grounds.get_mut(usize::from(map))
     }
 
     /// The building whose door an entity counted is, if it is a door.
     pub fn door_of(&self, entity: Entity) -> Option<&str> {
+        self.door(entity).map(|(_, name)| name)
+    }
+
+    /// The map a door counted is on, and its building's name, if the entity is a door.
+    pub fn door(&self, entity: Entity) -> Option<(u8, &str)> {
         self.doors
             .iter()
-            .find(|(door, _)| *door == entity)
-            .map(|(_, name)| name.as_str())
+            .find(|(door, ..)| *door == entity)
+            .map(|(_, map, name)| (*map, name.as_str()))
     }
 
     /// Whether the door an entity counted is, is open; nothing if it is no door.
     pub fn door_open(&self, entity: Entity) -> Option<bool> {
-        self.ground()?.door_open(self.door_of(entity)?)
+        let (map, name) = self.door(entity)?;
+        self.ground_of(map)?.door_open(name)
     }
 
     /// Where something counted stands, if it stands anywhere.
@@ -454,7 +482,8 @@ pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
         |(entity, whereabouts, number, kind, player, asleep, gossips, (standing, door))| {
             census.stands.push(standing.copied());
             if let Some(door) = door {
-                census.doors.push((entity, door.0.clone()));
+                let map = standing.map_or(0, Standing::map);
+                census.doors.push((entity, map, door.0.clone()));
             }
             census.present.push(Present {
                 entity,
@@ -532,17 +561,18 @@ pub fn perceive(census: Res<Census>, numbers: Res<EntityNumbers>, mut npcs: Quer
         |(npc, whereabouts, percepts, relationships, known, standing)| {
             let region = whereabouts.0;
             ranked.clear();
-            // By the eyes on a map, by the region otherwise.
-            let eyes = census.ground.as_ref().zip(standing);
+            // By the eyes on its map, by the region otherwise. Nothing on another map is seen.
+            let eyes =
+                standing.and_then(|standing| census.ground_of(standing.map()).zip(Some(standing)));
             ranked.extend(
                 census
                     .present
                     .iter()
                     .zip(&census.stands)
                     .filter(|(present, stands)| match eyes {
-                        Some((ground, standing)) => {
-                            stands.is_some_and(|stands| ground.sees(standing, stands.at()))
-                        }
+                        Some((ground, standing)) => stands.is_some_and(|stands| {
+                            stands.map() == standing.map() && ground.sees(standing, stands.at())
+                        }),
                         None => present.region == region,
                     })
                     .map(|(present, _)| present)

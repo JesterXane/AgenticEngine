@@ -168,47 +168,61 @@ pub fn walk(
         .iter()
         .find(|affordance| affordance.door == Some(true))
         .map_or(0.0, |affordance| affordance.seconds);
-    let mut to_open: Vec<String> = Vec::new();
+    // The doors opened on the way this step: the map each is on, and its building.
+    let mut to_open: Vec<(u8, String)> = Vec::new();
     let census_now = &*census;
-    let Some(ground) = census_now.ground() else {
+    if census_now.grounds().is_empty() {
         return;
-    };
+    }
     let now = time.seconds;
-    if !now.is_finite() || ground.speed() <= 0.0 {
+    if !now.is_finite() {
         return;
     }
     // The cells others stand on, and those walkers are bound for: no two stop on one cell, and
     // a way goes round those standing in it (decided Nov 15). Each mind is kept with its own, so
     // that it doesn't keep clear of itself.
     let cell = |spot: (f32, f32)| (spot.0.max(0.0) as u32, spot.1.max(0.0) as u32);
-    let mut taken: Vec<(Entity, (u32, u32))> = census
+    // Kept by map: a cell on another map is no one's business here.
+    let mut taken: Vec<(Entity, u8, (u32, u32))> = census_now
         .all()
         .iter()
         .filter_map(|present| {
-            census
+            census_now
                 .standing_of(present.entity)
-                .map(|stands| (present.entity, cell(stands.at())))
+                .map(|stands| (present.entity, stands.map(), cell(stands.at())))
         })
         .collect();
-    minds.for_each(|(entity, _, _, walking, _)| {
+    minds.for_each(|(entity, _, standing, walking, _)| {
         if let Some(&end) = walking.way.last() {
-            taken.push((entity, cell(end)));
+            taken.push((entity, standing.map(), cell(end)));
         }
     });
-    let others = |taken: &[(Entity, (u32, u32))], me: Entity| -> Vec<(u32, u32)> {
+    let others = |taken: &[(Entity, u8, (u32, u32))], me: Entity, map: u8| -> Vec<(u32, u32)> {
         taken
             .iter()
-            .filter(|(who, _)| *who != me)
-            .map(|&(_, at)| at)
+            .filter(|(who, on, _)| *who != me && *on == map)
+            .map(|&(_, _, at)| at)
             .collect()
     };
     minds.for_each(|(entity, intent, standing, walking, whereabouts)| {
         if intent.outcome().is_some() {
             return;
         }
+        // Walking goes on the walker's own map.
+        let map = standing.map();
+        let Some(ground) = census_now.ground_of(map) else {
+            return;
+        };
+        if ground.speed() <= 0.0 {
+            return;
+        }
         // An act on someone, or at something, that stands somewhere: walk up to it first.
         if let Doing::Acting { target, since, .. } = intent.doing() {
-            let Some(theirs) = census.standing_of(target) else {
+            // Someone on another map is not walked up to (yet).
+            let Some(theirs) = census_now
+                .standing_of(target)
+                .filter(|theirs| theirs.map() == map)
+            else {
                 walking.clear();
                 return;
             };
@@ -222,7 +236,8 @@ pub fn walk(
                 return;
             }
             if !on_its_way {
-                let Some(way) = ground.path_beside(mine, footprint, &others(&taken, entity)) else {
+                let Some(way) = ground.path_beside(mine, footprint, &others(&taken, entity, map))
+                else {
                     walking.clear();
                     intent.report(Outcome::Failed);
                     return;
@@ -230,7 +245,7 @@ pub fn walk(
                 walking.clear();
                 walking.up_to = Some(target);
                 if let Some(&end) = way.last() {
-                    taken.push((entity, cell(end)));
+                    taken.push((entity, map, cell(end)));
                 }
                 walking.way = way;
                 // The act has not begun while it walks: from when it was chosen.
@@ -242,7 +257,7 @@ pub fn walk(
             let going = (walking.travelled + ground.speed() * passed as f32).min(walking.length());
             let (far, open) = through_doors(walking, ground, going, |_| now, now, opening_seconds);
             if let Some(building) = open {
-                to_open.push(building);
+                to_open.push((map, building));
             }
             walking.travelled = far;
             let (point, direction) = walking.along(walking.travelled);
@@ -264,10 +279,10 @@ pub fn walk(
         };
         // A new leg: find its way, or fail it.
         if walking.to != Some(next) || walking.way.is_empty() {
-            match ground.path_to(standing.at(), next, &others(&taken, entity)) {
+            match ground.path_to(standing.at(), next, &others(&taken, entity, map)) {
                 Some(way) => {
                     if let Some(&end) = way.last() {
-                        taken.push((entity, cell(end)));
+                        taken.push((entity, map, cell(end)));
                     }
                     walking.to = Some(next);
                     walking.way = way;
@@ -292,7 +307,7 @@ pub fn walk(
         if let Some(building) = open {
             // The time it stood opening the door puts off the rest of its walk.
             intent.put_off(opening_seconds);
-            to_open.push(building);
+            to_open.push((map, building));
         }
         let (point, direction) = walking.along(far);
         standing.stand(point);
@@ -304,8 +319,8 @@ pub fn walk(
         }
     });
     // The doors opened on the way this step are open from now.
-    if let Some(ground) = census.ground_mut() {
-        for building in to_open {
+    for (map, building) in to_open {
+        if let Some(ground) = census.ground_of_mut(map) {
             ground.set_door_open(&building, true);
         }
     }
