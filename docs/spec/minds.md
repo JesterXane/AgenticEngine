@@ -2314,7 +2314,7 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 **Decided** Nov 15 (`DECISIONS.md`: "map build 3, where a mind stands", loud things heard within a distance, less through walls, telling that and roughly where but never who, and turning the hearer to look; "trees block sight, what is loud", a quarrel and the wolf's attack to about 20 tiles, 12 through walls, each kind saying in the data whether it is loud; "what hearing does", about half the mood, no memory, and loud things wake those who hear them).
 
 - **An event kind may be loud:** `"loud": { "tiles": 20, "through_walls": 12 }` in the events document (`EventKind::loud`, `Loud`). `tiles` is above 0; `through_walls` from 0 to `tiles`. An act is loud when the kind it is seen as is.
-- **An event may say where it happened:** `Happened::spot`, `at_spot`. `onlook` gives the events it sends the doer's spot (`Seen::at`, from `land_acts`). Chance events have none yet (next part).
+- **An event may say where it happened:** `Happened::spot`, `at_spot`. `onlook` gives the events it sends the doer's spot (`Seen::at`, from `land_acts`). Chance events have one since the eighth part (below).
 - **Seen, on a map:** an event with a spot is taken by the awake minds whose eyes see the spot; by no sleeper (`Happened::reaches` takes the ground now; `witness` reads the census for it, grouped with the game time).
 - **`hear`**, a new system after `witness`: for a loud event with a spot, a mind with a standing that doesn't take it by sight and is within hearing (`tiles` when nothing that can't be seen through stands between, `through_walls` when something does) turns to face the spot and takes `HEARD_SHARE` (0.5) of its moods, as its temperament takes moods; a sleeper among them wakes. No place feeling, no memory, nothing of who. Off a map it does nothing. `setup::add_systems`: twenty-six systems, `hear` the twelfth.
 
@@ -2325,6 +2325,14 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 - **Hearing is from where the doer stood**, for an act.
 
 **Tests** (`tests/hearing.rs`, 8): loudness read from the events document, and five problems in it reported; one who hears turning to look and taking half the fright; ten tiles through a house heard and fourteen not, and twenty-two in the open not; one who sees it taking it whole and not hearing it as well; a quiet thing not heard; a loud thing waking a sleeper and a quiet one not; and nothing heard off a map. `tests/onlookers.rs` 1 more (14): with the quarrel's sight loud, those at home with their backs turned hear it, turn to it, take half its mood and think no less of Ada, while Fay who saw it takes it whole. It was checked by running it with the spot taken off `onlook`'s events: it failed, and passes with it. Three test worlds that schedule `witness` (`events.rs`, `mood_on_events.rs`, `onlookers.rs`) now hold an empty census, which `witness` reads. `tests/events.rs`'s every-problem test used `loud` as its unknown key; it now uses `noisy`. `tests/setup.rs` counts twenty-six systems.
+
+## The walkable village, map build 4, eighth part: where a chance event happens (`chance_events`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "where a chance event happens": "Where its subject stands"). In a world on a map a chance event says where it happened: where its subject stands, if it stands anywhere; otherwise at the middle of the drawn place's open ground (`Ground::middle_of`: the open cell nearest the mean of its open cells' middles, the first in reading order among the nearest). It can then be seen and heard. Off a map events have no spot, as before. `chance_events` reads the census, grouped with the game time.
+
+**Mine, not asked (say if any should be otherwise):** an event at its subject's spot is in the named place the subject stands in, and in the drawn place when the subject stands in open country, so its memories and place feelings have a place; the draws are the same on and off a map, so a seed draws the same events either way.
+
+**Tests** (`tests/chance.rs`, 3 more, 16): on a map the wolf's attack at the wolf, in the wood it stands in, and the fair at the market's middle; a wolf in open country attacking there, in a place the kind allows; and no spot off a map. The first two failed before the code. Two chance test worlds now hold an empty census, which `chance_events` reads.
 
 ## Open
 

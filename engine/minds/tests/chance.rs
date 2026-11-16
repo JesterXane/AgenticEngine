@@ -99,6 +99,8 @@ fn world(text: &str, seed: u64) -> (World, Schedule) {
     world.insert_resource(entropy);
     world.insert_resource(chance);
     world.insert_resource(Seen::default());
+    // Since Nov 15 `chance_events` reads the census, for the ground of a world on a map.
+    world.insert_resource(engine_minds::senses::Census::default());
     let mut schedule = Schedule::new();
     schedule.add(chance_events);
     schedule.add(note.after("chance_events"));
@@ -335,6 +337,7 @@ fn without_a_stream_nothing_is_drawn() {
     world.insert_resource(GameTime { seconds: 0.0 });
     world.insert_resource(Entropy::new(FixedEntropy::new(1), EntropySettings::default()).unwrap());
     world.insert_resource(resolved(EVENTS).unwrap());
+    world.insert_resource(Census::default());
     let mut schedule = Schedule::new();
     schedule.add(chance_events);
     schedule.build(&mut world).unwrap();
@@ -343,4 +346,131 @@ fn without_a_stream_nothing_is_drawn() {
         schedule.run(&mut world);
     }
     assert_eq!(world.resource::<ChanceEvents>().unwrap().total(), 0);
+}
+
+// --- on a map: where its subject stands (decided Nov 15, `DECISIONS.md`, "where a chance
+// event happens": the wolf's attack where the wolf stands; one whose subject stands nowhere at
+// the middle of the place's open ground) ---
+
+use engine_map::Map;
+use engine_minds::known::WorldNumber;
+use engine_minds::places::Whereabouts;
+use engine_minds::senses::{Census, SENSES_SET, take_census};
+use engine_minds::standing::{Eyes, Ground, Standing};
+
+/// Fifty-five cells by ten of grass: the market, mill, ford, wood and farm ten cells each from
+/// the west, and five cells of open country at the east end.
+fn strip() -> Ground {
+    let area = format!(
+        "{}{}{}{}{}{}",
+        "k".repeat(10),
+        "m".repeat(10),
+        "f".repeat(10),
+        "w".repeat(10),
+        "h".repeat(10),
+        ".".repeat(5)
+    );
+    let rows = |row: &str| {
+        (0..10)
+            .map(|_| format!("\"{row}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let map = Map::parse(&format!(
+        r#"{{ "tile": 32,
+             "grounds": [ {{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }} ],
+             "ground": [{}],
+             "areas": [ {{ "name": "market", "letter": "k" }}, {{ "name": "mill", "letter": "m" }},
+                        {{ "name": "ford", "letter": "f" }}, {{ "name": "wood", "letter": "w" }},
+                        {{ "name": "farm", "letter": "h" }} ],
+             "area": [{}] }}"#,
+        rows(&"g".repeat(55)),
+        rows(&area)
+    ))
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let eyes = Eyes {
+        degrees: 120.0,
+        reach: 12.0,
+        near: 2.0,
+    };
+    Ground::from_map(&map, &geography(), eyes).unwrap()
+}
+
+/// The chance world on the strip, with the wolf standing at `wolf`.
+fn world_on_map(seed: u64, wolf: (f32, f32)) -> (World, Schedule) {
+    let mut world = World::new();
+    let mut entropy = Entropy::new(FixedEntropy::new(seed), EntropySettings::default()).unwrap();
+    let mut chance = resolved(EVENTS).unwrap();
+    chance.draw_from(entropy.new_stream());
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(entropy);
+    world.insert_resource(chance);
+    world.insert_resource(Seen::default());
+    world.insert_resource(Census::with_ground(strip()));
+    let number = numbers(&geography()).named("wolf").unwrap();
+    world.spawn((
+        Whereabouts(WOOD),
+        WorldNumber(number),
+        Standing::new(wolf, (0.0, 1.0)),
+    ));
+    let mut schedule = Schedule::new();
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(chance_events.after("take_census"));
+    schedule.add(note.after("chance_events"));
+    schedule.build(&mut world).unwrap();
+    (world, schedule)
+}
+
+#[test]
+fn on_a_map_the_wolfs_attack_happens_where_the_wolf_stands_and_a_fair_at_the_markets_middle() {
+    let (mut world, mut schedule) = world_on_map(2, (35.5, 5.5));
+    let seen = play(&mut world, &mut schedule, 2_000, 0.5);
+    let kinds = kinds(EVENTS).unwrap();
+    let (mut attacks, mut fairs) = (0, 0);
+    for event in &seen {
+        if event.kind == kinds.kind("wolf_attack") {
+            attacks += 1;
+            assert_eq!(event.spot, Some((35.5, 5.5)));
+            // In the place the wolf stands in, the wood.
+            assert_eq!(event.region, WOOD);
+        } else {
+            fairs += 1;
+            // The market's open ground is cells 0 to 9 both ways: the middle of the first of
+            // the four cells nearest its centre.
+            assert_eq!(event.spot, Some((4.5, 4.5)));
+            assert_eq!(event.region, MARKET);
+        }
+    }
+    assert!(
+        attacks > 10 && fairs > 10,
+        "{attacks} attacks, {fairs} fairs"
+    );
+}
+
+#[test]
+fn on_a_map_a_wolf_in_open_country_attacks_there_in_a_place_the_kind_allows() {
+    let (mut world, mut schedule) = world_on_map(2, (52.5, 5.5));
+    let seen = play(&mut world, &mut schedule, 2_000, 0.5);
+    let kinds = kinds(EVENTS).unwrap();
+    let attacks: Vec<&Happened> = seen
+        .iter()
+        .filter(|event| event.kind == kinds.kind("wolf_attack"))
+        .collect();
+    assert!(attacks.len() > 10);
+    for event in attacks {
+        assert_eq!(event.spot, Some((52.5, 5.5)));
+        assert!(
+            [MILL, FORD, WOOD].contains(&event.region),
+            "{:?}",
+            event.region
+        );
+    }
+}
+
+#[test]
+fn off_a_map_a_chance_event_has_no_spot() {
+    let (mut world, mut schedule) = world(EVENTS, 2);
+    let seen = play(&mut world, &mut schedule, 2_000, 0.5);
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|event| event.spot.is_none()));
 }

@@ -335,6 +335,38 @@ impl Ground {
         Some(at.1 as usize * self.cols as usize + at.0 as usize)
     }
 
+    /// The middle of a named place's open ground: the middle of its open cell nearest the mean
+    /// of its open cells' middles, the first in reading order among the nearest. Nothing for a
+    /// place with no open cell.
+    pub fn middle_of(&self, place: RegionId) -> Option<(f32, f32)> {
+        let cols = self.cols as usize;
+        let middle = |cell: usize| ((cell % cols) as f64 + 0.5, (cell / cols) as f64 + 0.5);
+        let cells: Vec<usize> = (0..self.open.len())
+            .filter(|&cell| self.open[cell] && self.place[cell] == place.0)
+            .collect();
+        if cells.is_empty() {
+            return None;
+        }
+        let count = cells.len() as f64;
+        let (sum_x, sum_y) = cells.iter().fold((0.0, 0.0), |(x, y), &cell| {
+            let (mx, my) = middle(cell);
+            (x + mx, y + my)
+        });
+        let (mean_x, mean_y) = (sum_x / count, sum_y / count);
+        let mut best: Option<(f64, usize)> = None;
+        for &cell in &cells {
+            let (mx, my) = middle(cell);
+            let far = (mx - mean_x) * (mx - mean_x) + (my - mean_y) * (my - mean_y);
+            if best.is_none_or(|(least, _)| far < least) {
+                best = Some((far, cell));
+            }
+        }
+        best.map(|(_, cell)| {
+            let (x, y) = middle(cell);
+            (x as f32, y as f32)
+        })
+    }
+
     /// The named place a spot is in: one of the geography's regions, or none in open country
     /// and off the map.
     pub fn place_at(&self, at: (f32, f32)) -> Option<RegionId> {

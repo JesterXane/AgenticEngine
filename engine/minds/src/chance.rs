@@ -21,6 +21,7 @@ use crate::events::{EventKindId, EventKinds, Happened};
 use crate::feelings::GameTime;
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers};
+use crate::senses::Census;
 
 /// One kind of event that happens by chance, with its places and subject found.
 #[derive(Clone, Debug, PartialEq)]
@@ -155,10 +156,17 @@ pub fn chance_within(dt: f64, every_seconds: f64) -> f64 {
 
 /// Draws the step's chance events and sends each as a [`Happened`] message.
 ///
-/// It needs [`GameTime`], [`Entropy`] and [`ChanceEvents`], and the set its stream. Time that
-/// stands still or reads earlier draws nothing; chance carries on from what the clock now reads.
+/// In a world on a map (the census has the ground) each says where it happened (decided Nov
+/// 15, `DECISIONS.md`, "where a chance event happens"): where its subject stands, if it stands
+/// anywhere, and then in the named place it stands in, or the drawn one if it stands in open
+/// country; otherwise at the middle of the drawn place's open ground. The draws are the same
+/// either way.
+///
+/// It needs [`GameTime`], [`Entropy`], [`ChanceEvents`] and [`Census`], and the set its stream.
+/// Time that stands still or reads earlier draws nothing; chance carries on from what the clock
+/// now reads.
 pub fn chance_events(
-    time: Res<GameTime>,
+    (time, census): (Res<GameTime>, Res<Census>),
     entropy: Res<Entropy>,
     mut chance: ResMut<ChanceEvents>,
     mut happened: MessageWriter<Happened>,
@@ -183,8 +191,31 @@ pub fn chance_events(
         if kind.regions.is_empty() || roll >= chance_within(dt, kind.every_seconds) {
             continue;
         }
-        let region = kind.regions[rng.below(kind.regions.len() as u32) as usize];
+        let drawn = kind.regions[rng.below(kind.regions.len() as u32) as usize];
+        // On a map: where its subject stands, or the middle of the drawn place.
+        let (region, spot) = match census.ground() {
+            Some(ground) => {
+                let subject = kind.about.and_then(|about| {
+                    census
+                        .all()
+                        .iter()
+                        .find(|present| present.number == Some(about))
+                        .and_then(|present| census.standing_of(present.entity))
+                });
+                match subject {
+                    Some(standing) => (
+                        ground.place_at(standing.at()).unwrap_or(drawn),
+                        Some(standing.at()),
+                    ),
+                    None => (drawn, ground.middle_of(drawn)),
+                }
+            }
+            None => (drawn, None),
+        };
         let mut event = Happened::of_kind(kind.kind, region);
+        if let Some(spot) = spot {
+            event = event.at_spot(spot);
+        }
         if let Some(about) = kind.about {
             event = event.about(about);
         }
