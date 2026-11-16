@@ -2426,6 +2426,12 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 
 **Tests** (`tests/walls.rs`, 2 more, 7): a closed door not seen through, but seen up to; opened, the doorway a gap again; a name with no door; and a way through a closed door the same as through an open one. They did not build before the code. The cottage of the earlier wall tests now has its door open, so they hold as they did.
 
+## The walkable village, map build 5: within reach is not across a wall (`standing`)
+
+**Mine, within the owner's "walk up to them first" and thin walls** (`docs/design/minds-village-map.md`, "Map build 5, the rest", step 1). A cell beside the one acted on is within reach only if no wall stands between: across a side, no wall on it; across a corner, a way round it with no wall. `within_reach` and the cell `path_beside` walks to both go by this, so a villager outside a wall walks in by the door to reach someone just inside it. A closed door doesn't put one out of reach, so a door can be reached from outside to be opened.
+
+**Tests** (`tests/walls.rs`, 1 more, 8): one across a wall, or across a walled corner, not within reach; beside inside, within it; walking up from outside going in by the door; and a door reached from outside when closed. It failed before the code.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

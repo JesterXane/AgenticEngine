@@ -207,3 +207,26 @@ fn a_closed_door_is_still_walked_through() {
     let shut = ground_shut().path_to((5.5, 1.5), COTTAGE, &[]).unwrap();
     assert_eq!(shut, ground().path_to((5.5, 1.5), COTTAGE, &[]).unwrap());
 }
+
+// --- within reach is not across a wall (map build 5; mine, within "walk up to them first") ---
+
+#[test]
+fn one_on_the_far_side_of_a_wall_is_not_within_reach() {
+    let ground = ground();
+    // Bob inside by the west wall; Ada just outside it, and Cid outside its north-west corner.
+    let bob = ground.footprint((4.5, 4.5));
+    assert!(!ground.within_reach((3.5, 4.5), bob));
+    assert!(!ground.within_reach((3.5, 2.5), ground.footprint((4.5, 3.5))));
+    // Inside beside him, he is.
+    assert!(ground.within_reach((5.5, 4.5), bob));
+    assert!(ground.within_reach((5.5, 3.5), bob));
+    // To walk up to him from outside, Ada goes in by the door.
+    let way = ground.path_beside((3.5, 4.5), bob, &[]).unwrap();
+    crosses_no_wall(&way);
+    let &(x, y) = way.last().unwrap();
+    assert_eq!(ground.place_at((x, y)), Some(COTTAGE), "{way:?}");
+    assert!(ground.within_reach((x, y), bob));
+    // A closed door doesn't put one out of reach: the door itself can be reached from outside.
+    let shut = ground_shut();
+    assert!(shut.within_reach((5.5, 6.5), shut.footprint((5.5, 5.5))));
+}

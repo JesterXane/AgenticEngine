@@ -301,9 +301,36 @@ impl Ground {
         near && !inside
     }
 
-    /// Whether one standing at `from` is within a step of a footprint: its cell is beside it.
+    /// Whether one standing at `from` is within a step of a footprint: its cell is beside it,
+    /// and no wall stands between (map build 5; mine): across a side, no wall on it; across a
+    /// corner, a way round it with no wall. A closed door doesn't put one out of reach.
     pub fn within_reach(&self, from: (f32, f32), footprint: ((u32, u32), (u32, u32))) -> bool {
-        Self::beside((from.0.floor() as i64, from.1.floor() as i64), footprint)
+        self.touches((from.0.floor() as i64, from.1.floor() as i64), footprint)
+    }
+
+    /// Whether a cell is beside a footprint with no wall between it and some cell of it.
+    fn touches(&self, cell: (i64, i64), footprint: ((u32, u32), (u32, u32))) -> bool {
+        if !Self::beside(cell, footprint) {
+            return false;
+        }
+        let ((x, y), (wide, tall)) = footprint;
+        let (left, top) = (i64::from(x), i64::from(y));
+        let (right, bottom) = (left + i64::from(wide) - 1, top + i64::from(tall) - 1);
+        let on_map = |(x, y): (i64, i64)| {
+            x >= 0 && y >= 0 && x < i64::from(self.cols) && y < i64::from(self.rows)
+        };
+        // Its nearest cell of the footprint.
+        let near = (cell.0.clamp(left, right), cell.1.clamp(top, bottom));
+        if !on_map(cell) || !on_map(near) {
+            return false;
+        }
+        if near.0 == cell.0 || near.1 == cell.1 {
+            return !self.walled(cell, near);
+        }
+        let by_x = (near.0, cell.1);
+        let by_y = (cell.0, near.1);
+        !(self.walled(cell, by_x) || self.walled(by_x, near))
+            || !(self.walled(cell, by_y) || self.walled(by_y, near))
     }
 
     /// The way from a spot to the nearest open cell beside a footprint that isn't `taken`, as
@@ -320,7 +347,7 @@ impl Ground {
         if self.within_reach(from, footprint) {
             return Some(vec![from]);
         }
-        self.path_where(from, taken, |cell| Self::beside(cell, footprint))
+        self.path_where(from, taken, |cell| self.touches(cell, footprint))
     }
 
     /// The way from a spot to the nearest open cell of a named place that isn't `taken`: the
