@@ -23,7 +23,7 @@ use engine_ecs::world::World;
 use crate::pace::{Pace, give, multiplier};
 
 /// How many rates and strengths a trait multiplies.
-pub const RATES: usize = 27;
+pub const RATES: usize = 28;
 
 /// One thing a trait may multiply, in the order the list was shown to the owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,6 +84,9 @@ pub enum Rate {
     /// `DECISIONS.md`, "organic events, build 8"). The twenty-seventh, added after the list was
     /// shown, and outside the balance the catalogue keeps among the other twenty-six.
     Gullible,
+    /// How readily it breaks off what it is doing for something else (decided Nov 15,
+    /// `DECISIONS.md`, "restlessness"). The twenty-eighth, outside the balance as gullible is.
+    Restlessness,
 }
 
 impl Rate {
@@ -116,6 +119,7 @@ impl Rate {
         Rate::Satisfaction,
         Rate::ActionMood,
         Rate::Gullible,
+        Rate::Restlessness,
     ];
 
     /// Its place in [`Rate::ALL`].
@@ -153,6 +157,7 @@ impl Rate {
             Rate::Satisfaction => "satisfaction",
             Rate::ActionMood => "action_mood",
             Rate::Gullible => "gullible",
+            Rate::Restlessness => "restlessness",
         }
     }
 

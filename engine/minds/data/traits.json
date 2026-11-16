@@ -6,7 +6,8 @@
   "effects": {
     "VOL": {
       "mood_swing": 1.0, "fright": 0.5, "moods_fade": -0.4, "impulsiveness": 0.6, "alarm": 0.5,
-      "reassurance": -0.4, "mishearing": 0.3, "stranger_trust": -0.3, "drives_fade": 0.2
+      "reassurance": -0.4, "mishearing": 0.3, "stranger_trust": -0.3, "drives_fade": 0.2,
+      "restlessness": 0.3
     },
     "WIT": {
       "fright": 1.0, "moods_fade": -0.7, "places_fade": -0.6, "memories_fade": -0.5,
@@ -23,11 +24,12 @@
     },
     "IND": {
       "urgency": 0.8, "idleness": -1.0, "impulsiveness": -0.5, "drives_fade": -0.3,
-      "travel_reluctance": -0.4, "moods_fade": 0.2
+      "travel_reluctance": -0.4, "moods_fade": 0.2, "restlessness": -0.4
     },
     "ORD": {
       "impulsiveness": -0.8, "road_caution": 0.6, "place_pull": 0.5, "travel_reluctance": 0.4,
-      "mishearing": -0.5, "memories_fade": -0.3, "news": -0.2, "vividness": 0.2
+      "mishearing": -0.5, "memories_fade": -0.3, "news": -0.2, "vividness": 0.2,
+      "restlessness": -0.3
     },
     "ENT": {
       "talkativeness": 1.0, "stranger_warmth": 0.8, "comfort": 0.7, "action_mood": 0.7,
@@ -50,7 +52,7 @@
     "SEN": {
       "road_caution": -1.0, "fright": -0.7, "impulsiveness": 0.8, "travel_reluctance": -0.7,
       "idleness": -0.4, "places_fade": 0.5, "holding_on": -0.5, "alarm": -0.5,
-      "drives_fade": 0.3, "satisfaction": -0.3, "action_mood": 0.4
+      "drives_fade": 0.3, "satisfaction": -0.3, "action_mood": 0.4, "restlessness": 0.4
     }
   },
   "traits": [

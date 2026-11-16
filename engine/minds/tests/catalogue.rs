@@ -173,7 +173,7 @@ fn every_problem_in_a_catalogue_is_reported() {
             r#""fright": 1, "moods_fade""#,
             r#""fright": 1, "no_such_rate""#,
             "effects.VOL.no_such_rate",
-            "27 rates",
+            "28 rates",
         ),
         ("VOL+2 ENT-1", "VOL+2 XYZ-1", "traits[0]", "XYZ"),
         ("VOL+2 ENT-1", "VOL2 ENT-1", "traits[0]", "VOL2"),

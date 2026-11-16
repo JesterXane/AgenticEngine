@@ -2334,6 +2334,18 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 
 **Tests** (`tests/chance.rs`, 3 more, 16): on a map the wolf's attack at the wolf, in the wood it stands in, and the fair at the market's middle; a wolf in open country attacking there, in a place the kind allows; and no spot off a map. The first two failed before the code. Two chance test worlds now hold an empty census, which `chance_events` reads.
 
+## The walkable village: a rate for the restless (`temperament`, `catalogue`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "restlessness": a new rate saying how readily a mind breaks off what it is doing; Volatility and sensation seeking raise it, Industriousness and Orderliness lower it; a start state can set it). This part adds the rate. Nothing reads it yet: breaking off part-way does.
+
+- **`Rate::Restlessness`**, named `restlessness`, is the twenty-eighth rate and the last. `RATES` is 28. Like every rate it runs from half to twice at the catalogue's strength of 2, and 1 is ordinary.
+- **Outside the balance, as gullible is:** scaled by the size the first twenty-six give a trait, without counting toward it. Every multiplier that existed is bit for bit what it was, so no golden hash changed.
+- **The engine's catalogue** (`engine/minds/data/traits.json`, `effects`), weights mine: Volatility (`VOL`) +0.3, sensation seeking (`SEN`) +0.4, Industriousness (`IND`) −0.4, Orderliness (`ORD`) −0.3. Weights twice these were tried first and put most restless and most steady words at the limits (2 and 0.5), all alike; at these, measured Nov 15 over the 2,818 traits: none at either limit, a tenth below 0.745, the median 1.000, a tenth above 1.354, the highest 1.931. For example: distractible 1.847, flighty 1.806, restless 1.767, impulsive 1.676, scatterbrained 1.632, reckless 1.584, fidgety 1.454; calm 0.806, persistent 0.674, orderly 0.650, industrious 0.588, methodical 0.582, diligent 0.560, disciplined 0.544.
+- **A temperament is 116 bytes,** where it was 112.
+- **Set by a start state:** when per-NPC start states are built (routines build 3).
+
+**Tests** (`tests/restlessness.rs`, 3): the rate, its place and its name; every other multiplier bit for bit the same with and without a dimension that moves it, and it scaled as gullible is; in the engine's catalogue five restless words above 1.1 and six steady ones below 0.9, and every trait from half to twice. They did not build before the code. `tests/temperament.rs` counts 28 rates and 116 bytes; `tests/gullible.rs` no longer calls gullible the last; `tests/catalogue.rs`'s message reads "28 rates".
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
