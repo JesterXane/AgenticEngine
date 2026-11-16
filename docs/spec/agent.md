@@ -53,6 +53,21 @@ Tests: `tests/bible_types.rs`, `tests/toml_subset.rs`, `tests/validate.rs`, `tes
 - **Against the bible:** `Recipe::problems(bible, keepers)` lists what stops a recipe, in words: a class or place the bible lacks; a reference that is neither a bible exemplar nor one of `keepers` (the SHA-256s of earlier assets the owner selected); and every text finding of an approved rule. `Recipe::check_text(bible)` is the full report: the brief, the prompt and the negative prompt (both as prompts, so a forbidden term in a negative prompt counts), and the id as an asset name, all with the recipe's citations.
 - **Against the workflow:** `Recipe::workflow_problems(workflow)` takes the template as `engine_core::json::Json`. The template must be an object of nodes by id, each an object with `inputs`, with no id twice; a fault in that shape is reported alone. Each slot must then name a node the workflow has and an input that node has, holding a value and not a wire (`[node id, output index]`). The shape is ComfyUI's API format as `docs/design/g-asset-pipeline.md` cites it (sources CU4, CU7).
 - **Subject rules a recipe touches** (Q33; Nov 11, `DECISIONS.md`, "Track G, M15 sensitive subjects on the contact sheet"): `Recipe::subject_rules(bible)` lists them in the bible's order, each a `Subject` with the rule's key, source, rationale and why. A recipe touches a subjects rule by its class, where the rule lists it, or else by using one of the rule's words (forbidden or cite-when) in its brief, prompts or id, whether or not it cites a source. `Bible::mentions(rule, kind, text)` is the word test. Never-do rules are not subject rules.
+- **A colour target** (Nov 15, `DECISIONS.md`, "Track G, M15: a colour target on a recipe, and contact sheets ranked by it" and "Track G, M15's colour target: the details"): an image recipe, by a model or by code, may give `[colour_target]` with `colours = [{ l, a, b }, ...]` in OKLab, `near` (the ΔEOK distance within which a pixel counts as one of them; needed) and `share` (the share of the subject expected that near), read as `Recipe::colour_target`. Light and dark colours are listed to cover shading. It may also name colours to avoid, with their own distance and the most of the subject allowed near them. It ranks variants and never fails one: see "The colour critic" and "Contact sheets". An audio recipe with one is refused at its line. Without one, nothing changes. Each game sets its own targets' values. For example:
+
+  ```toml
+  [colour_target]
+  colours = [{ l = 0.55, a = 0.02, b = 0.04 }, { l = 0.35, a = 0.01, b = 0.03 }]
+  near = 0.06
+  share = 0.6
+
+  [colour_target.avoid]
+  colours = [{ l = 0.6, a = 0.12, b = 0.1 }]
+  near = 0.08
+  share = 0.02
+  ```
+
+  **Mine, not asked:** the avoid list written as its own table, `[colour_target.avoid]`, with the same three keys as the target (`ColourTarget::avoid`, an `Avoid`); the ranges checked (`l` from 0 to 1, `a` and `b` from -0.5 to 0.5, `near` above 0 and at most 1, each `share` from 0 to 1, at least one colour); the error wording.
 - **My details within the owner's answers:** `place` and `citations` optional; which slots are needed; the wire check; the recipe's citations standing for its prompts too; `Param`; the error wording.
 - **Not here yet:** checking the template file's real SHA-256 and the recipe's file name (xtask does files); filling slots and running jobs (the runner step); seeds per variant.
 
