@@ -430,8 +430,8 @@ mod native {
     /// counted) timed apart; the mean and the worst of each, and the GPU's passes. After `time`:
     /// the MSAA samples (default 4), the output's size as a multiple of the 1920 by 1080 view
     /// (default 1; 2 is a 4K screen), and the layer groups' scales, comma-separated (default the
-    /// vignette's). Step 600's frame is saved as `target/bar-test-shots/time-600.png`, to see
-    /// what was timed.
+    /// vignette's). Steps 120, 600 and 880's frames are saved as
+    /// `target/bar-test-shots/time-<step>.png`, to see what was timed.
     fn time(gpu: &Gpu) -> Result<(), String> {
         use bar_test::vignette::{self, Action, END, HERO_SIZE, VIEW, Vignette};
         use engine_platform::input::{ActionMap, InputEvent, Key};
@@ -506,8 +506,8 @@ mod native {
                 let rgba = block_on(read_rgba(gpu, &target))?;
                 times[2].push(t.elapsed().as_secs_f64() * 1000.0);
                 gpu_times.extend(renderer.take_gpu_timings());
-                if step == 600 {
-                    save("target/bar-test-shots/time-600.png", size, rgba)?;
+                if [120, 600, 880].contains(&step) {
+                    save(&format!("target/bar-test-shots/time-{step}.png"), size, rgba)?;
                 }
             }
         }

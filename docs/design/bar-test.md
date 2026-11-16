@@ -13,7 +13,7 @@ Phase 3's gate. A short playable vignette, side-on, in an original world, made e
   - the **forest giant**, a huge moss-covered stag-like guardian that sleeps, wakes as the wanderer nears, and turns its head to follow them (the large creature).
 - **Art:** FLUX.2 klein base 4B through ComfyUI (Apache-2.0), with its BiRefNet cutout twin for sprites; every picture through M15's recipes, contact sheets and provenance.
 - **Animation:** 3c-A's bone rigs, slots and IK. Each character is generated whole in a rest pose, the owner picks it, and it is cut into its rig's parts along outlines drawn in code, each joint's hidden overlap inpainted.
-- **Engine features shown:** layer groups and parallax, the HDR scene and lighting (the lantern a moving point light, the glowing plants emitters), 2D GI, depth fog and blur from depth, particles (motes, the beetle's sparks), the rigs, the sample game's movement and jump, and 3d's audio (an ambient bed, footsteps, the giant's breath, the score's director).
+- **Engine features shown:** layer groups and parallax, the HDR scene and lighting (the lantern a moving point light, the glowing plants emitters), depth fog and blur from depth, particles (motes, the beetle's sparks), the rigs, the sample game's movement and jump, and 3d's audio (an ambient bed, footsteps, the giant's breath, the score's director).
 
 ## Build plan
 
@@ -75,4 +75,15 @@ Design questions inside each step are asked as they come up.
 - **What the owner found first:** the trunks' layer floated over a gap, having no ground of its own; the ledge, a piece cut from an endless strip, faded away at its ends; the wanderer's legs didn't bend. The builder had checked frames for function only (`DECISIONS.md` has the account).
 - **The pop-up book:** the scenery stands as cards at depth under a camera 1500 in front (far trees at 2500, trunks at 800, ferns 350 in front), each card on its own ground, with depth fog and blur from depth. Every cut piece is paper: a cream rim, its picture's alpha grown at load, and a soft shadow behind. A character's rim and shadow are copies of its rig in grown silhouettes, so only its outline is rimmed. Trunks and fern clumps fold up from flat as they come on screen. A faint grain lies over the view; the level starts at the book's page edge and ends in its gutter.
 - **Knees:** the wanderer's boots hang from thighs, bones with no picture since the cloak covers them; its walk, jump and land bend the knees.
-- **Still to do:** 2D GI; the beetle and giant could fold up and down with the scenery; sound (step 7).
+- **2D GI, left out** (`DECISIONS.md`, 2026-11-16, "the bar test leaves 2D GI out"): the engine's GI models a side-on world of solid rock lit at its rims. Over this art the painted ground, made to block light, went black (a 250-unit rim lit only the mound's top, and the grass blades' alpha cast black columns); with nothing blocking, GI only dimmed the playfield, for 4 to 5 ms of GPU a frame at 1080p.
+- **The frame rate** (Nov 16): no MSAA (the art's edges are its pictures' alpha) and dynamic resolution on a 15 ms budget; about 51 frames a second maximized at 4K, from 7 or 8.
+- **Still to do:** the beetle and giant could fold up and down with the scenery.
+
+## Sound (step 7; Nov 16)
+
+`DECISIONS.md`, 2026-11-16, "the palette recalibrated for ink and watercolour, and how its sound is made".
+
+- **The score:** calm and tense sections generated with ACE-Step 1.5 through M15 (a template fixed at 84 bpm in D minor over 16 bars), picked by the builder from measures (tempo, key, bass, tick, steadiness), cut on their bars from the takes' middles and looped by crossfading the last beat with the beat before the start; one piece of two sections through 3d's music director: calm at the start, tense on a hit, near the beetle or as the giant wakes, the bow a stinger on the next bar, the score fading with the night. The first tense pick's frame drum ticked every two beats, which the owner heard as a metronome; it was replaced by a strings-only take.
+- **The forest bed:** 30 s of an ACE-Step take looped on its own bus, sent to the PCM arena a share a step so the score's rings stay fed.
+- **Effects:** synth patches in code (footfalls, jump, landing and the lantern's clink, the beetle's taps and scrape, the giant's breath and groan, hit, loss, bow), varied per step by a hash, panned by screen position.
+- **Checking it without ears:** `bar-test-shots <folder> listen` plays the scripted run through the engine's own mixer into a WAV and prints the sections and the graph's counters.
