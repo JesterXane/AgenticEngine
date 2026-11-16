@@ -236,3 +236,77 @@ fn the_small_buildings_have_an_inside_walked_into_by_its_door() {
         );
     }
 }
+
+// --- the four insides on maps of their own (decided Nov 15, `DECISIONS.md`, "map build 5,
+// insides": the inn, the farmhouse, the almshouse and the forge; each its own place) ---
+
+/// Each inside's plan, and the side its building's door is on in the village (as plan A will
+/// have them).
+const INSIDES: [(&str, &str, &str); 4] = [
+    (
+        "inn",
+        include_str!("../../../examples/minds-village/map/insides/inn.json"),
+        "south",
+    ),
+    (
+        "farmhouse",
+        include_str!("../../../examples/minds-village/map/insides/farmhouse.json"),
+        "north",
+    ),
+    (
+        "almshouse",
+        include_str!("../../../examples/minds-village/map/insides/almshouse.json"),
+        "west",
+    ),
+    (
+        "forge",
+        include_str!("../../../examples/minds-village/map/insides/forge.json"),
+        "north",
+    ),
+];
+
+#[test]
+fn each_inside_is_its_own_place_come_into_by_its_door_and_all_of_it_walked_to() {
+    for (name, plan, side) in INSIDES {
+        let map = lay_out(plan).unwrap_or_else(|errors| panic!("{name}: {errors:#?}"));
+        let entrance = map
+            .entrance()
+            .unwrap_or_else(|| panic!("{name}: no entrance"));
+        // Gone out by the side its building's door is on in the village.
+        assert_eq!(entrance.side.name(), side, "{name}");
+        // Its one named place is its own, and covers every cell that can be walked.
+        assert_eq!(map.areas().len(), 1, "{name}");
+        assert_eq!(map.areas()[0].name, name);
+        let seen = reach(&map, entrance.at, &[]);
+        let mut floor = 0;
+        for y in 0..map.rows() {
+            for x in 0..map.cols() {
+                if map.walkable(x, y) {
+                    floor += 1;
+                    assert_eq!(
+                        map.area_at(x, y),
+                        Some(0),
+                        "{name}: {x}, {y} is in no place"
+                    );
+                    assert!(
+                        reaches(&map, &seen, (x, y)),
+                        "{name}: {x}, {y} can't be walked to"
+                    );
+                }
+            }
+        }
+        assert!(floor >= 60, "{name}: {floor} cells of floor");
+        // Its entrance is on its edge: the next cell out is a wall or off the map.
+        let (x, y) = (i64::from(entrance.at.0), i64::from(entrance.at.1));
+        let (ox, oy) = match side {
+            "north" => (x, y - 1),
+            "south" => (x, y + 1),
+            "west" => (x - 1, y),
+            _ => (x + 1, y),
+        };
+        assert!(
+            ox < 0 || oy < 0 || !map.walkable(ox as u32, oy as u32),
+            "{name}: its entrance isn't on its edge"
+        );
+    }
+}

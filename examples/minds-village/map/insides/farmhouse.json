@@ -1,0 +1,20 @@
+{
+  "size": [16, 12], "tile": 32,
+  "grounds": [ { "name": "floor", "letter": "f", "walk": true, "rank": 0 },
+               { "name": "wall", "letter": "w", "walk": false, "rank": 1, "see_through": false } ],
+  "fill": "wall",
+  "steps": [
+    { "do": "rect", "ground": "floor", "at": [1, 1], "size": [14, 10] },
+    { "do": "rect", "ground": "wall", "at": [1, 6], "size": [6, 1] },
+    { "do": "rect", "ground": "wall", "at": [9, 6], "size": [6, 1] },
+    { "do": "area", "name": "farmhouse", "at": [0, 0], "size": [16, 12] },
+    { "do": "thing", "kind": "hearth", "at": [1, 2], "size": [1, 2] },
+    { "do": "thing", "kind": "table", "at": [5, 3], "size": [3, 2] },
+    { "do": "thing", "kind": "seat", "at": [4, 3], "solid": false },
+    { "do": "thing", "kind": "seat", "at": [8, 4], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [2, 8], "size": [2, 1], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [6, 9], "size": [2, 1], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [11, 8], "size": [2, 1], "solid": false }
+  ],
+  "entrance": { "at": [8, 1], "side": "north" }
+}

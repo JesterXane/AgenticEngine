@@ -1,0 +1,23 @@
+{
+  "size": [18, 12], "tile": 32,
+  "grounds": [ { "name": "floor", "letter": "f", "walk": true, "rank": 0 },
+               { "name": "wall", "letter": "w", "walk": false, "rank": 1, "see_through": false } ],
+  "fill": "wall",
+  "steps": [
+    { "do": "rect", "ground": "floor", "at": [1, 1], "size": [16, 10] },
+    { "do": "area", "name": "almshouse", "at": [0, 0], "size": [18, 12] },
+    { "do": "thing", "kind": "hearth", "at": [16, 5], "size": [1, 2] },
+    { "do": "thing", "kind": "table", "at": [6, 5], "size": [6, 2] },
+    { "do": "thing", "kind": "seat", "at": [6, 4], "solid": false },
+    { "do": "thing", "kind": "seat", "at": [9, 4], "solid": false },
+    { "do": "thing", "kind": "seat", "at": [6, 7], "solid": false },
+    { "do": "thing", "kind": "seat", "at": [9, 7], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [3, 1], "size": [2, 1], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [7, 1], "size": [2, 1], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [11, 1], "size": [2, 1], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [3, 10], "size": [2, 1], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [7, 10], "size": [2, 1], "solid": false },
+    { "do": "thing", "kind": "bed", "at": [11, 10], "size": [2, 1], "solid": false }
+  ],
+  "entrance": { "at": [1, 6], "side": "west" }
+}

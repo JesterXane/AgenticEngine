@@ -1,0 +1,16 @@
+{
+  "size": [12, 10], "tile": 32,
+  "grounds": [ { "name": "earth", "letter": "e", "walk": true, "rank": 0 },
+               { "name": "wall", "letter": "w", "walk": false, "rank": 1, "see_through": false } ],
+  "fill": "wall",
+  "steps": [
+    { "do": "rect", "ground": "earth", "at": [1, 1], "size": [10, 8] },
+    { "do": "area", "name": "forge", "at": [0, 0], "size": [12, 10] },
+    { "do": "thing", "kind": "hearth", "at": [1, 5], "size": [2, 2] },
+    { "do": "thing", "kind": "bellows", "at": [1, 7] },
+    { "do": "thing", "kind": "anvil", "at": [5, 5] },
+    { "do": "thing", "kind": "workbench", "at": [8, 2], "size": [1, 3] },
+    { "do": "thing", "kind": "tub", "at": [8, 7] }
+  ],
+  "entrance": { "at": [6, 1], "side": "north" }
+}
