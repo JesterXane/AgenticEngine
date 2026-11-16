@@ -1,0 +1,48 @@
+{
+  "tile": 32,
+  "grounds": [
+    { "name": "floor", "letter": "f", "walk": true, "rank": 0 },
+    { "name": "wall", "letter": "w", "walk": false, "rank": 1, "see_through": false }
+  ],
+  "ground": [
+    "wwwwwwwwwwwwwwww",
+    "wffffffffffffffw",
+    "wffffffffffffffw",
+    "wffffffffffffffw",
+    "wffffffffffffffw",
+    "wffffffffffffffw",
+    "wwwwwwwffwwwwwww",
+    "wffffffffffffffw",
+    "wffffffffffffffw",
+    "wffffffffffffffw",
+    "wffffffffffffffw",
+    "wwwwwwwwwwwwwwww"
+  ],
+  "areas": [
+    { "name": "farmhouse", "letter": "a" }
+  ],
+  "area": [
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa",
+    "aaaaaaaaaaaaaaaa"
+  ],
+  "things": [
+    { "name": "hearth_1", "kind": "hearth", "at": [1, 2], "size": [1, 2], "solid": true },
+    { "name": "table_1", "kind": "table", "at": [5, 3], "size": [3, 2], "solid": true },
+    { "name": "seat_1", "kind": "seat", "at": [4, 3], "size": [1, 1], "solid": false },
+    { "name": "seat_2", "kind": "seat", "at": [8, 4], "size": [1, 1], "solid": false },
+    { "name": "bed_1", "kind": "bed", "at": [2, 8], "size": [2, 1], "solid": false },
+    { "name": "bed_2", "kind": "bed", "at": [6, 9], "size": [2, 1], "solid": false },
+    { "name": "bed_3", "kind": "bed", "at": [11, 8], "size": [2, 1], "solid": false }
+  ],
+  "entrance": { "at": [8, 1], "side": "north" }
+}

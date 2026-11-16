@@ -1,0 +1,42 @@
+{
+  "tile": 32,
+  "grounds": [
+    { "name": "earth", "letter": "e", "walk": true, "rank": 0 },
+    { "name": "wall", "letter": "w", "walk": false, "rank": 1, "see_through": false }
+  ],
+  "ground": [
+    "wwwwwwwwwwww",
+    "weeeeeeeeeew",
+    "weeeeeeeeeew",
+    "weeeeeeeeeew",
+    "weeeeeeeeeew",
+    "weeeeeeeeeew",
+    "weeeeeeeeeew",
+    "weeeeeeeeeew",
+    "weeeeeeeeeew",
+    "wwwwwwwwwwww"
+  ],
+  "areas": [
+    { "name": "forge", "letter": "a" }
+  ],
+  "area": [
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa",
+    "aaaaaaaaaaaa"
+  ],
+  "things": [
+    { "name": "hearth_1", "kind": "hearth", "at": [1, 5], "size": [2, 2], "solid": true },
+    { "name": "bellows_1", "kind": "bellows", "at": [1, 7], "size": [1, 1], "solid": true },
+    { "name": "anvil_1", "kind": "anvil", "at": [5, 5], "size": [1, 1], "solid": true },
+    { "name": "workbench_1", "kind": "workbench", "at": [8, 2], "size": [1, 3], "solid": true },
+    { "name": "tub_1", "kind": "tub", "at": [8, 7], "size": [1, 1], "solid": true }
+  ],
+  "entrance": { "at": [6, 1], "side": "north" }
+}

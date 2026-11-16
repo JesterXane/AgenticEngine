@@ -310,3 +310,18 @@ fn each_inside_is_its_own_place_come_into_by_its_door_and_all_of_it_walked_to() 
         );
     }
 }
+
+/// The four insides the owner kept (Nov 16) are their plans as laid out, until first painted on.
+#[test]
+fn the_kept_insides_are_their_plans_as_laid_out() {
+    let kept = [
+        include_str!("../../../examples/minds-village/map/insides/inn.map.json"),
+        include_str!("../../../examples/minds-village/map/insides/farmhouse.map.json"),
+        include_str!("../../../examples/minds-village/map/insides/almshouse.map.json"),
+        include_str!("../../../examples/minds-village/map/insides/forge.map.json"),
+    ];
+    for ((name, plan, _), kept) in INSIDES.into_iter().zip(kept) {
+        let map = Map::parse(kept).unwrap_or_else(|errors| panic!("{name}: {errors:#?}"));
+        assert_eq!(map, lay_out(plan).unwrap(), "{name}");
+    }
+}
