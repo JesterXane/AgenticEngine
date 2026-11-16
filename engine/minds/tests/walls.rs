@@ -22,8 +22,14 @@ fn geography() -> Geography {
 
 /// Twelve cells by nine of grass, the yard, with a cottage of four by three at cells 4 to 7,
 /// rows 3 to 5, marked as its own place, its door in its south side one cell along: from cell 5
-/// of row 5 out to cell 5 of row 6.
+/// of row 5 out to cell 5 of row 6, and open.
 fn map() -> Map {
+    map_with(true)
+}
+
+/// The same, its door open or closed.
+fn map_with(open: bool) -> Map {
+    let open = if open { r#", "open": true"# } else { "" };
     let area: Vec<String> = (0..9)
         .map(|y| {
             (0..12)
@@ -51,7 +57,7 @@ fn map() -> Map {
              "areas": [ {{ "name": "yard", "letter": "y" }}, {{ "name": "cottage", "letter": "c" }} ],
              "area": [{}],
              "things": [ {{ "name": "cottage", "kind": "house", "at": [4, 3], "size": [4, 3],
-                           "inside": {{ "door": ["south", 1] }} }} ] }}"#,
+                           "inside": {{ "door": ["south", 1]{open} }} }} ] }}"#,
         rows(&ground),
         rows(&area)
     ))
@@ -161,4 +167,43 @@ fn a_wall_stands_between_for_hearing_and_the_doorway_does_not() {
     assert!(!ground.clear_between((5.5, 1.5), (5.5, 4.5)));
     assert!(ground.clear_between((5.5, 8.5), (5.5, 4.5)));
     assert!(ground.clear_between((4.5, 3.5), (7.5, 5.5)));
+}
+
+// --- an open or a closed door (decided Nov 15, `DECISIONS.md`, "what opens and shuts a door":
+// a closed one can't be seen through and is heard through as a wall; an open one is a gap) ---
+
+fn ground_shut() -> Ground {
+    let eyes = Eyes {
+        degrees: 120.0,
+        reach: 12.0,
+        near: 2.0,
+    };
+    Ground::from_map(&map_with(false), &geography(), eyes).unwrap()
+}
+
+#[test]
+fn a_closed_door_is_not_seen_through_and_an_opened_one_is() {
+    let mut ground = ground_shut();
+    assert_eq!(ground.door_open("cottage"), Some(false));
+    let at_door = Standing::new((5.5, 7.5), (0.0, -1.0));
+    assert!(!ground.sees(&at_door, (5.5, 4.5)));
+    assert!(!ground.clear_between((5.5, 8.5), (5.5, 4.5)));
+    // Seen right up to the door itself, from outside.
+    assert!(ground.sees(&at_door, (5.5, 6.5)));
+    // Opened, the doorway is a gap again.
+    assert!(ground.set_door_open("cottage", true));
+    assert_eq!(ground.door_open("cottage"), Some(true));
+    assert!(ground.sees(&at_door, (5.5, 4.5)));
+    assert!(ground.clear_between((5.5, 8.5), (5.5, 4.5)));
+    // Only a building with a door has one.
+    assert!(!ground.set_door_open("no such house", true));
+    assert_eq!(ground.door_open("no such house"), None);
+}
+
+#[test]
+fn a_closed_door_is_still_walked_through() {
+    // Going through a closed door opens it on the way (the act comes with the next part); the
+    // way itself is the same.
+    let shut = ground_shut().path_to((5.5, 1.5), COTTAGE, &[]).unwrap();
+    assert_eq!(shut, ground().path_to((5.5, 1.5), COTTAGE, &[]).unwrap());
 }

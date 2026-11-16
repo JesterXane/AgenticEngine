@@ -17,12 +17,15 @@ use std::collections::BinaryHeap;
 
 use engine_core::math::{acos, sqrt};
 use engine_ecs::component::Component;
-use engine_map::Map;
+use engine_map::{Map, Side};
 
 use crate::geography::{Geography, RegionId};
 
 /// A cell's place when it belongs to none.
 const NOWHERE: u8 = u8::MAX;
+
+/// A building's doorway: its name, the cell inside, the cell outside, and whether it is open.
+type Doorway = (String, (i64, i64), (i64, i64), bool);
 
 /// A thin wall along a cell's east edge.
 const EAST_WALL: u8 = 1;
@@ -101,6 +104,9 @@ pub struct Ground {
     opaque: Vec<bool>,
     /// The solid things' rectangles, but for buildings with an inside: a corner cell and a size.
     solids: Vec<((u32, u32), (u32, u32))>,
+    /// Each building's doorway: its name, the cell inside, the cell outside, and whether it is
+    /// open (decided Nov 15, "what opens and shuts a door"): a closed one stops the eyes.
+    doors: Vec<Doorway>,
     /// The thin walls along each cell's east and south edges ([`EAST_WALL`], [`SOUTH_WALL`]),
     /// from buildings with an inside (decided Nov 15, "thin walls along cell edges").
     walls: Vec<u8>,
@@ -189,6 +195,22 @@ impl Ground {
             opaque,
             solids,
             walls,
+            doors: map
+                .things()
+                .iter()
+                .filter_map(|thing| {
+                    let door = thing.inside?;
+                    let (x, y) = thing.door_cell()?;
+                    let inner = (i64::from(x), i64::from(y));
+                    let outer = match door.side {
+                        Side::North => (inner.0, inner.1 - 1),
+                        Side::East => (inner.0 + 1, inner.1),
+                        Side::South => (inner.0, inner.1 + 1),
+                        Side::West => (inner.0 - 1, inner.1),
+                    };
+                    Some((thing.name.clone(), inner, outer, door.open))
+                })
+                .collect(),
             place,
             eyes,
             speed: 0.0,
@@ -319,6 +341,35 @@ impl Ground {
         self.path_where(from, taken, |(x, y)| {
             self.place[y as usize * cols + x as usize] == place.0
         })
+    }
+
+    /// Whether the door of the building of this name is open; nothing for a name with no door.
+    pub fn door_open(&self, building: &str) -> Option<bool> {
+        self.doors
+            .iter()
+            .find(|(name, ..)| name == building)
+            .map(|&(_, _, _, open)| open)
+    }
+
+    /// Opens or closes the door of the building of this name. False, and nothing changed, for a
+    /// name with no door.
+    pub fn set_door_open(&mut self, building: &str, open: bool) -> bool {
+        match self.doors.iter_mut().find(|(name, ..)| name == building) {
+            Some(door) => {
+                door.3 = open;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether the eyes are stopped between two cells side by side: a thin wall, or a closed
+    /// door.
+    fn shut(&self, a: (i64, i64), b: (i64, i64)) -> bool {
+        self.walled(a, b)
+            || self.doors.iter().any(|&(_, inner, outer, open)| {
+                !open && ((inner, outer) == (a, b) || (inner, outer) == (b, a))
+            })
     }
 
     /// Whether a thin wall stands between two cells side by side, given as column and row.
@@ -565,11 +616,11 @@ impl Ground {
             {
                 let (a, b) = (place(was), place(cell));
                 let blocked = if a.0 != b.0 && a.1 != b.1 {
-                    let by_x = self.walled(a, (b.0, a.1)) || self.walled((b.0, a.1), b);
-                    let by_y = self.walled(a, (a.0, b.1)) || self.walled((a.0, b.1), b);
+                    let by_x = self.shut(a, (b.0, a.1)) || self.shut((b.0, a.1), b);
+                    let by_y = self.shut(a, (a.0, b.1)) || self.shut((a.0, b.1), b);
                     by_x && by_y
                 } else {
-                    self.walled(a, b)
+                    self.shut(a, b)
                 };
                 if blocked {
                     return false;

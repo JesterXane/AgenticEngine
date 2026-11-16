@@ -2416,6 +2416,16 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 
 **Tests** (`tests/walls.rs`, 5): the floor walked and in its own place; a walker going in and out by the door, never through a wall or past a wall's end; a walk measured round the walls; eyes not seeing through a wall, from afar or close by, but through the door and all round inside; and the same "between" for hearing. Three failed before the code; the floor test held already from the map's own change, and the hearing test was added with the code.
 
+## The walkable village, map build 5: open and closed doors on the ground (`standing`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "what opens and shuts a door"; "an inside's place, and what passes through a door"): a closed door can't be seen through and is heard through; an open one is a gap, seen through as far as the eyes reach. The ground keeps each building's doorway, by the building's name, with whether it is open, as the map has it when the world begins (`docs/spec/map.md`).
+
+- `Ground::door_open(building)` and `set_door_open(building, open)`: nothing, and false, for a name with no door.
+- **A closed door stops the eyes** where a line of sight crosses its doorway, as a wall does (`clear_between`, so seeing and perceiving); **so hearing through it takes the through-walls reach.** An open one is a gap, as before.
+- **Walking goes through either.** By the owner's answer, as I read it, going through a closed door includes the opening act on the way; that act, and closing, come in the next part, with doors as things villagers act on. Until then a closed door is walked through as it stands.
+
+**Tests** (`tests/walls.rs`, 2 more, 7): a closed door not seen through, but seen up to; opened, the doorway a gap again; a name with no door; and a way through a closed door the same as through an open one. They did not build before the code. The cottage of the earlier wall tests now has its door open, so they hold as they did.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
