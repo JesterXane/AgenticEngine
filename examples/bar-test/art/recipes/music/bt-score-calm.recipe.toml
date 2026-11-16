@@ -1,0 +1,21 @@
+# The bar test's sound (docs/design/bar-test.md, step 7; DECISIONS.md, 2026-11-16, "how its sound
+# is made"): generated with ACE-Step 1.5, instrumental, at the template's fixed 84 bpm in D minor
+# over 16 bars (45.714 s), so sections fall on bars. The builder picks.
+format = 1
+id = "bt-score-calm"
+kind = "audio"
+class = "music"
+route = "model"
+brief = "The score's calm section: 16 bars of hushed dusk music while the wanderer explores."
+seed = 5501
+
+[model]
+workflow = "templates/ace-step-1.5-instrumental-84bpm.api.json"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+seconds = 45.714
+
+[model.slots]
+prompt = { node = "94", input = "tags" }
+seed = { node = "3", input = "seed" }
+seconds = { node = "98", input = "seconds" }

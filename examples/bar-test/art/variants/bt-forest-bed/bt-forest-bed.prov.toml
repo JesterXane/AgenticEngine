@@ -1,0 +1,229 @@
+format = 1
+asset = "bt-forest-bed"
+recipe_hash = "8336fa63e1e573c5"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "sound"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "79e4892e84698531"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 0
+file = "v000.flac"
+sha256 = "f1ab35a9b625e01baff76d1131a1da0a5c083a37a31c103852f1dca47a6f7137"
+seed = "4704265580458496794"
+gpu_seconds = 6.32
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "ambient field recording of a quiet forest at dusk, soft wind in leaves, distant crickets, an owl far away, gentle creaking branches, no melody, no music, no instruments, no rhythm, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 1
+file = "v001.flac"
+sha256 = "428b0f8e117215f4c8ecff076ee9da289a629c542c8ab03de4123ff40dbc5b5c"
+seed = "10124650624173046543"
+gpu_seconds = 10.354
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "ambient field recording of a quiet forest at dusk, soft wind in leaves, distant crickets, an owl far away, gentle creaking branches, no melody, no music, no instruments, no rhythm, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 2
+file = "v002.flac"
+sha256 = "6bc44960ce5dd4aee64cc70dcd2ab993f036e3d089d8b9ff1a259528075862b6"
+seed = "2565256718242134144"
+gpu_seconds = 6.547
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "ambient field recording of a quiet forest at dusk, soft wind in leaves, distant crickets, an owl far away, gentle creaking branches, no melody, no music, no instruments, no rhythm, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 3
+file = "v003.flac"
+sha256 = "cd5775a4f3c3db9e425899adcee4fe62134cb924d2aadbae52599a9cc650b713"
+seed = "2822878806785153915"
+gpu_seconds = 7.303
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "ambient field recording of a quiet forest at dusk, soft wind in leaves, distant crickets, an owl far away, gentle creaking branches, no melody, no music, no instruments, no rhythm, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 4
+file = "v004.flac"
+sha256 = "f38384686936c3887051fc4d428869828ec13c98f2147e73af113e8a7a439d0f"
+seed = "14502162175479159216"
+gpu_seconds = 7.491
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "ambient field recording of a quiet forest at dusk, soft wind in leaves, distant crickets, an owl far away, gentle creaking branches, no melody, no music, no instruments, no rhythm, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 5
+file = "v005.flac"
+sha256 = "9ae9ebd7f4de25f71a138c6ab1109300172be671df81250f95edfd847ce5593d"
+seed = "964234671918408599"
+gpu_seconds = 7.115
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "ambient field recording of a quiet forest at dusk, soft wind in leaves, distant crickets, an owl far away, gentle creaking branches, no melody, no music, no instruments, no rhythm, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.flac"
+sha256 = "f1ab35a9b625e01baff76d1131a1da0a5c083a37a31c103852f1dca47a6f7137"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -35.79481224561456
+true_peak = -6.321622637146644
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -35.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.3 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.flac"
+sha256 = "428b0f8e117215f4c8ecff076ee9da289a629c542c8ab03de4123ff40dbc5b5c"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -27.819008981200536
+true_peak = -13.138959677854912
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -27.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -13.1 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.flac"
+sha256 = "6bc44960ce5dd4aee64cc70dcd2ab993f036e3d089d8b9ff1a259528075862b6"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -33.516390905875014
+true_peak = -20.82829979456863
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -33.5 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -20.8 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 3
+file = "v003.flac"
+sha256 = "cd5775a4f3c3db9e425899adcee4fe62134cb924d2aadbae52599a9cc650b713"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -24.66777672019352
+true_peak = -7.447290717169911
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -24.7 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.4 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 4
+file = "v004.flac"
+sha256 = "f38384686936c3887051fc4d428869828ec13c98f2147e73af113e8a7a439d0f"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -29.825736084867525
+true_peak = -15.122746250960386
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -29.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -15.1 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+file = "v005.flac"
+sha256 = "9ae9ebd7f4de25f71a138c6ab1109300172be671df81250f95edfd847ce5593d"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -29.278757361646253
+true_peak = -10.93625563202841
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -29.3 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -10.9 dB TP"]
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+master = "bt-forest-bed-1.flac"
+why = "the most noise-like of the six (flatness 0.05: wind, not a drone), steady from 0 to 34 s, a few chirps; 2 to 32 s loops"

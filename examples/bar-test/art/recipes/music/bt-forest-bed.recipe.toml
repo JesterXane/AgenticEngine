@@ -1,0 +1,21 @@
+# The bar test's sound (docs/design/bar-test.md, step 7; DECISIONS.md, 2026-11-16, "how its sound
+# is made"): generated with ACE-Step 1.5, instrumental, at the template's fixed 84 bpm in D minor
+# over 16 bars (45.714 s), so sections fall on bars. The builder picks.
+format = 1
+id = "bt-forest-bed"
+kind = "audio"
+class = "music"
+route = "model"
+brief = "The ambient forest bed: a tuneless night-forest texture to loop under everything."
+seed = 5521
+
+[model]
+workflow = "templates/ace-step-1.5-instrumental-84bpm.api.json"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "ambient field recording of a quiet forest at dusk, soft wind in leaves, distant crickets, an owl far away, gentle creaking branches, no melody, no music, no instruments, no rhythm, no vocals"
+seconds = 45.714
+
+[model.slots]
+prompt = { node = "94", input = "tags" }
+seed = { node = "3", input = "seed" }
+seconds = { node = "98", input = "seconds" }

@@ -1,0 +1,369 @@
+format = 1
+asset = "bt-score-tense"
+recipe_hash = "f5e40a2ea0a528d6"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "sound"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "79e4892e84698531"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 0
+file = "v000.flac"
+sha256 = "f2ec91b4bde5b0bdeb1180892f90c9354f2a44f32d29b56acf143029bc330f08"
+seed = "8977993573546527434"
+gpu_seconds = 7.04
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 1
+file = "v001.flac"
+sha256 = "3c65c9048eae61ad9a22fdb2ad41200779f2e118261954d517ad1ba5abc53869"
+seed = "3847566793399648007"
+gpu_seconds = 6.417
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 2
+file = "v002.flac"
+sha256 = "7c88e662dc73eda2954384bf17cd0d03650fbeec4b5551f695d2c9220c8ab029"
+seed = "4233357380991005449"
+gpu_seconds = 6.904
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 3
+file = "v003.flac"
+sha256 = "6cf3b676273282fdd7682ad1d1d22a9ed6661a5012605843ad6242860795c727"
+seed = "14979075517604913824"
+gpu_seconds = 0.855
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 4
+file = "v004.flac"
+sha256 = "dc6ae3b9d75a36de5fe4f193cb42d92d923794047f7c6e74cca874100cbcf81c"
+seed = "3498435929747076219"
+gpu_seconds = 0.832
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 5
+file = "v005.flac"
+sha256 = "707543f61e331889598eafaefee832a69941f7ade44c55d445492696b4c19527"
+seed = "2324976934796935170"
+gpu_seconds = 0.952
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 6
+file = "v006.flac"
+sha256 = "90c842272e20c08c85883bba25a356fb061cdcddb38bbfbfb915878610302d7a"
+seed = "1234897303017680716"
+gpu_seconds = 0.859
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 7
+file = "v007.flac"
+sha256 = "af2b4279e1fba9384f7898c0f18d343a18512542e406781e3832d2fbb1b198e0"
+seed = "2522136092013124388"
+gpu_seconds = 7.36
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 8
+file = "v008.flac"
+sha256 = "1717cb145cc5efb01df944ba724facf7f3b07909b8c26c2d0e91b41db735bfe2"
+seed = "12002051054392858203"
+gpu_seconds = 7.799
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 9
+file = "v009.flac"
+sha256 = "b2c019182ac6f236a21e34d9347ff738ecfe0663aa5ee59ed14f85503634e589"
+seed = "11200712342333888903"
+gpu_seconds = 7.022
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, low cello pulse and quiet tremolo strings, a soft frame drum heartbeat, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.flac"
+sha256 = "f2ec91b4bde5b0bdeb1180892f90c9354f2a44f32d29b56acf143029bc330f08"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -16.96891099018821
+true_peak = 0.0245641508574726
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -17.0 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at 0.0 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.flac"
+sha256 = "3c65c9048eae61ad9a22fdb2ad41200779f2e118261954d517ad1ba5abc53869"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -18.112999032940433
+true_peak = 0.014486611158373727
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -18.1 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at 0.0 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.flac"
+sha256 = "7c88e662dc73eda2954384bf17cd0d03650fbeec4b5551f695d2c9220c8ab029"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -23.84389070280515
+true_peak = -4.109525730344794
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -23.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -4.1 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 3
+file = "v003.flac"
+sha256 = "6cf3b676273282fdd7682ad1d1d22a9ed6661a5012605843ad6242860795c727"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -19.983830349668775
+true_peak = -0.3141812553833241
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -20.0 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -0.3 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 4
+file = "v004.flac"
+sha256 = "dc6ae3b9d75a36de5fe4f193cb42d92d923794047f7c6e74cca874100cbcf81c"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -14.772230033635259
+true_peak = 0.023141713271450193
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -14.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at 0.0 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+file = "v005.flac"
+sha256 = "707543f61e331889598eafaefee832a69941f7ade44c55d445492696b4c19527"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -21.7313157863842
+true_peak = -4.178602505490676
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.7 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -4.2 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 6
+file = "v006.flac"
+sha256 = "90c842272e20c08c85883bba25a356fb061cdcddb38bbfbfb915878610302d7a"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -14.393227698810525
+true_peak = 0.022300583945703147
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -14.4 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at 0.0 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 7
+file = "v007.flac"
+sha256 = "af2b4279e1fba9384f7898c0f18d343a18512542e406781e3832d2fbb1b198e0"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -18.062763170805294
+true_peak = -0.554233275433427
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -18.1 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -0.6 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 8
+file = "v008.flac"
+sha256 = "1717cb145cc5efb01df944ba724facf7f3b07909b8c26c2d0e91b41db735bfe2"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -16.780430094836486
+true_peak = 0.0955713465248529
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -16.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at 0.1 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 9
+file = "v009.flac"
+sha256 = "b2c019182ac6f236a21e34d9347ff738ecfe0663aa5ee59ed14f85503634e589"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -22.742432558614475
+true_peak = -6.994692814581839
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -22.7 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.0 dB TP"]
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-16"
+variant = 6
+master = "bt-score-tense-1.flac"
+why = "the sharpest 84 bpm pulse of the ten (comb 9.0), D minor above a low pedal, steady from 14 to 42 s; 8 bars from 16.378 s loop"

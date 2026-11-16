@@ -1,0 +1,404 @@
+format = 1
+asset = "bt-score-calm"
+recipe_hash = "6ae8f5565b37efe1"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "sound"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "79e4892e84698531"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 0
+file = "v000.flac"
+sha256 = "cf18e0bbc8c1c4e75cbcc2528f2c5bd7912b0c10a04ad15a06d08d16fc4324d8"
+seed = "3387686378335021109"
+gpu_seconds = 6.628
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 1
+file = "v001.flac"
+sha256 = "48e3ab38ff5580f57ebe7c92ab4e32c392369eb2b0d2b7806cc7e8bdfcc261f7"
+seed = "16877440888749351969"
+gpu_seconds = 6.799
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.flac"
+sha256 = "cf18e0bbc8c1c4e75cbcc2528f2c5bd7912b0c10a04ad15a06d08d16fc4324d8"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -21.8344777082645
+true_peak = -7.553372209372519
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.6 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.flac"
+sha256 = "48e3ab38ff5580f57ebe7c92ab4e32c392369eb2b0d2b7806cc7e8bdfcc261f7"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -21.37787817360721
+true_peak = -6.47735551113393
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.4 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.5 dB TP"]
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 2
+file = "v002.flac"
+sha256 = "d63c324c40b9d30975d33629af02d84fc628f618bb3314b022d0dbfd4562cbdd"
+seed = "7362823276492298687"
+gpu_seconds = 6.553
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 3
+file = "v003.flac"
+sha256 = "66fd37451f06c54b1d78a4f1aa258c0023039641f1857eab9b33d4fd231c1634"
+seed = "11238037851585969158"
+gpu_seconds = 6.56
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 4
+file = "v004.flac"
+sha256 = "6bd3a11b9f15ed3d33ccc0c32f5af5ba3c2e5fdbec005067a8180a7386730f72"
+seed = "10348004076075555952"
+gpu_seconds = 7.128
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 5
+file = "v005.flac"
+sha256 = "e08193627943e37bba45a312f96f1e961c42d7c0c904b7fed92a9b330bbdd900"
+seed = "17024041704909634108"
+gpu_seconds = 6.518
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 6
+file = "v006.flac"
+sha256 = "012c5d13c4fe76379c9d83ad4788d67a2f0cba2f1aae32789d9fd8262f47eba4"
+seed = "12863291201858825070"
+gpu_seconds = 0.817
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 7
+file = "v007.flac"
+sha256 = "32b75157cf679f0a6e01a96528e41ec711b7f52f54171c50d51b6b5c8d1975a8"
+seed = "6106312603451312"
+gpu_seconds = 0.806
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 8
+file = "v008.flac"
+sha256 = "276a01fa9ed631fad1054b9341c0d9e7eddce4a087b4bb05b1625a51a07119e2"
+seed = "14942263689719041180"
+gpu_seconds = 0.82
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 9
+file = "v009.flac"
+sha256 = "506dd5b764fd833f7139a1b8ecebf59268f7dd7ba6a08f3e9e8b238f3e8b9c90"
+seed = "13049838999666278044"
+gpu_seconds = 6.879
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 10
+file = "v010.flac"
+sha256 = "185bd6b216aea4ce01b1ba7f4bf962952ce8f13a4c395803467e75fb1f54035e"
+seed = "1031607052805375322"
+gpu_seconds = 10.062
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, slow gentle storybook folk, solo harp arpeggios with soft sustained strings and a breathy wooden flute melody, hushed and warm, dusk in an old forest, sparse, intimate, 84 bpm, D minor, no drums, no vocals"
+weights = ["ace_step_1.5_turbo_aio.safetensors 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc Apache-2.0 (read 2026-11-12)"]
+format = "flac"
+rate = 48000
+channels = 2
+bits = 16
+frames = 2194560
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.flac"
+sha256 = "d63c324c40b9d30975d33629af02d84fc628f618bb3314b022d0dbfd4562cbdd"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -21.607533597995403
+true_peak = -4.854802902881114
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.6 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -4.9 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 3
+file = "v003.flac"
+sha256 = "66fd37451f06c54b1d78a4f1aa258c0023039641f1857eab9b33d4fd231c1634"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -20.381478574221752
+true_peak = -6.129449323568767
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -20.4 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.1 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 4
+file = "v004.flac"
+sha256 = "6bd3a11b9f15ed3d33ccc0c32f5af5ba3c2e5fdbec005067a8180a7386730f72"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -26.120989772698145
+true_peak = -6.272671305968082
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -26.1 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -6.3 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+file = "v005.flac"
+sha256 = "e08193627943e37bba45a312f96f1e961c42d7c0c904b7fed92a9b330bbdd900"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -22.01962850862448
+true_peak = -8.696134324414022
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -22.0 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -8.7 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 6
+file = "v006.flac"
+sha256 = "012c5d13c4fe76379c9d83ad4788d67a2f0cba2f1aae32789d9fd8262f47eba4"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -24.759983746797804
+true_peak = -6.989095872102568
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -24.8 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.0 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 7
+file = "v007.flac"
+sha256 = "32b75157cf679f0a6e01a96528e41ec711b7f52f54171c50d51b6b5c8d1975a8"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -25.078445424532223
+true_peak = -7.593249907555197
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -25.1 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -7.6 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 8
+file = "v008.flac"
+sha256 = "276a01fa9ed631fad1054b9341c0d9e7eddce4a087b4bb05b1625a51a07119e2"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -18.543210866392513
+true_peak = -2.1531084020879705
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -18.5 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -2.2 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 9
+file = "v009.flac"
+sha256 = "506dd5b764fd833f7139a1b8ecebf59268f7dd7ba6a08f3e9e8b238f3e8b9c90"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -22.595753263309643
+true_peak = -0.055757827233741265
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -22.6 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -0.1 dB TP"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 10
+file = "v010.flac"
+sha256 = "185bd6b216aea4ce01b1ba7f4bf962952ce8f13a4c395803467e75fb1f54035e"
+critic = "level"
+version = 1
+bible_hash = "79e4892e84698531"
+outcome = "report"
+loudness = -21.303746497122777
+true_peak = -4.622770854797789
+seconds = 45.72
+findings = ["report sound.loudness: `sound.loudness` is pending: this sound measures -21.3 LUFS", "report sound.max_true_peak: `sound.max_true_peak` is pending: this sound peaks at -4.6 dB TP"]
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-16"
+variant = 10
+master = "bt-score-calm-1.flac"
+why = "D minor with the bass on D, steady from the start to 40 s, a clear downbeat; 12 bars from 3.150 s loop"

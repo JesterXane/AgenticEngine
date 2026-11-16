@@ -6,3 +6,6 @@ format = 1
 backdrop = 130
 character = 130
 prop = 130
+# The score and the forest bed: ACE-Step turbo makes a 46 s clip in about a second; 240 made 204
+# takes on Nov 16 and their measuring outran the run; a cold model load takes most of 12.
+music = 40

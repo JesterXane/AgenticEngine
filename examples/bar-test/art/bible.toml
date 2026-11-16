@@ -176,6 +176,18 @@ check = "owner"
 [places.dusk-forest]
 script = { status = "pending", check = "pixel" }
 
+# The bar test's sound (DECISIONS.md, 2026-11-16, "how its sound is made"): the score and the
+# forest bed from ACE-Step; pending until kept takes are measured and calibrated.
+[sound]
+loudness = { status = "pending", check = "sound" }
+max_true_peak = { status = "pending", check = "sound" }
+
+[[sound.note]]
+id = "dusk-score"
+text = "The score is slow and hushed, instruments few and close (harp, soft strings, a wooden flute), in D minor at 84 beats a minute; the forest bed under it has no tune."
+status = "proposed"
+check = "owner"
+
 # The bar test's asset classes.
 [classes.backdrop]
 style = "hand_painted"
@@ -184,6 +196,9 @@ style = "hand_painted"
 style = "hand_painted"
 
 [classes.prop]
+style = "hand_painted"
+
+[classes.music]
 style = "hand_painted"
 
 # The reference games define a quality level only (SPEC.md): no prompt, brief or asset name may
