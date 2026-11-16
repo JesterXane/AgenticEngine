@@ -90,6 +90,7 @@ mod native {
             Some("listen") => return play(&gpu, &folder, false, true),
             Some("time") => return time(&gpu),
             Some("measure") => return measure(&gpu),
+            Some("stills") => return stills(&gpu, &folder),
             Some("figure") => return figure(&gpu, &folder),
             _ => {}
         }
@@ -610,6 +611,38 @@ mod native {
                 }
             }
         }
+    }
+
+    /// The comparison page's stills (`docs/design/bar-test.md`, step 9): the scripted run drawn as
+    /// the window draws it (1920 by 1080, 1x MSAA, HDR), saved at its moments as
+    /// `<folder>/still-<step>.png`: the opening, the climb to the mound, the jump over the beetle,
+    /// the giant waking, the giant following the wanderer, and the bow.
+    fn stills(gpu: &Gpu, folder: &str) -> Result<(), String> {
+        use bar_test::vignette::{self, Action, VIEW, Vignette};
+        use engine_platform::input::ActionMap;
+        const AT: [u32; 6] = [120, 330, 420, 820, 900, 990];
+        let mut renderer = Renderer::with_samples(gpu, 1)?;
+        renderer.set_hdr(gpu, true)?;
+        vignette::load(gpu, &mut renderer)?;
+        let mut map: ActionMap<Action> = ActionMap::new();
+        vignette::bind(&mut map);
+        let mut game = Vignette::new();
+        let mut script = Script::new();
+        let size = (VIEW.0 as u32, VIEW.1 as u32);
+        for step in 0..=AT[AT.len() - 1] {
+            script.input(&game, &mut map, step);
+            game.step(&map.take_step());
+            if AT.contains(&step) {
+                let target = Target::new(gpu, size);
+                let frame = game.scene.frame(1.0, VIEW);
+                renderer.render(gpu, &frame, VIEW, &target, vignette::sky());
+                let rgba = block_on(read_rgba(gpu, &target))?;
+                let path = format!("{folder}/still-{step}.png");
+                save(&path, size, rgba)?;
+                println!("{path}");
+            }
+        }
+        Ok(())
     }
 
     /// The bar test's measure (`docs/design/bar-test.md`, step 8): the scripted run, 1,200 steps
