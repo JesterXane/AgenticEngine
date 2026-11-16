@@ -88,6 +88,7 @@ mod native {
             Some("play") => return play(&gpu, &folder, false, false),
             Some("lose") => return play(&gpu, &folder, true, false),
             Some("listen") => return play(&gpu, &folder, false, true),
+            Some("time") => return time(&gpu),
             Some("figure") => return figure(&gpu, &folder),
             _ => {}
         }
@@ -278,6 +279,12 @@ mod native {
             for heard in &game.heard {
                 println!("step {step}: {:?}", heard.sound);
             }
+            self.step_quiet(game, step);
+        }
+
+        /// The sound's step and the graph's render, printing only changes of section and
+        /// underruns.
+        fn step_quiet(&mut self, game: &bar_test::vignette::Vignette, step: u64) {
             let x = game.camera.position().0;
             self.audio.step(&game.heard, step, x, game.danger());
             self.graph.drain(&mut self.consumer);
@@ -415,6 +422,126 @@ mod native {
             return listener.finish(&format!("{folder}/listen.wav"));
         }
         println!("{frames}/{name}-*");
+        Ok(())
+    }
+
+    /// Where a frame's time goes, for the frame rate: `play`'s scripted run, each step's game,
+    /// sound (through the mixer, as `listen`) and a frame (HDR, read back so the GPU's work is
+    /// counted) timed apart; the mean and the worst of each, and the GPU's passes. After `time`:
+    /// the MSAA samples (default 4), the output's size as a multiple of the 1920 by 1080 view
+    /// (default 1; 2 is a 4K screen), and the layer groups' scales, comma-separated (default the
+    /// vignette's). Step 600's frame is saved as `target/bar-test-shots/time-600.png`, to see
+    /// what was timed.
+    fn time(gpu: &Gpu) -> Result<(), String> {
+        use bar_test::vignette::{self, Action, END, HERO_SIZE, VIEW, Vignette};
+        use engine_platform::input::{ActionMap, InputEvent, Key};
+        use std::time::Instant;
+        let arg = |n: usize| std::env::args().nth(n);
+        let samples: u32 = arg(3).and_then(|a| a.parse().ok()).unwrap_or(4);
+        let out: f64 = arg(4).and_then(|a| a.parse().ok()).unwrap_or(1.0);
+        let mut renderer = Renderer::with_samples(gpu, samples)?;
+        renderer.set_hdr(gpu, true)?;
+        vignette::load(gpu, &mut renderer)?;
+        if let Some(scales) = arg(5) {
+            let mut groups = vignette::groups();
+            for (group, scale) in groups.iter_mut().zip(scales.split(',')) {
+                group.scale = scale.parse().map_err(|e| format!("{scale}: {e}"))?;
+            }
+            renderer.set_groups(groups)?;
+        }
+        println!(
+            "{samples}x MSAA, output {out}x the view, groups {:?}",
+            arg(5)
+        );
+        let mut map: ActionMap<Action> = ActionMap::new();
+        vignette::bind(&mut map);
+        let mut game = Vignette::new();
+        let mut listener = Listener::new()?;
+        renderer.set_gpu_timing(true);
+        let mut gpu_times: Vec<engine_render::renderer::GpuTimings> = Vec::new();
+        let size = ((VIEW.0 * out) as u32, (VIEW.1 * out) as u32);
+        let target = Target::new(gpu, size);
+        let mut times = [Vec::new(), Vec::new(), Vec::new()];
+        let mut holding = false;
+        let mut jump_held = 0u32;
+        for step in 0..900u32 {
+            let hero = &game.hero;
+            let blocked = holding && hero.on_ground && hero.vel.0.abs() < 1.0 && step > 40;
+            let wants_hold = step >= 10 && hero.pos.0 + HERO_SIZE.0 < END - 60.0;
+            if wants_hold != holding {
+                holding = wants_hold;
+                map.handle(if holding {
+                    InputEvent::KeyDown {
+                        key: Key::ArrowRight,
+                        repeat: false,
+                    }
+                } else {
+                    InputEvent::KeyUp {
+                        key: Key::ArrowRight,
+                    }
+                });
+            }
+            if jump_held == 0 && blocked {
+                jump_held = 12;
+                map.handle(InputEvent::KeyDown {
+                    key: Key::Space,
+                    repeat: false,
+                });
+            } else if jump_held > 0 {
+                jump_held -= 1;
+                if jump_held == 0 {
+                    map.handle(InputEvent::KeyUp { key: Key::Space });
+                }
+            }
+            let t = Instant::now();
+            game.step(&map.take_step());
+            times[0].push(t.elapsed().as_secs_f64() * 1000.0);
+            let t = Instant::now();
+            listener.step_quiet(&game, u64::from(step) + 1);
+            times[1].push(t.elapsed().as_secs_f64() * 1000.0);
+            if step % 10 == 0 {
+                let t = Instant::now();
+                let frame = game.scene.frame(1.0, VIEW);
+                renderer.render(gpu, &frame, VIEW, &target, vignette::sky());
+                let rgba = block_on(read_rgba(gpu, &target))?;
+                times[2].push(t.elapsed().as_secs_f64() * 1000.0);
+                gpu_times.extend(renderer.take_gpu_timings());
+                if step == 600 {
+                    save("target/bar-test-shots/time-600.png", size, rgba)?;
+                }
+            }
+        }
+        // The GPU's passes, averaged over the frames timed after the first few.
+        let late: Vec<_> = gpu_times.iter().skip(5).collect();
+        if let Some(first) = late.first() {
+            let n = late.len() as f64;
+            let frame = late.iter().map(|g| g.frame_ms).sum::<f64>() / n;
+            println!("GPU frame: mean {frame:.2} ms over {} frames", late.len());
+            for (label, _) in &first.passes {
+                let ms = late
+                    .iter()
+                    .map(|g| {
+                        g.passes
+                            .iter()
+                            .filter(|(l, _)| l == label)
+                            .map(|(_, v)| v)
+                            .sum::<f64>()
+                    })
+                    .sum::<f64>()
+                    / n;
+                println!("  {label}: {ms:.2} ms");
+            }
+        } else {
+            println!("no GPU timings (the adapter has no timestamps here)");
+        }
+        for (name, t) in ["game step", "sound step", "frame"].iter().zip(&times) {
+            let mean = t.iter().sum::<f64>() / t.len() as f64;
+            let worst = t.iter().fold(0.0f64, |m, &v| m.max(v));
+            println!(
+                "{name}: mean {mean:.2} ms, worst {worst:.2} ms over {}",
+                t.len()
+            );
+        }
         Ok(())
     }
 

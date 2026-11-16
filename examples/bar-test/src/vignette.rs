@@ -2202,6 +2202,9 @@ pub fn sky() -> Color {
     Color::srgb8(4, 11, 23, 255)
 }
 
+/// The frame's GPU budget for dynamic resolution, in milliseconds (a 60 Hz frame with room).
+const FRAME_BUDGET_MS: f64 = 15.0;
+
 /// The vignette run by the engine's host.
 #[derive(Default)]
 pub struct VignetteGame {
@@ -2210,6 +2213,10 @@ pub struct VignetteGame {
     audio: Option<Audio>,
     /// Steps run, the seed of each step's sounds.
     steps: u64,
+    /// With `BAR_TEST_FPS` set, frames drawn since the last report and when it was.
+    fps: Option<(u32, std::time::Instant)>,
+    /// With `BAR_TEST_FPS` set, the GPU's timings since the last report.
+    gpu_times: Vec<engine_render::renderer::GpuTimings>,
 }
 
 impl Game for VignetteGame {
@@ -2227,7 +2234,16 @@ impl Game for VignetteGame {
                 max_scale: 4.0,
             },
             wheel_line_px: 40.0,
-            graphics: GraphicsConfig::default(),
+            // For the frame rate (the owner's ask, 2026-11-16: at least 30 frames a second; it
+            // ran 7 to 8 maximized on a 4K screen): no MSAA, which the cut-out art doesn't need
+            // (its edges are its pictures' alpha, not geometry; a frame looks the same without)
+            // and which at 4K filled five layer groups' targets of about 265 MB each; and dynamic
+            // resolution aiming at 60 frames a second, for when the GPU is shared.
+            graphics: GraphicsConfig {
+                samples: Some(1),
+                dynamic_budget_ms: Some(FRAME_BUDGET_MS),
+                ..GraphicsConfig::default()
+            },
         }
     }
 
@@ -2267,7 +2283,44 @@ impl Game for VignetteGame {
         }
     }
 
-    fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {}
+    /// With `BAR_TEST_FPS` set in the environment, prints the frames drawn a second every five
+    /// seconds (for measuring the frame rate; the host has no readout without a font).
+    fn draw(&mut self, _alpha: f64, _viewport: &Viewport) {
+        if self.fps.is_none() && std::env::var_os("BAR_TEST_FPS").is_some() {
+            self.fps = Some((0, std::time::Instant::now()));
+        }
+        if let Some((frames, since)) = &mut self.fps {
+            *frames += 1;
+            let seconds = since.elapsed().as_secs_f64();
+            if seconds >= 5.0 {
+                eprintln!(
+                    "bar-test: {:.1} frames a second",
+                    f64::from(*frames) / seconds
+                );
+                let times = std::mem::take(&mut self.gpu_times);
+                if let Some(first) = times.first() {
+                    let n = times.len() as f64;
+                    let mean = |f: &dyn Fn(&engine_render::renderer::GpuTimings) -> f64| {
+                        times.iter().map(f).sum::<f64>() / n
+                    };
+                    let mut line = format!("  GPU {:.2} ms:", mean(&|g| g.frame_ms));
+                    for (label, _) in &first.passes {
+                        let ms = mean(&|g| {
+                            g.passes
+                                .iter()
+                                .filter(|(l, _)| l == label)
+                                .map(|(_, v)| v)
+                                .sum::<f64>()
+                        });
+                        line += &format!(" {label} {ms:.2}");
+                    }
+                    eprintln!("{line}");
+                }
+                *frames = 0;
+                *since = std::time::Instant::now();
+            }
+        }
+    }
 
     fn scene(&self) -> Option<&Scene> {
         Some(&self.vignette.scene)
@@ -2280,7 +2333,19 @@ impl Game for VignetteGame {
     /// The vignette has no pause yet; losing focus changes nothing.
     fn focus_changed(&mut self, _focused: bool) {}
 
+    /// With `BAR_TEST_FPS` set, collects the GPU's timings for [`Game::draw`]'s report; the
+    /// host draws the frame.
+    fn render(&mut self, graphics: &mut Graphics, _target: &engine_render::gpu::Target) -> bool {
+        if self.fps.is_some() {
+            self.gpu_times.extend(graphics.renderer.take_gpu_timings());
+        }
+        false
+    }
+
     fn load(&mut self, graphics: &mut Graphics) {
+        if std::env::var_os("BAR_TEST_FPS").is_some() {
+            graphics.renderer.set_gpu_timing(true);
+        }
         if let Err(error) = load(graphics.gpu, graphics.renderer) {
             eprintln!("bar-test: could not load the vignette's pictures: {error}");
         }
