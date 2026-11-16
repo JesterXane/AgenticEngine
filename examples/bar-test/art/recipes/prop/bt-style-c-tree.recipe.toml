@@ -1,0 +1,24 @@
+# A style candidate for the bar test (DECISIONS.md, 2026-11-15, "one style for everything"): style
+# C, cut-paper gouache, on the tree, for the owner to choose the style everything is repainted in.
+format = 1
+id = "bt-style-c-tree"
+kind = "image"
+class = "prop"
+route = "model"
+brief = "Style C (cut-paper gouache) on the tree."
+seed = 4201
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "a cut-paper gouache storybook illustration, flat opaque gouache shapes with crisp cut edges, subtle paper grain, bold simple silhouettes, a limited palette of deep indigo, teal, moss green and warm amber, side-on 2D game art, of a single old gnarled forest tree trunk with bare twisting branches, glowing pale blue mushrooms at its roots, side-on, the whole tree in frame, isolated on a plain flat light grey background, no ground, no shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, multiple subjects, cropped, background scenery"
+width = 768
+height = 1024
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }
