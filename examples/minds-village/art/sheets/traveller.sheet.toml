@@ -1,0 +1,12 @@
+# The Living Minds showcase's contact sheet for the player's figure on the village map, a
+# traveller drawn in code (DECISIONS.md, 2026-11-16, "map build 8, the player's figure"). Each
+# tile is one seed's whole sheet: a row a facing (toward the viewer, away, left, right) and a
+# column a frame of the walk. A keep chooses that render's seed for the recipe.
+format = 1
+id = "traveller"
+title = "The walkable village: the player's figure"
+blind = false
+score_only = false
+recipes = [
+  "traveller",
+]

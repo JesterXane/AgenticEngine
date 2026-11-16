@@ -18,7 +18,7 @@ use engine_agent::provenance::Log;
 use engine_agent::recipe::Recipe;
 use engine_render::image::Image;
 use engine_testkit::asset::{Source, record_code_renders};
-use minds_village::figures::draw;
+use minds_village::figures::{draw, draw_traveller};
 use minds_village::show::figure_seed;
 use minds_village::sim::Figure;
 
@@ -135,4 +135,52 @@ fn the_pipeline_has_a_record_of_each_figure_as_drawn_now() {
             recorded.log.display()
         );
     }
+}
+
+/// The first seed of the player's figure offered on its contact sheet (Nov 16).
+const TRAVELLER_FIRST_SEED: u64 = 51;
+
+/// The player's figure, a traveller, has a code recipe naming the function that draws its sheet
+/// (`DECISIONS.md`, Nov 16, "map build 8, the player's figure").
+#[test]
+fn the_traveller_has_a_code_recipe() {
+    let path = art().join("recipes/figure/traveller.recipe.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let recipe = Recipe::parse(&text).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+    assert_eq!(recipe.id, "traveller");
+    let code = recipe.code().expect("a code recipe");
+    assert_eq!(code.function, "minds_village::figures::draw_traveller");
+    assert!(
+        (TRAVELLER_FIRST_SEED..TRAVELLER_FIRST_SEED + SEEDS).contains(&recipe.seed),
+        "the traveller carries a seed that was never offered: {}",
+        recipe.seed
+    );
+}
+
+/// The pipeline holds a record of the traveller's sheet as drawn now: the six seeds offered on
+/// its contact sheet, each measured by the critics.
+#[test]
+fn the_pipeline_has_a_record_of_the_traveller_as_drawn_now() {
+    let source = Source::from_git(&art()).expect("the showcase is in a git repository");
+    let pictures: Vec<(u64, Image)> = (TRAVELLER_FIRST_SEED..TRAVELLER_FIRST_SEED + SEEDS)
+        .map(|seed| (seed, draw_traveller(seed)))
+        .collect();
+    let renders: Vec<(u64, &Image)> = pictures
+        .iter()
+        .map(|(seed, image)| (*seed, image))
+        .collect();
+    let recorded = record_code_renders(&art(), "traveller", &renders, &source, today())
+        .unwrap_or_else(|problem| panic!("traveller: {problem}"));
+    assert_eq!(
+        recorded.added.len() + recorded.already,
+        SEEDS as usize,
+        "{recorded:?}"
+    );
+    let log = std::fs::read_to_string(&recorded.log).unwrap();
+    assert!(Log::parse(&log).is_ok(), "the traveller's log reads");
+    assert!(
+        recorded.log.ends_with("masters/figure/traveller.prov.toml"),
+        "{}",
+        recorded.log.display()
+    );
 }

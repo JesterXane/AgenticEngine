@@ -7,6 +7,10 @@
 //! line round every shape, so the showcase can tint it by its villager's fear. A recipe's seed
 //! gives its villager a slightly different build.
 //!
+//! The player's figure, a traveller in a hooded cloak with a satchel and a staff, is drawn the
+//! same way in darker, warmer tones, in four facings with a walk cycle of four frames
+//! ([`draw_traveller`]; `DECISIONS.md`, Nov 16, "map build 8, the player's figure").
+//!
 //! Every shape, proportion and colour choice here is the builder's.
 
 use engine_render::image::Image;
@@ -29,6 +33,67 @@ const CREAM: [u8; 3] = [0xf5, 0xef, 0xdb];
 const PALE_BUFF: [u8; 3] = [0xe6, 0xd3, 0xb6];
 const FAWN: [u8; 3] = [0xc7, 0xb6, 0x9f];
 const TAUPE: [u8; 3] = [0x80, 0x6f, 0x5e];
+// The traveller's darker, warmer tones, from the same palette.
+const DEEP_RUSSET: [u8; 3] = [0x6e, 0x2c, 0x15];
+const BURNT_SIENNA: [u8; 3] = [0x97, 0x4a, 0x24];
+const GREY_BARK: [u8; 3] = [0x5b, 0x4f, 0x43];
+const IRON_SHADOW: [u8; 3] = [0x22, 0x13, 0x0f];
+const TAWNY: [u8; 3] = [0xd7, 0x9b, 0x5c];
+
+/// How many frames each facing's walk has (`DECISIONS.md`, Nov 16: four, mine): a stride, the
+/// passing, the other stride and the passing again.
+pub const WALK_FRAMES: usize = 4;
+
+/// How long each frame of the walk is shown, in game seconds: a cycle is half a second, a tile at
+/// the walking pace.
+pub const STEP_SECONDS: f64 = 0.125;
+
+/// The way the player's figure faces. The sheet holds a row for each, in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facing {
+    /// Toward the viewer, down the map.
+    South,
+    North,
+    West,
+    East,
+}
+
+impl Facing {
+    pub const ALL: [Facing; 4] = [Facing::South, Facing::North, Facing::West, Facing::East];
+
+    /// Its row on the sheet.
+    pub fn row(self) -> u32 {
+        match self {
+            Facing::South => 0,
+            Facing::North => 1,
+            Facing::West => 2,
+            Facing::East => 3,
+        }
+    }
+}
+
+/// The facing a way of walking shows: the larger part of the way wins, a tie going north or
+/// south; standing still faces south.
+pub fn facing_of((x, y): (f32, f32)) -> Facing {
+    if x.abs() > y.abs() {
+        if x < 0.0 { Facing::West } else { Facing::East }
+    } else if y < 0.0 {
+        Facing::North
+    } else {
+        Facing::South
+    }
+}
+
+/// The frame of the walk to show after `walking` game seconds of walking, or the passing frame
+/// for one standing still (`None`).
+pub fn walk_frame(walking: Option<f64>) -> usize {
+    match walking {
+        Some(seconds) if seconds.is_finite() && seconds >= 0.0 => {
+            (seconds / STEP_SECONDS).floor() as usize % WALK_FRAMES
+        }
+        _ => 1,
+    }
+}
 
 /// A flat shape. Points are across from the figure's middle and up from its feet.
 #[derive(Clone, Copy)]
@@ -338,6 +403,224 @@ pub fn shadow(figure: &Image) -> Image {
 pub fn draw(figure: Figure, seed: u64) -> Image {
     let build = Build::of(seed);
     let parts = parts(figure, &build);
+    paint(&parts, &build)
+}
+
+/// The traveller's shapes facing south, north or west (east is west turned over), at frame
+/// `step` of the walk, the ones behind first.
+fn traveller_parts(facing: Facing, step: usize, build: &Build) -> Vec<(Shape, [u8; 3])> {
+    // The passing frames lift the body over the leg.
+    let lift = if step % 2 == 1 { 2.5 } else { 0.0 };
+    let hem = 14.0 - 1.5 * build.more;
+    let up = |(x, y): (f64, f64)| (x, y + lift);
+    let mut shapes = Vec::new();
+    match facing {
+        Facing::South | Facing::North => {
+            let front = facing == Facing::South;
+            // The staff on the traveller's right: the viewer's left from the front.
+            let side = if front { -1.0 } else { 1.0 };
+            shapes.push((
+                quad(
+                    up((side * 17.5, -lift)),
+                    up((side * 14.5, -lift)),
+                    up((side * 14.5, 74.0)),
+                    up((side * 17.5, 74.0)),
+                ),
+                TAWNY,
+            ));
+            // The legs below the hem; a stride lifts one foot.
+            for (across, raised) in [(-5.0, step == 0), (5.0, step == 2)] {
+                let foot = if raised { 3.0 } else { 0.0 };
+                shapes.push((
+                    quad(
+                        (across - 3.0, foot + 1.0),
+                        (across + 3.0, foot + 1.0),
+                        (across + 2.5, 22.0 + lift),
+                        (across - 2.5, 22.0 + lift),
+                    ),
+                    GREY_BARK,
+                ));
+                shapes.push((ellipse((across, foot + 1.8), (4.0, 2.2)), GREY_BARK));
+            }
+            // The cloak, from the shoulders to the hem.
+            shapes.push((
+                quad(
+                    up((-14.0, hem)),
+                    up((14.0, hem)),
+                    up((11.0, 62.0)),
+                    up((-11.0, 62.0)),
+                ),
+                DEEP_RUSSET,
+            ));
+            if front {
+                // The tunic where the cloak falls open, the satchel's strap and the satchel.
+                shapes.push((
+                    quad(
+                        up((-4.0, hem + 2.0)),
+                        up((4.0, hem + 2.0)),
+                        up((3.0, 58.0)),
+                        up((-3.0, 58.0)),
+                    ),
+                    BURNT_SIENNA,
+                ));
+                shapes.push((
+                    quad(
+                        up((7.0, 62.0)),
+                        up((10.0, 60.0)),
+                        up((-7.0, 34.0)),
+                        up((-10.0, 36.0)),
+                    ),
+                    TAUPE,
+                ));
+                shapes.push((
+                    quad(
+                        up((-15.0, 25.0)),
+                        up((-5.0, 25.0)),
+                        up((-5.0, 37.0)),
+                        up((-15.0, 37.0)),
+                    ),
+                    TAUPE,
+                ));
+                // The hand on the staff, the hood and the face in it.
+                shapes.push((ellipse(up((-16.0, 44.0)), (3.0, 3.0)), PALE_BUFF));
+                shapes.push((ellipse(up((0.0, 69.0)), (10.0, 10.5)), DEEP_RUSSET));
+                shapes.push((ellipse(up((0.0, 66.5)), (5.5, 6.0)), PALE_BUFF));
+            } else {
+                // The satchel's strap across the back, and the hood's point down it.
+                shapes.push((
+                    quad(
+                        up((-7.0, 62.0)),
+                        up((-10.0, 60.0)),
+                        up((7.0, 34.0)),
+                        up((10.0, 36.0)),
+                    ),
+                    TAUPE,
+                ));
+                shapes.push((ellipse(up((16.0, 44.0)), (3.0, 3.0)), PALE_BUFF));
+                shapes.push((
+                    quad(
+                        up((-4.0, 61.0)),
+                        up((4.0, 61.0)),
+                        up((1.5, 50.0)),
+                        up((-1.5, 50.0)),
+                    ),
+                    BURNT_SIENNA,
+                ));
+                shapes.push((ellipse(up((0.0, 69.0)), (10.0, 10.5)), DEEP_RUSSET));
+            }
+        }
+        Facing::West | Facing::East => {
+            // Walking left. The far leg is the darker; a stride sets the feet apart.
+            let (near, far) = match step {
+                0 => (-10.0, 9.0),
+                1 => (-2.0, 1.0),
+                2 => (9.0, -10.0),
+                _ => (1.0, -2.0),
+            };
+            for (foot, colour) in [(far, IRON_SHADOW), (near, GREY_BARK)] {
+                shapes.push((
+                    quad(
+                        (foot - 3.0, 1.0),
+                        (foot + 3.0, 1.0),
+                        (2.5, 22.0 + lift),
+                        (-2.5, 22.0 + lift),
+                    ),
+                    colour,
+                ));
+                shapes.push((ellipse((foot - 1.0, 1.8), (4.5, 2.2)), colour));
+            }
+            // The satchel at the hip behind, the cloak flaring back, the hood and a face.
+            shapes.push((
+                quad(
+                    up((5.0, 25.0)),
+                    up((14.0, 25.0)),
+                    up((14.0, 37.0)),
+                    up((5.0, 37.0)),
+                ),
+                TAUPE,
+            ));
+            shapes.push((
+                quad(
+                    up((-9.0, hem)),
+                    up((12.0, hem)),
+                    up((7.0, 62.0)),
+                    up((-6.0, 62.0)),
+                ),
+                DEEP_RUSSET,
+            ));
+            shapes.push((ellipse(up((-1.0, 69.0)), (8.0, 10.0)), DEEP_RUSSET));
+            shapes.push((ellipse(up((-6.0, 66.0)), (3.0, 5.0)), PALE_BUFF));
+            // The staff held out in front of the face, leaning forward, and the hand on it.
+            shapes.push((
+                quad(
+                    up((-10.5, -lift)),
+                    up((-7.5, -lift)),
+                    up((-11.5, 74.0)),
+                    up((-14.5, 74.0)),
+                ),
+                TAWNY,
+            ));
+            shapes.push((ellipse(up((-11.4, 44.0)), (3.0, 3.0)), PALE_BUFF));
+        }
+    }
+    shapes
+}
+
+/// Draws the player's figure with a recipe's seed: a sheet of every facing's walk, a row a facing
+/// (in [`Facing::ALL`]'s order) and a column a frame, each frame [`FIGURE_SIZE`]. The same seed,
+/// the same sheet.
+pub fn draw_traveller(seed: u64) -> Image {
+    let build = Build {
+        // No lean, so the left turned over is the right.
+        lean: 0.0,
+        ..Build::of(seed)
+    };
+    let (width, height) = FIGURE_SIZE;
+    let columns = WALK_FRAMES as u32;
+    let sheet_width = width * columns;
+    let mut rgba = vec![0_u8; (sheet_width * height * 4 * 4) as usize];
+    for facing in Facing::ALL {
+        for step in 0..WALK_FRAMES {
+            let drawn = if facing == Facing::East {
+                Facing::West
+            } else {
+                facing
+            };
+            let frame = paint(&traveller_parts(drawn, step, &build), &build);
+            for y in 0..height {
+                for x in 0..width {
+                    let from_x = if facing == Facing::East {
+                        width - 1 - x
+                    } else {
+                        x
+                    };
+                    let from = ((y * width + from_x) * 4) as usize;
+                    let to_x = step as u32 * width + x;
+                    let to_y = facing.row() * height + y;
+                    let to = ((to_y * sheet_width + to_x) * 4) as usize;
+                    rgba[to..to + 4].copy_from_slice(&frame.rgba()[from..from + 4]);
+                }
+            }
+        }
+    }
+    Image::new((sheet_width, height * 4), rgba).expect("a sheet has its frames' pixels")
+}
+
+/// One frame of the traveller's sheet: `facing`, at frame `step` of the walk.
+pub fn traveller_frame(sheet: &Image, facing: Facing, step: usize) -> Image {
+    let (width, height) = FIGURE_SIZE;
+    let sheet_width = sheet.size().0;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let row = facing.row() * height + y;
+        let from = ((row * sheet_width + (step % WALK_FRAMES) as u32 * width) * 4) as usize;
+        rgba.extend_from_slice(&sheet.rgba()[from..from + (width * 4) as usize]);
+    }
+    Image::new(FIGURE_SIZE, rgba).expect("a frame has its size's pixels")
+}
+
+/// Paints shapes, the ones behind first, each with its ink line, into a figure-sized picture.
+fn paint(parts: &[(Shape, [u8; 3])], build: &Build) -> Image {
     let (width, height) = FIGURE_SIZE;
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
@@ -351,7 +634,7 @@ pub fn draw(figure: Figure, seed: u64) -> Image {
                     );
                     // The shape in front wins: its colour inside it, ink just outside it.
                     let colour = parts.iter().rev().find_map(|(shape, fill)| {
-                        let out = outside(shape, &build, at);
+                        let out = outside(shape, build, at);
                         if out <= 0.0 {
                             Some(*fill)
                         } else if out <= INK_WIDTH {

@@ -1,0 +1,17 @@
+# Living Minds showcase, the walkable village: the player's figure on the map (AgenticEngine
+# DECISIONS.md, 2026-11-16, "map build 8, the player's figure": a traveller in a cloak, four
+# facings with a walk cycle, drawn in code as the villagers are). Drawn by the function below
+# with this seed, as one sheet: a row for each facing (south, north, west, east) and a column for
+# each of the walk's four frames. The pipeline's record of it is kept by the test
+# tests/figure_records.rs.
+format = 1
+id = "traveller"
+kind = "image"
+class = "figure"
+route = "code"
+brief = "A traveller in a hooded travelling cloak with a satchel and a walking staff, the player's figure on the village map. A small flat cut-out in darker, warmer tones of the palette than the villagers, with a dark ink line, in four facings (toward the viewer, away, left and right), each with a walk of four frames. The shapes are the builder's."
+seed = 51
+
+[code]
+function = "minds_village::figures::draw_traveller"
+params = { figure = "traveller" }

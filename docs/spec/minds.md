@@ -2531,6 +2531,18 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `examples/minds-village/tests/village.rs` 1 more: the village on its maps stands everyone somewhere and steps, and the plan village has no walking player. `tests/setup.rs` counts twenty-seven systems.
 
+## The walkable village, map build 8, third part: the player's figure
+
+**Decided** Nov 16 (`DECISIONS.md`, "map build 8, the map view" and "the player's figure"): a traveller in a hooded cloak with a satchel and a walking staff, drawn in code as the villagers are, in darker, warmer tones, in four facings with a walk cycle; made now, ahead of the rest of the art.
+
+- **`figures::draw_traveller(seed)`** draws one sheet: a row a facing (`Facing::ALL`: south, north, west, east) and a column a frame (`WALK_FRAMES`, 4), each frame `FIGURE_SIZE`, standing on `FOOT_LINE`, so the player shares the villagers' size and place. East is west turned over. **`traveller_frame(sheet, facing, step)`** cuts one frame out.
+- **`facing_of(way)`**: the larger part of the way wins (a tie north or south); still is south. **`walk_frame(walking)`**: a frame every `STEP_SECONDS` (an eighth of a game second) while walking, the passing frame (1) when still.
+- The shared drawing of shapes and ink is `paint`, used by the villagers' `draw` too; the villagers' pictures are unchanged (`tests/figures.rs` passes as it was).
+- **Through the pipeline's code route:** `art/recipes/figure/traveller.recipe.toml` (seed 51 until a keep chooses one of 51 to 56); `tests/figure_records.rs` records the six seeds' sheets (`art/masters/figure/traveller.prov.toml`); the contact sheet `traveller` puts them to the owner, since how the player looks is a matter of taste.
+- **Mine, not asked (say if any should be otherwise):** the shapes and which palette tones go where (cloak deep russet, tunic and hood's point burnt sienna, legs grey bark with the far leg iron shadow, satchel taupe, staff tawny, face and hands pale buff); the passing frames lifting the body 2.5 texels; the side view's stride.
+
+**Tests:** `tests/traveller.rs` (7, written first and seen failing to build): the sheet's size and every frame a cut-out on the foot line; the facings differ, a face shows from the front and none from the back, and the right is the left turned over; each facing's frames differ, lift as they pass, and stride wider from the side; darker and warmer than every villager with an ink line; a seed draws the same sheet; facings from ways; the walk's frames over time. `tests/figure_records.rs` 2 more: the traveller's recipe, and its record. A first drawing put the side view's staff across the face; seen on the render, it was moved forward, and that first record, never committed, was cleared.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
