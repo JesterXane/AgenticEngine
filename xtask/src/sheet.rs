@@ -23,10 +23,12 @@ use crate::asset::{
 };
 use crate::sha256::hex_digest;
 use engine_agent::bible::Date;
-use engine_agent::critic::LEVEL;
+use engine_agent::critic::{COLOUR, COLOUR_VERSION, LEVEL, colour_stamp};
 use engine_agent::provenance::{self, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict};
+use engine_agent::recipe::ColourTarget;
 use engine_agent::sheet::{
-    self, IndexEntry, Mark, Marked, Sheet, SoundTile, StyleTile, Subject, TallyRow, Tile,
+    self, ColourTile, IndexEntry, Mark, Marked, Sheet, SoundTile, StyleTile, Subject, TallyRow,
+    Tile,
 };
 use engine_audio_decode::wav::Sound;
 use engine_core::json::{self, Json};
@@ -120,6 +122,10 @@ pub struct Ready {
     pub sounds: Vec<Option<SoundTile>>,
     /// Each waiting tile's latest style score, from its recipe's log; none where it has none.
     pub styles: Vec<Option<StyleTile>>,
+    /// Each waiting tile's colour against its recipe's colour target as the target is now, from
+    /// the colour critic's latest event for it; none where the recipe has no target or the tile
+    /// wasn't measured against this one.
+    pub colours: Vec<Option<ColourTile>>,
     /// The sheet's tally over every round finished so far, or none if it was never finished.
     pub finished: Option<Vec<TallyRow>>,
     /// The round the waiting tiles are: one more than the last round finished.
@@ -196,6 +202,45 @@ fn style_tile(log: Option<&Log>, tile: &Tile) -> Option<StyleTile> {
         score: event.number("style")?,
         nearest: event.text("nearest").unwrap_or_default().to_owned(),
     })
+}
+
+/// A file's colour against `target`, from the colour critic's latest event for exactly that
+/// file (as its `generated` event recorded it) and that target (by its stamp), with its score:
+/// what the sheet ranks by and what the tile says (`DECISIONS.md`, 2026-11-15, "Track G, M15's
+/// colour target: the details"). None if it hasn't been measured against this target.
+fn colour_of(
+    log: Option<&Log>,
+    target: &ColourTarget,
+    variant: u32,
+    file: &str,
+) -> Option<(f64, ColourTile)> {
+    let log = log?;
+    let sha256 = log
+        .events
+        .iter()
+        .find(|e| {
+            e.kind == "generated"
+                && e.integer("variant") == Some(i64::from(variant))
+                && e.text("file") == Some(file)
+        })?
+        .text("sha256")?;
+    let stamp = colour_stamp(target);
+    let event = log.events.iter().rev().find(|e| {
+        e.kind == "critic"
+            && e.text("critic") == Some(COLOUR)
+            && e.integer("version") == Some(i64::from(COLOUR_VERSION))
+            && e.text("file") == Some(file)
+            && e.text("sha256") == Some(sha256)
+            && e.text("target_stamp") == Some(stamp.as_str())
+    })?;
+    Some((
+        event.number("score")?,
+        ColourTile {
+            share: event.number("share")?,
+            target: target.share,
+            avoided: event.number("avoided"),
+        },
+    ))
 }
 
 fn sound_tile(log: Option<&Log>, tile: &Tile) -> Option<SoundTile> {
@@ -431,11 +476,45 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                         (id.clone(), kept.collect())
                     })
                     .collect();
-                let waiting = sheet::waiting(&parsed, &fresh, &history.seen);
+                let log_of = |recipe: &str| {
+                    logs.iter()
+                        .find(|(id, _)| *id == recipe)
+                        .and_then(|(_, log)| log.as_ref())
+                };
+                let target_of = |recipe: &str| {
+                    loaded
+                        .recipes
+                        .iter()
+                        .find(|(_, r)| r.id == recipe)
+                        .and_then(|(_, r)| r.colour_target.as_ref())
+                };
+                // A recipe with a colour target is ranked by each variant's score against it.
+                let scores: Vec<(String, Vec<(u32, f64)>)> = fresh
+                    .iter()
+                    .filter_map(|(id, list)| {
+                        let target = target_of(id)?;
+                        let scored = list
+                            .iter()
+                            .filter_map(|(n, file)| {
+                                colour_of(log_of(id), target, *n, file).map(|(s, _)| (*n, s))
+                            })
+                            .collect();
+                        Some((id.clone(), scored))
+                    })
+                    .collect();
+                let waiting = sheet::ranked(&parsed, &fresh, &history.seen, &scores);
                 let tiles = sheet::failed_last(&parsed, waiting, |tile| {
                     verdict(tile).is_some_and(|v| v.outcome == CriticOutcome::Fail)
                 });
                 let critics = tiles.iter().map(&verdict).collect();
+                let colours = tiles
+                    .iter()
+                    .map(|tile| {
+                        let target = target_of(&tile.recipe)?;
+                        colour_of(log_of(&tile.recipe), target, tile.variant, &tile.file)
+                            .map(|(_, colour)| colour)
+                    })
+                    .collect();
                 let sounds = tiles
                     .iter()
                     .map(|tile| {
@@ -462,6 +541,7 @@ pub fn sheets(art: &Art, loaded: &Loaded) -> Result<Vec<Ready>, Vec<String>> {
                     critics,
                     sounds,
                     styles,
+                    colours,
                     finished: (history.rounds > 0).then_some(history.rows),
                     round: history.rounds + 1,
                     recipes,
@@ -1154,7 +1234,7 @@ impl State {
                             critics: &r.critics,
                             sounds: &r.sounds,
                             styles: &r.styles,
-                            colours: &[],
+                            colours: &r.colours,
                             tally: r.finished.as_deref(),
                         })
                     })
@@ -1319,6 +1399,7 @@ impl State {
                 one.critics.clear();
                 one.sounds.clear();
                 one.styles.clear();
+                one.colours.clear();
                 one.finished = Some(done.tally);
                 one.round += 1;
                 if let Ok(mut thumbs) = self.thumbs.lock() {
@@ -3447,5 +3528,116 @@ mod tests {
             "the latest score counts"
         );
         assert!(ready.styles[1..].iter().all(Option::is_none));
+    }
+
+    /// The bottle's recipe with a colour target of its variant 2's colour, avoiding variant 3's,
+    /// and wanting `share`.
+    fn bottle_target(share: &str) -> String {
+        let lab = |r: u8, b: u8| {
+            let c =
+                engine_agent::color::Oklab::from_srgb8(engine_agent::bible::Srgb8 { r, g: 0, b });
+            format!("{{ l = {:?}, a = {:?}, b = {:?} }}", c.l, c.a, c.b)
+        };
+        format!(
+            "{BOTTLE}\n[colour_target]\ncolours = [{}]\nnear = 0.01\nshare = {share}\n\n[colour_target.avoid]\ncolours = [{}]\nnear = 0.01\nshare = 0.1\n",
+            lab(80, 90),
+            lab(120, 90)
+        )
+    }
+
+    #[test]
+    fn a_colour_target_ranks_its_recipes_tiles_and_each_says_its_colour() {
+        // `DECISIONS.md`, 2026-11-15, "Track G, M15's colour target: the details".
+        let art = open_art("colour-rank");
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            bottle_target("0.5").as_bytes(),
+        );
+        let order = |ready: &Ready| -> Vec<(String, u32)> {
+            ready
+                .tiles
+                .iter()
+                .map(|tile| (tile.recipe.clone(), tile.variant))
+                .collect()
+        };
+        let bottle = |n: u32| ("test-bottle".to_owned(), n);
+        let flask = |n: u32| ("test-flask".to_owned(), n);
+        let numbered = [
+            bottle(0),
+            bottle(1),
+            bottle(2),
+            bottle(3),
+            flask(0),
+            flask(1),
+            flask(2),
+            flask(3),
+        ];
+        // Nothing measured yet: every tile is unscored, so the order is the numbers'.
+        let ready = only_sheet(&art);
+        assert_eq!(order(&ready), numbered);
+        assert!(ready.colours.iter().all(Option::is_none));
+
+        critic(&art, None).unwrap();
+        let ready = only_sheet(&art);
+        // Variant 2 is all target colour, 3 all avoided: best first, ties by number. The flask
+        // has no target and keeps its order.
+        assert_eq!(
+            order(&ready),
+            [
+                bottle(2),
+                bottle(0),
+                bottle(1),
+                bottle(3),
+                flask(0),
+                flask(1),
+                flask(2),
+                flask(3)
+            ]
+        );
+        assert_eq!(
+            ready.colours[0],
+            Some(ColourTile {
+                share: 1.0,
+                target: 0.5,
+                avoided: Some(0.0)
+            })
+        );
+        assert_eq!(
+            ready.colours[3],
+            Some(ColourTile {
+                share: 0.0,
+                target: 0.5,
+                avoided: Some(1.0)
+            })
+        );
+        assert!(ready.colours[4..].iter().all(Option::is_none));
+
+        // A changed target makes the old scores stale: unscored until measured again.
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            bottle_target("0.6").as_bytes(),
+        );
+        let ready = only_sheet(&art);
+        assert_eq!(order(&ready), numbered);
+        assert!(ready.colours.iter().all(Option::is_none));
+        critic(&art, None).unwrap();
+        let ready = only_sheet(&art);
+        assert_eq!(order(&ready)[0], bottle(2));
+        assert_eq!(ready.colours[0].as_ref().map(|c| c.target), Some(0.6));
+    }
+
+    #[test]
+    fn a_blind_sheet_is_not_ranked_by_colour() {
+        let art = art("colour-blind");
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            bottle_target("0.5").as_bytes(),
+        );
+        let before = only_sheet(&art).tiles;
+        critic(&art, None).unwrap();
+        assert_eq!(only_sheet(&art).tiles, before);
     }
 }
