@@ -612,8 +612,25 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
         }
         let file = format!("{asset}-{n}.png");
         let path = class_dir.join(&file);
-        if !path.exists() {
-            std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
+        let new_file = !path.exists();
+        // The feather changes the mask only, not the derived master, so a changed feather is
+        // recorded with a new `cut` event of the same file. A log that doesn't read is left to
+        // the masters check, and gains no event here.
+        let feather_changed = existing
+            .as_deref()
+            .and_then(|text| engine_agent::provenance::Log::parse(text).ok())
+            .is_some_and(|log| {
+                let last = log
+                    .events
+                    .iter()
+                    .rev()
+                    .find(|e| e.kind == "cut" && e.text("master") == Some(file.as_str()));
+                last.is_some_and(|e| e.number("feather") != part.feather)
+            });
+        if new_file || feather_changed {
+            if new_file {
+                std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
             let outline: Vec<String> = part
                 .outline
                 .iter()
@@ -640,7 +657,10 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
                 cut.scale,
                 outline.join(", "),
                 extend.join(", "),
-            );
+            ) + &part
+                .feather
+                .map(|width| format!("feather = {width:?}\n"))
+                .unwrap_or_default();
             let log = existing.unwrap_or_else(|| header(&source_log, &asset, &rig.hash)) + &event;
             std::fs::write(&log_path, log).map_err(|e| format!("{}: {e}", log_path.display()))?;
         }
@@ -817,6 +837,80 @@ mod tests {
         assert!(try_cut(&fixed, &opaque(40, 3)).is_ok());
         // Without a feather, nothing is checked.
         assert!(try_cut(&block_rig(40, 3, 20, "", ""), &opaque(40, 3)).is_ok());
+    }
+
+    /// An art folder in the temp folder with a 40 by 3 opaque master, its log, and the strip rig
+    /// over it with `front` given to the front part.
+    fn strip_art(name: &str, front: &str) -> std::path::PathBuf {
+        let art = std::env::temp_dir().join(format!("xtask-parts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&art);
+        let png = opaque(40, 3).encode_png().unwrap();
+        std::fs::create_dir_all(art.join("masters/c")).unwrap();
+        std::fs::create_dir_all(art.join("rigs")).unwrap();
+        std::fs::write(art.join("masters/c/m-1.png"), &png).unwrap();
+        std::fs::write(
+            art.join("masters/c/m.prov.toml"),
+            "format = 1\nasset = \"m\"\nrecipe_hash = \"0000000000000000\"\nroute = \"model\"\nsource_type = \"trainedAlgorithmicMedia\"\ndisclosure = \"graphics\"\n\n[bible]\nname = \"test\"\nformat = 1\nhash = \"0000000000000000\"\n",
+        )
+        .unwrap();
+        set_rig(&art, &hex_digest(&png), front);
+        art
+    }
+
+    fn set_rig(art: &Path, sha: &str, front: &str) {
+        std::fs::write(
+            art.join("rigs/r.rig.toml"),
+            format!(
+                "format = 1\nid = \"r\"\nmaster = \"masters/c/m-1.png\"\nmaster_sha256 = \"{sha}\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [20, 0], [20, 3], [0, 3]]\n{front}\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[0, 0], [40, 0], [40, 3], [0, 3]]\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// The front part's `cut` events, each one's feather.
+    fn cut_feathers(art: &Path) -> Vec<Option<f64>> {
+        let text = std::fs::read_to_string(art.join("masters/c/r-front.prov.toml")).unwrap();
+        engine_agent::provenance::Log::parse(&text)
+            .unwrap()
+            .events
+            .iter()
+            .filter(|e| e.kind == "cut")
+            .map(|e| e.number("feather"))
+            .collect()
+    }
+
+    #[test]
+    fn the_cut_event_records_the_feather_and_a_changed_one_is_recorded_again() {
+        let art = strip_art("feather-log", "feather = 4");
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0)]);
+        let mask =
+            Image::decode_png(&std::fs::read(art.join("rigs/r-front.mask.png")).unwrap()).unwrap();
+        assert_eq!(
+            mask.rgba()[19 * 4],
+            ramp(1.0, 4.0),
+            "the grey is the feather"
+        );
+        // The same cut again adds nothing.
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0)]);
+        // The derived master doesn't change with the feather, but the log says it changed, and
+        // the mask is written anew.
+        let sha = hex_digest(&std::fs::read(art.join("masters/c/m-1.png")).unwrap());
+        set_rig(&art, &sha, "feather = 6");
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0), Some(6.0)]);
+        assert!(!art.join("masters/c/r-front-2.png").exists());
+        let mask =
+            Image::decode_png(&std::fs::read(art.join("rigs/r-front.mask.png")).unwrap()).unwrap();
+        assert_eq!(mask.rgba()[19 * 4], ramp(1.0, 6.0));
+        // Taken away again: recorded as a cut with no feather.
+        set_rig(&art, &sha, "");
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0), Some(6.0), None]);
+        // A part that never had one gets one event, as before.
+        let back = std::fs::read_to_string(art.join("masters/c/r-back.prov.toml")).unwrap();
+        assert_eq!(back.matches("kind = \"cut\"").count(), 1);
     }
 
     #[test]
