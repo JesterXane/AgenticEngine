@@ -283,6 +283,7 @@ fn doer<'a>(drives: &'a Drives, moods: &'a Moods, relationships: &'a Relationshi
 /// these memories of anyone.
 fn knowing(memories: &[(EventKindId, f32)], anyone: &[(EventKindId, f32)]) -> Knowledge {
     Knowledge {
+        door_open: None,
         shown: Some(Shown::NOTHING),
         memories: memories.to_vec(),
         anyone: anyone.to_vec(),

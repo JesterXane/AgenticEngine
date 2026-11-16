@@ -185,6 +185,7 @@ fn every_problem_in_what_an_act_requires_is_reported() {
 
 fn knowing(memories: &[(EventKindId, f32)]) -> Knowledge {
     Knowledge {
+        door_open: None,
         memories: memories.to_vec(),
         anyone: memories.to_vec(),
         ..Knowledge::default()
@@ -204,6 +205,7 @@ fn an_act_is_possible_only_with_one_of_the_memories_it_requires() {
     assert!(!make_up.possible(&knowing(&[(QUARRELLED, 0.0)])));
     // The memory has to be of the one the act is done to, not of anyone.
     let of_another = Knowledge {
+        door_open: None,
         anyone: vec![(QUARRELLED, 0.5)],
         ..Knowledge::default()
     };

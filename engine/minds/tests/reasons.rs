@@ -211,6 +211,7 @@ fn doer<'a>(drives: &'a Drives, moods: &'a Moods, relationships: &'a Relationshi
 /// What is known of someone seen like this and remembered for these.
 fn knowing(shown: Shown, memories: &[(EventKindId, f32)]) -> Knowledge {
     Knowledge {
+        door_open: None,
         shown: Some(shown),
         memories: memories.to_vec(),
         anyone: memories.to_vec(),

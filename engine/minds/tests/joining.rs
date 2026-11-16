@@ -294,6 +294,7 @@ fn an_acts_score_gains_the_pull_of_those_doing_it() {
     };
     let with = |shares: &[(AffordanceId, f32)]| {
         let known = Knowledge {
+            door_open: None,
             shares: shares.to_vec(),
             ..Knowledge::default()
         };

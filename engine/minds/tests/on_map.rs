@@ -275,3 +275,86 @@ fn the_village_walks_its_map() {
         .count();
     assert!(moved >= 5, "{moved} moved");
 }
+
+/// Doors are things (map build 5): a world on a map whose world document has a kind called
+/// `door` is given a door at each doorway, standing in it; without the kind, none.
+#[test]
+fn a_world_with_a_door_kind_is_given_its_doors() {
+    let world_text = include_str!("../../../examples/minds-village/data/world.json").replace(
+        r#"{ "name": "beast", "max": 2 }"#,
+        r#"{ "name": "beast", "max": 2 },
+    { "name": "door", "max": 40 }"#,
+    );
+    let documents = Documents {
+        world: &world_text,
+        geography: include_str!("../../../examples/minds-village/data/geography.json"),
+        feelings: include_str!("../../../examples/minds-village/data/feelings.json"),
+        personalities: include_str!("../../../examples/minds-village/data/personalities.json"),
+        affordances: include_str!("../../../examples/minds-village/data/affordances.json"),
+        events: include_str!("../../../examples/minds-village/data/events.json"),
+        gossip: include_str!("../../../examples/minds-village/data/gossip.json"),
+        decisions: include_str!("../../../examples/minds-village/data/decisions.json"),
+        tiers: include_str!("../../../examples/minds-village/data/tiers.json"),
+        episodes: include_str!("../../../examples/minds-village/data/episodes.json"),
+        start: include_str!("../../../examples/minds-village/data/start.json"),
+    };
+    let mut loaded = Loaded::parse(&documents).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    loaded.on_map(&kept(), EYES, SPEED).unwrap();
+    let door = loaded.world.kind_id("door").unwrap();
+    let Built { mut world, .. } = loaded
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    // The seventeen small buildings each have one, of the door kind, standing at its doorway
+    // in the named place marked there.
+    let ground = world
+        .resource::<Census>()
+        .unwrap()
+        .ground()
+        .unwrap()
+        .clone();
+    let doors = doors_in(&mut world);
+    assert_eq!(doors.len(), 17);
+    for (name, kind, whereabouts, at) in &doors {
+        assert_eq!(*kind, engine_minds::senses::Kind(door), "{name}");
+        let doorway = ground
+            .doorways()
+            .find(|(building, _)| building == name)
+            .map(|(_, at)| at);
+        assert_eq!(doorway, Some(*at), "{name}");
+        assert_eq!(ground.place_at(*at), Some(whereabouts.0), "{name}");
+    }
+    // And none in the village as it is, which has no door kind.
+    let Built { mut world, .. } = built_on_map();
+    assert!(doors_in(&mut world).is_empty());
+}
+
+/// Every door in a world: its building, kind, place and spot.
+#[derive(Default)]
+struct Doors(Vec<(String, engine_minds::senses::Kind, Whereabouts, (f32, f32))>);
+
+fn note_doors(
+    mut doors: ResMut<Doors>,
+    mut found: Query<(
+        &engine_minds::standing::DoorOf,
+        &engine_minds::senses::Kind,
+        &Whereabouts,
+        &Standing,
+    )>,
+) {
+    found.for_each(|(door, kind, whereabouts, standing)| {
+        doors
+            .0
+            .push((door.0.clone(), *kind, *whereabouts, standing.at()));
+    });
+}
+
+fn doors_in(
+    world: &mut World,
+) -> Vec<(String, engine_minds::senses::Kind, Whereabouts, (f32, f32))> {
+    world.insert_resource(Doors::default());
+    let mut schedule = Schedule::new();
+    schedule.add(note_doors);
+    schedule.build(world).unwrap();
+    schedule.run(world);
+    world.remove_resource::<Doors>().unwrap().0
+}

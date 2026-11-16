@@ -362,6 +362,7 @@ pub fn decide(
                 (shares, census.share_leaving(here))
             };
             let know = |percept: &Percept| Knowledge {
+                door_open: census.door_open(percept.entity),
                 shares: shares.clone(),
                 anyone: anyone.clone(),
                 shown: seen_as(percept),
@@ -755,7 +756,7 @@ type Landed<'a> = (
     reason = "a system's parameters say what it touches, and the ECS allows eight"
 )]
 pub fn land_acts(
-    (time, census): (Res<GameTime>, Res<Census>),
+    (time, mut census): (Res<GameTime>, ResMut<Census>),
     affordances: Res<Affordances>,
     schema: Res<FeelingsSchema>,
     mut acted: MessageReader<Acted>,
@@ -803,6 +804,17 @@ pub fn land_acts(
         .collect();
     if landing.is_empty() || now.is_nan() {
         return;
+    }
+    // An act on a door opens or closes it (map build 5).
+    for (act, ..) in &landing {
+        let Some(opens) = affordances.get(act.affordance).and_then(|done| done.door) else {
+            continue;
+        };
+        if let Some(name) = census.door_of(act.target).map(str::to_owned)
+            && let Some(ground) = census.ground_mut()
+        {
+            ground.set_door_open(&name, opens);
+        }
     }
     // What each of the two is to remember of it.
     for (act, place, [doer_number, target_number]) in &landing {

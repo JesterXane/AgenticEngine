@@ -38,12 +38,12 @@ pub mod places;
 pub mod relationships;
 pub mod routes;
 pub mod senses;
-pub mod standing;
 pub mod setup;
+pub mod standing;
 pub mod start;
 pub mod temperament;
 pub mod tiers;
-pub mod walking;
 pub mod trace;
+pub mod walking;
 
 pub use part::Part;

@@ -28,7 +28,7 @@ use crate::gossip::ChattedAt;
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::places::Whereabouts;
 use crate::relationships::Relationships;
-use crate::standing::{Ground, Standing};
+use crate::standing::{DoorOf, Ground, Standing};
 
 /// The set the perception and event systems go in, for `in_set`, `after` and `before`.
 pub const SENSES_SET: &str = "minds.senses";
@@ -189,6 +189,8 @@ impl Present {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Census {
     present: Vec<Present>,
+    /// The doors counted, and whose each is (map build 5).
+    doors: Vec<(Entity, String)>,
     /// Where each of `present` stands, in a world on a map, in the same order.
     stands: Vec<Option<Standing>>,
     /// The map's ground, in a world built on one: then a mind with a standing perceives what
@@ -274,6 +276,24 @@ impl Census {
     /// The map's ground, in a world built on one.
     pub fn ground(&self) -> Option<&Ground> {
         self.ground.as_ref()
+    }
+
+    /// The map's ground, to change a door on it.
+    pub fn ground_mut(&mut self) -> Option<&mut Ground> {
+        self.ground.as_mut()
+    }
+
+    /// The building whose door an entity counted is, if it is a door.
+    pub fn door_of(&self, entity: Entity) -> Option<&str> {
+        self.doors
+            .iter()
+            .find(|(door, _)| *door == entity)
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// Whether the door an entity counted is, is open; nothing if it is no door.
+    pub fn door_open(&self, entity: Entity) -> Option<bool> {
+        self.ground()?.door_open(self.door_of(entity)?)
     }
 
     /// Where something counted stands, if it stands anywhere.
@@ -419,7 +439,7 @@ type Counted<'a> = (
     Has<Player>,
     Has<Asleep>,
     Has<ChattedAt>,
-    Option<&'a Standing>,
+    (Option<&'a Standing>, Option<&'a DoorOf>),
 );
 
 /// Refills the [`Census`] with everything that has a [`Whereabouts`].
@@ -429,9 +449,13 @@ type Counted<'a> = (
 pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
     census.present.clear();
     census.stands.clear();
+    census.doors.clear();
     things.for_each(
-        |(entity, whereabouts, number, kind, player, asleep, gossips, standing)| {
+        |(entity, whereabouts, number, kind, player, asleep, gossips, (standing, door))| {
             census.stands.push(standing.copied());
+            if let Some(door) = door {
+                census.doors.push((entity, door.0.clone()));
+            }
             census.present.push(Present {
                 entity,
                 region: whereabouts.0,

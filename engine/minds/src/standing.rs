@@ -17,9 +17,14 @@ use std::collections::BinaryHeap;
 
 use engine_core::math::{acos, sqrt};
 use engine_ecs::component::Component;
+use engine_ecs::entity::Entity;
+use engine_ecs::world::World;
 use engine_map::{Map, Side};
 
+use crate::data::KindId;
 use crate::geography::{Geography, RegionId};
+use crate::places::Whereabouts;
+use crate::senses::{Census, Kind};
 
 /// A cell's place when it belongs to none.
 const NOWHERE: u8 = u8::MAX;
@@ -370,6 +375,14 @@ impl Ground {
         })
     }
 
+    /// Each building's doorway: the building's name, and the middle of the doorway's inside
+    /// cell.
+    pub fn doorways(&self) -> impl Iterator<Item = (&str, (f32, f32))> + '_ {
+        self.doors.iter().map(|(name, inner, _, _)| {
+            (name.as_str(), (inner.0 as f32 + 0.5, inner.1 as f32 + 0.5))
+        })
+    }
+
     /// Whether the door of the building of this name is open; nothing for a name with no door.
     pub fn door_open(&self, building: &str) -> Option<bool> {
         self.doors
@@ -705,4 +718,44 @@ impl Ground {
     pub fn sees_thing(&self, who: &Standing, at: (u32, u32), size: (u32, u32)) -> bool {
         self.sees_spot(who, Self::nearest(who, at, size))
     }
+}
+
+/// The building whose door an entity is. A component, given by [`spawn_doors`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoorOf(pub String);
+
+impl Component for DoorOf {}
+
+/// Gives each doorway on the census's ground a door (map build 5;
+/// `docs/design/minds-village-map.md`, "Map build 5, the rest", step 2): an entity of `kind`,
+/// standing in the middle of the doorway's inside cell, facing out, in the named place marked
+/// there, knowing which building's door it is ([`DoorOf`]). A doorway in no named place is given
+/// none. Nothing without a ground. The doors, in the ground's order of buildings.
+pub fn spawn_doors(world: &mut World, kind: KindId) -> Vec<Entity> {
+    let Some(ground) = world.resource::<Census>().and_then(Census::ground) else {
+        return Vec::new();
+    };
+    // Each door: its building, where it stands, which way is out, and its place.
+    type Door = (String, (f32, f32), (f32, f32), RegionId);
+    let doors: Vec<Door> = ground
+        .doors
+        .iter()
+        .filter_map(|(name, inner, outer, _)| {
+            let at = (inner.0 as f32 + 0.5, inner.1 as f32 + 0.5);
+            let out = ((outer.0 - inner.0) as f32, (outer.1 - inner.1) as f32);
+            let place = ground.place_at(at)?;
+            Some((name.clone(), at, out, place))
+        })
+        .collect();
+    doors
+        .into_iter()
+        .map(|(name, at, out, place)| {
+            world.spawn((
+                Whereabouts(place),
+                Kind(kind),
+                Standing::new(at, out),
+                DoorOf(name),
+            ))
+        })
+        .collect()
 }

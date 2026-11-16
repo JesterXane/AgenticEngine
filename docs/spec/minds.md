@@ -2432,6 +2432,18 @@ The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a 
 
 **Tests** (`tests/walls.rs`, 1 more, 8): one across a wall, or across a walled corner, not within reach; beside inside, within it; walking up from outside going in by the door; and a door reached from outside when closed. It failed before the code.
 
+## The walkable village, map build 5: doors villagers act on (`standing`, `affordances`, `senses`, `intent`, `setup`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "what opens and shuts a door": "An act villagers choose"); how it is built is mine (`docs/design/minds-village-map.md`, "Map build 5, the rest", steps 2 and 3).
+
+- **Doors are things.** `spawn_doors(world, kind)` gives each doorway on the census's ground an entity of `kind`, standing in the middle of the doorway's inside cell, facing out, in the named place marked there, with `DoorOf(building)`. `setup::build` calls it for a world on a map whose world document has a kind called `door`. The census knows each door's building (`Census::door_of`, `door_open`); `Ground::doorways()` lists them.
+- **Opening and closing are acts.** An affordance may say `"door": "open"` or `"close"` (`Affordance::door`, `Some(true)` or `Some(false)`). It is possible only where it would change something: opening at a closed door, closing at an open one (`Knowledge::door_open`, which `decide` fills from the census). It reaches its target, so `land_acts` lands it, and done on a door it opens or closes it on the ground (`land_acts` now changes the census).
+- **What a door act is worth** is the game's, by the appeal the affordances document already weighs. The village's documents have no door kind yet, so the village has no doors as things.
+
+**Not built yet:** a walker opening a closed door on its way (step 4 of the design).
+
+**Tests** (`tests/doors.rs`, 3): a doorway given a door standing in it; the `door` key read and a wrong one refused; and a villager opening a closed door, then closing it, never opening it again while open. They did not build before the code. `tests/on_map.rs` 1 more (8): the showcase village's documents with a door kind are given seventeen doors on the kept map, each in its doorway's place; without the kind, none. It failed before setup gave them. Hand-built knowledge in five test files says `door_open: None`.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

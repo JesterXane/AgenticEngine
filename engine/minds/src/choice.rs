@@ -137,6 +137,8 @@ pub struct Knowledge {
     /// The share of the others awake in the doer's region who are doing each act being done
     /// there, by the affordance the act is counted as.
     pub shares: Vec<(AffordanceId, f32)>,
+    /// For a door, whether it is open (map build 5); nothing for anything else.
+    pub door_open: Option<bool>,
 }
 
 /// [`score_seeing`], with what the doer remembers of the target added: for each kind of memory

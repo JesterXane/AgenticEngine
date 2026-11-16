@@ -609,6 +609,7 @@ fn kindness_goes_to_those_known_to_be_kind() {
     .unwrap();
     let knowing = |memories: &[(EventKindId, f32)]| {
         let known = Knowledge {
+            door_open: None,
             memories: memories.to_vec(),
             ..Knowledge::default()
         };

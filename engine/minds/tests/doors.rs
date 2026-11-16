@@ -1,0 +1,262 @@
+//! Living Minds, the walkable village, map build 5: doors villagers act on (decided Nov 15,
+//! `DECISIONS.md`, "what opens and shuts a door": "An act villagers choose";
+//! `docs/design/minds-village-map.md`, "Map build 5, the rest", steps 2 and 3). A world on a map
+//! whose world document has a kind called `door` gives each doorway a door, a thing standing in
+//! the doorway's inside cell; an affordance may say `"door": "open"` or `"close"`, is on offer
+//! only where it would change something, and when done on a door makes it so.
+
+use engine_ecs::entity::Entity;
+use engine_ecs::schedule::{IntoSystem, Schedule};
+use engine_ecs::world::World;
+use engine_map::Map;
+use engine_minds::Part;
+use engine_minds::affordances::{AffordanceId, Affordances};
+use engine_minds::data::{DataError, FeelingsSchema, KindId, WorldSchema};
+use engine_minds::decisions::{DecisionSettings, Doing, Intent, Outcome, act, decide, land_acts};
+use engine_minds::entropy::{Entropy, EntropySettings, FixedEntropy};
+use engine_minds::feelings::{Drives, GameTime, Moods, SettledAt, Traits};
+use engine_minds::geography::{Geography, RegionId};
+use engine_minds::known::{EntityNumbers, KnownEntities};
+use engine_minds::places::{PlaceFeelings, Whereabouts};
+use engine_minds::relationships::Relationships;
+use engine_minds::senses::{Census, Kind, Percept, Percepts, SENSES_SET, take_census};
+use engine_minds::standing::{DoorOf, Eyes, Ground, Standing, spawn_doors};
+use engine_minds::start::StartState;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const YARD: RegionId = RegionId(0);
+const COTTAGE: RegionId = RegionId(1);
+const VILLAGER: KindId = KindId(0);
+const DOOR: KindId = KindId(1);
+const OPEN: AffordanceId = AffordanceId(0);
+const CLOSE: AffordanceId = AffordanceId(1);
+
+fn geography() -> Geography {
+    Geography::parse(
+        r#"{ "regions": [ { "name": "yard" }, { "name": "cottage" } ], "links": [],
+             "place_feelings": { "rate_per_second": 0 } }"#,
+    )
+    .unwrap()
+}
+
+fn world_schema() -> WorldSchema {
+    WorldSchema::parse(
+        r#"{ "kinds": [ { "name": "villager", "max": 4 }, { "name": "door", "max": 4 } ] }"#,
+    )
+    .unwrap()
+}
+
+fn feelings() -> FeelingsSchema {
+    FeelingsSchema::parse(
+        r#"{ "drives": [ { "name": "fed", "rate_per_second": 0 } ],
+             "moods": [ { "name": "afraid", "rate_per_second": 0 } ], "traits": [] }"#,
+    )
+    .unwrap()
+}
+
+/// Opening and closing, each wanted for its own sake by the test (a base appeal above idling's).
+const ACTS: &str = r#"{ "affordances": [
+    { "action": "open_door", "offered_by": "door", "seconds": 2, "door": "open",
+      "appeal": { "base": 1 } },
+    { "action": "close_door", "offered_by": "door", "seconds": 2, "door": "close",
+      "appeal": { "base": 1 } }
+] }"#;
+
+fn affordances(text: &str) -> Result<Affordances, Vec<DataError>> {
+    Affordances::parse(text, &world_schema(), &feelings())
+}
+
+/// The cottage of `tests/walls.rs`: twelve cells by nine, the cottage at cells 4 to 7, rows 3
+/// to 5, its own place, its door in its south side one along (cell 5 of row 5), closed.
+fn ground() -> Ground {
+    let area: Vec<String> = (0..9)
+        .map(|y| {
+            (0..12)
+                .map(|x| {
+                    if (4..8).contains(&x) && (3..6).contains(&y) {
+                        'c'
+                    } else {
+                        'y'
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let rows = |grid: &[String]| {
+        grid.iter()
+            .map(|row| format!("\"{row}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let ground: Vec<String> = (0..9).map(|_| "g".repeat(12)).collect();
+    let map = Map::parse(&format!(
+        r#"{{ "tile": 32,
+             "grounds": [ {{ "name": "grass", "letter": "g", "walk": true, "rank": 0 }} ],
+             "ground": [{}],
+             "areas": [ {{ "name": "yard", "letter": "y" }}, {{ "name": "cottage", "letter": "c" }} ],
+             "area": [{}],
+             "things": [ {{ "name": "cottage", "kind": "house", "at": [4, 3], "size": [4, 3],
+                           "inside": {{ "door": ["south", 1] }} }} ] }}"#,
+        rows(&ground),
+        rows(&area)
+    ))
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let eyes = Eyes {
+        degrees: 120.0,
+        reach: 12.0,
+        near: 2.0,
+    };
+    let mut ground = Ground::from_map(&map, &geography(), eyes).unwrap();
+    ground.set_speed(2.0).unwrap();
+    ground
+}
+
+fn settings() -> DecisionSettings {
+    DecisionSettings {
+        need: 1.0,
+        idle_score: 0.0,
+        idle_seconds: 60.0,
+        intent_temperature: 0.01,
+        target_temperature: 0.01,
+        place: 1.0,
+        travel: 0.1,
+        fear_detour: 3.0,
+        seconds_per_cost: 100.0,
+        joining_leaving: None,
+        breaking_off: None,
+        travel_per_tile: 0.0,
+    }
+}
+
+fn world() -> (World, Schedule) {
+    let start = StartState::parse(r#"{ "entities": {} }"#, &world_schema(), &geography()).unwrap();
+    let mut world = World::new();
+    world.insert_resource(GameTime { seconds: 0.0 });
+    world.insert_resource(settings());
+    world.insert_resource(affordances(ACTS).unwrap());
+    world.insert_resource(feelings());
+    world.insert_resource(EntityNumbers::new(&geography(), &world_schema(), &start));
+    world.insert_resource(geography());
+    world.insert_resource(Census::with_ground(ground()));
+    world.insert_resource(Entropy::new(FixedEntropy::new(1), EntropySettings::default()).unwrap());
+    let decisions = Part::Decisions.set_name();
+    let mut schedule = Schedule::new();
+    schedule.add(take_census.in_set(SENSES_SET));
+    schedule.add(act.in_set(decisions).after("take_census"));
+    schedule.add(land_acts.in_set(decisions).after("act"));
+    schedule.add(decide.in_set(decisions).after("land_acts"));
+    schedule
+        .build(&mut world)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    (world, schedule)
+}
+
+/// A villager standing outside the door, looking at it, with nothing in hand.
+fn villager(world: &mut World, door: Entity) -> Entity {
+    let numbers = world.resource::<EntityNumbers>().unwrap().clone();
+    let mut known = KnownEntities::new(&numbers);
+    known.learn(numbers.of_region(YARD).unwrap());
+    let stream = world.resource_mut::<Entropy>().unwrap().new_stream();
+    let entity = world.spawn((
+        Intent::default(),
+        stream,
+        Whereabouts(YARD),
+        Percepts::from_percepts([Percept {
+            entity: door,
+            number: None,
+            kind: Some(DOOR),
+            player: false,
+        }]),
+        Drives::default(),
+        Moods::default(),
+        Traits::default(),
+        SettledAt(0.0),
+        Relationships::default(),
+        PlaceFeelings::default(),
+        known,
+    ));
+    world.insert(entity, Kind(VILLAGER));
+    world.insert(entity, Standing::new((5.5, 6.5), (0.0, -1.0)));
+    entity
+}
+
+fn door_open(world: &World) -> Option<bool> {
+    world
+        .resource::<Census>()
+        .unwrap()
+        .ground()
+        .unwrap()
+        .door_open("cottage")
+}
+
+// --- doors are things ---
+
+#[test]
+fn each_doorway_is_given_a_door_standing_in_it() {
+    let (mut world, _) = world();
+    let doors = spawn_doors(&mut world, DOOR);
+    assert_eq!(doors.len(), 1);
+    let door = doors[0];
+    assert_eq!(world.get::<DoorOf>(door), Some(&DoorOf("cottage".into())));
+    assert_eq!(world.get::<Kind>(door), Some(&Kind(DOOR)));
+    assert_eq!(world.get::<Standing>(door).unwrap().at(), (5.5, 5.5));
+    assert_eq!(world.get::<Whereabouts>(door), Some(&Whereabouts(COTTAGE)));
+}
+
+// --- the affordances document ---
+
+#[test]
+fn an_act_may_open_or_close_a_door() {
+    let acts = affordances(ACTS).unwrap();
+    assert_eq!(acts.get(OPEN).unwrap().door, Some(true));
+    assert_eq!(acts.get(CLOSE).unwrap().door, Some(false));
+    let errors = affordances(&ACTS.replace(r#""door": "close""#, r#""door": "slam""#)).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.path == "affordances[1].door"),
+        "{errors:#?}"
+    );
+}
+
+// --- choosing and doing ---
+
+#[test]
+fn a_closed_door_is_opened_and_an_open_one_is_not_opened_again() {
+    let (mut world, mut schedule) = world();
+    let door = spawn_doors(&mut world, DOOR)[0];
+    let ada = villager(&mut world, door);
+    world.resource_mut::<GameTime>().unwrap().seconds = 1.0;
+    schedule.run(&mut world);
+    // The door is closed: opening is the only act on offer at it.
+    assert_eq!(
+        world.get::<Intent>(ada).unwrap().doing(),
+        Doing::Acting {
+            affordance: OPEN,
+            target: door,
+            since: 1.0
+        }
+    );
+    // Done, it opens the door.
+    world.get_mut::<Intent>(ada).unwrap().report(Outcome::Done);
+    world.resource_mut::<GameTime>().unwrap().seconds = 3.0;
+    schedule.run(&mut world);
+    assert_eq!(door_open(&world), Some(true));
+    // Now closing is what is on offer.
+    assert!(
+        matches!(
+            world.get::<Intent>(ada).unwrap().doing(),
+            Doing::Acting {
+                affordance: CLOSE,
+                ..
+            }
+        ),
+        "{:?}",
+        world.get::<Intent>(ada).unwrap().doing()
+    );
+    world.get_mut::<Intent>(ada).unwrap().report(Outcome::Done);
+    world.resource_mut::<GameTime>().unwrap().seconds = 5.0;
+    schedule.run(&mut world);
+    assert_eq!(door_open(&world), Some(false));
+}

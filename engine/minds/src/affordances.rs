@@ -215,6 +215,10 @@ pub struct Affordance {
     /// not set off, and if they are already walking they stop until it is done
     /// ([`hold`](crate::decisions::hold)). Only an act that reaches the other can hold them.
     pub holds: bool,
+    /// For an act on a door: `Some(true)` if done it opens the door, `Some(false)` if it closes
+    /// it (`"door": "open"` or `"close"`; decided Nov 15, `DECISIONS.md`, "what opens and shuts a
+    /// door"). It is on offer only at a door it would change.
+    pub door: Option<bool>,
     /// How it is seen by those who are there and not in it, if it is.
     pub seen: Option<Sight>,
     /// How seeing others do it draws a villager to do it too, if it does.
@@ -324,6 +328,7 @@ impl Affordance {
             || self.remember_theirs.is_some()
             || !self.eases.is_empty()
             || self.seen.is_some()
+            || self.door.is_some()
     }
 }
 
@@ -419,6 +424,13 @@ impl Affordance {
     /// for an act that requires nothing, and otherwise only while it holds one of the memories
     /// the act requires, of that one, not faded to nothing.
     pub fn possible(&self, known: &Knowledge) -> bool {
+        // An act on a door only where it would change it: opening a closed one, closing an open
+        // one.
+        if let Some(opens) = self.door
+            && known.door_open != Some(!opens)
+        {
+            return false;
+        }
         self.requires.is_empty()
             || self.requires.iter().any(|named| {
                 named.kind.is_some_and(|kind| {
@@ -655,6 +667,7 @@ fn read_affordance(
             "eases",
             "requires",
             "holds",
+            "door",
             "seen",
             "joining",
             "appeal",
@@ -746,6 +759,23 @@ fn read_affordance(
             flag
         }
     };
+    let door = match member(entry, "door") {
+        None => Some(None),
+        Some(value) => match value.as_str() {
+            Some("open") => Some(Some(true)),
+            Some("close") => Some(Some(false)),
+            _ => {
+                report.error(
+                    join(path, "door"),
+                    format!(
+                        "has to be \"open\" or \"close\", and is {}",
+                        value.to_text()
+                    ),
+                );
+                None
+            }
+        },
+    };
     let seen = match member(entry, "seen") {
         None => Some(None),
         Some(value) => read_sight(report, &join(path, "seen"), value, feelings).map(Some),
@@ -781,6 +811,7 @@ fn read_affordance(
         eases: eases?,
         requires: requires?,
         holds: holds?,
+        door: door?,
         seen: seen?,
         joining: joining?,
         // `Affordances::parse` finds it, once it has the affordances before this one.

@@ -40,7 +40,7 @@ use crate::known::{EntityNumbers, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::forget_the_despawned;
 use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, take_census};
-use crate::standing::{Eyes, Ground, Standing};
+use crate::standing::{Eyes, Ground, Standing, spawn_doors};
 use crate::start::StartState;
 use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
 use crate::trace::ChoiceTrace;
@@ -424,6 +424,12 @@ impl Loaded {
             Some(on_map) => Census::with_ground(on_map.ground.clone()),
             None => Census::default(),
         });
+        // A door at each doorway, where the world document has a kind called `door` (map build 5).
+        if self.map.is_some()
+            && let Some(door) = self.world.kind_id("door")
+        {
+            spawn_doors(&mut world, door);
+        }
         // Where an entity of this name stands at the start, facing south.
         let standing = |name: &str| {
             self.map
