@@ -7,161 +7,161 @@ name = "bar-test"
 styles = ["hand_painted"]
 
 [palette]
-near = { value = 0.06, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "In delta E OK. Harvest-1621's threshold; with it every one of the 16 kept backdrop layers has 0.82 to 0.97 of its pixels near the palette." }
-share_within = { value = 0.70, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "The least share of a picture within palette.near of the palette; holds the characters to the forest's colours." }
-lightness_range = { value = [0.119, 0.867], status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "From asset-calibrate over the 16 kept layers; 3 of 22 rejects fall outside it." }
-max_chroma = { value = 0.156, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "From asset-calibrate over the 16 kept layers; 6 of 22 rejects exceed it." }
-no_pure_black = { value = true, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "None of the kept layers has pure black." }
-no_pure_white = { value = true, status = "approved", check = "pixel", decided = "2026-11-13", decision = "The bar test's palette approved", rationale = "None of the kept layers has pure white." }
+near = { value = 0.06, status = "approved", check = "pixel", decided = "2026-11-16", decision = "The bar test's palette recalibrated for ink and watercolour", rationale = "In delta E OK, unchanged; with it every one of the 27 ink-and-watercolour picks has 0.78 to 0.99 of its pixels near the palette." }
+share_within = { value = 0.70, status = "approved", check = "pixel", decided = "2026-11-16", decision = "The bar test's palette recalibrated for ink and watercolour", rationale = "Unchanged: the least share of a picture within palette.near of the palette; the ink picks score 0.78 and up." }
+lightness_range = { value = [0.0, 0.984], status = "approved", check = "pixel", decided = "2026-11-16", decision = "The bar test's palette recalibrated for ink and watercolour", rationale = "From asset-calibrate over the 27 ink-and-watercolour picks: ink lines reach black, the paper whites come near 1." }
+max_chroma = { value = 0.161, status = "approved", check = "pixel", decided = "2026-11-16", decision = "The bar test's palette recalibrated for ink and watercolour", rationale = "From asset-calibrate over the 27 ink-and-watercolour picks." }
+no_pure_black = { value = true, tolerance = 0.0102, status = "approved", check = "pixel", decided = "2026-11-16", decision = "The bar test's palette recalibrated for ink and watercolour", rationale = "Ink linework touches pure black: up to 1.02% of a picture in the 27 picks." }
+no_pure_white = { value = true, tolerance = 0.0003, status = "approved", check = "pixel", decided = "2026-11-16", decision = "The bar test's palette recalibrated for ink and watercolour", rationale = "Up to 0.03% of a picture in the 27 picks." }
 
 
-# The palette (DECISIONS.md, 2026-11-13, "The bar test's palette approved"): 16 colours measured from the
-# owner's 16 kept backdrop layers (opaque pixels, k-means in OKLab), dark to light, all approved by
-# the owner. Names are the builder's.
-
-[[palette.color]]
-id = "night-sky"
-value = "#040b17"
-status = "approved"
-check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 7.5% of their pixels."
+# The palette (DECISIONS.md, 2026-11-16, "The bar test's palette recalibrated for ink and
+# watercolour"): 16 colours measured from the builder's 27 ink-and-watercolour picks (opaque
+# pixels, k-means in OKLab), dark to light, approved by the owner. Names are the builder's.
 
 [[palette.color]]
-id = "deep-dusk"
-value = "#0d112a"
+id = "ink-black"
+value = "#04070e"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 9.8% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 2.9% of their pixels."
 
 [[palette.color]]
-id = "shadow-violet"
-value = "#1c1b2c"
+id = "night-ink"
+value = "#111c27"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 12.7% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 5.6% of their pixels."
 
 [[palette.color]]
-id = "indigo"
-value = "#1d1d57"
+id = "deep-teal-shadow"
+value = "#1e323d"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 3.5% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 6.8% of their pixels."
 
 [[palette.color]]
-id = "moss-shadow"
-value = "#1d2a2c"
+id = "indigo-teal"
+value = "#274857"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 9.4% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 7.1% of their pixels."
 
 [[palette.color]]
-id = "dusk-slate"
-value = "#2a3051"
+id = "umber-shadow"
+value = "#4c4633"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 4.4% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 3.0% of their pixels."
 
 [[palette.color]]
-id = "deep-moss"
-value = "#2b3e38"
+id = "slate-teal"
+value = "#3b5e65"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 9.6% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 8.9% of their pixels."
 
 [[palette.color]]
-id = "twilight-blue"
-value = "#294384"
+id = "olive-shadow"
+value = "#6e6746"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 5.4% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 4.0% of their pixels."
 
 [[palette.color]]
-id = "moss"
-value = "#315646"
+id = "sea-teal"
+value = "#4c7479"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 8.6% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 9.3% of their pixels."
 
 [[palette.color]]
-id = "evening-blue"
-value = "#365a9b"
+id = "dusk-teal"
+value = "#628888"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 7.7% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 9.9% of their pixels."
 
 [[palette.color]]
-id = "lichen"
-value = "#63694e"
+id = "moss-ochre"
+value = "#8c8554"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 5.1% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 4.5% of their pixels."
 
 [[palette.color]]
-id = "haze-blue"
-value = "#4c73b3"
+id = "sage-teal"
+value = "#7b9d98"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 5.9% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 9.9% of their pixels."
 
 [[palette.color]]
-id = "fern"
-value = "#579151"
+id = "ochre"
+value = "#b79f5f"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 2.2% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 3.9% of their pixels."
 
 [[palette.color]]
-id = "mist-blue"
-value = "#6897c5"
+id = "pale-sage"
+value = "#98b4a9"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 4.0% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 8.6% of their pixels."
+
+[[palette.color]]
+id = "mist-green"
+value = "#b6cdc2"
+status = "approved"
+check = "exact"
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 6.5% of their pixels."
 
 [[palette.color]]
 id = "amber-glow"
-value = "#d18344"
+value = "#e4c587"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 2.0% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 3.2% of their pixels."
 
 [[palette.color]]
-id = "spore-glow"
-value = "#92c8d5"
+id = "paper-cream"
+value = "#e0eddc"
 status = "approved"
 check = "exact"
-decided = "2026-11-13"
-decision = "The bar test's palette approved"
-rationale = "Measured from the kept layers: 2.3% of their pixels."
+decided = "2026-11-16"
+decision = "The bar test's palette recalibrated for ink and watercolour"
+rationale = "Measured from the ink picks: 5.7% of their pixels."
 
 [characters]
 canvas = { status = "pending", check = "exact" }

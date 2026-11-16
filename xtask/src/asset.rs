@@ -1381,10 +1381,13 @@ fn gather(art: &Art, loaded: &Loaded, preview: Option<&str>) -> Result<Gathered,
             continue;
         };
         // What counts as approved: a preview takes every keep in the log, score-only ones
-        // included; the real thing takes only the files that are masters now.
+        // included, and every pick of the builder's where the owner handed the choice over
+        // (`DECISIONS.md`, 2026-11-15, "M15: the builder may pick fills"); the real thing takes
+        // only the files that are masters now.
         let kept: Vec<(String, String)> = match preview {
             Some(_) => marked(&log, "selected")
                 .into_iter()
+                .chain(marked(&log, "picked"))
                 .map(|file| (format!("{}/{file}", recipe.id), file))
                 .collect(),
             None => masters
