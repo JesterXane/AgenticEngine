@@ -422,7 +422,8 @@ fn a_building_may_have_an_inside_with_a_door() {
         house.inside,
         Some(Door {
             side: Side::South,
-            along: 1
+            along: 1,
+            open: false,
         })
     );
     assert_eq!(map.things()[map.thing_named("shed").unwrap()].inside, None);
@@ -526,6 +527,7 @@ fn a_building_whose_door_is_off_its_side_is_not_put_down() {
         inside: Some(Door {
             side: Side::South,
             along: 2,
+            open: false,
         }),
     };
     let problem = map.add_thing(shed.clone()).unwrap_err();
@@ -535,6 +537,7 @@ fn a_building_whose_door_is_off_its_side_is_not_put_down() {
         inside: Some(Door {
             side: Side::South,
             along: 1,
+            open: false,
         }),
         ..shed
     };
@@ -546,13 +549,15 @@ fn a_building_whose_door_is_off_its_side_is_not_put_down() {
         read,
         Ok(Door {
             side: Side::West,
-            along: 0
+            along: 0,
+            open: false,
         })
     );
     assert!(
         Door {
             side: Side::East,
-            along: 3
+            along: 3,
+            open: false,
         }
         .off_side((4, 3))
         .is_some()
@@ -560,9 +565,46 @@ fn a_building_whose_door_is_off_its_side_is_not_put_down() {
     assert_eq!(
         Door {
             side: Side::East,
-            along: 2
+            along: 2,
+            open: false,
         }
         .off_side((4, 3)),
         None
     );
+}
+
+/// A door is open or closed (decided Nov 15, `DECISIONS.md`, "what opens and shuts a door"):
+/// the map says how it is when a world begins, closed unless it says otherwise.
+#[test]
+fn a_door_starts_closed_unless_the_map_says_it_is_open() {
+    let map = house();
+    let house = map.thing_named("house_1").unwrap();
+    assert_eq!(
+        map.things()[house].inside.map(|door| door.open),
+        Some(false)
+    );
+    let open = Map::parse(&HOUSE.replace(
+        r#""door": ["south", 1] }"#,
+        r#""door": ["south", 1], "open": true }"#,
+    ))
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert_eq!(
+        open.things()[house].inside.map(|door| door.open),
+        Some(true)
+    );
+    // Written only when open, and read back.
+    let written = open.to_text();
+    assert!(
+        written.contains(r#""inside": { "door": ["south", 1], "open": true }"#),
+        "{written}"
+    );
+    assert_eq!(Map::parse(&written).unwrap(), open);
+    assert!(!map.to_text().contains("\"open\""));
+    // Anything but true or false is a problem at its path.
+    let errors = Map::parse(&HOUSE.replace(
+        r#""door": ["south", 1] }"#,
+        r#""door": ["south", 1], "open": "wide" }"#,
+    ))
+    .unwrap_err();
+    assert!(has(&errors, "things[0].inside.open"), "{errors:#?}");
 }

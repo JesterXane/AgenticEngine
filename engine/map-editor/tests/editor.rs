@@ -190,6 +190,7 @@ fn a_building_with_an_inside_is_put_down_with_its_door() {
     let south = Door {
         side: Side::South,
         along: 1,
+        open: false,
     };
     // Named by its kind unless it is given a name, as other things are.
     assert_eq!(
@@ -217,6 +218,7 @@ fn a_building_with_an_inside_is_put_down_with_its_door() {
     let far = Door {
         side: Side::West,
         along: 2,
+        open: false,
     };
     assert!(
         editor

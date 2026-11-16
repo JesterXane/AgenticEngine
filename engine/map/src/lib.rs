@@ -131,6 +131,9 @@ impl Side {
 pub struct Door {
     pub side: Side,
     pub along: u32,
+    /// Whether it is open when a world begins (decided Nov 15, "what opens and shuts a door"):
+    /// `"open": true` beside the door in a document; closed unless it says so.
+    pub open: bool,
 }
 
 impl Door {
@@ -901,9 +904,10 @@ impl Map {
                 thing.solid,
                 // Written only for a building with an inside.
                 thing.inside.map_or(String::new(), |door| format!(
-                    ", \"inside\": {{ \"door\": [\"{}\", {}] }}",
+                    ", \"inside\": {{ \"door\": [\"{}\", {}]{} }}",
                     door.side.name(),
-                    door.along
+                    door.along,
+                    if door.open { ", \"open\": true" } else { "" }
                 ))
             ));
         }
@@ -1166,7 +1170,7 @@ pub fn read_inside(value: &Json) -> Result<Door, Vec<(String, String)>> {
     };
     let mut problems: Vec<(String, String)> = entry
         .iter()
-        .filter(|(key, _)| key != "door")
+        .filter(|(key, _)| key != "door" && key != "open")
         .map(|(key, _)| (key.clone(), "isn't a key an inside has".to_owned()))
         .collect();
     let Some(door) = member(entry, "door") else {
@@ -1182,7 +1186,20 @@ pub fn read_inside(value: &Json) -> Result<Door, Vec<(String, String)>> {
         .filter(|along| *along < u64::from(MOST_CELLS))
         .map(|along| along as u32);
     match (side, along) {
-        (Some(side), Some(along)) if problems.is_empty() => Ok(Door { side, along }),
+        (Some(side), Some(along)) if problems.is_empty() => match member(entry, "open") {
+            None => Ok(Door {
+                side,
+                along,
+                open: false,
+            }),
+            Some(value) => match value.as_bool() {
+                Some(open) => Ok(Door { side, along, open }),
+                None => Err(vec![(
+                    "open".into(),
+                    format!("has to be true or false, and is {}", value.to_text()),
+                )]),
+            },
+        },
         (Some(_), Some(_)) => Err(problems),
         _ => {
             problems.push((

@@ -207,14 +207,16 @@ fn a_thing_may_have_an_inside_with_a_door() {
         things[0].inside,
         Some(Door {
             side: Side::South,
-            along: 1
+            along: 1,
+            open: false,
         })
     );
     assert_eq!(
         things[1].inside,
         Some(Door {
             side: Side::West,
-            along: 2
+            along: 2,
+            open: false,
         })
     );
     assert_eq!(things[2].inside, None, "a thing without one has none");
