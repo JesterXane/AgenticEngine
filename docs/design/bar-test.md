@@ -103,3 +103,9 @@ Design questions inside each step are asked as they come up.
 
 - **Over budget:** overdraw. Three full-screen layers make most of it: the sky (1.0), the paper grain over the view (1.0) and, in the fades in and out, the fade itself (1.0); the groups' scenery adds about 1.9 (playfield 1.07, trunks 0.53, far trees 0.25, ferns 0.11). Memory at full 1080p is over the phone's share, as the 3b gate found for 1080p HDR generally; the phone's tier (Medium, render scale 0.75) fits, narrowly.
 - **The dev box is shared:** with another session's ComfyUI holding its models (12.4 GB of the 16 GB card), the same frame took about 19 ms, the game's targets crowded out of video memory; with them unloaded, 0.48 ms. The owner's first reports of 7 or 8 frames a second came in part from this.
+
+## The comparison and the review (step 9; Nov 16)
+
+- **The comparison page** is local only (`target/bar-test-shots/compare.html`, from `bar-test-shots <folder> stills`): six stills of the scripted run beside the seven reference frames in `still_references`, which stay on the dev box (`DECISIONS.md`, 2026-11-16).
+- **The demo document:** [Bar test: the dusk forest vignette](https://claude.ai/artifact/9o4usXrcnV8Tdp7d7ZekxU).
+- **An independent review** judged it about two tiers below the Hollow Knight and Ori register. Its first findings, two confirmed by the builder in the stills: the giant's neck joint shows a grey streaked block; the wanderer is hard to read; the lantern lights nothing visible and the night is a flat darkening; the ground strips' joins and the soil's blocky underside show; the jump holds one pose and the cloak hangs rigid. Its order for gains: the seams, the lantern as a real light, a larger, lighter, better-posed hero. The owner's verdict closes Phase 3.
