@@ -38,6 +38,7 @@ use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news
 use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
 use crate::known::{EntityNumbers, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
+use crate::player::move_player;
 use crate::relationships::forget_the_despawned;
 use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, take_census};
 use crate::standing::{Eyes, Ground, Link, Standing, link_maps, spawn_doors};
@@ -589,11 +590,12 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 26] = [
+pub const SYSTEMS: [&str; 27] = [
     "advance_entropy",
     "tally_traits",
     "hold",
     "walk",
+    "move_player",
     "finish_on_time",
     "settle_feelings",
     "catch_moods",
@@ -630,10 +632,12 @@ pub fn add_systems(schedule: &mut Schedule) {
     schedule.add(hold.in_set(decisions).after("advance_entropy"));
     // Minds on a map walk their journeys, every step: no tick rates.
     schedule.add(walk.in_set(decisions).after("hold"));
+    // The player walks too, where a game gives one a control (map build 6); every step.
+    schedule.add(move_player.in_set(decisions).after("walk"));
     schedule.add(
         finish_on_time
             .in_set(decisions)
-            .after("walk")
+            .after("move_player")
             .tick_rates(mind_rates()),
     );
     schedule.add(

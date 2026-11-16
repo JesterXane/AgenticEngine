@@ -30,6 +30,8 @@ path = "src/pack.rs"
 engine-host = { path = "../../engine/host" }
 engine-ecs = { path = "../../engine/ecs" }
 engine-minds = { path = "../../engine/minds" }
+# The village's map and its insides (the walkable village, map build 8).
+engine-map = { path = "../../engine/map" }
 # Deterministic maths, for a road's angle.
 engine-core = { path = "../../engine/core" }
 # The heatmap and the inspector's panel.

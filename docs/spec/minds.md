@@ -2522,6 +2522,15 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests changed with it:** `tests/on_map.rs` builds the village on its five maps, reads each mind's ground by its own map, counts twenty-one doors (seventeen small, four big), and its several-maps test now holds five grounds and four links. The showcase's tests count thirteen places, fourteen roads and thirteen name strips (`tests/plan.rs`, `show.rs`, `village.rs`). The map editor's village tests expect the big buildings' insides to be their own maps in candidate A, and the insides' places named apart from their buildings. No golden hash moved; the harness's tests pass unchanged.
 
+## The walkable village, map build 8, second part: the showcase's village on its maps
+
+- **`setup::add_systems` runs `move_player`** after `walk` and before `finish_on_time`: twenty-seven systems, `move_player` the fifth. It does nothing in a world with no player control, so no world without one changes.
+- **The showcase's `Village::on_maps(seed)`** builds the village on its map and its four insides (`sim::maps()`, the minds' eyes and a pace of 2 tiles a second, `sim::EYES`, `sim::PACE`), with the player walking it from the middle of the market's open ground. **`Village::new(seed)`** is the plan village as before; the plan view's script and its tests stay on it until the map's new script replaces them (decided Nov 16, "A new script on the map").
+- On the maps the old script's story doesn't play as it did: the wolf's attack is seen where the wolf stands, not by everyone in the mill's region, and journeys are walks. Seven of its tests failed when the village was first moved onto the maps, so the move waits for the new script.
+- **Measured** (debug, Nov 16): built in 0.36 seconds, sixty steps in 0.18.
+
+**Tests:** `examples/minds-village/tests/village.rs` 1 more: the village on its maps stands everyone somewhere and steps, and the plan village has no walking player. `tests/setup.rs` counts twenty-seven systems.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

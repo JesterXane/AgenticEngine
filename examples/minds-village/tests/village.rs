@@ -476,3 +476,39 @@ fn a_villagers_trait_and_its_pace_multiply() {
         );
     }
 }
+
+// --- the village on its map (the walkable village, map build 8) ---
+
+/// On its maps the village stands everyone somewhere and walks a step; how long that takes is
+/// printed, to keep an eye on it.
+#[test]
+fn the_village_on_its_maps_stands_everyone_and_steps() {
+    use engine_minds::player::PlayerControl;
+    use engine_minds::standing::Standing;
+    let started = std::time::Instant::now();
+    let mut village = Village::on_maps(1);
+    let built = started.elapsed();
+    for villager in village.villagers() {
+        assert!(
+            village.world().get::<Standing>(villager.entity).is_some(),
+            "{}",
+            villager.name
+        );
+    }
+    let started = std::time::Instant::now();
+    for _ in 0..60 {
+        village.step();
+    }
+    eprintln!(
+        "TIMING built in {built:?}, 60 steps in {:?}",
+        started.elapsed()
+    );
+    // The plan village has no map and no walking player.
+    let plan = Village::new(1);
+    let players = plan
+        .villagers()
+        .iter()
+        .filter(|villager| plan.world().get::<PlayerControl>(villager.entity).is_some())
+        .count();
+    assert_eq!(players, 0);
+}

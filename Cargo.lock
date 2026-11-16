@@ -5018,6 +5018,7 @@ dependencies = [
  "engine-core",
  "engine-ecs",
  "engine-host",
+ "engine-map",
  "engine-minds",
  "engine-minds-overlay",
  "engine-platform",

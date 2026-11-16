@@ -22,6 +22,7 @@ use engine_core::json::Json;
 use engine_ecs::entity::Entity;
 use engine_ecs::schedule::Schedule;
 use engine_ecs::world::{Threads, World};
+use engine_map::Map;
 use engine_minds::catalogue::Catalogue;
 use engine_minds::decisions::{Doing, Intent};
 use engine_minds::entropy::FixedEntropy;
@@ -34,8 +35,11 @@ use engine_minds::inspect::VillageFeelings;
 use engine_minds::known::EntityNumber;
 use engine_minds::pace::{Pace, set_pace};
 use engine_minds::places::{PlaceFeelings, Whereabouts};
+use engine_minds::player::PlayerControl;
+use engine_minds::senses::Census;
 use engine_minds::senses::Player;
 use engine_minds::setup::{Built, Documents, Loaded, WorldSettings, add_systems};
+use engine_minds::standing::{Eyes, Standing};
 use engine_minds::temperament::Temperament;
 use engine_minds::tiers::{MindTier, Tier};
 
@@ -49,6 +53,40 @@ fn parsed<T, E: std::fmt::Debug>(what: &str, result: Result<T, E>) -> T {
 
 /// The village's documents, as a game supplies them to `engine_minds::setup`. The people
 /// document is the showcase's own and is not among them.
+/// How the village's minds see (decided Nov 15: 120 degrees ahead to 12 tiles, 2 all round).
+pub const EYES: Eyes = Eyes {
+    degrees: 120.0,
+    reach: 12.0,
+    near: 2.0,
+};
+
+/// How fast the village's minds and its player walk, in tiles a game second (decided Nov 15).
+pub const PACE: f32 = 2.0;
+
+/// The village's map and its four insides, by the names its buildings give them (map build 5).
+pub fn maps() -> Vec<(&'static str, Map)> {
+    [
+        ("village", include_str!("../map/village.map.json")),
+        ("inn", include_str!("../map/insides/inn.map.json")),
+        (
+            "farmhouse",
+            include_str!("../map/insides/farmhouse.map.json"),
+        ),
+        (
+            "almshouse",
+            include_str!("../map/insides/almshouse.map.json"),
+        ),
+        ("forge", include_str!("../map/insides/forge.map.json")),
+    ]
+    .into_iter()
+    .map(|(name, text)| {
+        let map = Map::parse(text)
+            .unwrap_or_else(|problems| panic!("the {name} map is wrong: {problems:?}"));
+        (name, map)
+    })
+    .collect()
+}
+
 pub fn documents() -> Documents<'static> {
     Documents {
         world: include_str!("../data/world.json"),
@@ -224,7 +262,24 @@ impl Village {
     /// The village at the start of its day. `seed` is its entropy's, so the same seed and the
     /// same actions give the same village.
     pub fn new(seed: u64) -> Village {
-        let loaded = parsed("data", Loaded::parse(&documents()));
+        Village::built(seed, false)
+    }
+
+    /// The village at the start of its day on its map and its four insides, with the player
+    /// walking it (the walkable village, map build 8): its minds walk, see and hear on the map.
+    pub fn on_maps(seed: u64) -> Village {
+        Village::built(seed, true)
+    }
+
+    fn built(seed: u64, on_maps: bool) -> Village {
+        let mut loaded = parsed("data", Loaded::parse(&documents()));
+        if on_maps {
+            let maps = maps();
+            let named: Vec<(&str, &Map)> = maps.iter().map(|(name, map)| (*name, map)).collect();
+            if let Err(why) = loaded.on_maps(&named, EYES, PACE) {
+                panic!("the village's maps don't fit its documents: {why}");
+            }
+        }
         let wolf_attack = loaded
             .events
             .kind("wolf_attack")
@@ -255,8 +310,17 @@ impl Village {
         let Built { mut world, minds } = loaded
             .build(FixedEntropy::new(seed), &settings)
             .expect("a fixed source never fails");
-        // The player the tiers are worked out from stands in the market.
-        world.spawn((Whereabouts(market), Player));
+        // The player the tiers are worked out from stands in the market; on the maps it walks the
+        // village (map build 6), from the middle of the market's open ground.
+        let player = world.spawn((Whereabouts(market), Player));
+        if let Some(start) = world
+            .resource::<Census>()
+            .and_then(|census| census.ground())
+            .and_then(|ground| ground.middle_of(market))
+        {
+            world.insert(player, Standing::new(start, (0.0, 1.0)));
+            world.insert(player, PlayerControl::default());
+        }
 
         let people = People::parse(include_str!("../data/people.json"));
         let villagers: Vec<Villager> = minds
