@@ -150,6 +150,11 @@ fn the_traveller_has_a_code_recipe() {
     assert_eq!(recipe.id, "traveller");
     let code = recipe.code().expect("a code recipe");
     assert_eq!(code.function, "minds_village::figures::draw_traveller");
+    assert_eq!(
+        recipe.seed,
+        minds_village::show::traveller_seed(),
+        "the showcase draws the traveller with its recipe's seed"
+    );
     assert!(
         (TRAVELLER_FIRST_SEED..TRAVELLER_FIRST_SEED + SEEDS).contains(&recipe.seed),
         "the traveller carries a seed that was never offered: {}",

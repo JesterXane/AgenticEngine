@@ -1,0 +1,328 @@
+//! The walkable village, map build 8: the showcase on the map (`DECISIONS.md`, Nov 16, "map
+//! build 8, the village on the map": "Map by default, plan on a key"; "the map view": the panel
+//! and the buttons over the map's right side; Nov 16, "map build 6, the player": keys, click to
+//! walk, a click on a villager opens its mind, E at a door). Checked through the scene and the
+//! village, with no window.
+
+use engine_minds::player::PlayerControl;
+use engine_minds::senses::Census;
+use engine_minds::standing::Standing;
+use engine_platform::input::{ActionMap, Button, InputEvent, Key, MouseButton, PointerKind};
+use engine_render::scene::Scene;
+use minds_village::map_view::{FIGURES_LAYER, GROUND_LAYER, ZOOM, to_screen, to_world};
+use minds_village::plan::{FIGURE, VIEWPORT};
+use minds_village::show::{Action, Control, ROADS_LAYER, Showcase, bind_map_keys, textures};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+fn count_on(scene: &Scene, layer: i32) -> usize {
+    scene
+        .frame(1.0, VIEWPORT)
+        .world
+        .items
+        .iter()
+        .filter(|item| item.layer == layer)
+        .count()
+}
+
+/// The keys bound as the window binds them.
+fn keys() -> ActionMap<Action> {
+    let mut map = ActionMap::new();
+    bind_map_keys(&mut map);
+    map
+}
+
+fn step_with(showcase: &mut Showcase, map: &mut ActionMap<Action>) {
+    let frame = map.take_step();
+    showcase.step(&frame);
+}
+
+fn opened() -> Showcase {
+    let mut showcase = Showcase::on_maps(1);
+    let mut map = keys();
+    step_with(&mut showcase, &mut map);
+    showcase.sync();
+    showcase
+}
+
+fn press(map: &mut ActionMap<Action>, key: Key) {
+    map.handle(InputEvent::KeyDown { key, repeat: false });
+}
+
+fn release(map: &mut ActionMap<Action>, key: Key) {
+    map.handle(InputEvent::KeyUp { key });
+}
+
+fn click(map: &mut ActionMap<Action>, (x, y): (f64, f64)) {
+    for event in [
+        InputEvent::PointerMoved {
+            id: 0,
+            kind: PointerKind::Mouse,
+            x,
+            y,
+        },
+        InputEvent::PointerDown {
+            id: 0,
+            kind: PointerKind::Mouse,
+            button: MouseButton::Left,
+            x,
+            y,
+        },
+        InputEvent::PointerUp {
+            id: 0,
+            kind: PointerKind::Mouse,
+            button: MouseButton::Left,
+            x,
+            y,
+        },
+    ] {
+        map.handle(event);
+    }
+}
+
+fn player(showcase: &Showcase) -> Standing {
+    let village = showcase.village();
+    *village.world().get::<Standing>(village.player()).unwrap()
+}
+
+/// The showcase on the maps opens on the map, close in on the player, with the plan hidden.
+#[test]
+fn the_showcase_opens_on_the_map() {
+    let showcase = opened();
+    assert!(showcase.showing_map());
+    assert!(count_on(showcase.scene(), GROUND_LAYER) > 0);
+    assert!(count_on(showcase.scene(), FIGURES_LAYER) > 0);
+    assert_eq!(
+        count_on(showcase.scene(), ROADS_LAYER),
+        0,
+        "the plan is hidden"
+    );
+    assert_eq!(showcase.scene().frame(1.0, VIEWPORT).view.zoom, ZOOM);
+}
+
+/// Tab shows the plan of the whole village, with its roads, places and dots, and Tab again the
+/// map.
+#[test]
+fn tab_switches_between_the_map_and_the_plan() {
+    let mut showcase = opened();
+    let mut map = keys();
+    press(&mut map, Key::Tab);
+    step_with(&mut showcase, &mut map);
+    release(&mut map, Key::Tab);
+    assert!(!showcase.showing_map());
+    assert_eq!(count_on(showcase.scene(), ROADS_LAYER), 14);
+    assert_eq!(count_on(showcase.scene(), GROUND_LAYER), 0);
+    assert_eq!(count_on(showcase.scene(), FIGURES_LAYER), 0);
+    let view = showcase.scene().frame(1.0, VIEWPORT).view;
+    assert_eq!(view.zoom, 1.0);
+    assert_eq!(view.center, (VIEWPORT.0 / 2.0, VIEWPORT.1 / 2.0));
+    step_with(&mut showcase, &mut map);
+    press(&mut map, Key::Tab);
+    step_with(&mut showcase, &mut map);
+    assert!(showcase.showing_map());
+    assert!(count_on(showcase.scene(), GROUND_LAYER) > 0);
+    assert_eq!(count_on(showcase.scene(), ROADS_LAYER), 0);
+}
+
+/// The arrow keys and WASD walk the player: right walks it east, facing east; letting go stops
+/// it.
+#[test]
+fn the_keys_walk_the_player() {
+    for key in [Key::ArrowRight, Key::KeyD] {
+        let mut showcase = opened();
+        let mut map = keys();
+        let start = player(&showcase).at();
+        press(&mut map, key);
+        for _ in 0..30 {
+            step_with(&mut showcase, &mut map);
+        }
+        release(&mut map, key);
+        let walked = player(&showcase);
+        assert!(
+            walked.at().0 > start.0 + 0.5,
+            "{key:?}: {:?} from {start:?}",
+            walked.at()
+        );
+        assert!((walked.at().1 - start.1).abs() < 1.0e-3, "{key:?}");
+        assert_eq!(walked.facing(), (1.0, 0.0), "{key:?}");
+        step_with(&mut showcase, &mut map);
+        let stopped = player(&showcase).at();
+        step_with(&mut showcase, &mut map);
+        assert_eq!(player(&showcase).at(), stopped, "{key:?}");
+    }
+}
+
+/// A click on a villager anywhere in view opens its mind in the panel over the map's right side.
+#[test]
+fn a_click_on_a_villager_opens_its_mind() {
+    let mut showcase = opened();
+    let mut map = keys();
+    // The first villager, stood three cells west of the player, on the market's open ground.
+    let start = player(&showcase).at();
+    let entity = showcase.village().villagers()[0].entity;
+    showcase
+        .village_mut()
+        .world_mut()
+        .get_mut::<Standing>(entity)
+        .unwrap()
+        .stand((start.0 - 3.0, start.1));
+    step_with(&mut showcase, &mut map);
+    let view = showcase.map_view().unwrap().view();
+    // Clicked on its figure's middle, where it is drawn now.
+    let (at, feet) = showcase
+        .map_view()
+        .unwrap()
+        .figures_shown()
+        .into_iter()
+        .find(|(at, _)| *at == 0)
+        .expect("the first villager in view");
+    let (x, y) = to_screen(view, (feet.0, feet.1 - FIGURE.1 / 2.0));
+    assert!(
+        (100.0..1300.0).contains(&x) && (100.0..1000.0).contains(&y),
+        "{x}, {y}"
+    );
+    click(&mut map, to_screen(view, (feet.0, feet.1 - FIGURE.1 / 2.0)));
+    step_with(&mut showcase, &mut map);
+    let name = showcase.village().villagers()[at].name.clone();
+    assert_eq!(showcase.opened(), Some(name.as_str()));
+    showcase.sync();
+    assert!(showcase.panel_bottom().is_some(), "the panel is open");
+    // The player didn't set off for the spot.
+    let control = showcase
+        .village()
+        .world()
+        .get::<PlayerControl>(showcase.village().player())
+        .unwrap();
+    assert!(!control.walking_to_click());
+}
+
+/// A click on open ground walks the player there by the shortest way.
+#[test]
+fn a_click_on_the_ground_walks_the_player_there() {
+    let mut showcase = opened();
+    let mut map = keys();
+    let start = player(&showcase).at();
+    let view = showcase.map_view().unwrap().view();
+    let tile = f64::from(showcase.village().maps()[0].1.tile());
+    // Two cells west of the player, on its row: open market ground.
+    let target = ((f64::from(start.0) - 2.0) * tile, f64::from(start.1) * tile);
+    click(&mut map, to_screen(view, target));
+    for _ in 0..90 {
+        step_with(&mut showcase, &mut map);
+    }
+    let at = player(&showcase).at();
+    let cell = (
+        (target.0 / tile).floor() as f32,
+        (target.1 / tile).floor() as f32,
+    );
+    assert_eq!((at.0.floor(), at.1.floor()), cell, "{at:?}");
+    assert_eq!(showcase.opened(), None);
+}
+
+/// A click on a button presses the button and doesn't walk the player.
+#[test]
+fn a_click_on_a_button_does_not_walk_the_player() {
+    let mut showcase = opened();
+    let mut map = keys();
+    let start = player(&showcase).at();
+    click(&mut map, showcase.button_centre(Control::Wolf));
+    step_with(&mut showcase, &mut map);
+    for _ in 0..30 {
+        step_with(&mut showcase, &mut map);
+    }
+    assert_eq!(showcase.village().attacks(), 1);
+    assert_eq!(player(&showcase).at(), start);
+}
+
+/// E beside a door opens or shuts it.
+#[test]
+fn e_at_a_door_opens_or_shuts_it() {
+    let mut showcase = opened();
+    let mut map = keys();
+    let village_map = showcase.village().maps()[0].1.clone();
+    let house = village_map
+        .things()
+        .iter()
+        .find(|thing| thing.kind == "house")
+        .unwrap();
+    let (x, y) = house.door_cell().unwrap();
+    let entity = showcase.village().player();
+    showcase
+        .village_mut()
+        .world_mut()
+        .get_mut::<Standing>(entity)
+        .unwrap()
+        .stand((x as f32 + 0.5, y as f32 + 0.5));
+    let open = |showcase: &Showcase| {
+        let census = showcase.village().world().resource::<Census>().unwrap();
+        census.ground_of(0).unwrap().door_open(&house.name)
+    };
+    let before = open(&showcase).expect("a door");
+    press(&mut map, Key::KeyE);
+    step_with(&mut showcase, &mut map);
+    release(&mut map, Key::KeyE);
+    assert_eq!(open(&showcase), Some(!before));
+}
+
+/// The keys the map binds: the arrows and WASD to walk, E for a door, Tab for the plan; Enter,
+/// Space and Escape for the buttons as before.
+#[test]
+fn the_map_binds_its_keys() {
+    let mut map = keys();
+    for (key, action) in [
+        (Key::ArrowUp, Action::WalkUp),
+        (Key::KeyW, Action::WalkUp),
+        (Key::ArrowDown, Action::WalkDown),
+        (Key::KeyS, Action::WalkDown),
+        (Key::ArrowLeft, Action::WalkLeft),
+        (Key::KeyA, Action::WalkLeft),
+        (Key::ArrowRight, Action::WalkRight),
+        (Key::KeyD, Action::WalkRight),
+        (Key::KeyE, Action::Door),
+        (Key::Tab, Action::Plan),
+        (Key::Enter, Action::Confirm),
+        (Key::Escape, Action::Back),
+    ] {
+        press(&mut map, key);
+        let frame = map.take_step();
+        assert!(frame.held(action), "{key:?}");
+        release(&mut map, key);
+        let _ = map.take_step();
+    }
+    let _ = Button::Key(Key::Tab);
+}
+
+/// The screen and the world agree: a point taken to the screen and back is where it was.
+#[test]
+fn a_point_goes_to_the_screen_and_back() {
+    let showcase = opened();
+    let view = showcase.map_view().unwrap().view();
+    for point in [(100.0, 200.0), (4100.5, 2900.25)] {
+        let back = to_world(view, to_screen(view, point));
+        assert!((back.0 - point.0).abs() < 1.0e-9 && (back.1 - point.1).abs() < 1.0e-9);
+    }
+    // The view's middle is the screen's.
+    assert_eq!(
+        to_screen(view, view.center),
+        (VIEWPORT.0 / 2.0, VIEWPORT.1 / 2.0)
+    );
+}
+
+/// The textures loaded for the showcase hold the traveller's sheet and every plain colour.
+#[test]
+fn the_textures_hold_the_traveller_and_the_plain_colours() {
+    let textures = textures().unwrap();
+    let ids: Vec<u32> = textures.iter().map(|(id, _)| id.0).collect();
+    assert!(ids.contains(&minds_village::map_view::TRAVELLER_TEXTURE));
+    for (id, _) in minds_village::map_view::swatch_images() {
+        assert!(ids.contains(&id.0), "{id:?}");
+    }
+    let sheet = textures
+        .iter()
+        .find(|(id, _)| id.0 == minds_village::map_view::TRAVELLER_TEXTURE)
+        .unwrap();
+    assert_eq!(
+        sheet.1.rgba(),
+        minds_village::figures::draw_traveller(minds_village::show::traveller_seed()).rgba()
+    );
+}

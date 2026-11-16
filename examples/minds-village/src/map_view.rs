@@ -36,7 +36,7 @@ use engine_render::tiles::{TileArt, TileKind, TileLayer};
 use engine_render::transform::Transform;
 
 use crate::figures::{FIGURE_SIZE, Facing, WALK_FRAMES, facing_of, walk_frame};
-use crate::plan::FIGURE;
+use crate::plan::{FIGURE, VIEWPORT};
 use crate::show::{
     ACT_CASING, ACT_LINE, ActLine, FIGURES_TEXTURE, MAX_ACT_LINES, SHADOWS_TEXTURE, SOLID,
     act_color, casing_color, dot_color, figure_cell, ring_edge_sprite, ring_sprite, solid,
@@ -261,6 +261,8 @@ pub struct MapView {
     lines: Vec<(NodeId, NodeId)>,
     /// The ring round the opened villager, and its dark edge.
     ring: (NodeId, NodeId),
+    /// Where each villager's figure was drawn at the last sync, its feet, if it was.
+    seen: Vec<Option<(f64, f64)>>,
 }
 
 impl MapView {
@@ -374,12 +376,53 @@ impl MapView {
             walking_since: None,
             lines,
             ring,
+            seen: Vec::new(),
         }
     }
 
     /// Where it looks now.
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// The villagers drawn at the last sync, by their place in the village's list, each with
+    /// where its feet are, in world units.
+    pub fn figures_shown(&self) -> Vec<(usize, (f64, f64))> {
+        self.seen
+            .iter()
+            .enumerate()
+            .filter_map(|(at, feet)| feet.map(|feet| (at, feet)))
+            .collect()
+    }
+
+    /// The villager whose drawn figure covers `point`, in world units: the one in front, lowest
+    /// down the map, where figures overlap.
+    pub fn figure_at(&self, point: (f64, f64)) -> Option<usize> {
+        self.figures_shown()
+            .into_iter()
+            .filter(|(_, feet)| {
+                (point.0 - feet.0).abs() <= FIGURE.0 / 2.0
+                    && point.1 <= feet.1
+                    && point.1 >= feet.1 - FIGURE.1
+            })
+            .max_by(|a, b| a.1.1.total_cmp(&b.1.1))
+            .map(|(at, _)| at)
+    }
+
+    /// Takes the map view off the screen: its ground cleared and everything of it hidden. The
+    /// next [`sync`](MapView::sync) puts it back, the view jumping to the player.
+    pub fn hide(&mut self, scene: &mut Scene) {
+        if let Some(last) = self
+            .shown
+            .and_then(|was| self.maps.get_mut(usize::from(was)))
+        {
+            last.tiles.clear(scene);
+            scene.set_visible(last.root, false);
+        }
+        scene.set_visible(self.figures_root, false);
+        self.shown = None;
+        self.player_was = None;
+        self.walking_since = None;
     }
 
     /// Brings the view up to the village as it is now, `seconds` into the game: the map the
@@ -580,6 +623,7 @@ impl MapView {
                 scene.set_visible(node, true);
             }
         }
+        self.seen = seen_at.clone();
         // The ring round the opened villager's middle, if it is drawn.
         let ringed = marks
             .open
@@ -616,6 +660,23 @@ fn line_sprite(length: f64, tint: Color, casing: f64) -> Visual {
         anchor: (casing / size.0, 0.5),
         tint,
     })
+}
+
+/// Where a point in world units is on the screen, in logical pixels, under `view` (level, as the
+/// map view's always is).
+pub fn to_screen(view: View, (x, y): (f64, f64)) -> (f64, f64) {
+    (
+        (x - view.center.0) * view.zoom + VIEWPORT.0 / 2.0,
+        (y - view.center.1) * view.zoom + VIEWPORT.1 / 2.0,
+    )
+}
+
+/// Where a point on the screen, in logical pixels, is in world units under `view`.
+pub fn to_world(view: View, (x, y): (f64, f64)) -> (f64, f64) {
+    (
+        (x - VIEWPORT.0 / 2.0) / view.zoom + view.center.0,
+        (y - VIEWPORT.1 / 2.0) / view.zoom + view.center.1,
+    )
 }
 
 /// A shadow's tint, as the plan's.

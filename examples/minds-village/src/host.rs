@@ -1,5 +1,6 @@
-//! The showcase in a window or a page. The buttons take a click, a tap, or the arrow keys with
-//! Enter or Space.
+//! The showcase in a window or a page. It opens on the village's map: the arrow keys or WASD
+//! walk the player, a click walks it or opens a villager's mind, E opens or shuts a door, Tab
+//! shows the plan, and the buttons take a click or a tap.
 //!
 //! With a stage to stop at ([`VillageGame::scripted`]; `?stage=<n>` in a page's address) the
 //! game plays the showcase's script to that stage by itself, many steps a frame, and holds
@@ -15,7 +16,7 @@ use engine_render::scene::Scene;
 
 use crate::plan::VIEWPORT;
 use crate::script::{STAGES, pass_start, perform};
-use crate::show::{Action, CLEAR, Showcase, Texts, load};
+use crate::show::{Action, CLEAR, Showcase, Texts, bind_map_keys, load};
 use crate::sim::STEP_HZ;
 
 /// The seed the window's village starts from.
@@ -50,9 +51,11 @@ pub struct VillageGame {
 }
 
 impl VillageGame {
+    /// The game a person plays: the village on its maps, walked by the player, the plan on Tab
+    /// (the walkable village, map build 8).
     pub fn new(seed: u64) -> VillageGame {
         VillageGame {
-            showcase: Showcase::new(seed),
+            showcase: Showcase::on_maps(seed),
             script: None,
             waiting: Vec::new(),
         }
@@ -72,7 +75,9 @@ impl VillageGame {
                 left: 0,
                 settled: false,
             }),
-            ..VillageGame::new(seed)
+            // The script is the plan's, until the map's new one replaces it.
+            showcase: Showcase::new(seed),
+            waiting: Vec::new(),
         }
     }
 
@@ -158,6 +163,10 @@ impl Game for VillageGame {
     }
 
     fn bind(&self, map: &mut ActionMap<Action>) {
+        if self.script.is_none() {
+            bind_map_keys(map);
+            return;
+        }
         for (action, key) in [
             (Action::Up, Key::ArrowUp),
             (Action::Down, Key::ArrowDown),

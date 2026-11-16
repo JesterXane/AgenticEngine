@@ -14,6 +14,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use engine_host::HostClock;
+    use engine_platform::input::{ActionMap, InputEvent, Key};
     use engine_render::gpu::{Gpu, Target, read_rgba};
     use engine_render::image::Image;
     use engine_render::renderer::Renderer;
@@ -21,7 +22,7 @@ mod native {
     use minds_village::host::SEED;
     use minds_village::plan::VIEWPORT;
     use minds_village::script::{SECOND_PASS, STAGES, play_to};
-    use minds_village::show::{CLEAR, Showcase, load};
+    use minds_village::show::{Action, CLEAR, Showcase, bind_map_keys, load};
     use std::future::Future;
 
     const SIZE: (u32, u32) = (1920, 1080);
@@ -56,7 +57,83 @@ mod native {
         Err(last)
     }
 
+    /// The map showcase (the walkable village, map build 8), as it opens and after Tab shows the
+    /// plan: `minds-village-shots map [<folder>]`, into `target/minds-village-map` by default.
+    fn run_map(folder: &str) -> Result<(), String> {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let gpu = device()?;
+        println!("rendering on {}", gpu.adapter.get_info().name);
+        let target = Target::new(&gpu, SIZE);
+        let mut renderer = Renderer::with_samples(&gpu, 1)?;
+        renderer.set_clock(Box::new(HostClock::new()));
+        load(&gpu, &mut renderer)?;
+        let mut showcase = Showcase::on_maps(SEED);
+        let mut keys = ActionMap::<Action>::new();
+        bind_map_keys(&mut keys);
+        for (name, tab) in [
+            ("map-opening", false),
+            ("map-plan", true),
+            ("map-house", true),
+        ] {
+            if name == "map-house" {
+                // Back to the map, the player at the first house's door, outside it.
+                let house = showcase.village().maps()[0]
+                    .1
+                    .things()
+                    .iter()
+                    .find(|thing| thing.kind == "house")
+                    .map(|thing| (thing.door_cell(), thing.inside))
+                    .ok_or("a house")?;
+                if let (Some((x, y)), Some(door)) = house {
+                    let outside = match door.side {
+                        engine_map::Side::North => (x as f32 + 0.5, y as f32 - 0.5),
+                        engine_map::Side::South => (x as f32 + 0.5, y as f32 + 1.5),
+                        engine_map::Side::West => (x as f32 - 0.5, y as f32 + 0.5),
+                        engine_map::Side::East => (x as f32 + 1.5, y as f32 + 0.5),
+                    };
+                    let player = showcase.village().player();
+                    if let Some(standing) = showcase
+                        .village_mut()
+                        .world_mut()
+                        .get_mut::<engine_minds::standing::Standing>(player)
+                    {
+                        standing.stand(outside);
+                    }
+                }
+            }
+            if tab {
+                keys.handle(InputEvent::KeyDown {
+                    key: Key::Tab,
+                    repeat: false,
+                });
+                showcase.step(&keys.take_step());
+                keys.handle(InputEvent::KeyUp { key: Key::Tab });
+            }
+            showcase.step(&keys.take_step());
+            showcase.settle_picture();
+            showcase.sync().apply(&mut renderer)?;
+            let frame = showcase.scene().frame(1.0, VIEWPORT);
+            renderer.render(&gpu, &frame, VIEWPORT, &target, CLEAR);
+            let rgba = block_on(read_rgba(&gpu, &target))?;
+            let path = format!("{folder}/{name}.png");
+            std::fs::write(&path, Image::new(SIZE, rgba)?.encode_png()?)
+                .map_err(|e| e.to_string())?;
+            println!(
+                "=== {path}
+{}",
+                showcase.status()
+            );
+        }
+        Ok(())
+    }
+
     fn run() -> Result<(), String> {
+        if std::env::args().nth(1).as_deref() == Some("map") {
+            let folder = std::env::args()
+                .nth(2)
+                .unwrap_or_else(|| "target/minds-village-map".into());
+            return run_map(&folder);
+        }
         let folder = std::env::args()
             .nth(1)
             .unwrap_or_else(|| "target/minds-village".into());

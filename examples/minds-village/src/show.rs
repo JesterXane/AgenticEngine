@@ -17,7 +17,7 @@ use engine_minds::decisions::{Doing, Intent};
 use engine_minds_overlay::heat::{Heatmap, RegionRects};
 use engine_minds_overlay::panel::{MindPanel, PanelLook};
 use engine_minds_overlay::{HeatOf, MindOverlay};
-use engine_platform::input::{ActionMap, InputFrame};
+use engine_platform::input::{ActionMap, Button, InputFrame, Key, MouseButton};
 use engine_platform::viewport::Insets;
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
@@ -35,10 +35,12 @@ use engine_ui::{
     UiSettings, WidgetId,
 };
 
-use crate::figures::{FIGURE_SIZE, draw, shadow};
+use crate::figures::{FIGURE_SIZE, draw, draw_traveller, shadow};
+use crate::map_view::{MapView, Marks, TRAVELLER_TEXTURE, swatch_images, to_world};
 use crate::plan::{FIGURE, MAP, NAME_STRIP, VIEWPORT, dot_position, link_segments, region_rect};
 use crate::region_art::{REGION_ART, pick};
 use crate::sim::{Figure, Village};
+use engine_minds::player::PlayerControl;
 
 /// The world pass's layers, back to front.
 pub const ROADS_LAYER: i32 = 0;
@@ -131,7 +133,8 @@ pub enum Control {
     Ill,
 }
 
-/// The keys that move among the buttons and press one.
+/// The keys that move among the buttons and press one, and on the map the player's: walking,
+/// a door, and the plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Action {
     Up,
@@ -140,6 +143,44 @@ pub enum Action {
     Right,
     Confirm,
     Back,
+    WalkUp,
+    WalkDown,
+    WalkLeft,
+    WalkRight,
+    /// E: open or shut a door the player stands at.
+    Door,
+    /// Tab: between the map and the plan.
+    Plan,
+}
+
+/// Binds the map's keys (`DECISIONS.md`, Nov 16, "map build 6, the player": "WASD or the arrow
+/// keys walk the player"; E at a door; "Map by default, plan on a key", Tab): the arrows and WASD
+/// walk, E is the door, Tab the plan, and Enter, Space and Escape are the buttons' as before. The
+/// arrows walk on the map, so they don't move among the buttons there (mine).
+pub fn bind_map_keys(map: &mut ActionMap<Action>) {
+    for (action, key) in [
+        (Action::WalkUp, Key::ArrowUp),
+        (Action::WalkUp, Key::KeyW),
+        (Action::WalkDown, Key::ArrowDown),
+        (Action::WalkDown, Key::KeyS),
+        (Action::WalkLeft, Key::ArrowLeft),
+        (Action::WalkLeft, Key::KeyA),
+        (Action::WalkRight, Key::ArrowRight),
+        (Action::WalkRight, Key::KeyD),
+        (Action::Door, Key::KeyE),
+        (Action::Plan, Key::Tab),
+        (Action::Confirm, Key::Enter),
+        (Action::Confirm, Key::Space),
+        (Action::Back, Key::Escape),
+    ] {
+        map.bind_button(action, Button::Key(key));
+    }
+}
+
+/// The player's figure's seed: its recipe's (`art/recipes/figure/traveller.recipe.toml`), until
+/// the owner keeps one of the six offered.
+pub fn traveller_seed() -> u64 {
+    51
 }
 
 const BINDINGS: UiBindings<Action> = UiBindings {
@@ -462,21 +503,37 @@ fn figure_sprite(figure: Figure, tint: Color) -> Visual {
     })
 }
 
-/// Loads what the showcase draws with: its four textures and the baked font.
-pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
-    let mut atlas = AtlasBuilder::default();
-    atlas.add(SOLID, Image::new((4, 4), vec![255; 4 * 4 * 4])?);
-    atlas.add(RING, ring_image()?);
-    atlas.add(SHEET, sheet_image()?);
-    atlas.add(FIGURES, figures_image(false)?);
-    atlas.add(SHADOWS, figures_image(true)?);
+/// Every texture the showcase draws with, by its number: the plan's, the region pictures, and
+/// the map's (the traveller's sheet and the plain colours).
+pub fn textures() -> Result<Vec<(TextureId, Image)>, String> {
+    let mut textures = vec![
+        (SOLID, Image::new((4, 4), vec![255; 4 * 4 * 4])?),
+        (RING, ring_image()?),
+        (SHEET, sheet_image()?),
+        (FIGURES, figures_image(false)?),
+        (SHADOWS, figures_image(true)?),
+        (
+            TextureId(TRAVELLER_TEXTURE),
+            draw_traveller(traveller_seed()),
+        ),
+    ];
+    textures.extend(swatch_images());
     // Every kept region picture, so any seed's pick is there.
     let mut texture = FIRST_REGION_TEXTURE;
     for (_, pictures) in REGION_ART {
         for bytes in *pictures {
-            atlas.add(TextureId(texture), Image::decode_png(bytes)?);
+            textures.push((TextureId(texture), Image::decode_png(bytes)?));
             texture += 1;
         }
+    }
+    Ok(textures)
+}
+
+/// Loads what the showcase draws with: its textures and the baked font.
+pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
+    let mut atlas = AtlasBuilder::default();
+    for (id, image) in textures()? {
+        atlas.add(id, image);
     }
     renderer.load_atlas(gpu, &atlas)?;
     let page = Image::decode_png(PAGE)?;
@@ -540,6 +597,14 @@ pub struct Showcase {
     labelled: bool,
     /// The status line as last handed over.
     said: Vec<String>,
+    /// The node the plan's world hangs from, hidden while the map shows.
+    plan_root: NodeId,
+    /// The map view, for a village on its maps.
+    map: Option<MapView>,
+    /// Whether the map shows, not the plan.
+    on_map: bool,
+    /// The plan's rectangles for the heatmap, taken out of the world while the map shows.
+    plan_rects: Option<RegionRects>,
 }
 
 /// A sprite of the solid texture, `size` big, anchored at its top left.
@@ -594,9 +659,21 @@ fn words(text: TextId) -> Visual {
 }
 
 impl Showcase {
-    /// The showcase at the start of the village's day. `seed` is the village's.
+    /// The showcase at the start of the village's day, on the plan. `seed` is the village's.
     pub fn new(seed: u64) -> Showcase {
-        let mut village = Village::new(seed);
+        Showcase::built(Village::new(seed), seed)
+    }
+
+    /// The showcase on the village's maps (the walkable village, map build 8): it opens on the
+    /// map, close in on the player, and Tab shows the plan.
+    pub fn on_maps(seed: u64) -> Showcase {
+        let mut showcase = Showcase::built(Village::on_maps(seed), seed);
+        showcase.map = Some(MapView::new(&showcase.village, &mut showcase.scene));
+        showcase.show_map(true);
+        showcase
+    }
+
+    fn built(mut village: Village, seed: u64) -> Showcase {
         let region_rects: Vec<Source> = village
             .regions()
             .iter()
@@ -608,14 +685,23 @@ impl Showcase {
 
         // One world unit a logical pixel, the view's top left at the world's origin.
         let mut scene = Scene::new();
-        scene.teleport_view(View::new((VIEWPORT.0 / 2.0, VIEWPORT.1 / 2.0), 1.0));
+        scene.teleport_view(plan_view());
+        let plan_root = scene.add(
+            Pass::World,
+            None,
+            ROADS_LAYER,
+            Visual::Group,
+            Transform::IDENTITY,
+        );
+        // Each piece of the plan keeps its own place in its layer's order.
+        scene.set_sort_root(plan_root, false);
 
         let road = Color::linear(0.32, 0.3, 0.26, 1.0);
         for segment in link_segments(&village) {
             let (across, down) = (segment.to.0 - segment.from.0, segment.to.1 - segment.from.1);
             scene.add(
                 Pass::World,
-                None,
+                Some(plan_root),
                 ROADS_LAYER,
                 Visual::Sprite(Sprite {
                     texture: SOLID,
@@ -653,14 +739,14 @@ impl Showcase {
             };
             scene.add(
                 Pass::World,
-                None,
+                Some(plan_root),
                 REGIONS_LAYER,
                 visual,
                 Transform::at(rect.x, rect.y),
             );
             scene.add(
                 Pass::World,
-                None,
+                Some(plan_root),
                 STRIPS_LAYER,
                 block(
                     (rect.width, NAME_STRIP),
@@ -670,7 +756,7 @@ impl Showcase {
             );
             scene.add(
                 Pass::World,
-                None,
+                Some(plan_root),
                 LABELS_LAYER,
                 words(TextId(FIRST_LABEL + index as u32)),
                 // Inside the rectangle's top strip, where no road crosses it.
@@ -682,7 +768,7 @@ impl Showcase {
 
         let ring = scene.add(
             Pass::World,
-            None,
+            Some(plan_root),
             RING_LAYER,
             ring_sprite(),
             Transform::IDENTITY,
@@ -690,7 +776,7 @@ impl Showcase {
         scene.set_visible(ring, false);
         let ring_edge = scene.add(
             Pass::World,
-            None,
+            Some(plan_root),
             RING_EDGE_LAYER,
             ring_edge_sprite(),
             Transform::IDENTITY,
@@ -700,7 +786,7 @@ impl Showcase {
             .map(|_| {
                 let node = scene.add(
                     Pass::World,
-                    None,
+                    Some(plan_root),
                     CASINGS_LAYER,
                     casing_sprite(0.0),
                     Transform::IDENTITY,
@@ -713,7 +799,7 @@ impl Showcase {
             .map(|_| {
                 let node = scene.add(
                     Pass::World,
-                    None,
+                    Some(plan_root),
                     ACTS_LAYER,
                     act_sprite(0.0, ActKind::Other),
                     Transform::IDENTITY,
@@ -732,7 +818,7 @@ impl Showcase {
             .map(|&figure| {
                 scene.add(
                     Pass::World,
-                    None,
+                    Some(plan_root),
                     SHADOWS_LAYER,
                     shadow_sprite(figure),
                     Transform::IDENTITY,
@@ -744,7 +830,7 @@ impl Showcase {
             .map(|&figure| {
                 scene.add(
                     Pass::World,
-                    None,
+                    Some(plan_root),
                     DOTS_LAYER,
                     figure_sprite(figure, dot_color(0.0)),
                     Transform::IDENTITY,
@@ -853,6 +939,10 @@ impl Showcase {
             at_wolf: None,
             labelled: false,
             said: Vec::new(),
+            plan_root,
+            map: None,
+            on_map: false,
+            plan_rects: None,
         };
         // Everyone starts at home, not gliding there from the corner the dots were made at.
         showcase.place(true);
@@ -861,6 +951,140 @@ impl Showcase {
 
     pub fn village(&self) -> &Village {
         &self.village
+    }
+
+    /// The village, to change by hand (tests and scripts).
+    pub fn village_mut(&mut self) -> &mut Village {
+        &mut self.village
+    }
+
+    /// Whether the map shows (a showcase on the maps, until Tab), not the plan.
+    pub fn showing_map(&self) -> bool {
+        self.on_map
+    }
+
+    /// The map view, for a showcase on the maps.
+    pub fn map_view(&self) -> Option<&MapView> {
+        self.map.as_ref()
+    }
+
+    /// Shows the map, or the plan: hides the other's world, gives the heatmap its rectangles
+    /// only on the plan, and puts the view where the one shown looks.
+    fn show_map(&mut self, on: bool) {
+        if self.map.is_none() {
+            return;
+        }
+        self.on_map = on;
+        self.scene.set_visible(self.plan_root, !on);
+        if on {
+            if let Some(rects) = self.village.world_mut().remove_resource::<RegionRects>() {
+                self.plan_rects = Some(rects);
+            }
+        } else if let Some(rects) = self.plan_rects.take() {
+            self.village.world_mut().insert_resource(rects);
+        }
+        if on {
+            self.sync_map();
+        } else {
+            if let Some(map) = &mut self.map {
+                map.hide(&mut self.scene);
+            }
+            self.scene.teleport_view(plan_view());
+        }
+    }
+
+    /// Brings the map view up to the village, with the marks the plan shows too.
+    fn sync_map(&mut self) {
+        let Some(map) = &mut self.map else {
+            return;
+        };
+        let acts = act_lines_of(&self.village);
+        let heat: Vec<(engine_minds::geography::RegionId, f32)> = self
+            .overlay
+            .feelings(self.village.world())
+            .into_iter()
+            .map(|(region, _, feeling)| (region, feeling))
+            .collect();
+        let marks = Marks {
+            acts: &acts,
+            open: self.open,
+            heat: &heat,
+        };
+        map.sync(
+            &self.village,
+            &mut self.scene,
+            self.village.seconds(),
+            &marks,
+        );
+    }
+
+    /// Whether a point on the screen is on a button, or on the open villager's panel.
+    fn over_controls(&self, point: (f64, f64)) -> bool {
+        self.buttons
+            .iter()
+            .any(|(widget, _)| self.ui.rect(*widget).contains(point))
+            || (self.open.is_some() && self.ui.rect(self.panel.widget()).contains(point))
+    }
+
+    /// The step's input on the map: Tab, the keys that walk, E, and clicks on a villager (its
+    /// mind opens) or on the ground (the player walks there).
+    fn take_map_input(&mut self, input: &InputFrame<Action>) {
+        if self.map.is_none() {
+            return;
+        }
+        if input.presses(Action::Plan) > 0 {
+            let on = !self.on_map;
+            self.show_map(on);
+        }
+        if !self.on_map {
+            return;
+        }
+        let held = |action: Action| if input.held(action) { 1.0 } else { 0.0 };
+        let keys = (
+            held(Action::WalkRight) - held(Action::WalkLeft),
+            held(Action::WalkDown) - held(Action::WalkUp),
+        );
+        let door = input.presses(Action::Door) > 0;
+        let mut clicked_cell = None;
+        let mut opened = None;
+        if let Some(map) = &self.map {
+            let tile = self
+                .village
+                .world()
+                .get::<engine_minds::standing::Standing>(self.village.player())
+                .and_then(|standing| self.village.maps().get(usize::from(standing.map())))
+                .map_or(32.0, |(_, map)| f64::from(map.tile()));
+            for press in input.pointer_presses() {
+                if !press.down || press.button != MouseButton::Left {
+                    continue;
+                }
+                if self.over_controls((press.x, press.y)) {
+                    continue;
+                }
+                let world = to_world(map.view(), (press.x, press.y));
+                match map.figure_at(world) {
+                    Some(at) => opened = Some(at),
+                    None if world.0 >= 0.0 && world.1 >= 0.0 => {
+                        clicked_cell = Some(((world.0 / tile) as u32, (world.1 / tile) as u32));
+                    }
+                    None => {}
+                }
+            }
+        }
+        if let Some(at) = opened {
+            let name = self.village.villagers()[at].name.clone();
+            self.open_named(&name);
+        }
+        let player = self.village.player();
+        if let Some(control) = self.village.world_mut().get_mut::<PlayerControl>(player) {
+            control.hold(keys);
+            if door {
+                control.press_door();
+            }
+            if let Some(cell) = clicked_cell {
+                control.click(cell);
+            }
+        }
     }
 
     pub fn scene(&self) -> &Scene {
@@ -1013,8 +1237,12 @@ impl Showcase {
                 self.act(control);
             }
         }
+        self.take_map_input(input);
         self.village.step();
         self.place(false);
+        if self.on_map {
+            self.sync_map();
+        }
         // The panel's lines are set here, so the next step lays them out.
         self.overlay
             .update(self.village.world(), &mut self.ui, &mut self.scene);
@@ -1266,4 +1494,10 @@ pub fn act_lines_of(village: &Village) -> Vec<ActLine> {
         }
     }
     lines
+}
+
+/// Where the plan's view looks: one world unit a logical pixel, its top left at the world's
+/// origin.
+fn plan_view() -> View {
+    View::new((VIEWPORT.0 / 2.0, VIEWPORT.1 / 2.0), 1.0)
 }

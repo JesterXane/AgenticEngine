@@ -2579,6 +2579,21 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_view.rs` 3 more (16): an act's line between two villagers, its colour, casing, thickness and ends, and none without an act; the ring round the opened villager; the mill and the market washed in the heatmap's colours over exactly their cells. Written first and seen failing to build; the eleven earlier ones changed only to pass empty marks.
 
+## The walkable village, map build 8, seventh part: the showcase on the map
+
+**Decided** Nov 15–16 (`DECISIONS.md`: "Map by default, plan on a key"; the panel and the buttons over the map's right side; "Keys, and click to walk"; "Click a villager; walking into a door opens it", E at a door).
+
+- **`Showcase::on_maps(seed)`** is the showcase on the village's maps: it opens on the map (`showing_map`), close in on the player. **Tab** shows the plan and Tab again the map. The plan's world hangs from one root node, hidden while the map shows; the plan's heatmap rectangles are taken out of the world while the map shows, so the overlay clears its washes there, and put back for the plan. `Showcase::new(seed)` is the plan showcase as before, which the plan's script and its stills keep.
+- **The keys** (`show::bind_map_keys`): the arrows and WASD walk the player (`PlayerControl::hold`), E opens or shuts a door it stands at, Tab the plan; Enter, Space and Escape are the buttons' as before. The arrows walk on the map, so they don't move among the buttons there.
+- **A left click** on a button or the open panel is the button's or panel's; on a villager's drawn figure (the front one, lowest down the map, where figures overlap; `MapView::figure_at`) it opens that mind; elsewhere on the map it walks the player to that cell (`PlayerControl::click`). `map_view::to_world` and `to_screen` take a point between the screen and the world.
+- **Each step** on the map, after the village steps, the map view syncs with the act lines (`act_lines_of`), the open villager and the heatmap's feelings (`MindOverlay::feelings`). The buttons, the status and the panel stay on the screen pass as on the plan, over the map's right side.
+- **Textures:** `show::textures()` lists every texture the showcase loads, now with the traveller's sheet (`traveller_seed()`, 51, its recipe's, which `tests/figure_records.rs` checks) and the plain colours; `load` adds them all.
+- **The window** (`host::VillageGame::new`) is the map showcase with the map's keys; `VillageGame::scripted` stays the plan's, for its stills.
+- **The stills program:** `minds-village-shots map [<folder>]` renders the map as it opens, the plan after Tab, and the map beside the first house, into `target/minds-village-map`. Seen on the RTX 5070 Ti (Nov 16): the market's cobbles round the traveller as the map opens; the plan with its thirteen places; grass, two roofed houses with their walls and the first one's shut door beside the traveller.
+- **Mine, not asked (say if any should be otherwise):** the arrows not moving among the buttons on the map; a click on overlapping figures going to the front one; the title, status and notes staying where the plan has them, over the map.
+
+**Tests:** `tests/map_show.rs` (10, written first and seen failing to build): opening on the map; Tab both ways; the arrows and WASD walking; a click on a villager opening its mind without walking; a click on the ground walking there; a click on a button not walking; E at a door; the keys bound; screen and world points; the textures. One expectation of mine was wrong: that someone stands in view away from the buttons at the start; the test now stands a villager beside the player first. `tests/figure_records.rs`: the traveller's recipe seed is the one drawn.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
