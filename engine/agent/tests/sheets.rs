@@ -7,8 +7,9 @@ use engine_agent::provenance::{
     Actor, CriticOutcome, Log, OwnerKind, OwnerMark, Shown, Verdict, append,
 };
 use engine_agent::sheet::{
-    Group, IndexEntry, Mark, Marked, Page, Sheet, Subject, TallyRow, Tile, failed_last, groups,
-    html, index_page, page, read_marks, stamp, tally, tally_json, tiles, unseen,
+    ColourTile, Group, IndexEntry, Mark, Marked, Page, Sheet, Subject, TallyRow, Tile, failed_last,
+    groups, html, index_page, page, ranked, read_marks, stamp, tally, tally_json, tiles, unseen,
+    waiting,
 };
 
 const SHEET: &str = "format = 1\nid = \"test-turkey\"\ntitle = \"Model test: turkey\"\nblind = true\nscore_only = true\nper_recipe = 3\nrecipes = [\n  \"test-turkey-klein-base\",\n  \"test-turkey-sd35-large\",\n]\n";
@@ -31,6 +32,7 @@ fn plain_page(sheet: &Sheet, tiles: usize, token: &str, tally: Option<&[TallyRow
         critics: &[],
         sounds: &[],
         styles: &[],
+        colours: &[],
         subjects: &[],
         tally,
     })
@@ -626,6 +628,7 @@ fn an_open_sheets_page_says_what_each_recipe_is_for_and_a_blind_one_never_does()
             critics: &[],
             sounds: &[],
             styles: &[],
+            colours: &[],
             subjects: &[],
             tally: None,
         })
@@ -841,6 +844,7 @@ fn an_open_sheets_page_says_what_the_critics_made_of_each_tile() {
             critics: &critics,
             sounds: &[],
             styles: &[],
+            colours: &[],
             subjects: &[],
             tally: None,
         })
@@ -878,6 +882,7 @@ fn a_finding_cannot_break_the_page() {
         critics: &critics,
         sounds: &[],
         styles: &[],
+        colours: &[],
         subjects: &[],
         tally: None,
     });
@@ -966,6 +971,7 @@ fn an_open_sheets_page_says_in_plain_sight_when_a_tile_is_nearly_a_master() {
             critics: &critics,
             sounds: &[],
             styles: &[],
+            colours: &[],
             subjects: &[],
             tally: None,
         })
@@ -1018,6 +1024,7 @@ fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
             critics: &[],
             sounds: &[],
             styles: &[],
+            colours: &[],
             subjects: &all,
             tally: None,
         })
@@ -1044,6 +1051,7 @@ fn a_sheets_page_shows_the_sources_of_the_subject_rules_its_recipes_touch() {
         critics: &[],
         sounds: &[],
         styles: &[],
+        colours: &[],
         subjects: &[],
         tally: None,
     });
@@ -1129,6 +1137,7 @@ fn a_page_is_told_which_tiles_are_sounds_with_their_length_and_loudness() {
             critics: &[],
             sounds: &sounds,
             styles: &[],
+            colours: &[],
             subjects: &[],
             tally: None,
         })
@@ -1181,6 +1190,7 @@ fn a_code_recipes_group_says_a_keep_chooses_its_seed() {
         critics: &[],
         sounds: &[],
         styles: &[],
+        colours: &[],
         subjects: &[],
         tally: None,
     });
@@ -1203,6 +1213,7 @@ fn a_code_recipes_group_says_a_keep_chooses_its_seed() {
         critics: &[],
         sounds: &[],
         styles: &[],
+        colours: &[],
         subjects: &[],
         tally: None,
     });
@@ -1233,6 +1244,7 @@ fn a_tile_shows_its_style_score_except_on_a_blind_sheet() {
             critics: &[],
             sounds: &[],
             styles: &styles,
+            colours: &[],
             subjects: &[],
             tally: None,
         })
@@ -1245,4 +1257,139 @@ fn a_tile_shows_its_style_score_except_on_a_blind_sheet() {
     assert!(text.contains("\"Style \" + "), "and draws it");
     // A blind sheet shows nothing that could steer the scoring.
     assert!(make(&sheet()).contains("const styles = [];"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// A colour target ranks a recipe's tiles (`DECISIONS.md`, 2026-11-15, "Track G, M15: a colour
+// target on a recipe, and contact sheets ranked by it", and "Track G, M15's colour target: the
+// details")
+// ---------------------------------------------------------------------------------------------
+
+/// The klein-base recipe's colour scores: variant 1 and 3 tie best, 0 is worse, 2 unscored.
+fn scores() -> Vec<(String, Vec<(u32, f64)>)> {
+    vec![(
+        "test-turkey-klein-base".to_owned(),
+        vec![(0, 0.2), (1, 0.9), (3, 0.9)],
+    )]
+}
+
+fn order(tiles: Vec<Tile>) -> Vec<(String, u32)> {
+    tiles
+        .into_iter()
+        .map(|tile| (tile.recipe, tile.variant))
+        .collect()
+}
+
+#[test]
+fn a_colour_target_ranks_its_recipes_tiles_best_first() {
+    let mut open = sheet();
+    open.blind = false;
+    open.per_recipe = None;
+    let base = |n: u32| ("test-turkey-klein-base".to_owned(), n);
+    let large = |n: u32| ("test-turkey-sd35-large".to_owned(), n);
+    // Best first, ties by variant number, the unscored last; a recipe with no target keeps its
+    // number order.
+    let ranked_tiles = ranked(&open, &both(4), &[], &scores());
+    assert_eq!(
+        order(ranked_tiles.clone()),
+        [
+            base(1),
+            base(3),
+            base(0),
+            base(2),
+            large(0),
+            large(1),
+            large(2),
+            large(3)
+        ]
+    );
+    // Failed tiles still go last, each half keeping the ranking.
+    let failed = failed_last(&open, ranked_tiles, |tile| {
+        tile.recipe == "test-turkey-klein-base" && tile.variant == 1
+    });
+    assert_eq!(
+        order(failed)[..4],
+        [base(3), base(0), base(2), base(1)],
+        "the unscored tile stays last of its half"
+    );
+    // With a cap, the best-scoring tiles are the ones shown.
+    open.per_recipe = Some(2);
+    assert_eq!(
+        order(ranked(&open, &both(4), &[], &scores())),
+        [base(1), base(3), large(0), large(1)]
+    );
+    // What a sheet has shown is left out before choosing.
+    let seen = [("test-turkey-klein-base".to_owned(), 1)];
+    assert_eq!(
+        order(ranked(&open, &both(4), &seen, &scores())),
+        [base(3), base(0), large(0), large(1)]
+    );
+    // With no scores, it is the sheet's waiting tiles as they always were.
+    assert_eq!(
+        ranked(&open, &both(4), &seen, &[]),
+        waiting(&open, &both(4), &seen)
+    );
+    // A blind sheet shows no ranking: its order says nothing.
+    let blind = sheet();
+    assert_eq!(
+        ranked(&blind, &both(4), &[], &scores()),
+        waiting(&blind, &both(4), &[])
+    );
+}
+
+#[test]
+fn an_open_sheets_page_shows_each_tiles_colour_and_a_blind_one_never_does() {
+    let mut open = sheet();
+    open.blind = false;
+    let colours = [
+        Some(ColourTile {
+            share: 0.72,
+            target: 0.6,
+            avoided: Some(0.03),
+        }),
+        None,
+        Some(ColourTile {
+            share: 0.5,
+            target: 0.6,
+            avoided: None,
+        }),
+        Some(ColourTile {
+            share: f64::NAN,
+            target: 0.6,
+            avoided: None,
+        }),
+    ];
+    let make = |sheet: &Sheet| {
+        page(&Page {
+            sheet,
+            tiles: 4,
+            token: "tok",
+            stamp: "feedfacefeedface",
+            groups: &[],
+            critics: &[],
+            sounds: &[],
+            styles: &[],
+            colours: &colours,
+            subjects: &[],
+            tally: None,
+        })
+    };
+    let text = make(&open);
+    assert!(
+        text.contains(concat!(
+            r#"const colours = [{"share":0.72,"target":0.6,"avoided":0.03},"#,
+            r#"null,{"share":0.5,"target":0.6,"avoided":null},null];"#
+        )),
+        "{text}"
+    );
+    // The tile reads like "Colour 72% (target 60%) · avoid 3%".
+    assert!(
+        text.contains("\"Colour \" + percent(colour.share)"),
+        "{text}"
+    );
+    assert!(text.contains("\" (target \" + percent(colour.target) + \")\""));
+    assert!(text.contains("\" · avoid \" + percent(colour.avoided)"));
+    let blind = make(&sheet());
+    assert!(blind.contains("const colours = [];"), "{blind}");
+    assert!(!blind.contains("0.72"));
 }

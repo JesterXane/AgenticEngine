@@ -141,7 +141,7 @@ pub struct Tile {
 /// is the same every time and says nothing about which recipe a tile came from. Any other sheet
 /// keeps the recipes in the sheet's order, each by variant number.
 pub fn tiles(sheet: &Sheet, variants: &[(String, Vec<(u32, String)>)]) -> Vec<Tile> {
-    chosen(sheet, variants, &[])
+    chosen(sheet, variants, &[], &[])
 }
 
 /// The tiles waiting to be scored: each recipe's lowest-numbered variants not yet shown on this
@@ -153,13 +153,30 @@ pub fn waiting(
     variants: &[(String, Vec<(u32, String)>)],
     seen: &[(String, u32)],
 ) -> Vec<Tile> {
-    chosen(sheet, variants, seen)
+    chosen(sheet, variants, seen, &[])
+}
+
+/// The tiles waiting to be scored, as [`waiting`] gives them, except that a recipe named in
+/// `scores` (one with a colour target, with each measured variant's colour score) is ranked:
+/// best score first, ties by variant number, variants with no score last; and with a cap of N
+/// tiles a recipe, its best-scoring N are the ones shown (`DECISIONS.md`, 2026-11-15, "Track G,
+/// M15's colour target: the details"). A recipe not in `scores` keeps its number order. A blind
+/// sheet shows no ranking, so it ignores `scores`. [`failed_last`] still moves failed tiles to
+/// the end of their recipe's run afterwards, keeping this order in both halves.
+pub fn ranked(
+    sheet: &Sheet,
+    variants: &[(String, Vec<(u32, String)>)],
+    seen: &[(String, u32)],
+    scores: &[(String, Vec<(u32, f64)>)],
+) -> Vec<Tile> {
+    chosen(sheet, variants, seen, scores)
 }
 
 fn chosen(
     sheet: &Sheet,
     variants: &[(String, Vec<(u32, String)>)],
     seen: &[(String, u32)],
+    scores: &[(String, Vec<(u32, f64)>)],
 ) -> Vec<Tile> {
     let mut out = Vec::new();
     for recipe in &sheet.recipes {
@@ -171,6 +188,26 @@ fn chosen(
         found.sort_by(|a, b| (a.0, a.1.len(), &a.1).cmp(&(b.0, b.1.len(), &b.1)));
         found.dedup_by_key(|(number, _)| *number);
         found.retain(|(number, _)| !seen.iter().any(|(r, n)| r == recipe && n == number));
+        let scored = scores
+            .iter()
+            .find(|(id, _)| id == recipe)
+            .filter(|_| !sheet.blind);
+        if let Some((_, scored)) = scored {
+            let score = |variant: u32| {
+                scored
+                    .iter()
+                    .find(|(n, _)| *n == variant)
+                    .map(|(_, score)| *score)
+                    .filter(|score| score.is_finite())
+            };
+            // A stable sort keeps number order among equal scores and among the unscored.
+            found.sort_by(|a, b| match (score(a.0), score(b.0)) {
+                (Some(a), Some(b)) => b.total_cmp(&a),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            });
+        }
         let keep = sheet.per_recipe.map_or(found.len(), |n| n as usize);
         for (variant, file) in found.into_iter().take(keep) {
             out.push(Tile {
@@ -554,6 +591,43 @@ fn styles_json(styles: &[Option<StyleTile>]) -> String {
     format!("[{}]", all.join(","))
 }
 
+/// What the page is told of a tile's colour against its recipe's colour target, from the colour
+/// critic's latest event for that target (`DECISIONS.md`, 2026-11-15, "Track G, M15's colour
+/// target: the details"). Shown, never a failure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColourTile {
+    /// The share of the subject near the target's colours, from 0 to 1.
+    pub share: f64,
+    /// The share the target expects.
+    pub target: f64,
+    /// The share near the colours it avoids, where it names any.
+    pub avoided: Option<f64>,
+}
+
+fn colours_json(colours: &[Option<ColourTile>]) -> String {
+    let all: Vec<String> = colours
+        .iter()
+        .map(|colour| match colour {
+            Some(colour)
+                if colour.share.is_finite()
+                    && colour.target.is_finite()
+                    && colour.avoided.is_none_or(f64::is_finite) =>
+            {
+                format!(
+                    "{{\"share\":{},\"target\":{},\"avoided\":{}}}",
+                    colour.share,
+                    colour.target,
+                    colour
+                        .avoided
+                        .map_or("null".to_string(), |avoided| avoided.to_string())
+                )
+            }
+            _ => "null".to_string(),
+        })
+        .collect();
+    format!("[{}]", all.join(","))
+}
+
 fn sounds_json(sounds: &[Option<SoundTile>]) -> String {
     let number = |value: Option<f64>| match value {
         Some(value) if value.is_finite() => format!("{value}"),
@@ -597,6 +671,10 @@ pub struct Page<'a> {
     /// Each waiting tile's style score, in tile order; none where it hasn't one. Left out of a
     /// blind sheet's page whatever is given.
     pub styles: &'a [Option<StyleTile>],
+    /// Each waiting tile's colour against its recipe's colour target, in tile order; none where
+    /// its recipe has no target or the tile wasn't measured against it. Left out of a blind
+    /// sheet's page whatever is given.
+    pub colours: &'a [Option<ColourTile>],
     /// Every subjects rule any of the sheet's recipes touches. An open sheet shows a recipe's
     /// rules above its tiles, from its group. A blind sheet has no groups, so it shows these
     /// once for the whole sheet, each rule once, with its source and without the reason.
@@ -625,6 +703,7 @@ pub fn page(page: &Page) -> String {
     let groups = if sheet.blind { &[][..] } else { page.groups };
     let critics = if sheet.blind { &[][..] } else { page.critics };
     let styles = if sheet.blind { &[][..] } else { page.styles };
+    let colours = if sheet.blind { &[][..] } else { page.colours };
     let mut whole_sheet: Vec<Subject> = Vec::new();
     if sheet.blind {
         for subject in page.subjects {
@@ -642,6 +721,7 @@ pub fn page(page: &Page) -> String {
         .replace("{{CRITICS}}", &in_script(critics_json(critics)))
         .replace("{{SOUNDS}}", &in_script(sounds_json(page.sounds)))
         .replace("{{STYLES}}", &in_script(styles_json(styles)))
+        .replace("{{COLOURS}}", &in_script(colours_json(colours)))
         .replace(
             "{{SUBJECTS}}",
             &in_script(subjects_json(&whole_sheet, false)),
@@ -852,6 +932,7 @@ const PAGE: &str = r####"<!doctype html>
   const critics = {{CRITICS}};
   const sounds = {{SOUNDS}};
   const styles = {{STYLES}};
+  const colours = {{COLOURS}};
   const subjects = {{SUBJECTS}};
   // The subject rules to review tiles against: each rule, what it is for, and its source.
   function subjectBox(rules, lead) {
@@ -1076,6 +1157,16 @@ const PAGE: &str = r####"<!doctype html>
         const said = document.createElement("p");
         said.className = "style";
         said.textContent = "Style " + style.score.toFixed(2) + ", closest to " + style.nearest;
+        el.appendChild(said);
+      }
+      // The tile's colour against its recipe's colour target: it ranks, never fails.
+      const colour = colours[i] || null;
+      if (colour) {
+        const percent = (share) => Math.round(share * 100) + "%";
+        const said = document.createElement("p");
+        said.className = "style colour";
+        said.textContent = "Colour " + percent(colour.share) + " (target " + percent(colour.target) + ")" +
+          (typeof colour.avoided === "number" ? " · avoid " + percent(colour.avoided) : "");
         el.appendChild(said);
       }
       // A tile nearly the same as a kept master says so in plain sight, not in the folded list.

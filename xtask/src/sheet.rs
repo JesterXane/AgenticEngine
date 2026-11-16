@@ -1154,6 +1154,7 @@ impl State {
                             critics: &r.critics,
                             sounds: &r.sounds,
                             styles: &r.styles,
+                            colours: &[],
                             tally: r.finished.as_deref(),
                         })
                     })
