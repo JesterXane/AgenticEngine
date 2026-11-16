@@ -1,0 +1,26 @@
+# The bar test's backdrop in the one style (DECISIONS.md, 2026-11-15, "everything repainted in ink
+# and watercolour"; "more varied scenery": single pieces, many takes, so none repeats on screen).
+# The builder picks.
+format = 1
+id = "bt-ink-sky"
+kind = "image"
+class = "backdrop"
+place = "dusk-forest"
+route = "model"
+brief = "The dusk sky, behind everything."
+seed = 4401
+
+[model]
+workflow = "templates/flux2-klein-base-4b.api.json"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+width = 1344
+height = 768
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }

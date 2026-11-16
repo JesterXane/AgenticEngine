@@ -1,0 +1,451 @@
+format = 1
+asset = "bt-ink-sky"
+recipe_hash = "7f83db2cd5e02929"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "bar-test"
+format = 1
+hash = "6b00ff1dae543cc1"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "338d36d983ff6f8ee239fc9eaf906c9bc254daa5def9e3a52dac6c6377c6b468"
+seed = "9290196146687307684"
+gpu_seconds = 17.786
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "b1952a178707fe543eecb2cd109275e8b13bff1ee2c70e10f1a6283dd3cdf108"
+seed = "16151145483289858994"
+gpu_seconds = 16.709
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "acaeb25b373e2ea30fe862cc41595a7635b873ca11e0e195c737cde3d43f84ae"
+seed = "12729571445247989030"
+gpu_seconds = 16.636
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 3
+file = "v003.png"
+sha256 = "8dfdfd1e39df64fc2d94723f1782d8f0d934e7443ee3d22262ac4524792f84e1"
+seed = "8577202099790845861"
+gpu_seconds = 16.619
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 4
+file = "v004.png"
+sha256 = "478e883d272732950523ea2e9c7b20361113090b17748f47fd68f8c5033487c9"
+seed = "10928958137800181908"
+gpu_seconds = 16.622
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 5
+file = "v005.png"
+sha256 = "6a1914b876ceb1ae7395ed405adb85777ed3da89c6c8d2bc70971238dd1ffe37"
+seed = "8186457850677837602"
+gpu_seconds = 16.639
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 6
+file = "v006.png"
+sha256 = "ae39576e5c4e6017e8595051ea43b985e5fc0d11609b36164d64bc98f4a3e66f"
+seed = "18123452211943680083"
+gpu_seconds = 16.638
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-16"
+variant = 7
+file = "v007.png"
+sha256 = "ed21de9995b51c9708acb78cf083a7e7fba2b54e98bc8c4e5f47f02063f2c8ea"
+seed = "1986788289509382637"
+gpu_seconds = 16.634
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "291be701711d583a3ce24920a6874c1a59a63092a186b40339bbfa46d0e38dd9"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, a wide dusk sky over a forest, deep teal and indigo above fading to a warm amber glow at the horizon, a few soft streaks of cloud, no trees, no ground, no land, sky only"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, trees, ground, land, sun, moon, people, animals"
+weights = ["flux-2-klein-base-4b.safetensors 9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92 Apache-2.0 (read 2026-11-10)", "qwen_3_4b.safetensors 6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a Apache-2.0 (read 2026-11-10)", "flux2-vae.safetensors 868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3 Apache-2.0 (read 2026-11-10)"]
+width = 1344
+height = 768
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "338d36d983ff6f8ee239fc9eaf906c9bc254daa5def9e3a52dac6c6377c6b468"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.2816647124364984
+lightness_high = 0.9768869388027345
+chroma_high = 0.10053575111252498
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.2045714363219246
+findings = ["fail palette.share_within: 0.205 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.977, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "338d36d983ff6f8ee239fc9eaf906c9bc254daa5def9e3a52dac6c6377c6b468"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.5343342620603818
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-far-trees-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "b1952a178707fe543eecb2cd109275e8b13bff1ee2c70e10f1a6283dd3cdf108"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.334778422595035
+lightness_high = 0.9805579097639765
+chroma_high = 0.09710339451133286
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.17676943824404762
+findings = ["fail palette.share_within: 0.177 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.981, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "b1952a178707fe543eecb2cd109275e8b13bff1ee2c70e10f1a6283dd3cdf108"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.5154698559590999
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-far-trees-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "acaeb25b373e2ea30fe862cc41595a7635b873ca11e0e195c737cde3d43f84ae"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.3104159966464602
+lightness_high = 0.9746693053080613
+chroma_high = 0.10054474341366879
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.23899623325892858
+findings = ["fail palette.share_within: 0.239 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.975, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "acaeb25b373e2ea30fe862cc41595a7635b873ca11e0e195c737cde3d43f84ae"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.4995657006803387
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-far-trees-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 3
+file = "v003.png"
+sha256 = "8dfdfd1e39df64fc2d94723f1782d8f0d934e7443ee3d22262ac4524792f84e1"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.3432523635582815
+lightness_high = 0.9835386306685959
+chroma_high = 0.0991332429975437
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.19196041046626985
+findings = ["fail palette.share_within: 0.192 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.984, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 3
+file = "v003.png"
+sha256 = "8dfdfd1e39df64fc2d94723f1782d8f0d934e7443ee3d22262ac4524792f84e1"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.4749771414958442
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-far-trees-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 4
+file = "v004.png"
+sha256 = "478e883d272732950523ea2e9c7b20361113090b17748f47fd68f8c5033487c9"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.3405965658286712
+lightness_high = 0.9823796401842297
+chroma_high = 0.09310365113227786
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.17132374596974206
+findings = ["fail palette.share_within: 0.171 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.982, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 4
+file = "v004.png"
+sha256 = "478e883d272732950523ea2e9c7b20361113090b17748f47fd68f8c5033487c9"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.4926816839666285
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-mid-trees-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+file = "v005.png"
+sha256 = "6a1914b876ceb1ae7395ed405adb85777ed3da89c6c8d2bc70971238dd1ffe37"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.3227876156850444
+lightness_high = 0.9837966690221116
+chroma_high = 0.09569926613221465
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.17678397042410715
+findings = ["fail palette.share_within: 0.177 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.984, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+file = "v005.png"
+sha256 = "6a1914b876ceb1ae7395ed405adb85777ed3da89c6c8d2bc70971238dd1ffe37"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.46012303591566983
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-mid-trees-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 6
+file = "v006.png"
+sha256 = "ae39576e5c4e6017e8595051ea43b985e5fc0d11609b36164d64bc98f4a3e66f"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.3274564964674129
+lightness_high = 0.982090587556365
+chroma_high = 0.09903237307404104
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.17864699590773808
+findings = ["fail palette.share_within: 0.179 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.982, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 6
+file = "v006.png"
+sha256 = "ae39576e5c4e6017e8595051ea43b985e5fc0d11609b36164d64bc98f4a3e66f"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.5113803475606389
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-mid-trees-2.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 7
+file = "v007.png"
+sha256 = "ed21de9995b51c9708acb78cf083a7e7fba2b54e98bc8c4e5f47f02063f2c8ea"
+critic = "pixel"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "fail"
+weight = 263208960.0
+lightness_low = 0.2880020082508045
+lightness_high = 0.9771440585784025
+chroma_high = 0.10228649398926341
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.22185988653273808
+findings = ["fail palette.share_within: 0.222 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "fail palette.lightness_range: lightness goes up to 0.977, above `palette.lightness_range`, 0.119 to 0.867"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 7
+file = "v007.png"
+sha256 = "ed21de9995b51c9708acb78cf083a7e7fba2b54e98bc8c4e5f47f02063f2c8ea"
+critic = "duplicate"
+version = 1
+bible_hash = "6b00ff1dae543cc1"
+outcome = "pass"
+ssim = 0.5178500731811378
+masters_hash = "a0349ff1098ea981"
+nearest = "bt-far-trees-2.png"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+master = "bt-ink-sky-1.png"
+why = "a teal to amber dusk wash with no tree line painted along its foot (the far band stands there); its cream paper border is cropped at load"

@@ -1,0 +1,26 @@
+# The bar test's backdrop in the one style (DECISIONS.md, 2026-11-15, "everything repainted in ink
+# and watercolour"; "more varied scenery": single pieces, many takes, so none repeats on screen).
+# The builder picks.
+format = 1
+id = "bt-ink-bush"
+kind = "image"
+class = "backdrop"
+place = "dusk-forest"
+route = "model"
+brief = "One clump of ferns and leafy undergrowth, for the near card; each take a different clump."
+seed = 4431
+
+[model]
+workflow = "templates/flux2-klein-base-4b-cutout.api.json"
+workflow_sha256 = "28a210204022f09b11c994bed91c58867e6d5f1c64eda6cd195e8dad843bc61c"
+prompt = "an ink and watercolour storybook illustration on textured cream paper, fine confident ink linework, loose transparent watercolour washes, visible paper grain, muted indigo, teal and moss palette with warm amber accents, side-on 2D game art, a single rounded clump of forest ferns and broad leafy undergrowth with a few small glowing flowers, its base flat, the whole clump in frame, isolated on a plain flat light grey background, no ground, no shadow"
+negative = "photograph, 3d render, lettering, watermark, frame, signature, tree, trunk, cropped, background scenery, people, animals"
+width = 1024
+height = 768
+
+[model.slots]
+prompt = { node = "74", input = "text" }
+negative = { node = "67", input = "text" }
+seed = { node = "73", input = "noise_seed" }
+width = { node = "68", input = "value" }
+height = { node = "69", input = "value" }

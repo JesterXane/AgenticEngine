@@ -88,13 +88,6 @@ const NEAR_LAYER: i32 = 150;
 
 /// The backdrop's textures, and the first id they use.
 const TEXTURES: u32 = 8_000;
-const GROUND: TextureId = TextureId(TEXTURES);
-const SKY: TextureId = TextureId(TEXTURES + 2);
-const FAR: TextureId = TextureId(TEXTURES + 3);
-const MID_A: TextureId = TextureId(TEXTURES + 4);
-const MID_B: TextureId = TextureId(TEXTURES + 5);
-const NEAR_A: TextureId = TextureId(TEXTURES + 6);
-const NEAR_B: TextureId = TextureId(TEXTURES + 7);
 /// A small white picture, tinted for the fade.
 const WHITE: TextureId = TextureId(TEXTURES + 8);
 /// The book (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), drawn at load: the paper's grain
@@ -102,10 +95,6 @@ const WHITE: TextureId = TextureId(TEXTURES + 8);
 const GRAIN: TextureId = TextureId(TEXTURES + 9);
 const PAGES: TextureId = TextureId(TEXTURES + 10);
 const GUTTER: TextureId = TextureId(TEXTURES + 11);
-/// The mound's picture.
-const MOUND: TextureId = TextureId(TEXTURES + 12);
-/// The floor strip's grass line (the walk surface) in its 1344 by 768 picture.
-const GROUND_GRASS: f64 = 290.0;
 
 macro_rules! art {
     ($path:literal) => {
@@ -1281,33 +1270,188 @@ impl Default for Vignette {
     }
 }
 
+/// The backdrop's pictures in ink and watercolour (`DECISIONS.md`, 2026-11-15, "everything
+/// repainted in ink and watercolour" and "more varied scenery"): each a single piece, the builder's
+/// picks. With each: its texture, the picture, and its opaque box in it (x0, y0, x1, y1).
+struct Piece {
+    texture: TextureId,
+    png: &'static [u8],
+    bbox: (f64, f64, f64, f64),
+}
+
+macro_rules! piece {
+    ($n:expr, $file:literal, $bbox:expr) => {
+        Piece {
+            texture: TextureId(TEXTURES + 20 + $n),
+            png: art!($file),
+            bbox: $bbox,
+        }
+    };
+}
+
+/// The sky, and the part of it painted (inside the paper's ragged border).
+const SKY_PIECE: Piece = piece!(
+    0,
+    "masters/backdrop/bt-ink-sky-1.png",
+    (100.0, 90.0, 1244.0, 660.0)
+);
+/// The far bands: their feet stand at the box's foot.
+const FARS: [Piece; 2] = [
+    piece!(
+        1,
+        "masters/backdrop/bt-ink-far-trees-1.png",
+        (107.0, 322.0, 1237.0, 608.0)
+    ),
+    piece!(
+        2,
+        "masters/backdrop/bt-ink-far-trees-2.png",
+        (32.0, 237.0, 1311.0, 563.0)
+    ),
+];
+/// The trunks, each a different tree.
+const TREES: [Piece; 9] = [
+    piece!(
+        3,
+        "masters/backdrop/bt-ink-trunk-1.png",
+        (18.0, 83.0, 737.0, 976.0)
+    ),
+    piece!(
+        4,
+        "masters/backdrop/bt-ink-trunk-2.png",
+        (30.0, 24.0, 723.0, 996.0)
+    ),
+    piece!(
+        5,
+        "masters/backdrop/bt-ink-trunk-3.png",
+        (24.0, 49.0, 754.0, 987.0)
+    ),
+    piece!(
+        6,
+        "masters/backdrop/bt-ink-trunk-4.png",
+        (27.0, 32.0, 754.0, 1004.0)
+    ),
+    piece!(
+        7,
+        "masters/backdrop/bt-ink-trunk-5.png",
+        (26.0, 57.0, 741.0, 974.0)
+    ),
+    piece!(
+        8,
+        "masters/backdrop/bt-ink-trunk-6.png",
+        (22.0, 84.0, 733.0, 946.0)
+    ),
+    piece!(
+        9,
+        "masters/backdrop/bt-ink-trunk-7.png",
+        (9.0, 45.0, 756.0, 985.0)
+    ),
+    piece!(
+        10,
+        "masters/backdrop/bt-ink-trunk-8.png",
+        (0.0, 68.0, 768.0, 982.0)
+    ),
+    piece!(
+        11,
+        "masters/backdrop/bt-ink-trunk-9.png",
+        (39.0, 28.0, 723.0, 998.0)
+    ),
+];
+/// The near card's clumps, each a different bush.
+const BUSHES: [Piece; 7] = [
+    piece!(
+        12,
+        "masters/backdrop/bt-ink-bush-1.png",
+        (164.0, 119.0, 844.0, 618.0)
+    ),
+    piece!(
+        13,
+        "masters/backdrop/bt-ink-bush-2.png",
+        (79.0, 105.0, 955.0, 645.0)
+    ),
+    piece!(
+        14,
+        "masters/backdrop/bt-ink-bush-3.png",
+        (128.0, 108.0, 873.0, 626.0)
+    ),
+    piece!(
+        15,
+        "masters/backdrop/bt-ink-bush-4.png",
+        (128.0, 90.0, 910.0, 690.0)
+    ),
+    piece!(
+        16,
+        "masters/backdrop/bt-ink-bush-5.png",
+        (118.0, 206.0, 883.0, 636.0)
+    ),
+    piece!(
+        17,
+        "masters/backdrop/bt-ink-bush-6.png",
+        (177.0, 69.0, 849.0, 633.0)
+    ),
+    piece!(
+        18,
+        "masters/backdrop/bt-ink-bush-7.png",
+        (93.0, 165.0, 912.0, 667.0)
+    ),
+];
+/// The floor's strips, and where each one's grass line is (row).
+const STRIPS: [(Piece, f64); 3] = [
+    (
+        piece!(
+            19,
+            "masters/backdrop/bt-ink-ground-1.png",
+            (27.0, 321.0, 1303.0, 551.0)
+        ),
+        378.0,
+    ),
+    (
+        piece!(
+            20,
+            "masters/backdrop/bt-ink-ground-2.png",
+            (10.0, 270.0, 1334.0, 524.0)
+        ),
+        340.0,
+    ),
+    (
+        piece!(
+            21,
+            "masters/backdrop/bt-ink-ground-3.png",
+            (68.0, 313.0, 1280.0, 558.0)
+        ),
+        341.0,
+    ),
+];
 /// The mound's picture, and its size.
-const MOUND_PNG: &[u8] = art!("masters/backdrop/bt-mound-1.png");
+const MOUND: TextureId = TextureId(TEXTURES + 42);
+const MOUND_PNG: &[u8] = art!("masters/backdrop/bt-ink-mound-1.png");
 const MOUND_SIZE: (f64, f64) = (1536.0, 640.0);
+/// How far the floor's strips and the far bands overlap at their ragged ends.
+const OVERLAP: f64 = 70.0;
+/// The earth under the floor: its colour, from the strips' dark earth.
+fn earth() -> Color {
+    Color::srgb8(26, 34, 44, 255)
+}
 
-/// The backdrop's pictures: (texture, file). All are 1344 by 768.
-const PICTURES: [(TextureId, &[u8]); 8] = [
-    (GROUND, art!("masters/backdrop/bt-ground-2.png")),
-    (SKY, art!("masters/backdrop/bt-sky-2.png")),
-    (FAR, art!("masters/backdrop/bt-far-trees-2.png")),
-    (MID_A, art!("masters/backdrop/bt-mid-trees-1.png")),
-    (MID_B, art!("masters/backdrop/bt-mid-trees-2.png")),
-    (NEAR_A, art!("masters/backdrop/bt-near-foliage-3.png")),
-    (NEAR_B, art!("masters/backdrop/bt-near-foliage-1.png")),
-    (MOUND, MOUND_PNG),
-];
-const PICTURE: (f64, f64) = (1344.0, 768.0);
+/// The pictures cut as paper (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), each with its
+/// shadow `PAPER_SHADOW` past its texture: all but the sky and the far bands, whose soft tops would
+/// take a hard rim.
+fn papered(id: TextureId) -> bool {
+    id == MOUND
+        || TREES.iter().chain(&BUSHES).any(|p| p.texture == id)
+        || STRIPS.iter().any(|(p, _)| p.texture == id)
+}
 
-/// The six trunks cut from the two mid-tree pictures: (texture, x, y, width, height). The second
-/// picture's trees touch at the roots and are split at their thinnest columns.
-const TRUNKS: [(TextureId, f64, f64, f64, f64); 6] = [
-    (MID_A, 59.0, 50.0, 387.0, 631.0),
-    (MID_B, 19.0, 113.0, 427.0, 511.0),
-    (MID_A, 470.0, 51.0, 410.0, 642.0),
-    (MID_B, 446.0, 113.0, 447.0, 511.0),
-    (MID_A, 900.0, 56.0, 401.0, 621.0),
-    (MID_B, 893.0, 113.0, 410.0, 511.0),
-];
+/// Every piece's texture and picture.
+fn pieces() -> Vec<(TextureId, &'static [u8])> {
+    std::iter::once(&SKY_PIECE)
+        .chain(&FARS)
+        .chain(&TREES)
+        .chain(&BUSHES)
+        .chain(STRIPS.iter().map(|(p, _)| p))
+        .map(|p| (p.texture, p.png))
+        .chain([(MOUND, MOUND_PNG)])
+        .collect()
+}
 
 /// The camera's distance in front of the playfield plane: the cards behind and in front draw at
 /// `DISTANCE / (DISTANCE + depth)` about the view's center and scroll by that.
@@ -1488,6 +1632,26 @@ fn book(scene: &mut Scene) {
         Transform::at(FOLD_X, -100.0),
     );
     scene.set_lit(fold, 0.0);
+    // Past the fold, the book's dark spine: nothing of the page shows beyond the gutter.
+    let spine = scene.add(
+        Pass::World,
+        None,
+        BOOK_LAYER,
+        Visual::Sprite(Sprite {
+            texture: WHITE,
+            source: Rect {
+                x: 1.0,
+                y: 1.0,
+                width: 2.0,
+                height: 2.0,
+            },
+            size: (MARGIN + 600.0, tall),
+            anchor: (0.0, 0.0),
+            tint: Color::srgb8(10, 12, 22, 255),
+        }),
+        Transform::at(FOLD_X, -100.0),
+    );
+    scene.set_lit(spine, 0.0);
     scene.add(
         Pass::Screen,
         None,
@@ -1516,6 +1680,9 @@ const FERN_START: f64 = 700.0;
 /// flat it lies before (a sliver, so it never vanishes outright).
 const FOLD_BAND: f64 = 300.0;
 const FOLD_FLAT: f64 = 0.02;
+
+/// The trunks' size on screen against their pictures'.
+const TREE_SIZE: f64 = 0.62;
 
 /// Where the trunks' feet show on screen: below the floor's grass line (900) by their root flares'
 /// height, so the floor covers their roots and mushrooms and the trunks rise out of the ground.
@@ -1587,10 +1754,7 @@ fn placed(at: (f64, f64), scale: f64, mirror: bool) -> Transform {
     t
 }
 
-/// The pictures cut as paper (`DECISIONS.md`, 2026-11-15, "a pop-up book look"), each with its
-/// shadow `PAPER_SHADOW` past its texture: all but the sky and the far trees, whose soft top
-/// would take a hard rim.
-const PAPERED: [TextureId; 6] = [GROUND, MOUND, MID_A, MID_B, NEAR_A, NEAR_B];
+/// How far past a paper piece's texture its shadow's is.
 const PAPER_SHADOW: u32 = 100;
 /// The backdrop's paper rim, in its pictures' pixels (they show at about their own size).
 const BACKDROP_RIM: u32 = 3;
@@ -1633,7 +1797,7 @@ fn add_card(
     at: Transform,
 ) -> (NodeId, Option<NodeId>) {
     let shadow = match &visual {
-        Visual::Sprite(sprite) if PAPERED.contains(&sprite.texture) => {
+        Visual::Sprite(sprite) if papered(sprite.texture) => {
             let s = scale_of(layer);
             let mut shade = *sprite;
             shade.texture = TextureId(sprite.texture.0 + PAPER_SHADOW);
@@ -1662,30 +1826,37 @@ fn add_card(
 /// front, clumps of near-foliage 3 and 1 rising from the frame's bottom. Each piece of scenery on
 /// the far, mid and near cards is returned to fold up into view.
 fn backdrop(scene: &mut Scene) -> Vec<Card> {
-    let (w, h) = PICTURE;
-    let full = (0.0, 0.0, w, h);
     let mut cards = Vec::new();
-    // The sky, scaled to cover the view, centred where the still group's view is along x, and
-    // raised so its orange glow (rows 550 to 600 of its picture) sits just above the far trees.
-    let mut sky = Transform::at(0.0, 313.0);
-    let cover = (VIEW.0 / w).max(VIEW.1 / h) * 1.05;
+    let source = |p: &Piece| (p.bbox.0, p.bbox.1, p.bbox.2 - p.bbox.0, p.bbox.3 - p.bbox.1);
+    // The sky's painted middle, scaled to cover the view, still; its amber low, behind the far
+    // bands' feet.
+    let (sx, sy, sw, sh) = source(&SKY_PIECE);
+    let mut sky = Transform::at(0.0, VIEW.1 * 0.5);
+    let cover = (VIEW.0 / sw).max(VIEW.1 / sh) * 1.05;
     sky.scale = (cover, cover);
-    add_card(scene, SKY_LAYER, sprite(SKY, full, (0.5, 0.5)), sky);
+    add_card(
+        scene,
+        SKY_LAYER,
+        sprite(SKY_PIECE.texture, (sx, sy, sw, sh), (0.5, 0.5)),
+        sky,
+    );
 
-    // The far card: tree tiles standing on their ground.
+    // The far card: the two bands in turn, overlapping, their feet at y 905.
     let s = card_scale(FAR_DEPTH);
     let scale = 1.0 / s;
-    let (from, to) = card_span(s, w * scale);
+    let widest = FARS.iter().map(|p| source(p).2).fold(0.0, f64::max);
+    let (from, to) = card_span(s, widest * scale);
     let mut x = from;
     let mut i = 0;
     while x < to {
-        // Hinged at the band's foot (row 575 of the picture), shown at y 905.
-        let hinge = (x, card_y(905.0, s));
+        let p = &FARS[i % FARS.len()];
+        let (_, _, w, _) = source(p);
+        let hinge = (x + w * scale * 0.5, card_y(905.0, s));
         let (node, shadow) = add_card(
             scene,
             FAR_LAYER,
-            sprite(FAR, full, (0.5, 575.0 / h)),
-            placed(hinge, scale, i % 2 == 1),
+            sprite(p.texture, source(p), (0.5, 1.0)),
+            placed(hinge, scale, i % 3 == 2),
         );
         cards.push(Card {
             node,
@@ -1694,20 +1865,22 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             scale,
             card: s,
             half: w * scale * 0.5,
-            mirror: i % 2 == 1,
-            // A continuous band: folding one tile would cut a seam at its neighbour.
+            mirror: i % 3 == 2,
+            // A continuous band: folding one would open a gap at its neighbour.
             folds: false,
         });
-        x += w * scale;
+        x += (w - OVERLAP) * scale;
         i += 1;
     }
-    // The mid card: trunks rising from behind the floor.
+
+    // The mid card: every trunk once, rising from behind the floor, at `TREE_SIZE` of its picture
+    // so the crowns leave the sky open.
     let s = card_scale(MID_DEPTH);
-    let scale = 1.0 / s;
+    let scale = TREE_SIZE / s;
     let (from, to) = card_span(s, 0.0);
-    let count = 9;
-    for k in 0..count {
-        let (texture, sx, sy, sw, sh) = TRUNKS[k % TRUNKS.len()];
+    let count = TREES.len();
+    for (k, p) in TREES.iter().enumerate() {
+        let (_, _, w, _) = source(p);
         let hinge = (
             from + (to - from) * (k as f64 + 0.5) / count as f64,
             card_y(TRUNK_FEET, s),
@@ -1715,7 +1888,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         let (node, shadow) = add_card(
             scene,
             MID_LAYER,
-            sprite(texture, (sx, sy, sw, sh), (0.5, 1.0)),
+            sprite(p.texture, source(p), (0.5, 1.0)),
             placed(hinge, scale, k % 2 == 1),
         );
         cards.push(Card {
@@ -1724,24 +1897,45 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             hinge,
             scale,
             card: s,
-            half: sw * scale * 0.5,
+            half: w * scale * 0.5,
             mirror: k % 2 == 1,
             folds: true,
         });
     }
-    // The playfield: the floor and the ledge.
-    let tiles = (WIDTH / w).ceil() as usize + 1;
-    for i in 0..tiles {
+
+    // The playfield: dark earth under the floor, then the strips in turn, overlapping, each grass
+    // line at the floor.
+    scene.add(
+        Pass::World,
+        None,
+        GROUND_LAYER - 1,
+        Visual::Sprite(Sprite {
+            texture: WHITE,
+            source: Rect {
+                x: 1.0,
+                y: 1.0,
+                width: 2.0,
+                height: 2.0,
+            },
+            size: (WIDTH + 2.0 * MARGIN, 400.0),
+            anchor: (0.0, 0.0),
+            tint: earth(),
+        }),
+        Transform::at(-MARGIN, FLOOR + 40.0),
+    );
+    let mut x = -OVERLAP;
+    let mut i = 0;
+    while x < WIDTH + OVERLAP {
+        let (p, grass) = &STRIPS[i % STRIPS.len()];
+        let (sx, sy, w, h) = source(p);
         add_card(
             scene,
             GROUND_LAYER,
-            sprite(GROUND, full, (0.5, 0.0)),
-            placed(
-                (w * (i as f64 + 0.5), FLOOR - GROUND_GRASS),
-                1.0,
-                i % 2 == 1,
-            ),
+            sprite(p.texture, (sx, sy, w, h), (0.0, (grass - sy) / h)),
+            placed((x, FLOOR), 1.0, false),
         );
+        x += w - OVERLAP;
+        i += 1;
     }
     // The mound, just behind the floor, its base below the floor's grass line.
     let (mw, mh) = MOUND_SIZE;
@@ -1752,29 +1946,26 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         Transform::at(MOUND_X, FLOOR + MOUND_SINK - MOUND_BASE),
     );
 
-    // The ferns' card, in front.
+    // The near card: every clump once, rising from below the frame, its top just over the floor.
     let s = card_scale(NEAR_DEPTH);
     let scale = 1.0 / s;
     let (from, to) = card_span(s, 0.0);
     // Kept inside the page: a clump left of this would hang past the book's edge when the
-    // camera is at the start (the edge shows at 0.23 of the camera's x on this card).
+    // camera is at the start.
     let from = from.max(FERN_START);
-    let clumps = 7;
-    for k in 0..clumps {
-        let (texture, foot) = if k % 2 == 0 {
-            (NEAR_A, 1408.0)
-        } else {
-            (NEAR_B, 1468.0)
-        };
-        // Hinged at the picture's foot, below the frame.
+    let clumps = BUSHES.len();
+    for (k, p) in BUSHES.iter().enumerate() {
+        let (_, _, w, h) = source(p);
+        // Its top shows a little above the floor, at y 860 to 900 in turn.
+        let top = 860.0 + 20.0 * (k % 3) as f64;
         let hinge = (
             from + (to - from) * (k as f64 + 0.3) / clumps as f64,
-            card_y(foot, s),
+            card_y(top + h, s),
         );
         let (node, shadow) = add_card(
             scene,
             NEAR_LAYER,
-            sprite(texture, full, (0.5, 1.0)),
+            sprite(p.texture, source(p), (0.5, 1.0)),
             placed(hinge, scale, k % 3 == 1),
         );
         cards.push(Card {
@@ -1799,26 +1990,22 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     for (rig, rim) in rigs.into_iter().zip(RIMS) {
         rig.add_paper_to(&mut atlas, rim)?;
     }
-    for (id, png) in PICTURES {
+    for (id, png) in pieces() {
         let image = Image::decode_png(png)?;
-        let image = match id {
-            // The far band's top is a hard edge where its painted haze starts: faded in over
-            // 150 rows, so the trees rise out of the sky.
-            FAR => fade(&image, |_, y| ramp((y - 175.0) / 150.0))?,
-            // Each fern clump is a strip painted to repeat, its ends straight cuts: shaped as a
-            // bush, a dome from its foot with an uneven edge.
-            NEAR_A | NEAR_B => {
-                let (w, h) = image.size();
-                let (w, h) = (f64::from(w), f64::from(h));
-                fade(&image, |x, y| {
-                    let (dx, dy) = ((x - w * 0.5) / (w * 0.47), (h - y) / (h * 0.85));
-                    let uneven = (smooth(x as u32, 0, 60, 13) - 0.5) * 0.35;
-                    ramp((1.0 - dx * dx - dy * dy + uneven) / 0.12)
-                })?
-            }
-            _ => image,
+        // The far bands and the floor's strips run into their neighbours: their ends fade over
+        // the overlap, so no straight cut shows.
+        let ends = FARS
+            .iter()
+            .chain(STRIPS.iter().map(|(p, _)| p))
+            .find(|p| p.texture == id)
+            .map(|p| p.bbox);
+        let image = match ends {
+            Some((x0, _, x1, _)) => fade(&image, |x, _| {
+                ramp((x - x0) / OVERLAP) * ramp((x1 - x) / OVERLAP)
+            })?,
+            None => image,
         };
-        let image = if PAPERED.contains(&id) {
+        let image = if papered(id) {
             let paper = cutout::paper(&image, BACKDROP_RIM)?;
             atlas.add(TextureId(id.0 + PAPER_SHADOW), cutout::shadow(&paper)?);
             paper
@@ -1836,12 +2023,6 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     Ok(())
 }
 
-/// 0 below 0, 1 above 1, eased between.
-fn ramp(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// `image` with each pixel's alpha times `by(x, y)` (pixel centres).
 fn fade(image: &Image, by: impl Fn(f64, f64) -> f64) -> Result<Image, String> {
     let (w, h) = image.size();
@@ -1854,6 +2035,12 @@ fn fade(image: &Image, by: impl Fn(f64, f64) -> f64) -> Result<Image, String> {
         }
     }
     Image::new((w, h), rgba)
+}
+
+/// 0 below 0, 1 above 1, eased between.
+fn ramp(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The night sky's colour, #040b17, behind everything.
