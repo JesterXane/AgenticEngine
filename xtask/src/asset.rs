@@ -20,9 +20,10 @@ use crate::sha256::hex_digest;
 use engine_agent::bible::{Bible, Date};
 use engine_agent::calibrate::{Proposal, Sample, envelope, write_class_rules};
 use engine_agent::critic::{
-    CAST, CAST_VERSION, GEOMETRY, GEOMETRY_VERSION, GROUND, GROUND_VERSION, HALO, HALO_VERSION,
-    LEVEL, LEVEL_VERSION, PIXEL, PIXEL_VERSION, Shape, cast_report, geometry_report, ground_report,
-    halo_stats, level_report, mean_lightness, pixel_report,
+    CAST, CAST_VERSION, COLOUR, COLOUR_VERSION, GEOMETRY, GEOMETRY_VERSION, GROUND, GROUND_VERSION,
+    HALO, HALO_VERSION, LEVEL, LEVEL_VERSION, PIXEL, PIXEL_VERSION, Shape, cast_report,
+    colour_reading, colour_stamp, geometry_report, ground_report, halo_stats, level_report,
+    mean_lightness, pixel_report,
 };
 use engine_agent::disclosure::{Made, draft};
 use engine_agent::job::{Plan, run_recipe};
@@ -883,6 +884,18 @@ pub(crate) fn critics_of(generated: &provenance::Event) -> Vec<(&'static str, u3
     }
 }
 
+/// `critics` with the colour critic added where the recipe names a colour target and the file
+/// is a picture (`DECISIONS.md`, 2026-11-15, "Track G, M15's colour target: the details"). It is
+/// kept out of [`critics_of`], which says which critics a file's verdict waits for: the colour
+/// critic ranks and never fails, so a verdict doesn't wait for it.
+fn with_colour(recipe: &Recipe, mut critics: Vec<(&'static str, u32)>) -> Vec<(&'static str, u32)> {
+    let picture = !critics.iter().any(|(critic, _)| *critic == LEVEL);
+    if picture && recipe.colour_target.is_some() {
+        critics.push((COLOUR, COLOUR_VERSION));
+    }
+    critics
+}
+
 /// One of the game's kept masters, as the critics that compare against masters see it: the
 /// cast critic (`DECISIONS.md`, 2026-11-11, "Track G, M15 the geometry critics": every kept
 /// cut-out, whatever its class) and the near-duplicate check ("Track G, M15 the near-duplicate
@@ -1613,6 +1626,16 @@ fn measure(
                 .map(|halo| halo.measures())
                 .unwrap_or_default();
             (CriticOutcome::Pass, measures, Vec::new())
+        } else if critic == COLOUR {
+            // Rank only: it passes, with no findings, and says which target it measured.
+            let Some(target) = &recipe.colour_target else {
+                return Err(format!("`{}` names no colour target", recipe.id));
+            };
+            texts.push(("target_stamp", colour_stamp(target)));
+            let measures = colour_reading(target, image.rgba())?
+                .map(|reading| reading.measures())
+                .unwrap_or_default();
+            (CriticOutcome::Pass, measures, Vec::new())
         } else if critic == GEOMETRY {
             let reading = geometry_report(bible, &target, image.rgba(), image.size())?;
             (
@@ -1737,6 +1760,7 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
             continue;
         }
         let cast = Cast::of(&all_cast, recipe, &loaded.bible);
+        let target_stamp = recipe.colour_target.as_ref().map(colour_stamp);
         let folder = art.variants(id);
         let mut files: Vec<(u32, String)> = std::fs::read_dir(&folder)
             .into_iter()
@@ -1815,9 +1839,12 @@ pub fn critic(art: &Art, only: Option<&str>) -> Result<String, String> {
                             || e.text("masters_hash") == Some(&cast.kept_hash))
                         && (critic != GROUND
                             || e.text("backdrop_hash") == Some(&cast.ground_hash))
+                        // A colour measure is against a target: a changed one is new.
+                        && (critic != COLOUR
+                            || e.text("target_stamp") == target_stamp.as_deref())
                 })
             };
-            let needed: Vec<(&'static str, u32)> = critics_of(generated)
+            let needed: Vec<(&'static str, u32)> = with_colour(recipe, critics_of(generated))
                 .into_iter()
                 .filter(|(critic, version)| !measured(critic, *version))
                 .collect();
@@ -2166,7 +2193,7 @@ pub fn run(art: &Art, id: &str, options: &RunOptions) -> Result<String, String> 
             bytes,
         };
         let critics = match file.info {
-            SavedInfo::Picture(info) => critics_for(Some(info.color)),
+            SavedInfo::Picture(info) => with_colour(recipe, critics_for(Some(info.color))),
             SavedInfo::Sound(_) => vec![(LEVEL, LEVEL_VERSION)],
         };
         match measure(&loaded.bible, recipe, &measured, &critics, &cast, date) {
@@ -4319,6 +4346,95 @@ pub(crate) mod tests {
             std::fs::read_to_string(art.log("test-bottle"))
                 .unwrap()
                 .starts_with(&after)
+        );
+    }
+
+    /// The bottle's recipe with a colour target of the test's grey, wanting `share` of it.
+    pub(crate) fn grey_target(share: &str) -> String {
+        format!(
+            "{BOTTLE}\n[colour_target]\ncolours = [{{ l = 0.5999, a = 0.0, b = 0.0 }}]\nnear = 0.01\nshare = {share}\n"
+        )
+    }
+
+    #[test]
+    fn a_recipes_colour_target_is_measured_once_and_again_when_it_changes() {
+        // `DECISIONS.md`, 2026-11-15, "Track G, M15's colour target: the details".
+        let art = art("colour");
+        add_variant(&art, 0, &flat(GREY));
+        add_variant(&art, 1, &flat(BLACK));
+        // Without a target, nothing is measured for colour.
+        critic(&art, None).unwrap();
+        assert_eq!(events_of(&art, "colour").len(), 0);
+        let pixel = critic_events(&art).len();
+
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            grey_target("0.5").as_bytes(),
+        );
+        let summary = critic(&art, None).unwrap();
+        assert!(summary.contains("`test-bottle`: 2 measured"), "{summary}");
+        // Only the colour critic was new.
+        assert_eq!(critic_events(&art).len(), pixel);
+        let colour = events_of(&art, "colour");
+        assert_eq!(colour.len(), 2);
+        let target = Recipe::parse(&grey_target("0.5"))
+            .unwrap()
+            .colour_target
+            .unwrap();
+        let stamp = engine_agent::critic::colour_stamp(&target);
+        for event in &colour {
+            assert_eq!(event.integer("version"), Some(1));
+            // It ranks; it never fails or reports.
+            assert_eq!(event.text("outcome"), Some("pass"));
+            assert!(event.texts("findings").unwrap_or_default().is_empty());
+            assert_eq!(event.text("target_stamp"), Some(stamp.as_str()));
+            assert_eq!(event.number("avoided"), None);
+        }
+        assert_eq!(colour[0].text("file"), Some("v000.png"));
+        assert_eq!(colour[0].number("share"), Some(1.0));
+        assert_eq!(colour[0].number("score"), Some(1.0));
+        assert_eq!(colour[1].number("share"), Some(0.0));
+
+        // Once is enough.
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 2 already measured"),
+            "{summary}"
+        );
+        // A changed target is measured again, beside the old.
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            grey_target("0.7").as_bytes(),
+        );
+        critic(&art, None).unwrap();
+        let colour = events_of(&art, "colour");
+        assert_eq!(colour.len(), 4);
+        assert_ne!(colour[2].text("target_stamp"), Some(stamp.as_str()));
+        assert_eq!(critic_events(&art).len(), pixel);
+    }
+
+    #[test]
+    fn a_run_measures_each_file_against_its_colour_target() {
+        let art = art("colour-run");
+        let recipe = swap(&grey_target("0.5"), "seed = 7", "seed = 7\ngpu_seconds = 1");
+        put(
+            &art,
+            "recipes/prop/test-bottle.recipe.toml",
+            recipe.as_bytes(),
+        );
+        let (client, _) = two_second_jobs();
+        run(&art, "test-bottle", &options(&client.base())).unwrap();
+        let colour = events_of(&art, "colour");
+        assert_eq!(colour.len(), 1);
+        assert_eq!(colour[0].text("file"), Some("v000.png"));
+        assert!(colour[0].number("score").is_some());
+        // So `asset-critic` has nothing to add.
+        let summary = critic(&art, None).unwrap();
+        assert!(
+            summary.contains("`test-bottle`: 0 measured, 1 already measured"),
+            "{summary}"
         );
     }
 
