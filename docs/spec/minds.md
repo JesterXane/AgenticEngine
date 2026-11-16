@@ -2492,6 +2492,12 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests** (`tests/maps.rs`, 4 more, 13): seeing in and out through the open door, not through the shut one, not looking away, not past the doorway's side, and on the same map as the ground; a sound's way through the door and whether it is clear; one in the yard and one in the inn perceiving each other through the open door and not the shut one; and a brawl in the inn heard in the yard through the shut door at six tiles, not at fourteen, the hearer turning to the door. The first two did not build before the code and the last two failed before it.
 
+## The walkable village, map build 5: a world built on several maps (`setup`)
+
+`Loaded::on_maps(maps, eyes, tiles_per_second)` puts the worlds a `Loaded` builds on several maps, given by name in order, joined by the doors of buildings whose inside is another of them (`link_maps`). Each named entity is placed as on one map: a named thing on the map that has it, everyone else spread over their home on the first map that has it. `OnMap` now holds every map's ground, the links, and each spot with its map; `build` gives the census the grounds and links (`Census::with_maps`) and each entity its standing on its map. `on_map(map, ..)` is `on_maps` with one map. Refused as before, and where a building's inside names a map not given.
+
+**Tests** (`tests/on_map.rs`, 1 more, 9): the showcase village's documents on the kept map, its inn given an inside as a small room of the green, build a world with two grounds and one link, the link into the room at its entrance, and every mind on the village map where its home is; and the village map alone refused, its inn's inside missing. It did not build before the code.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

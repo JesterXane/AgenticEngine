@@ -358,3 +358,53 @@ fn doors_in(
     schedule.run(world);
     world.remove_resource::<Doors>().unwrap().0
 }
+
+/// A world on several maps (map build 5): the kept village map, its inn's inside given as a map
+/// of its own, an inn room; linked by the inn's door, and everyone placed on the map that has
+/// their home.
+#[test]
+fn a_world_may_be_built_on_several_maps_joined_by_doors() {
+    let village_text = KEPT.replace(
+        r#"{ "name": "inn", "kind": "hearth", "at": [152, 26], "size": [8, 6], "solid": true }"#,
+        r#"{ "name": "inn", "kind": "hearth", "at": [152, 26], "size": [8, 6], "solid": true,
+             "inside": { "door": ["south", 3], "map": "inn" } }"#,
+    );
+    let village_map = Map::parse(&village_text).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    // A room of the green: the geography has no inn yet.
+    let room = Map::parse(
+        r#"{ "tile": 32,
+             "grounds": [ { "name": "floor", "letter": "f", "walk": true, "rank": 0 } ],
+             "ground": ["ffff", "ffff", "ffff"],
+             "areas": [ { "name": "green", "letter": "g" } ],
+             "area": ["gggg", "gggg", "gggg"],
+             "entrance": { "at": [1, 2], "side": "south" } }"#,
+    )
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let mut loaded = village();
+    loaded
+        .on_maps(&[("village", &village_map), ("inn", &room)], EYES, SPEED)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let Built { world, minds } = loaded
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let census = world.resource::<Census>().unwrap();
+    assert_eq!(census.grounds().len(), 2);
+    assert_eq!(census.links().len(), 1);
+    assert_eq!(census.links()[0].inside, (1, (1, 2)));
+    // Everyone's home is on the village map, the first given with it.
+    for mind in &minds {
+        assert_eq!(
+            world.get::<Standing>(mind.entity).unwrap().map(),
+            0,
+            "{}",
+            mind.name
+        );
+    }
+    // A building's inside on a map not given is refused.
+    let mut alone = village();
+    assert!(
+        alone
+            .on_maps(&[("village", &village_map)], EYES, SPEED)
+            .is_err()
+    );
+}

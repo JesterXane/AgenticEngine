@@ -40,7 +40,7 @@ use crate::known::{EntityNumbers, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::forget_the_despawned;
 use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, take_census};
-use crate::standing::{Eyes, Ground, Standing, spawn_doors};
+use crate::standing::{Eyes, Ground, Link, Standing, link_maps, spawn_doors};
 use crate::start::StartState;
 use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
 use crate::trace::ChoiceTrace;
@@ -90,17 +90,23 @@ pub struct Loaded {
 /// entity with a home, by name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OnMap {
-    pub ground: Ground,
-    pub spots: Vec<(String, (f32, f32))>,
+    /// Each map's ground, in the order the maps were given (map build 5).
+    pub grounds: Vec<Ground>,
+    /// The doors between the maps.
+    pub links: Vec<Link>,
+    /// Where each named entity stands at the start: its name, its map's place among the maps,
+    /// and its spot.
+    pub spots: Vec<(String, u8, (f32, f32))>,
 }
 
 impl OnMap {
-    /// Where the entity of this name stands at the start.
-    pub fn spot(&self, name: &str) -> Option<(f32, f32)> {
+    /// Where the entity of this name stands at the start: its map's place among the maps, and
+    /// its spot.
+    pub fn spot(&self, name: &str) -> Option<(u8, (f32, f32))> {
         self.spots
             .iter()
-            .find(|(held, _)| held == name)
-            .map(|&(_, spot)| spot)
+            .find(|(held, ..)| held == name)
+            .map(|&(_, map, spot)| (map, spot))
     }
 }
 
@@ -316,8 +322,25 @@ impl Loaded {
     /// a thing stands outside its home, or a home has fewer open cells than those who start in
     /// it.
     pub fn on_map(&mut self, map: &Map, eyes: Eyes, tiles_per_second: f32) -> Result<(), String> {
-        let mut ground = Ground::from_map(map, &self.geography, eyes)?;
-        ground.set_speed(tiles_per_second)?;
+        self.on_maps(&[("map", map)], eyes, tiles_per_second)
+    }
+
+    /// Puts the worlds this builds on several maps, given by name in order (map build 5;
+    /// `DECISIONS.md`, Nov 15, an inside on "a map document of its own"), joined by the doors of
+    /// buildings whose inside is another of them ([`link_maps`]). Each named entity is placed
+    /// as [`on_map`](Loaded::on_map) places it, on the map that has the thing of its name, or
+    /// else the first map that has its home. Refused as `on_map` is, and where a building's
+    /// inside names a map not given or one without an entrance.
+    pub fn on_maps(
+        &mut self,
+        maps: &[(&str, &Map)],
+        eyes: Eyes,
+        tiles_per_second: f32,
+    ) -> Result<(), String> {
+        let (mut grounds, links) = link_maps(maps, &self.geography, eyes)?;
+        for ground in &mut grounds {
+            ground.set_speed(tiles_per_second)?;
+        }
         let region_name = |region: RegionId| {
             self.geography.get(region).map_or_else(
                 || format!("region {}", region.0),
@@ -332,8 +355,13 @@ impl Loaded {
                 let Some(home) = self.start.home(name) else {
                     continue;
                 };
-                match map.thing_named(name) {
-                    Some(index) => {
+                let named = maps
+                    .iter()
+                    .enumerate()
+                    .find_map(|(at, (_, map))| map.thing_named(name).map(|index| (at, map, index)));
+                match named {
+                    Some((on, map, index)) => {
+                        let ground = &grounds[on];
                         let thing = &map.things()[index];
                         let middle = (
                             thing.at.0 as f32 + thing.size.0 as f32 / 2.0,
@@ -345,7 +373,7 @@ impl Loaded {
                                 region_name(home)
                             ));
                         }
-                        spots.push((name.clone(), middle));
+                        spots.push((name.clone(), on as u8, middle));
                     }
                     None => match spread.iter_mut().find(|(region, _)| *region == home) {
                         Some((_, names)) => names.push(name.clone()),
@@ -355,6 +383,11 @@ impl Loaded {
             }
         }
         for (home, names) in spread {
+            let on = grounds
+                .iter()
+                .position(|ground| ground.has_place(home))
+                .unwrap_or(0);
+            let ground = &grounds[on];
             let mut cells = Vec::new();
             for y in 0..ground.rows() {
                 for x in 0..ground.cols() {
@@ -375,10 +408,14 @@ impl Loaded {
             // Evenly over the place's open cells: the k-th of n takes the middle of its share.
             let (count, share) = (names.len(), cells.len());
             for (k, name) in names.into_iter().enumerate() {
-                spots.push((name, cells[(2 * k + 1) * share / (2 * count)]));
+                spots.push((name, on as u8, cells[(2 * k + 1) * share / (2 * count)]));
             }
         }
-        self.map = Some(OnMap { ground, spots });
+        self.map = Some(OnMap {
+            grounds,
+            links,
+            spots,
+        });
         Ok(())
     }
 
@@ -421,7 +458,7 @@ impl Loaded {
         install_tiers(&mut world);
         // The census, which in a world built on a map carries the ground, for perceiving.
         world.insert_resource(match &self.map {
-            Some(on_map) => Census::with_ground(on_map.ground.clone()),
+            Some(on_map) => Census::with_maps(on_map.grounds.clone(), on_map.links.clone()),
             None => Census::default(),
         });
         // A door at each doorway, where the world document has a kind called `door` (map build 5).
@@ -435,7 +472,7 @@ impl Loaded {
             self.map
                 .as_ref()
                 .and_then(|on_map| on_map.spot(name))
-                .map(|spot| Standing::new(spot, (0.0, 1.0)))
+                .map(|(map, spot)| Standing::on(map, spot, (0.0, 1.0)))
         };
 
         let minded = self.minded_kinds();
