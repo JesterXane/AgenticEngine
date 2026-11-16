@@ -380,3 +380,303 @@ date = "2026-11-16"
 variant = 0
 master = "bt-thorn-beetle-ink-1.png"
 why = "the closest fit of three (0.976), a dark shell with amber at the thorns' tips"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 65817376.0
+lightness_low = 0.0
+lightness_high = 0.9839127129009677
+chroma_high = 0.1203865367656835
+pure_black = 0.01016546147327417
+pure_white = 2.8214433829753406e-5
+share_within = 0.9457744106966525
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.377467006320785
+masters_hash = "af3d2364e0996967"
+nearest = "bt-thorn-beetle-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+critic = "halo"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+edge_share = 0.017183638557696376
+compared = 0.9946586240983499
+lightness = 0.2410702419447516
+distance = 0.3508729821790409
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+critic = "geometry"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "report"
+area = 259128.0
+box_width = 936.0
+box_height = 568.0
+fill = 0.48740520043336943
+feet_line = 809.0
+edge_touch = 0.0
+stray = 0.00016980025315674107
+pieces = 6.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1024 by 1024", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+critic = "cast"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+overlap = 0.9360583941605839
+cast_hash = "b7fadc28aca55209"
+nearest = "bt-thorn-beetle-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "8cf7a02ba2392193f256ca6b11ea83af76d16a3c2edb26233b79c035b89a2d3e"
+critic = "ground"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+figure = 0.5927706603422968
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "2a21cfbdf816516aecd143133900b11eec109200f1902992e0285da2e227f28d"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 65493821.0
+lightness_low = 0.030377408234069075
+lightness_high = 0.9730896491346063
+chroma_high = 0.11262203719188439
+pure_black = 0.009478695707798145
+pure_white = 1.0764374245320029e-5
+share_within = 0.9571668142556532
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "2a21cfbdf816516aecd143133900b11eec109200f1902992e0285da2e227f28d"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.5219470119578393
+masters_hash = "af3d2364e0996967"
+nearest = "bt-thorn-beetle-ink-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "2a21cfbdf816516aecd143133900b11eec109200f1902992e0285da2e227f28d"
+critic = "halo"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+edge_share = 0.019544423893057026
+compared = 0.9910518351393981
+lightness = 0.16127506359108706
+distance = 0.31212390825186914
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "2a21cfbdf816516aecd143133900b11eec109200f1902992e0285da2e227f28d"
+critic = "geometry"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "report"
+area = 257920.0
+box_width = 933.0
+box_height = 565.0
+fill = 0.48927714385984883
+feet_line = 807.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1024 by 1024", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "2a21cfbdf816516aecd143133900b11eec109200f1902992e0285da2e227f28d"
+critic = "cast"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+overlap = 0.9710316287318947
+cast_hash = "b7fadc28aca55209"
+nearest = "bt-thorn-beetle-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "2a21cfbdf816516aecd143133900b11eec109200f1902992e0285da2e227f28d"
+critic = "ground"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+figure = 0.6220469408909177
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "fd246e5c682dcd8f3ed8d522b67c4e65df7a00e4eb1579cdec8843a852e653f4"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 66242094.0
+lightness_low = 0.05194463740263675
+lightness_high = 0.9748507645844281
+chroma_high = 0.12154033625460053
+pure_black = 0.005896733880423526
+pure_white = 1.2016528342235074e-5
+share_within = 0.9645929822206406
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "fd246e5c682dcd8f3ed8d522b67c4e65df7a00e4eb1579cdec8843a852e653f4"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.5031912642059989
+masters_hash = "af3d2364e0996967"
+nearest = "bt-thorn-beetle-ink-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "fd246e5c682dcd8f3ed8d522b67c4e65df7a00e4eb1579cdec8843a852e653f4"
+critic = "halo"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+edge_share = 0.01815763855532707
+compared = 0.9937728633189226
+lightness = 0.1995114580676312
+distance = 0.3025841463289804
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "fd246e5c682dcd8f3ed8d522b67c4e65df7a00e4eb1579cdec8843a852e653f4"
+critic = "geometry"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "report"
+area = 260822.0
+box_width = 933.0
+box_height = 569.0
+fill = 0.4913040120404538
+feet_line = 810.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1024 by 1024", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "fd246e5c682dcd8f3ed8d522b67c4e65df7a00e4eb1579cdec8843a852e653f4"
+critic = "cast"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+overlap = 0.9197691197691198
+cast_hash = "b7fadc28aca55209"
+nearest = "bt-thorn-beetle-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "fd246e5c682dcd8f3ed8d522b67c4e65df7a00e4eb1579cdec8843a852e653f4"
+critic = "ground"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+figure = 0.5628390589775502
+backdrop_hash = "2d06800538d394c2"

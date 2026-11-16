@@ -449,3 +449,275 @@ date = "2026-11-16"
 variant = 0
 master = "bt-ink-sky-1.png"
 why = "a teal to amber dusk wash with no tree line painted along its foot (the far band stands there); its cream paper border is cropped at load"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "338d36d983ff6f8ee239fc9eaf906c9bc254daa5def9e3a52dac6c6377c6b468"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.2816647124364984
+lightness_high = 0.9768869388027345
+chroma_high = 0.10053575111252498
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9843381851438492
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "338d36d983ff6f8ee239fc9eaf906c9bc254daa5def9e3a52dac6c6377c6b468"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.5661738796120485
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-far-trees-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "b1952a178707fe543eecb2cd109275e8b13bff1ee2c70e10f1a6283dd3cdf108"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.334778422595035
+lightness_high = 0.9805579097639765
+chroma_high = 0.09710339451133286
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9879818870907738
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "b1952a178707fe543eecb2cd109275e8b13bff1ee2c70e10f1a6283dd3cdf108"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.6500048022532605
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-sky-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "acaeb25b373e2ea30fe862cc41595a7635b873ca11e0e195c737cde3d43f84ae"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.3104159966464602
+lightness_high = 0.9746693053080613
+chroma_high = 0.10054474341366879
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9800579737103174
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 2
+file = "v002.png"
+sha256 = "acaeb25b373e2ea30fe862cc41595a7635b873ca11e0e195c737cde3d43f84ae"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.6196017720088677
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-sky-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 3
+file = "v003.png"
+sha256 = "8dfdfd1e39df64fc2d94723f1782d8f0d934e7443ee3d22262ac4524792f84e1"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.3432523635582815
+lightness_high = 0.9835386306685959
+chroma_high = 0.0991332429975437
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9810791015625
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 3
+file = "v003.png"
+sha256 = "8dfdfd1e39df64fc2d94723f1782d8f0d934e7443ee3d22262ac4524792f84e1"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.6075815364888592
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-sky-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 4
+file = "v004.png"
+sha256 = "478e883d272732950523ea2e9c7b20361113090b17748f47fd68f8c5033487c9"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.3405965658286712
+lightness_high = 0.9823796401842297
+chroma_high = 0.09310365113227786
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9848448738219246
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 4
+file = "v004.png"
+sha256 = "478e883d272732950523ea2e9c7b20361113090b17748f47fd68f8c5033487c9"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.6104045555273536
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-sky-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+file = "v005.png"
+sha256 = "6a1914b876ceb1ae7395ed405adb85777ed3da89c6c8d2bc70971238dd1ffe37"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.3227876156850444
+lightness_high = 0.9837966690221116
+chroma_high = 0.09569926613221465
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9742625403025794
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 5
+file = "v005.png"
+sha256 = "6a1914b876ceb1ae7395ed405adb85777ed3da89c6c8d2bc70971238dd1ffe37"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.5968803435561938
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-sky-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 6
+file = "v006.png"
+sha256 = "ae39576e5c4e6017e8595051ea43b985e5fc0d11609b36164d64bc98f4a3e66f"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.3274564964674129
+lightness_high = 0.982090587556365
+chroma_high = 0.09903237307404104
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9890097966269841
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 6
+file = "v006.png"
+sha256 = "ae39576e5c4e6017e8595051ea43b985e5fc0d11609b36164d64bc98f4a3e66f"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.6507476581830387
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-sky-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 7
+file = "v007.png"
+sha256 = "ed21de9995b51c9708acb78cf083a7e7fba2b54e98bc8c4e5f47f02063f2c8ea"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 263208960.0
+lightness_low = 0.2880020082508045
+lightness_high = 0.9771440585784025
+chroma_high = 0.10228649398926341
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.9811798580109127
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 7
+file = "v007.png"
+sha256 = "ed21de9995b51c9708acb78cf083a7e7fba2b54e98bc8c4e5f47f02063f2c8ea"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.6573057838861017
+masters_hash = "af3d2364e0996967"
+nearest = "bt-ink-sky-1.png"

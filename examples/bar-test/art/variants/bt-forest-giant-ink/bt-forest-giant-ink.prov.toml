@@ -259,3 +259,203 @@ date = "2026-11-16"
 variant = 1
 master = "bt-forest-giant-ink-1.png"
 why = "fits at 0.957, the warmer of two with its amber eye clear, so the eye part reads"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "e84b3af0df5732997a15eef618a2a803e88002be15bab24d471ba4f027478a13"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 149526034.0
+lightness_low = 0.1149027753500009
+lightness_high = 0.89964578493604
+chroma_high = 0.10404063774259
+pure_black = 0.0012991383159403533
+pure_white = 5.381671528852293e-5
+share_within = 0.973761953721049
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "e84b3af0df5732997a15eef618a2a803e88002be15bab24d471ba4f027478a13"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.2980692558075771
+masters_hash = "af3d2364e0996967"
+nearest = "bt-forest-giant-ink-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "e84b3af0df5732997a15eef618a2a803e88002be15bab24d471ba4f027478a13"
+critic = "halo"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+edge_share = 0.018067856999403862
+compared = 0.9255445353982711
+lightness = 0.15483818778978065
+distance = 0.27858566944923197
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "e84b3af0df5732997a15eef618a2a803e88002be15bab24d471ba4f027478a13"
+critic = "geometry"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "report"
+area = 588858.0
+box_width = 1319.0
+box_height = 906.0
+fill = 0.4927624278878741
+feet_line = 949.0
+edge_touch = 0.0
+stray = 2.0378427396757793e-5
+pieces = 3.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 1024", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "e84b3af0df5732997a15eef618a2a803e88002be15bab24d471ba4f027478a13"
+critic = "cast"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+overlap = 0.9452459016393443
+cast_hash = "42d80b890be2d859"
+nearest = "bt-forest-giant-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 0
+file = "v000.png"
+sha256 = "e84b3af0df5732997a15eef618a2a803e88002be15bab24d471ba4f027478a13"
+critic = "ground"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+figure = 0.5407238501599723
+backdrop_hash = "2d06800538d394c2"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+critic = "pixel"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+weight = 151927006.0
+lightness_low = 0.2121581422067747
+lightness_high = 0.8667618925008321
+chroma_high = 0.10536742741739007
+pure_black = 9.853416054285964e-6
+pure_white = 1.6455270631740087e-7
+share_within = 0.9870408688235455
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+critic = "duplicate"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+ssim = 0.25751034856837546
+masters_hash = "af3d2364e0996967"
+nearest = "bt-forest-giant-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+critic = "halo"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+edge_share = 0.01558254889851512
+compared = 0.996352131654424
+lightness = 0.16345940802475575
+distance = 0.23092589434963595
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+critic = "geometry"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "report"
+area = 598168.0
+box_width = 1320.0
+box_height = 912.0
+fill = 0.4968833067517278
+feet_line = 947.0
+edge_touch = 0.0
+stray = 0.0
+pieces = 1.0
+findings = ["report characters.canvas: `characters.canvas` is pending: this image is 1536 by 1024", "report characters.thumbnail_height: `characters.thumbnail_height` is pending, so how the shape reads small wasn't measured"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+critic = "cast"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+overlap = 0.9536489151873767
+cast_hash = "42d80b890be2d859"
+nearest = "bt-forest-giant-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-16"
+variant = 1
+file = "v001.png"
+sha256 = "d5d0b334e47907518699095cd4cfd01ec25301789f689231293637daf3b858df"
+critic = "ground"
+version = 1
+bible_hash = "9e7fb8191f43debf"
+outcome = "pass"
+figure = 0.5294064916284742
+backdrop_hash = "2d06800538d394c2"
