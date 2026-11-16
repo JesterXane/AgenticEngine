@@ -201,13 +201,14 @@ impl DecisionSettings {
 /// a lot; "restlessness"). The decisions document's optional
 ///
 /// ```json
-/// "breaking_off": { "every_seconds": 5, "carry_on": 0.6 }
+/// "breaking_off": { "every_seconds": 5, "carry_on": 1.2, "at_most": 1.6 }
 /// ```
 ///
 /// Every `every_seconds` of game time after it began, or last weighed it, a mind acting or on
-/// its way somewhere chooses again as if it had nothing in hand, with `carry_on` ÷ its
+/// its way somewhere chooses again as if it had nothing in hand, with `carry_on` ÷ the square root of its
 /// restlessness ([`Rate::Restlessness`](crate::temperament::Rate::Restlessness)) added to the
-/// score of what it is doing; it breaks off if it chooses something else. A mind held by an act
+/// score of what it is doing, kept to `at_most` if the section has it (decided Nov 15, "the pull
+/// to carry on" and "the steadiest"); it breaks off if it chooses something else. A mind held by an act
 /// being done to it doesn't weigh.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BreakingOff {
@@ -215,13 +216,16 @@ pub struct BreakingOff {
     pub every_seconds: f64,
     /// The pull to carry on, before restlessness. 0 or more.
     pub carry_on: f32,
+    /// The most the pull may come to, after restlessness, if it is kept to a ceiling (decided Nov
+    /// 15, "the steadiest": so the steadiest still break off, rarely). Above 0.
+    pub at_most: Option<f32>,
 }
 
 /// Reads the `breaking_off` section.
 fn read_breaking_off(report: &mut Report, value: &Json) -> Option<BreakingOff> {
     let path = "breaking_off";
     let members = report.object(path, value)?;
-    report.keys(path, members, &["every_seconds", "carry_on"]);
+    report.keys(path, members, &["every_seconds", "carry_on", "at_most"]);
     let mut field = |key: &str, fits: fn(f64) -> bool, what: &str| {
         let value = report.required(path, members, key)?;
         let found = number(value).filter(|found| found.is_finite() && fits(*found));
@@ -235,8 +239,22 @@ fn read_breaking_off(report: &mut Report, value: &Json) -> Option<BreakingOff> {
     };
     let every_seconds = field("every_seconds", |given| given > 0.0, "a number above 0");
     let carry_on = field("carry_on", |given| given >= 0.0, "a number, 0 or more");
+    let at_most = match member(members, "at_most") {
+        None => Some(None),
+        Some(value) => {
+            let found = number(value).filter(|found| found.is_finite() && *found > 0.0);
+            if found.is_none() {
+                report.error(
+                    join(path, "at_most"),
+                    format!("has to be a number above 0, and is {}", value.to_text()),
+                );
+            }
+            found.map(|found| Some(found as f32))
+        }
+    };
     Some(BreakingOff {
         every_seconds: every_seconds?,
         carry_on: carry_on? as f32,
+        at_most: at_most?,
     })
 }

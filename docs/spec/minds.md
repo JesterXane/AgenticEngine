@@ -2351,18 +2351,36 @@ On a map (the census has the ground, and both stand somewhere) an act that ends 
 **Decided** Nov 15 (`DECISIONS.md`: "always thinking", a mind may switch part way, the restless a lot and most minds finishing; every 5 game seconds, an ordinary mind breaking off about 1 time in 20 and a restless one about three times as often, the numbers measured and put to the owner; "restlessness"). In the decisions document, optionally:
 
 ```json
-"breaking_off": { "every_seconds": 5, "carry_on": 0.6 }
+"breaking_off": { "every_seconds": 5, "carry_on": 1.2, "at_most": 1.1 }
 ```
 
-- **Every `every_seconds`** of game time after what it is doing began, or after it last weighed it, a mind acting or on its way somewhere chooses again as if it had nothing in hand, with **`carry_on` ÷ its restlessness** added to the score of what it is doing: the same act on the same one, or a journey to the same place. If something else is chosen it breaks off and that begins at once; otherwise it keeps at it, its start unchanged.
+- **Every `every_seconds`** of game time after what it is doing began, or after it last weighed it, a mind acting or on its way somewhere chooses again as if it had nothing in hand, with **`carry_on` ÷ the square root of its restlessness, kept to `at_most` if given,** added to the score of what it is doing (the square root and the ceiling since the owner's answers after measuring, Nov 15, "the pull to carry on" and "the steadiest"): the same act on the same one, or a journey to the same place. If something else is chosen it breaks off and that begins at once; otherwise it keeps at it, its start unchanged.
 - **Not weighed:** a mind held by an act being done to it, one with an outcome to hear, an idle one (idling ends by itself), or one whose act is no longer on offer (its target out of sight): that keeps at it.
 - **Looking round costs no cheer when weighing:** envy (`affordances` `envy`) is felt when choosing with nothing in hand, not again at every weighing.
 - **`Intent::weighings()` and `broken_off()`** count, for measuring. `Doing::since()` is when what is in hand began. An intent is still within the spec's 64 bytes.
 - **Without the section nothing changes**, draw for draw: no mind weighs, and no golden hash moved. The village's data turns it on with the measured numbers.
 
-**Mine, not asked (say if any should be otherwise):** the section's name and keys; a pull divided by restlessness (so the most restless, near 2, have half the pull, which the measurement turns into how much more often they break off); no weighing while idle; keeping at an act whose target is out of sight; and no envy when weighing.
+**Mine, not asked (say if any should be otherwise):** the section's name and keys; no weighing while idle; keeping at an act whose target is out of sight; and no envy when weighing.
 
 **Tests** (`tests/breaking_off.rs`, 4): the section read, left out, and its problems reported; without it a mind keeps at what it is doing and never weighs; with no pull a mind weighs at five seconds and breaks off from nibbling to eat, then weighs eating every five and keeps at it; and a pull of 0.6 keeping an ordinary mind nibbling while a restlessness of 2 halves it and the restless one goes to eat. They did not build before the code. Fifteen hand-built settings in fourteen test files say `breaking_off: None`.
+
+### Breaking off, measured (Nov 15)
+
+In the harness's village (`cargo test --release -p engine-minds-harness` with a measuring file that is not committed; seeds 1, 2 and 3, one run each, weighing every 5 game seconds; "ordinary" is restlessness above 0.77 and below 1.3, "restless" 1.3 or more, "steady" 0.77 or less), the share of weighings that broke off:
+
+| Rule | Ordinary | Restless | Steady |
+|---|---|---|---|
+| 1.3 ÷ restlessness, an hour | 4.1 to 5.9% | 20 to 31% | none |
+| 1.2 ÷ √restlessness, an hour | 3.9 to 6.3% | 16 to 26% | none |
+| 1.2 ÷ √restlessness, three hours | 4.4 to 6.1% | 18 to 26% | 1 in 36,488 in all |
+| the same, at most 1.25 to 1.45, an hour | unchanged | unchanged | none |
+| the same, at most 1.1, an hour | 4.4 to 6.5% | 18 to 24% | 1 in 11,931 in all |
+| the same, at most 1.0, an hour | 5.6 to 9.0% | 17 to 25% | 2 in 12,008 |
+| the same, at most 0.8, an hour | 9.8 to 14.9% | 26 to 34% | 29 in 11,818 |
+
+The owner chose the second rule (decided Nov 15, "the pull to carry on"), and a ceiling so that the steadiest break off rarely ("the steadiest"), its number measured and reported: **1.1, mine**, the lowest that leaves ordinary minds at about 1 in 20. A ceiling from 1.25 up changed nothing: the steadiest are steady not only by their pull but because the same words lower impulsiveness, which makes their choosing all but certain (my reading, not traced). The village's documents take these numbers when the showcase goes onto the map.
+
+**Tests** (`tests/breaking_off.rs`, 2 more, 6): the ceiling keeping a steady mind's pull below what it would be, so it breaks off; and the ceiling read, left out, and refused at 0. The restless test changed with the rule: its pull is 0.5, which an ordinary mind keeps to and one of restlessness 2, at 0.5 ÷ √2, does not; it was 0.6 under the first rule. The ceiling test's first pull, 0.3, sat so near the gap it was weighed against that even a near-certain choice broke off on its seed; it is 0.35.
 
 ## Open
 

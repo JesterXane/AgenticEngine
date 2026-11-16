@@ -420,7 +420,17 @@ pub fn decide(
                     .iter_mut()
                     .find(|candidate| doing.is(candidate.choice))
                 {
-                    Some(current) => current.score += carry_on / restlessness,
+                    Some(current) => {
+                        // Divided by the square root of restlessness, and kept to the ceiling
+                        // (decided Nov 15, "the pull to carry on" and "the steadiest").
+                        let pull =
+                            carry_on / engine_core::math::sqrt(f64::from(restlessness)) as f32;
+                        let ceiling = settings
+                            .breaking_off
+                            .and_then(|breaking| breaking.at_most)
+                            .unwrap_or(f32::INFINITY);
+                        current.score += pull.min(ceiling);
+                    }
                     None => return,
                 }
                 let choice = choose(

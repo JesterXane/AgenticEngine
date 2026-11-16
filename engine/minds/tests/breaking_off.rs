@@ -213,7 +213,8 @@ fn the_decisions_document_may_say_how_minds_break_off() {
         read.breaking_off,
         Some(BreakingOff {
             every_seconds: 5.0,
-            carry_on: 0.6
+            carry_on: 0.6,
+            at_most: None,
         })
     );
     assert_eq!(
@@ -264,6 +265,7 @@ fn every_few_seconds_a_mind_weighs_what_it_is_doing_and_breaks_off_for_something
     let (mut world, mut schedule) = world(Some(BreakingOff {
         every_seconds: EVERY_FIVE,
         carry_on: 0.0,
+        at_most: None,
     }));
     let (npc, bakery, hut) = nibbler(&mut world);
     run_to(&mut world, &mut schedule, 4);
@@ -296,10 +298,13 @@ fn every_few_seconds_a_mind_weighs_what_it_is_doing_and_breaks_off_for_something
 
 #[test]
 fn the_pull_to_carry_on_keeps_an_ordinary_mind_at_it_and_the_restless_break_off() {
-    // A pull of 0.6 outweighs eating's 0.4 better; halved by a restlessness of 2, it doesn't.
+    // A pull of 0.5 outweighs eating's 0.4 better; divided by the square root of a
+    // restlessness of 2 (decided Nov 15, "the pull to carry on"), 0.354, it doesn't. Until that
+    // answer it was divided by restlessness itself, and the test's pull was 0.6.
     let breaking = Some(BreakingOff {
         every_seconds: EVERY_FIVE,
-        carry_on: 0.6,
+        carry_on: 0.5,
+        at_most: None,
     });
     let (mut world, mut schedule) = world(breaking);
     let (ordinary, _, hut) = nibbler(&mut world);
@@ -327,4 +332,46 @@ fn the_pull_to_carry_on_keeps_an_ordinary_mind_at_it_and_the_restless_break_off(
         "{:?}",
         doing(&world, fidget)
     );
+}
+
+/// The steadiest break off rarely, for something that matters a lot (decided Nov 15, "the
+/// steadiest"): the pull never exceeds the ceiling.
+#[test]
+fn the_pull_to_carry_on_never_exceeds_its_ceiling() {
+    // A steady mind (restlessness 0.5) pulled by 0.35 / 0.707 = 0.495 keeps nibbling against
+    // eating's 0.4 better; with the pull kept to 0.35 it goes to eat.
+    for (at_most, breaks) in [(None, false), (Some(0.35), true)] {
+        let (mut world, mut schedule) = world(Some(BreakingOff {
+            every_seconds: EVERY_FIVE,
+            carry_on: 0.35,
+            at_most,
+        }));
+        let (steady, _, _) = nibbler(&mut world);
+        restless(&mut world, steady, 0.5);
+        run_to(&mut world, &mut schedule, 10);
+        let ate = matches!(
+            doing(&world, steady),
+            Doing::Acting {
+                affordance: EAT,
+                ..
+            }
+        );
+        assert_eq!(ate, breaks, "{at_most:?}: {:?}", doing(&world, steady));
+    }
+}
+
+#[test]
+fn the_ceiling_may_be_left_out_and_is_above_0() {
+    let read = DecisionSettings::parse(&DOCUMENT.replace(
+        "BREAKING",
+        r#", "breaking_off": { "every_seconds": 5, "carry_on": 1.2, "at_most": 1.6 }"#,
+    ))
+    .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert_eq!(read.breaking_off.unwrap().at_most, Some(1.6));
+    let errors = DecisionSettings::parse(&DOCUMENT.replace(
+        "BREAKING",
+        r#", "breaking_off": { "every_seconds": 5, "carry_on": 1.2, "at_most": 0 }"#,
+    ))
+    .unwrap_err();
+    assert!(has(&errors, "breaking_off.at_most"), "{errors:#?}");
 }
