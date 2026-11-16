@@ -10,3 +10,6 @@ Thumbs.db
 # committed; its kept masters are (DECISIONS.md, 2026-11-12, "Living Minds showcase art, the
 # follow-ups").
 /examples/minds-village/art/variants/
+
+# Reference frames from commercial games, kept on the dev box only (DECISIONS.md, 2026-11-16).
+/still_references/
