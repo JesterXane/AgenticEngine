@@ -412,7 +412,8 @@ fn keyed(rgb: [u8; 3], a: u8) -> u8 {
 
 /// A part's picture at the master's scale: each pixel the mean of its `scale`-square block in
 /// the kept picture; its alpha the silhouette mask's where the kept picture has the pixel (a hole
-/// left unpainted stays clear); a soft edge's colour unmixed from the grey it was cut onto.
+/// left unpainted stays clear); a soft edge's colour unmixed from the grey it was cut onto; and
+/// that alpha scaled by the mask's grey, the part's feather along its inner seams.
 pub fn picture(part: &Part) -> Result<Image, String> {
     let kept = Image::decode_png(part.picture).map_err(|e| format!("{}: {e}", part.id))?;
     let mask = Image::decode_png(part.mask).map_err(|e| format!("{} mask: {e}", part.id))?;
@@ -454,8 +455,72 @@ pub fn picture(part: &Part) -> Result<Image, String> {
                 rgb[c] = s.round().clamp(0.0, 255.0) as u8;
             }
             out.extend(rgb);
-            out.push(if part.key_ground { keyed(rgb, a) } else { a });
+            let drawn = if part.key_ground { keyed(rgb, a) } else { a };
+            // The mask's grey is the part's feather (white for none), applied after the colour
+            // is un-mixed by the silhouette's alpha (`DECISIONS.md`, 2026-11-16, "Track G,
+            // M15's feather: the details").
+            let feather = u32::from(m[(((y0 + y) * mw + x0 + x) * 4) as usize]);
+            out.push(((u32::from(drawn) * feather + 127) / 255) as u8);
         }
     }
     Image::new((w, h), out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part over a 2 by 1 crop at scale 1, its kept picture `picture` and its mask `mask`.
+    fn part(picture: [[u8; 4]; 2], mask: [[u8; 4]; 2]) -> Part {
+        let png = |pixels: [[u8; 4]; 2]| -> &'static [u8] {
+            let bytes = Image::new((2, 1), pixels.concat())
+                .unwrap()
+                .encode_png()
+                .unwrap();
+            Box::leak(bytes.into_boxed_slice())
+        };
+        Part {
+            id: "p",
+            parent: None,
+            pivot: (0.0, 0.0),
+            crop: (0, 0, 2, 1),
+            scale: 1,
+            picture: png(picture),
+            mask: png(mask),
+            key_ground: false,
+        }
+    }
+
+    #[test]
+    fn a_white_mask_cuts_the_part_as_before() {
+        let cut = picture(&part(
+            [[100, 150, 200, 255]; 2],
+            [[255, 255, 255, 255], [255, 255, 255, 0]],
+        ))
+        .unwrap();
+        assert_eq!(cut.rgba(), [100, 150, 200, 255, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_masks_grey_is_a_feather_drawn_after_the_colour_is_unmixed() {
+        // `DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details": the mask's alpha
+        // stays the silhouette, which the colour is un-mixed by; its grey scales the alpha drawn.
+        let cut = picture(&part(
+            [[100, 150, 200, 255]; 2],
+            [[128, 128, 128, 255], [0, 0, 0, 255]],
+        ))
+        .unwrap();
+        // The colour is the picture's, not un-mixed as though half of it were the grey ground.
+        assert_eq!(&cut.rgba()[..3], [100, 150, 200]);
+        assert_eq!(cut.rgba()[3], 128);
+        // A feather of 0 draws nothing.
+        assert_eq!(cut.rgba()[7], 0);
+        // On a soft edge of the master, the alpha drawn is the edge's times the feather.
+        let soft = picture(&part(
+            [[100, 150, 200, 255]; 2],
+            [[128, 128, 128, 128], [255, 255, 255, 255]],
+        ))
+        .unwrap();
+        assert_eq!(soft.rgba()[3], 64);
+    }
 }

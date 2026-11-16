@@ -53,7 +53,14 @@ pub struct Part {
     /// pixels stay with the parts behind.
     pub exclude: Vec<(f64, f64)>,
     pub extend: Vec<(f64, f64)>,
+    /// The width, in master pixels, of the soft alpha ramp along the part's inner seams
+    /// (`DECISIONS.md`, 2026-11-16, "Track G, M15: a per-part feather in a rig file"); none for a
+    /// hard cut.
+    pub feather: Option<f64>,
 }
+
+/// The widest feather a part may name, in master pixels.
+pub const MAX_FEATHER: f64 = 256.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rig {
@@ -126,6 +133,25 @@ impl Rig {
                         Some(e) => points(e, "extend")?,
                         None => Vec::new(),
                     },
+                    feather: match t.get("feather") {
+                        None => None,
+                        Some(f) => {
+                            let width = match f.item {
+                                Item::Int(i) => Some(i as f64),
+                                Item::Float(x) => Some(x),
+                                _ => None,
+                            };
+                            match width {
+                                Some(w) if w > 0.0 && w <= MAX_FEATHER => Some(w),
+                                _ => {
+                                    return Err(format!(
+                                        "line {}: `feather` is a width in master pixels, above 0 and at most {MAX_FEATHER}",
+                                        f.line
+                                    ));
+                                }
+                            }
+                        }
+                    },
                 });
             }
         }
@@ -189,9 +215,129 @@ pub struct Cut {
     /// by the same factor gives the part's own pixels exactly.
     pub scale: u32,
     pub mask: Vec<u8>,
+    /// The feather at each master pixel, 0 to 255: 255 where there is none, ramping down to 0 at
+    /// an inner seam where the part names a feather. Kept apart from `mask`, whose alpha a loader
+    /// still un-mixes edge colour by; written into the mask's grey channels.
+    pub feather: Vec<u8>,
     /// Pixels of its own, and pixels hidden, in the master's pixels.
     pub own: usize,
     pub hidden: usize,
+}
+
+/// The squared distance from each place to the nearest place where `f` is 0, along one line, with
+/// `f` the squared distance so far (a large number where unknown): the lower envelope of
+/// parabolas of Felzenszwalb and Huttenlocher, "Distance Transforms of Sampled Functions"
+/// (Theory of Computing 8, 2012), section 3. Exact, in linear time.
+fn distance_1d(f: &[f64]) -> Vec<f64> {
+    let n = f.len();
+    let mut d = vec![0.0; n];
+    if n == 0 {
+        return d;
+    }
+    let mut v = vec![0usize; n];
+    let mut z = vec![0.0f64; n + 1];
+    let mut k = 0;
+    z[0] = f64::NEG_INFINITY;
+    z[1] = f64::INFINITY;
+    for q in 1..n {
+        loop {
+            let p = v[k];
+            let s = ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q - p) as f64);
+            if s <= z[k] && k > 0 {
+                k -= 1;
+            } else if s <= z[k] {
+                // k is 0: the first parabola is replaced.
+                v[0] = q;
+                z[0] = f64::NEG_INFINITY;
+                z[1] = f64::INFINITY;
+                break;
+            } else {
+                k += 1;
+                v[k] = q;
+                z[k] = s;
+                z[k + 1] = f64::INFINITY;
+                break;
+            }
+        }
+    }
+    k = 0;
+    for (q, out) in d.iter_mut().enumerate() {
+        while z[k + 1] < q as f64 {
+            k += 1;
+        }
+        let p = v[k];
+        let dq = q as f64 - p as f64;
+        *out = dq * dq + f[p];
+    }
+    d
+}
+
+/// The straight-line distance from each pixel's centre to the centre of the nearest `seed`
+/// pixel; very large where there is none.
+fn distance(seed: &[bool], (w, h): (u32, u32)) -> Vec<f64> {
+    const FAR: f64 = 1e20;
+    let (w, h) = (w as usize, h as usize);
+    let mut grid: Vec<f64> = seed.iter().map(|&s| if s { 0.0 } else { FAR }).collect();
+    let mut column = vec![0.0; h];
+    for x in 0..w {
+        for y in 0..h {
+            column[y] = grid[y * w + x];
+        }
+        for (y, d) in distance_1d(&column).into_iter().enumerate() {
+            grid[y * w + x] = d;
+        }
+    }
+    for y in 0..h {
+        let row = distance_1d(&grid[y * w..(y + 1) * w]);
+        grid[y * w..(y + 1) * w].copy_from_slice(&row);
+    }
+    grid.into_iter().map(f64::sqrt).collect()
+}
+
+/// A part's feather (`DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details"): over its
+/// mask (`mask` above 0), the alpha eases with smoothstep from 0 at an inner seam to full `width`
+/// pixels in, by straight-line distance. An inner seam is the boundary with a pixel just outside
+/// the mask (left, right, above or below) that the master shows opaque, so another part's; the
+/// boundary with a clear pixel, or with the picture's edge, is the outer silhouette and stays
+/// hard. The seam lies between pixels, half a pixel from each side's centre.
+fn feather_of(mask: &[u8], src: &[u8], (w, h): (u32, u32), width: f64) -> Vec<u8> {
+    let mut seam = vec![false; mask.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            if mask[i] > 0 || src[i * 4 + 3] < OPAQUE {
+                continue;
+            }
+            let near = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < w).then(|| i + 1),
+                (y > 0).then(|| i - w as usize),
+                (y + 1 < h).then(|| i + w as usize),
+            ];
+            seam[i] = near.into_iter().flatten().any(|n| mask[n] > 0);
+        }
+    }
+    let far = distance(&seam, (w, h));
+    mask.iter()
+        .zip(far)
+        .map(|(&m, d)| {
+            if m == 0 {
+                return 255;
+            }
+            let t = ((d - 0.5) / width).clamp(0.0, 1.0);
+            (255.0 * t * t * (3.0 - 2.0 * t)).round() as u8
+        })
+        .collect()
+}
+
+/// A part's mask as written to `rigs/<rig>-<part>.mask.png`: its feather in the grey channels
+/// (white where there is none) and its silhouette in the alpha.
+pub fn mask_rgba(cut: &Cut) -> Vec<u8> {
+    cut.mask
+        .iter()
+        .zip(&cut.feather)
+        .flat_map(|(&a, &f)| [f, f, f, a])
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -237,6 +383,36 @@ fn seed_hidden(px: &[Px], src: &[u8], (w, h): (u32, u32)) -> Vec<[u8; 3]> {
         }
     }
     seed
+}
+
+/// [`cut`], refused where a part's feather would show what is behind the rig: each feathered
+/// pixel (its feather under 255) must have a part behind it whose mask covers it, its own pixels
+/// or its hidden region (`DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details").
+/// The rig's author fixes one with an `extend` on a part behind. One problem a part, naming how
+/// many such pixels it has and the first (row by row).
+pub fn try_cut(rig: &Rig, master: &Image) -> Result<Vec<Cut>, Vec<String>> {
+    let cuts = cut(rig, master);
+    let (w, _) = master.size();
+    let mut problems = Vec::new();
+    for (k, (part, one)) in rig.parts.iter().zip(&cuts).enumerate() {
+        let bare: Vec<usize> = (0..one.feather.len())
+            .filter(|&i| one.mask[i] > 0 && one.feather[i] < 255)
+            .filter(|&i| !cuts[k + 1..].iter().any(|behind| behind.mask[i] > 0))
+            .collect();
+        if let Some(&first) = bare.first() {
+            let (x, y) = (first as u32 % w, first as u32 / w);
+            problems.push(format!(
+                "`{}`: {} feathered pixels have no part behind painted under them (the first at {x}, {y}); give a part behind an `extend` there",
+                part.id,
+                bare.len()
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(cuts)
+    } else {
+        Err(problems)
+    }
 }
 
 /// Cuts every part of `rig` from `master` (see the module's notes).
@@ -302,6 +478,10 @@ pub fn cut(rig: &Rig, master: &Image) -> Vec<Cut> {
             if x1 <= x0 {
                 (x0, y0, x1, y1) = (0, 0, w, h);
             }
+            let feather = match part.feather {
+                Some(width) => feather_of(&mask, src, (w, h), width),
+                None => vec![255; mask.len()],
+            };
             let seed = seed_hidden(&px, src, (w, h));
             let (x0, y0) = (x0.saturating_sub(MARGIN), y0.saturating_sub(MARGIN));
             let (x1, y1) = ((x1 + MARGIN).min(w), (y1 + MARGIN).min(h));
@@ -344,6 +524,7 @@ pub fn cut(rig: &Rig, master: &Image) -> Vec<Cut> {
                 crop: (x0, y0, cw, ch),
                 scale,
                 mask,
+                feather,
                 own,
                 hidden,
             }
@@ -406,9 +587,17 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
     let class_dir = art.join("masters").join(&rig.class);
     let rigs_dir = art.join("rigs");
     let mut lines = Vec::new();
-    for (part, cut) in rig.parts.iter().zip(cut(&rig, &image)) {
+    // Every part is cut and checked before anything is written.
+    let cuts = try_cut(&rig, &image).map_err(|problems| {
+        format!(
+            "{}: the cut is stopped:\n{}",
+            rig_path.display(),
+            problems.join("\n")
+        )
+    })?;
+    for (part, cut) in rig.parts.iter().zip(cuts) {
         let asset = format!("{}-{}", rig.id, part.id);
-        let png = Image::new(cut.size, cut.rgba)?.encode_png()?;
+        let png = Image::new(cut.size, cut.rgba.clone())?.encode_png()?;
         let sha = hex_digest(&png);
         let log_path = class_dir.join(format!("{asset}.prov.toml"));
         let existing = std::fs::read_to_string(&log_path).ok();
@@ -423,8 +612,25 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
         }
         let file = format!("{asset}-{n}.png");
         let path = class_dir.join(&file);
-        if !path.exists() {
-            std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
+        let new_file = !path.exists();
+        // The feather changes the mask only, not the derived master, so a changed feather is
+        // recorded with a new `cut` event of the same file. A log that doesn't read is left to
+        // the masters check, and gains no event here.
+        let feather_changed = existing
+            .as_deref()
+            .and_then(|text| engine_agent::provenance::Log::parse(text).ok())
+            .is_some_and(|log| {
+                let last = log
+                    .events
+                    .iter()
+                    .rev()
+                    .find(|e| e.kind == "cut" && e.text("master") == Some(file.as_str()));
+                last.is_some_and(|e| e.number("feather") != part.feather)
+            });
+        if new_file || feather_changed {
+            if new_file {
+                std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
             let outline: Vec<String> = part
                 .outline
                 .iter()
@@ -451,11 +657,14 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
                 cut.scale,
                 outline.join(", "),
                 extend.join(", "),
-            );
+            ) + &part
+                .feather
+                .map(|width| format!("feather = {width:?}\n"))
+                .unwrap_or_default();
             let log = existing.unwrap_or_else(|| header(&source_log, &asset, &rig.hash)) + &event;
             std::fs::write(&log_path, log).map_err(|e| format!("{}: {e}", log_path.display()))?;
         }
-        let mask_rgba: Vec<u8> = cut.mask.iter().flat_map(|&a| [255, 255, 255, a]).collect();
+        let mask_rgba = mask_rgba(&cut);
         let mask_path = rigs_dir.join(format!("{asset}.mask.png"));
         std::fs::write(
             &mask_path,
@@ -473,6 +682,250 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rig of two parts over a strip of `width` pixels: `front` outlines x 0 to `split`, `back`
+    /// the whole strip. `feather` is written into the front part as given (empty for none).
+    fn strip_rig(width: u32, split: u32, feather: &str) -> String {
+        format!(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [{split}, 0], [{split}, 1], [0, 1]]\n{feather}\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[0, 0], [{width}, 0], [{width}, 1], [0, 1]]\n"
+        )
+    }
+
+    #[test]
+    fn a_part_may_name_a_feather_in_master_pixels() {
+        // `DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details".
+        let rig = Rig::parse(&strip_rig(8, 2, "feather = 14")).unwrap();
+        assert_eq!(rig.parts[0].feather, Some(14.0));
+        assert_eq!(rig.parts[1].feather, None);
+        let rig = Rig::parse(&strip_rig(8, 2, "feather = 2.5")).unwrap();
+        assert_eq!(rig.parts[0].feather, Some(2.5));
+        assert_eq!(
+            Rig::parse(&strip_rig(8, 2, "feather = 256")).unwrap().parts[0].feather,
+            Some(256.0)
+        );
+        for bad in [
+            "feather = 0",
+            "feather = -1",
+            "feather = 256.5",
+            "feather = \"wide\"",
+        ] {
+            let said = Rig::parse(&strip_rig(8, 2, bad)).unwrap_err();
+            assert!(
+                said.contains("`feather` is a width in master pixels, above 0 and at most 256"),
+                "{bad}: {said}"
+            );
+        }
+        // A changed feather changes the rig's hash, so the part is cut again.
+        assert_ne!(
+            Rig::parse(&strip_rig(8, 2, "feather = 14")).unwrap().hash,
+            Rig::parse(&strip_rig(8, 2, "feather = 15")).unwrap().hash
+        );
+    }
+
+    /// An opaque master `width` by `height`, all one colour.
+    fn opaque(width: u32, height: u32) -> Image {
+        Image::new((width, height), vec![200; (width * height * 4) as usize]).unwrap()
+    }
+
+    /// A rig of two parts over a `width` by `height` master: `front` outlines x 0 to `split`,
+    /// `back` the whole picture; each takes the lines given for it.
+    fn block_rig(width: u32, height: u32, split: u32, front: &str, back: &str) -> Rig {
+        Rig::parse(&format!(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [{split}, 0], [{split}, {height}], [0, {height}]]\n{front}\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[0, 0], [{width}, 0], [{width}, {height}], [0, {height}]]\n{back}\n"
+        ))
+        .unwrap()
+    }
+
+    /// The ramp's value `d` pixels (centre to centre) from the nearest seam pixel, `width` wide.
+    fn ramp(d: f64, width: f64) -> u8 {
+        let t = ((d - 0.5) / width).clamp(0.0, 1.0);
+        (255.0 * t * t * (3.0 - 2.0 * t)).round() as u8
+    }
+
+    #[test]
+    fn a_feather_ramps_the_mask_along_its_inner_seam_only() {
+        // `DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details". A 40 by 3 opaque
+        // master; the front part is x 0 to 20, so its one inner seam is where x 20 begins.
+        let master = opaque(40, 3);
+        let cuts = cut(&block_rig(40, 3, 20, "feather = 4", ""), &master);
+        let front = &cuts[0];
+        let at = |x: u32, y: u32| front.feather[(y * 40 + x) as usize];
+        for y in 0..3 {
+            // Smoothstep from 0 at the seam to full 4 pixels in, by straight-line distance.
+            assert_eq!(at(19, y), ramp(1.0, 4.0), "beside the seam");
+            assert_eq!(at(18, y), ramp(2.0, 4.0));
+            assert_eq!(at(16, y), ramp(4.0, 4.0));
+            assert_eq!(at(15, y), 255, "past the ramp");
+            // The outer silhouette (the picture's own edge here) is left as cut.
+            assert_eq!(at(0, y), 255);
+        }
+        assert!(
+            at(19, 1) < 30 && at(16, 1) > 230,
+            "{} {}",
+            at(19, 1),
+            at(16, 1)
+        );
+        // The alpha stays the silhouette: the feather is kept apart from it.
+        assert!(front.mask[..20].iter().all(|&a| a == 200));
+        // Outside the part's mask nothing is feathered.
+        assert_eq!(at(30, 1), 255);
+        // The back part names no feather, so it is cut as before.
+        assert!(cuts[1].feather.iter().all(|&f| f == 255));
+    }
+
+    #[test]
+    fn a_part_without_inner_seams_or_feather_is_unchanged() {
+        let master = opaque(40, 3);
+        let hard = cut(&block_rig(40, 3, 20, "", ""), &master);
+        assert!(hard.iter().all(|c| c.feather.iter().all(|&f| f == 255)));
+        // The back part's mask covers the whole picture: every edge is the silhouette.
+        let soft_back = cut(&block_rig(40, 3, 20, "", "feather = 6"), &master);
+        assert!(soft_back[1].feather.iter().all(|&f| f == 255));
+        // An edge against clear pixels of the master is silhouette, not seam.
+        let mut pixels = vec![200u8; 40 * 3 * 4];
+        for y in 0..3 {
+            pixels[(y * 40 + 20) * 4 + 3] = 0;
+        }
+        let gap = Image::new((40, 3), pixels).unwrap();
+        let cuts = cut(&block_rig(40, 3, 20, "feather = 4", ""), &gap);
+        assert!(cuts[0].feather.iter().all(|&f| f == 255));
+    }
+
+    #[test]
+    fn distance_to_the_seam_is_straight_line() {
+        // A 30 by 30 master; the front part is a 10 by 10 square in a corner, so the seam runs
+        // along its right and bottom sides and the corner pixel is diagonal to both.
+        let master = opaque(30, 30);
+        let rig = Rig::parse(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [10, 0], [10, 10], [0, 10]]\nfeather = 8\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[0, 0], [30, 0], [30, 30], [0, 30]]\n",
+        )
+        .unwrap();
+        let cuts = cut(&rig, &master);
+        let at = |x: usize, y: usize| cuts[0].feather[y * 30 + x];
+        // Pixel (5, 5) is 5 from the seam pixels at x 10 and y 10.
+        assert_eq!(at(5, 5), ramp(5.0, 8.0));
+        // Pixel (9, 9) is 1 from both sides.
+        assert_eq!(at(9, 9), ramp(1.0, 8.0));
+        // Pixel (2, 6): 4 down to the seam row, 8 across.
+        assert_eq!(at(2, 6), ramp(4.0, 8.0));
+    }
+
+    #[test]
+    fn a_feather_with_no_paint_behind_it_stops_the_cut() {
+        // The back part starts at x 18, so the front part's ramp at x 16 and 17 has nothing
+        // painted under it: the picture behind would show through.
+        let rig = Rig::parse(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [20, 0], [20, 3], [0, 3]]\nfeather = 4\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[18, 0], [40, 0], [40, 3], [18, 3]]\n",
+        )
+        .unwrap();
+        let problems = match try_cut(&rig, &opaque(40, 3)) {
+            Ok(_) => panic!("cut"),
+            Err(problems) => problems,
+        };
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains(
+                "`front`: 6 feathered pixels have no part behind painted under them (the first at 16, 0); give a part behind an `extend` there"
+            ),
+            "{problems:?}"
+        );
+        // Extended under the ramp, the back part paints it, and the cut goes ahead.
+        let fixed = Rig::parse(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [20, 0], [20, 3], [0, 3]]\nfeather = 4\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[18, 0], [40, 0], [40, 3], [18, 3]]\nextend = [[14, 0], [18, 0], [18, 3], [14, 3]]\n",
+        )
+        .unwrap();
+        assert!(try_cut(&fixed, &opaque(40, 3)).is_ok());
+        // Without a feather, nothing is checked.
+        assert!(try_cut(&block_rig(40, 3, 20, "", ""), &opaque(40, 3)).is_ok());
+    }
+
+    /// An art folder in the temp folder with a 40 by 3 opaque master, its log, and the strip rig
+    /// over it with `front` given to the front part.
+    fn strip_art(name: &str, front: &str) -> std::path::PathBuf {
+        let art = std::env::temp_dir().join(format!("xtask-parts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&art);
+        let png = opaque(40, 3).encode_png().unwrap();
+        std::fs::create_dir_all(art.join("masters/c")).unwrap();
+        std::fs::create_dir_all(art.join("rigs")).unwrap();
+        std::fs::write(art.join("masters/c/m-1.png"), &png).unwrap();
+        std::fs::write(
+            art.join("masters/c/m.prov.toml"),
+            "format = 1\nasset = \"m\"\nrecipe_hash = \"0000000000000000\"\nroute = \"model\"\nsource_type = \"trainedAlgorithmicMedia\"\ndisclosure = \"graphics\"\n\n[bible]\nname = \"test\"\nformat = 1\nhash = \"0000000000000000\"\n",
+        )
+        .unwrap();
+        set_rig(&art, &hex_digest(&png), front);
+        art
+    }
+
+    fn set_rig(art: &Path, sha: &str, front: &str) {
+        std::fs::write(
+            art.join("rigs/r.rig.toml"),
+            format!(
+                "format = 1\nid = \"r\"\nmaster = \"masters/c/m-1.png\"\nmaster_sha256 = \"{sha}\"\nclass = \"c\"\n\n[[part]]\nid = \"front\"\npivot = [0, 0]\noutline = [[0, 0], [20, 0], [20, 3], [0, 3]]\n{front}\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[0, 0], [40, 0], [40, 3], [0, 3]]\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// The front part's `cut` events, each one's feather.
+    fn cut_feathers(art: &Path) -> Vec<Option<f64>> {
+        let text = std::fs::read_to_string(art.join("masters/c/r-front.prov.toml")).unwrap();
+        engine_agent::provenance::Log::parse(&text)
+            .unwrap()
+            .events
+            .iter()
+            .filter(|e| e.kind == "cut")
+            .map(|e| e.number("feather"))
+            .collect()
+    }
+
+    #[test]
+    fn the_cut_event_records_the_feather_and_a_changed_one_is_recorded_again() {
+        let art = strip_art("feather-log", "feather = 4");
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0)]);
+        let mask =
+            Image::decode_png(&std::fs::read(art.join("rigs/r-front.mask.png")).unwrap()).unwrap();
+        assert_eq!(
+            mask.rgba()[19 * 4],
+            ramp(1.0, 4.0),
+            "the grey is the feather"
+        );
+        // The same cut again adds nothing.
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0)]);
+        // The derived master doesn't change with the feather, but the log says it changed, and
+        // the mask is written anew.
+        let sha = hex_digest(&std::fs::read(art.join("masters/c/m-1.png")).unwrap());
+        set_rig(&art, &sha, "feather = 6");
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0), Some(6.0)]);
+        assert!(!art.join("masters/c/r-front-2.png").exists());
+        let mask =
+            Image::decode_png(&std::fs::read(art.join("rigs/r-front.mask.png")).unwrap()).unwrap();
+        assert_eq!(mask.rgba()[19 * 4], ramp(1.0, 6.0));
+        // Taken away again: recorded as a cut with no feather.
+        set_rig(&art, &sha, "");
+        run(&art, "r", "2026-11-16").unwrap();
+        assert_eq!(cut_feathers(&art), [Some(4.0), Some(6.0), None]);
+        // A part that never had one gets one event, as before.
+        let back = std::fs::read_to_string(art.join("masters/c/r-back.prov.toml")).unwrap();
+        assert_eq!(back.matches("kind = \"cut\"").count(), 1);
+    }
+
+    #[test]
+    fn the_mask_carries_the_feather_in_its_grey_and_the_silhouette_in_its_alpha() {
+        let master = opaque(40, 3);
+        let cuts = cut(&block_rig(40, 3, 20, "feather = 4", ""), &master);
+        let rgba = mask_rgba(&cuts[0]);
+        assert_eq!(rgba.len(), 40 * 3 * 4);
+        let px = |x: usize| &rgba[x * 4..x * 4 + 4];
+        let f = ramp(1.0, 4.0);
+        assert_eq!(px(19), [f, f, f, 200]);
+        assert_eq!(px(0), [255, 255, 255, 200]);
+        // Outside the part: white and clear, as before.
+        assert_eq!(px(30), [255, 255, 255, 0]);
+    }
 
     #[test]
     fn a_point_is_inside_a_square_and_not_outside() {
