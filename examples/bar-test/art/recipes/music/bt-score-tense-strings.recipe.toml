@@ -1,0 +1,23 @@
+# The score's tense section again, without percussion (docs/design/bar-test.md, step 7): the owner
+# heard a metronome in play; every take of `bt-score-tense` has a sharp bright tick every two beats
+# from the frame drum its prompt asked for (onset repeat 0.66 in 3 to 9 kHz, against 0.19 in the
+# calm). Generated with ACE-Step 1.5 at the template's fixed 84 bpm in D minor over 16 bars
+# (45.714 s), so sections fall on bars. The builder picks.
+format = 1
+id = "bt-score-tense-strings"
+kind = "audio"
+class = "music"
+route = "model"
+brief = "The score's tense section: strings alone, a low cello ostinato and tremolo, no percussion, for the beetle and the giant."
+seed = 5531
+
+[model]
+workflow = "templates/ace-step-1.5-instrumental-84bpm.api.json"
+workflow_sha256 = "cdb1b5f011615f70f36757768af053bb353d14f62e7060bdea63a472c8117867"
+prompt = "instrumental, tense storybook folk, strings only, a low cello ostinato in steady eighth notes, quiet tremolo violins, the harp in low register, a wary held flute note, 84 bpm, D minor, building suspense, legato, no drums, no percussion, no clicks, no metronome, no vocals"
+seconds = 45.714
+
+[model.slots]
+prompt = { node = "94", input = "tags" }
+seed = { node = "3", input = "seed" }
+seconds = { node = "98", input = "seconds" }
