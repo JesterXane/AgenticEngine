@@ -1093,3 +1093,59 @@ fn billboards_are_placed_looking_exactly_along_x() {
         );
     }
 }
+
+#[test]
+fn a_flat_backdrop_stays_in_view_at_every_heading() {
+    // `DECISIONS.md`, 2026-11-17, "Track G: flat backdrops stay in place at every heading": a
+    // sky at parallax 0 pans by f · tan(yaw) as before at ordinary headings, and within a degree
+    // of looking along x its pan is held at f · tan(89°), toward the side turned to, so a
+    // backdrop that wide stays in view.
+    let f = 500.0;
+    let mut sky = LayerGroup::new(0..=0);
+    sky.parallax = (0.0, 0.0);
+    let turned = |yaw: f64| View {
+        eye: Some(Eye {
+            yaw,
+            ..Eye::new(-100.0, f)
+        }),
+        ..eye_view((40.0, 20.0), -100.0, f)
+    };
+    let across =
+        |yaw: f64| sky.view(turned(yaw)).matrix(VIEWPORT).apply((0.0, 0.0)).0 - VIEWPORT.0 / 2.0;
+    // Ordinary headings: exactly as before, either side and past a quarter turn.
+    for yaw in [0.0, 0.3, -1.2, 1.5, 1.55, 2.0, -3.0, 3.1] {
+        assert_eq!(
+            Eye {
+                yaw,
+                ..Eye::new(-100.0, f)
+            }
+            .pan()
+            .0,
+            0.0 - f * tan(yaw),
+            "yaw {yaw}"
+        );
+    }
+    let held = f * tan(89f64.to_radians());
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (yaw, pan) in [
+        // Turning right moves the world left: up to the quarter turn the pan is -held.
+        (quarter - 0.01, -held),
+        (quarter - 1e-9, -held),
+        (quarter, -held),
+        // Past it the side flips, as tan does.
+        (quarter + 1e-9, held),
+        (-quarter, held),
+        (-quarter + 1e-9, held),
+        (3.0 * quarter, -held),
+    ] {
+        let at = across(yaw);
+        assert!(at.is_finite(), "yaw {yaw}");
+        assert!(
+            (at - pan).abs() < 1e-6 * held,
+            "yaw {yaw}: {at} against {pan}"
+        );
+    }
+    // Just short of the hold, the pan is still tan's.
+    let edge = 89f64.to_radians() - 1e-6;
+    close(across(edge), -f * tan(edge), "just short of the hold");
+}
