@@ -1,12 +1,14 @@
 //! The scene lint (`DECISIONS.md`, "3b-lint, scene lint" through "3b-lint feet"): edge profiles,
-//! grounding, crossings, burial, accepted findings.
+//! grounding, crossings, burial, accepted findings, pictures against their solids.
 
 use engine_render::color::Color;
 use engine_render::coverage::{CoverageLookup, Mask, Triangle};
 use engine_render::groups::LayerGroup;
 use engine_render::image::Image;
-use engine_render::lint::{Check, Edges, LintSettings, LintSpec, Select, lint, pixels};
-use engine_render::scene::{MeshId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual};
+use engine_render::lint::{Check, Edges, LintSettings, LintSpec, Select, Side, lint, pixels};
+use engine_render::scene::{
+    MeshId, NodeId, Pass, Rect, Scene, Sprite, TextId, TextureId, View, Visual,
+};
 use engine_render::transform::Transform;
 use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
@@ -464,4 +466,199 @@ fn three_copies_at_one_size_and_spacing_repeat() {
     assert_eq!(pixel_failing(&sized, &spec(), &flat), []);
     let two = posts(&[20.0, 40.0], &[16.0, 16.0]);
     assert_eq!(pixel_failing(&two, &spec(), &flat), []);
+}
+
+// The drawn-versus-solid check (`DECISIONS.md`, 2026-11-17, "Track A step 1"): a picture's
+// opaque bounds against the solid box it pictures, in world units, 4 units allowed per side.
+
+/// Art 4×4 texels, opaque only in its middle 2×2: a transparent margin a texel wide, as a
+/// paper rim or a shadow drawn around a picture's body would be.
+const MARGINED: TextureId = TextureId(5);
+
+fn solid_lookup() -> Lookup {
+    let mut l = lookup();
+    let middle = image(4, 4, &[(1, 1, 255), (2, 1, 255), (1, 2, 255), (2, 2, 255)]);
+    l.masks.insert(MARGINED, Mask::from_image(&middle, 64));
+    l.edges.insert(MARGINED, Edges::from_image(&middle));
+    l
+}
+
+fn solid_box(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// The off-solid findings that fail: each side and its gap in world units, to a tenth.
+fn off_solid(scene: &Scene, spec: &LintSpec) -> Vec<(Option<Side>, f64)> {
+    let frame = scene.frame(1.0, VIEWPORT);
+    lint(&frame, &[], VIEWPORT, spec, &settings(), &solid_lookup())
+        .failing()
+        .filter(|f| f.check == Check::OffSolid)
+        .map(|f| (f.side, (f.amount * 10.0).round() / 10.0))
+        .collect()
+}
+
+/// A paper step's picture, 160 by 40 units of solid art, its anchor at `anchor`, placed at `at`.
+fn step(s: &mut Scene, anchor: (f64, f64), at: (f64, f64)) -> NodeId {
+    let visual = sprite(BLOCK, (2.0, 2.0), (160.0, 40.0), anchor);
+    s.add(Pass::World, None, 5, visual, Transform::at(at.0, at.1))
+}
+
+#[test]
+fn a_picture_within_4_units_of_its_solid_passes() {
+    let mut s = scene();
+    // The box runs 0 to 160 across and 10 to 50 down; the picture is drawn 3 right and 4 up.
+    let node = step(&mut s, (0.5, 0.5), (83.0, 26.0));
+    let spec = spec().pictures(node, solid_box(0.0, 10.0, 160.0, 40.0));
+    assert_eq!(off_solid(&s, &spec), []);
+}
+
+#[test]
+fn the_80_unit_anchor_slip_fails_and_passes_once_fixed() {
+    // lanternfold's paper steps before 46856f9: the sprite anchored at its corner but placed
+    // from the box's middle, so it was drawn 80 units right of its solid and 20 below.
+    let solid = solid_box(0.0, 10.0, 160.0, 40.0);
+    let mut s = scene();
+    let node = step(&mut s, (0.0, 0.0), (80.0, 30.0));
+    assert_eq!(
+        off_solid(&s, &spec().pictures(node, solid)),
+        [
+            (Some(Side::Left), 80.0),
+            (Some(Side::Top), 20.0),
+            (Some(Side::Right), 80.0),
+            (Some(Side::Bottom), 20.0),
+        ]
+    );
+    // Fixed: anchored at its middle, placed from the middle.
+    let mut s = scene();
+    let node = step(&mut s, (0.5, 0.5), (80.0, 30.0));
+    assert_eq!(off_solid(&s, &spec().pictures(node, solid)), []);
+}
+
+#[test]
+fn a_side_just_past_4_units_fails() {
+    let mut s = scene();
+    let node = step(&mut s, (0.5, 0.5), (80.0, 30.0));
+    // The box's right side is 4.5 units short of the picture's; the rest match.
+    let spec = spec().pictures(node, solid_box(0.0, 10.0, 155.5, 40.0));
+    assert_eq!(off_solid(&s, &spec), [(Some(Side::Right), 4.5)]);
+}
+
+#[test]
+fn only_the_pictures_opaque_texels_count() {
+    // 40 units square with a transparent margin of 10 all round: its opaque body is 20 square.
+    let picture = |s: &mut Scene| {
+        let visual = sprite(MARGINED, (4.0, 4.0), (40.0, 40.0), (0.5, 0.5));
+        s.add(Pass::World, None, 5, visual, Transform::at(50.0, 30.0))
+    };
+    let mut s = scene();
+    let node = picture(&mut s);
+    assert_eq!(
+        off_solid(
+            &s,
+            &spec().pictures(node, solid_box(40.0, 20.0, 20.0, 20.0))
+        ),
+        []
+    );
+    // Against a box the size of the whole sprite, every side is 10 units off.
+    let found = off_solid(
+        &s,
+        &spec().pictures(node, solid_box(30.0, 10.0, 40.0, 40.0)),
+    );
+    assert_eq!(found.len(), 4, "{found:?}");
+    assert!(found.iter().all(|&(_, gap)| gap == 10.0), "{found:?}");
+}
+
+#[test]
+fn a_mesh_picture_is_measured_from_its_triangles() {
+    // The crate, scaled 10, its bottom middle at (80, 40): it covers 75 to 85 and 30 to 40.
+    let mut s = scene();
+    let visual = Visual::Mesh {
+        mesh: CRATE,
+        tint: Color::WHITE,
+    };
+    let at = Transform {
+        translation: (80.0, 40.0),
+        rotation: 0.0,
+        scale: (10.0, 10.0),
+    };
+    let node = s.add(Pass::World, None, 5, visual, at);
+    assert_eq!(
+        off_solid(
+            &s,
+            &spec().pictures(node, solid_box(75.0, 30.0, 10.0, 10.0))
+        ),
+        []
+    );
+    assert_eq!(
+        off_solid(
+            &s,
+            &spec().pictures(node, solid_box(69.0, 30.0, 16.0, 10.0))
+        ),
+        [(Some(Side::Left), 6.0)]
+    );
+}
+
+#[test]
+fn the_check_is_in_world_units_whatever_the_view() {
+    // Zoomed in twice and panned: the slip is still 80 units, not 160 pixels.
+    let solid = solid_box(0.0, 10.0, 160.0, 40.0);
+    let mut s = scene();
+    s.teleport_view(View::new((120.0, 40.0), 2.0));
+    let node = step(&mut s, (0.0, 0.0), (80.0, 30.0));
+    let found = off_solid(&s, &spec().pictures(node, solid));
+    assert_eq!(found[0], (Some(Side::Left), 80.0), "{found:?}");
+}
+
+#[test]
+fn a_picture_meant_to_hang_past_its_box_is_accepted_with_its_reason() {
+    // The picture runs 10 units below its box, as a fold band hanging under a step might.
+    let mut s = scene();
+    let node = step(&mut s, (0.5, 0.5), (80.0, 30.0));
+    let spec = spec()
+        .pictures(node, solid_box(0.0, 10.0, 160.0, 30.0))
+        .accept(
+            Check::OffSolid,
+            Select::texture(BLOCK),
+            "the fold band hangs",
+        );
+    assert_eq!(off_solid(&s, &spec), []);
+    let frame = s.frame(1.0, VIEWPORT);
+    let lines = lint(&frame, &[], VIEWPORT, &spec, &settings(), &solid_lookup())
+        .lines()
+        .join("\n");
+    assert!(lines.contains("off-solid"), "{lines}");
+    assert!(lines.contains("bottom"), "{lines}");
+    assert!(lines.contains("10.0 units"), "{lines}");
+    assert!(lines.contains("accepted: the fold band hangs"), "{lines}");
+}
+
+#[test]
+#[should_panic(expected = "isn't drawn")]
+fn a_declared_picture_not_drawn_is_a_spec_error() {
+    let mut s = scene();
+    let node = step(&mut s, (0.5, 0.5), (80.0, 30.0));
+    assert!(s.remove(node));
+    off_solid(
+        &s,
+        &spec().pictures(node, solid_box(0.0, 10.0, 160.0, 40.0)),
+    );
+}
+
+#[test]
+fn other_checks_name_no_side() {
+    let mut s = scene();
+    table(&mut s, 50.0, 59.0);
+    let frame = s.frame(1.0, VIEWPORT);
+    let findings = lint(&frame, &[], VIEWPORT, &spec(), &settings(), &lookup());
+    assert_eq!(findings.failing().next().unwrap().side, None);
+}
+
+#[test]
+fn the_tolerance_is_a_setting_of_4_units_by_default() {
+    assert_eq!(LintSettings::DEFAULT.solid, 4.0);
 }

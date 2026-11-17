@@ -11,15 +11,17 @@
 //! - **crossings**, on the coverage grid: two items whose opaque cells (alpha at least half)
 //!   overlap on more than 0.05% of the screen, neither a backdrop nor declared;
 //! - **burial**, on the coverage grid: an item more than half hidden by what is drawn in front
-//!   of it, leaving out what may hide it.
+//!   of it, leaving out what may hide it;
+//! - **off-solid** (`DECISIONS.md`, 2026-11-17, "Track A step 1"), in world units: each side of
+//!   a declared picture's opaque bounds against the side of the solid box it pictures.
 
 use crate::coverage::{CoverageLookup, Placed, rasterize};
 use crate::groups::LayerGroup;
 use crate::image::Image;
-use crate::scene::{DrawItem, Frame, MeshId, TextId, TextureId, Visual};
+use crate::scene::NodeId;
+use crate::scene::{DrawItem, Frame, MeshId, Rect, TextId, TextureId, Visual};
 use crate::transform::Affine;
 use engine_core::math;
-use crate::scene::NodeId;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -158,6 +160,8 @@ pub enum Check {
     Seam,
     /// Copies of one art in a row at the same size and spacing.
     Repetition,
+    /// A side of a solid's picture further than the tolerance from the solid's side.
+    OffSolid,
 }
 
 impl Check {
@@ -169,6 +173,27 @@ impl Check {
             Check::Buried => "buried",
             Check::Seam => "seam",
             Check::Repetition => "repetition",
+            Check::OffSolid => "off-solid",
+        }
+    }
+}
+
+/// A side of a box, in world units with y down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Left => "left",
+            Side::Top => "top",
+            Side::Right => "right",
+            Side::Bottom => "bottom",
         }
     }
 }
@@ -191,6 +216,7 @@ pub struct LintSpec {
     overlaps: Vec<(Select, Select)>,
     hides: Vec<(Select, Select)>,
     accepted: Vec<(Check, Select, String)>,
+    pictures: Vec<(NodeId, Rect)>,
 }
 
 impl LintSpec {
@@ -233,6 +259,13 @@ impl LintSpec {
     /// `front` may hide `hidden`.
     pub fn may_hide(mut self, front: Select, hidden: Select) -> LintSpec {
         self.hides.push((front, hidden));
+        self
+    }
+
+    /// `node`'s drawing is the picture of the solid `solid`, a box in world units: each side of
+    /// the picture's opaque bounds must lie within [`LintSettings::solid`] of the box's.
+    pub fn pictures(mut self, node: NodeId, solid: Rect) -> LintSpec {
+        self.pictures.push((node, solid));
         self
     }
 
@@ -281,6 +314,8 @@ pub struct LintSettings {
     pub seam_rows: f64,
     /// How alike copies' sizes and spacings must be to repeat, as a share.
     pub repetition: f64,
+    /// How far, in world units, a side of a solid's picture may lie from the solid's side.
+    pub solid: f64,
 }
 
 impl LintSettings {
@@ -294,6 +329,7 @@ impl LintSettings {
         seam_margin: 8.0,
         seam_rows: 0.1,
         repetition: 0.02,
+        solid: 4.0,
     };
 }
 
@@ -308,10 +344,13 @@ pub struct Finding {
     pub other: Option<(NodeId, Art, i32)>,
     /// Floating and sunk: pixels at 1080p (infinite with no surface below); crossing: the share
     /// of the screen; buried: the share of the item hidden; seam: the share of the joint's rows
-    /// over the margin; repetition: the copies in the row.
+    /// over the margin; repetition: the copies in the row; off-solid: the side's gap in world
+    /// units.
     pub amount: f64,
-    /// Where, in viewport pixels.
+    /// Where, in viewport pixels; for off-solid, the middle of the picture's side in world units.
     pub at: (f64, f64),
+    /// Off-solid: which side; none for the other checks.
+    pub side: Option<Side>,
     /// The frame's scene time.
     pub time: f64,
     /// The spec's reason, when it accepts the finding.
@@ -331,6 +370,11 @@ impl Finding {
             Check::Buried => format!("{:.0}% hidden", self.amount * 100.0),
             Check::Seam => format!("{:.0}% of the joint's rows", self.amount * 100.0),
             Check::Repetition => format!("{} copies", self.amount),
+            Check::OffSolid => format!(
+                "{} side {:.1} units off its solid",
+                self.side.map_or("a", Side::name),
+                self.amount
+            ),
         };
         let other = match self.other {
             Some((_, art, layer)) => format!(" over {art} on layer {layer}"),
@@ -537,6 +581,7 @@ pub fn lint(
         other: None,
         amount,
         at,
+        side: None,
         time: frame.time,
         accepted: None,
     };
@@ -708,14 +753,97 @@ pub fn lint(
         }
     }
 
-    accept(&mut list, spec, &raster.placed);
+    // Pictures against their solids, in world units.
+    for &(node, solid) in &spec.pictures {
+        let item = frame
+            .world
+            .items
+            .iter()
+            .find(|item| item.node == node)
+            .unwrap_or_else(|| {
+                panic!("{node:?} is declared a solid's picture but isn't drawn in the world pass")
+            });
+        let Some([x0, y0, x1, y1]) = opaque_bounds(item, lookup) else {
+            panic!("{node:?} is declared a solid's picture but has no opaque sprite or mesh art");
+        };
+        let (mid_x, mid_y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let sides = [
+            (Side::Left, x0, solid.x, (x0, mid_y)),
+            (Side::Top, y0, solid.y, (mid_x, y0)),
+            (Side::Right, x1, solid.x + solid.width, (x1, mid_y)),
+            (Side::Bottom, y1, solid.y + solid.height, (mid_x, y1)),
+        ];
+        for (side, drawn, wanted, at) in sides {
+            let gap = (drawn - wanted).abs();
+            if gap > settings.solid {
+                list.push(Finding {
+                    check: Check::OffSolid,
+                    node,
+                    art: Art::of(&item.visual).expect("drawn art"),
+                    layer: item.layer,
+                    other: None,
+                    amount: gap,
+                    at,
+                    side: Some(side),
+                    time: frame.time,
+                    accepted: None,
+                });
+            }
+        }
+    }
+
+    let placed = raster.placed.iter().map(|p| &p.item);
+    accept(&mut list, spec, placed.chain(&frame.world.items));
     Findings { list }
 }
 
+/// An item's opaque bounds in world units, `[x0, y0, x1, y1]`: a sprite's opaque texels (alpha
+/// at least half, from its texture's [`Edges`]) or a mesh's opaque triangles, through the item's
+/// world transform. None for other art, art drawn under half alpha, or art with nothing opaque.
+fn opaque_bounds(item: &DrawItem, lookup: &dyn CoverageLookup) -> Option<[f64; 4]> {
+    let corners: Vec<(f64, f64)> = match &item.visual {
+        Visual::Sprite(sprite) if sprite.tint.a >= 0.5 => {
+            let edges = lookup.edges(sprite.texture)?;
+            let src = sprite.source;
+            let (mut c0, mut c1, mut r0, mut r1) = (i64::MAX, i64::MIN, f64::MAX, f64::MIN);
+            for tx in (src.x.floor() as i64).max(0)..(src.x + src.width).ceil() as i64 {
+                if let Some((top, bottom)) = edges.column(tx as u32) {
+                    (c0, c1) = (c0.min(tx), c1.max(tx));
+                    (r0, r1) = (r0.min(top as f64), r1.max(bottom as f64 + 1.0));
+                }
+            }
+            if c0 > c1 {
+                return None;
+            }
+            let (w, h) = sprite.size;
+            let quad = item.transform.then_local(Affine {
+                m: [w, 0.0, 0.0, h, -sprite.anchor.0 * w, -sprite.anchor.1 * h],
+            });
+            let u = |col: f64| ((col - src.x) / src.width).clamp(0.0, 1.0);
+            let v = |row: f64| ((row - src.y) / src.height).clamp(0.0, 1.0);
+            let (u0, u1) = (u(c0 as f64), u(c1 as f64 + 1.0));
+            let (v0, v1) = (v(r0), v(r1));
+            [(u0, v0), (u1, v0), (u0, v1), (u1, v1)]
+                .map(|p| quad.apply(p))
+                .to_vec()
+        }
+        Visual::Mesh { mesh, tint } if tint.a >= 0.5 => lookup
+            .triangles(*mesh)?
+            .iter()
+            .filter(|t| t.alpha as f64 * tint.a as f64 >= 0.5)
+            .flat_map(|t| t.points.map(|[x, y]| item.transform.apply((x, y))))
+            .collect(),
+        _ => return None,
+    };
+    corners.iter().fold(None, |bounds, &(x, y)| {
+        let [x0, y0, x1, y1] = bounds.unwrap_or([x, y, x, y]);
+        Some([x0.min(x), y0.min(y), x1.max(x), y1.max(y)])
+    })
+}
+
 /// Marks the findings `spec` accepts with its reason.
-fn accept(list: &mut [Finding], spec: &LintSpec, placed: &[Placed]) {
-    let by_node: BTreeMap<NodeId, &DrawItem> =
-        placed.iter().map(|p| (p.item.node, &p.item)).collect();
+fn accept<'a>(list: &mut [Finding], spec: &LintSpec, items: impl Iterator<Item = &'a DrawItem>) {
+    let by_node: BTreeMap<NodeId, &DrawItem> = items.map(|item| (item.node, item)).collect();
     for f in list {
         if let Some(item) = by_node.get(&f.node) {
             f.accepted = spec
@@ -807,6 +935,7 @@ pub fn pixels(
         other: None,
         amount,
         at,
+        side: None,
         time: frame.time,
         accepted: None,
     };
@@ -911,6 +1040,6 @@ pub fn pixels(
             }
         }
     }
-    accept(&mut list, spec, &raster.placed);
+    accept(&mut list, spec, raster.placed.iter().map(|p| &p.item));
     Findings { list }
 }
