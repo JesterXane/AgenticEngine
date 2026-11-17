@@ -26,7 +26,6 @@ engine-host = { path = "../../engine/host" }
 # The vignette's input and viewport (step 6).
 engine-platform = { path = "../../engine/platform" }
 engine-render = { path = "../../engine/render", default-features = false }
-
-[dev-dependencies]
-# The rig's constants checked against the rig file and the cut parts' logs.
-engine-agent = { path = "../../engine/agent" }
+# The rigs, read from their rig files and the parts' logs (DECISIONS.md, 2026-11-16, "Track G, the
+# engine's cut-out rig: the details").
+engine-cutout = { path = "../../engine/cutout" }

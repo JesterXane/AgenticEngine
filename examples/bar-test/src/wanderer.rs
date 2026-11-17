@@ -10,8 +10,8 @@
 //! cloak covers the thighs in every pose. Units are the master's pixels (the wanderer stands
 //! about 930 tall).
 
-use crate::cutout::{Joint, Rig};
 pub use crate::cutout::{Part, picture};
+use crate::cutout::{Rig, RigFile, part_art, rig_file};
 use engine_core::animation::{Clip, ClipFrame, ClipId, Mode};
 use engine_core::bone_clip::BoneClip;
 use engine_core::skeleton::{Pose, Skeleton};
@@ -19,127 +19,12 @@ use engine_core::slots::Slot;
 use engine_render::gpu::Gpu;
 use engine_render::renderer::Renderer;
 use engine_render::rig::Skin;
+use std::sync::LazyLock;
 
 /// The ground point under the wanderer in the master's pixels: the rig's root.
 pub const ROOT: (f64, f64) = (530.0, 990.0);
 /// The first texture id the wanderer's parts use.
 pub const TEXTURES: u32 = 7_000;
-
-macro_rules! art {
-    ($path:literal) => {
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/art/", $path))
-    };
-}
-
-/// The parts, parent before child (the skeleton's order). Pivots and parents are the rig file's;
-/// crops and scales the cut events' (`tests/wanderer.rs` checks both).
-pub const PARTS: [Part; 9] = [
-    Part {
-        id: "body",
-        parent: None,
-        pivot: (520.0, 560.0),
-        crop: (314, 274, 376, 572),
-        scale: 1,
-        picture: art!("masters/character/bt-wanderer-body-fill-5.png"),
-        mask: art!("rigs/wanderer-body.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "cape",
-        parent: Some("body"),
-        pivot: (430.0, 320.0),
-        crop: (189, 284, 257, 431),
-        scale: 2,
-        picture: art!("masters/character/bt-wanderer-cape-fill-1.png"),
-        mask: art!("rigs/wanderer-cape.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "far-boot",
-        parent: Some("far-thigh"),
-        pivot: (560.0, 815.0),
-        crop: (503, 754, 170, 204),
-        scale: 5,
-        picture: art!("masters/character/bt-wanderer-far-boot-fill-1.png"),
-        mask: art!("rigs/wanderer-far-boot.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "near-boot",
-        parent: Some("near-thigh"),
-        pivot: (485.0, 815.0),
-        crop: (414, 754, 159, 249),
-        scale: 4,
-        picture: art!("masters/character/bt-wanderer-near-boot-fill-7.png"),
-        mask: art!("rigs/wanderer-near-boot.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "hood",
-        parent: Some("body"),
-        pivot: (548.0, 300.0),
-        crop: (379, 57, 262, 259),
-        scale: 3,
-        picture: art!("masters/character/bt-wanderer-hood-fill-1.png"),
-        mask: art!("rigs/wanderer-hood.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "face",
-        parent: Some("hood"),
-        pivot: (572.0, 270.0),
-        crop: (530, 122, 107, 167),
-        scale: 6,
-        picture: art!("masters/character/wanderer-face-1.png"),
-        mask: art!("rigs/wanderer-face.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "far-hand",
-        parent: Some("body"),
-        pivot: (628.0, 545.0),
-        crop: (606, 515, 96, 107),
-        scale: 8,
-        picture: art!("masters/character/wanderer-far-hand-1.png"),
-        mask: art!("rigs/wanderer-far-hand.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "near-hand",
-        parent: Some("body"),
-        pivot: (455.0, 545.0),
-        crop: (394, 516, 91, 91),
-        scale: 8,
-        picture: art!("masters/character/bt-wanderer-near-hand-fill-2.png"),
-        mask: art!("rigs/wanderer-near-hand.mask.png"),
-        key_ground: false,
-    },
-    Part {
-        id: "lantern",
-        parent: Some("near-hand"),
-        pivot: (443.0, 586.0),
-        crop: (394, 569, 106, 199),
-        scale: 5,
-        picture: art!("masters/character/wanderer-lantern-1.png"),
-        mask: art!("rigs/wanderer-lantern.mask.png"),
-        key_ground: false,
-    },
-];
-
-/// The thighs: bones with no picture, each from its hip to its boot's top (the knee). The rig
-/// file lists them as joints (`tests/wanderer.rs` checks).
-pub const JOINTS: [Joint; 2] = [
-    Joint {
-        id: "near-thigh",
-        parent: Some("body"),
-        pivot: (485.0, 690.0),
-    },
-    Joint {
-        id: "far-thigh",
-        parent: Some("body"),
-        pivot: (560.0, 690.0),
-    },
-];
 
 /// Draw order, back to front: the boots behind the body (the cloak's hem covers their painted
 /// tops), the near hand in front of the lantern (its fingers over the handle).
@@ -156,14 +41,66 @@ pub const DRAW: [&str; 9] = [
 ];
 
 /// The wanderer's rig.
-pub const RIG: Rig = Rig {
-    name: "wanderer",
-    root: ROOT,
-    textures: TEXTURES,
-    parts: &PARTS,
-    joints: &JOINTS,
-    draw: &DRAW,
-};
+///
+/// Read from its rig file and its parts' logs at first use (`engine-cutout`): each part's
+/// parent and pivot, the joints, and its latest cut's crop and scale. The parts are in the order given
+/// here, parent before child (the skeleton's order and their textures' offsets), each with the
+/// picture it uses.
+pub static RIG: LazyLock<Rig> = LazyLock::new(|| {
+    Rig::read(
+        "wanderer",
+        ROOT,
+        TEXTURES,
+        vec![RigFile::new(
+            rig_file!("wanderer"),
+            vec![
+                part_art!(
+                    "wanderer",
+                    "body",
+                    "masters/character/bt-wanderer-body-fill-5.png"
+                ),
+                part_art!(
+                    "wanderer",
+                    "cape",
+                    "masters/character/bt-wanderer-cape-fill-1.png"
+                ),
+                part_art!(
+                    "wanderer",
+                    "far-boot",
+                    "masters/character/bt-wanderer-far-boot-fill-1.png"
+                ),
+                part_art!(
+                    "wanderer",
+                    "near-boot",
+                    "masters/character/bt-wanderer-near-boot-fill-7.png"
+                ),
+                part_art!(
+                    "wanderer",
+                    "hood",
+                    "masters/character/bt-wanderer-hood-fill-1.png"
+                ),
+                part_art!("wanderer", "face", "masters/character/wanderer-face-1.png"),
+                part_art!(
+                    "wanderer",
+                    "far-hand",
+                    "masters/character/wanderer-far-hand-1.png"
+                ),
+                part_art!(
+                    "wanderer",
+                    "near-hand",
+                    "masters/character/bt-wanderer-near-hand-fill-2.png"
+                ),
+                part_art!(
+                    "wanderer",
+                    "lantern",
+                    "masters/character/wanderer-lantern-1.png"
+                ),
+            ],
+        )],
+    )
+    .and_then(|rig| rig.with_draw(&DRAW))
+    .unwrap_or_else(|e| panic!("the wanderer's rig: {e}"))
+});
 
 /// The wanderer's skeleton: a bone a part at its pivot, unrotated.
 pub fn skeleton() -> Skeleton {

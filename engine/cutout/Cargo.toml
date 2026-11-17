@@ -1,0 +1,15 @@
+[package]
+name = "engine-cutout"
+version = "0.1.0"
+description = "Cut-out rigs: an M6 skeleton built from M15's cut parts, their masks and their rig files"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine-core = { path = "../core" }
+# The rig file and the parts' provenance logs are read with M15's TOML-subset reader
+# (DECISIONS.md, 2026-11-16, "Track G, the engine's cut-out rig: the details", 2).
+engine-agent = { path = "../agent" }
+# Pictures, the atlas and the scene; without runtime text, so an MSDF-only game keeps it off.
+engine-render = { path = "../render", default-features = false }

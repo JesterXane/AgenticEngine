@@ -22,278 +22,18 @@
 //! is solved to its foot by two-bone IK (circle intersection, the knee forward), worked in the
 //! figure's own frame. In the air the legs tuck; landing squashes the hips onto bent knees.
 
-use crate::cutout::{Joint, Part, Rig};
+use crate::cutout::{Rig, RigFile, part_art, rig_file};
 use engine_core::math::{atan2, cos, sin, sqrt};
 use engine_core::secondary::{Chain, Collider, Settings};
 use engine_core::skeleton::{Pose, Skeleton};
 use engine_core::transform::Affine;
 use std::f64::consts::{PI, TAU};
+use std::sync::LazyLock;
 
 /// The ground point under the figure in the master's pixels: the rig's root.
 pub const ROOT: (f64, f64) = (380.0, 990.0);
 /// The first texture id its parts use.
 pub const TEXTURES: u32 = 7_300;
-
-macro_rules! art {
-    ($path:literal) => {
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/art/", $path))
-    };
-}
-
-macro_rules! cloth {
-    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal) => {
-        cloth!($id, $parent, $pivot, $crop, $scale, $picture, false)
-    };
-    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal, $key:literal) => {
-        Part {
-            id: $id,
-            parent: Some($parent),
-            pivot: $pivot,
-            crop: $crop,
-            scale: $scale,
-            picture: art!($picture),
-            mask: include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/art/rigs/wanderer-clothes-",
-                $id,
-                ".mask.png"
-            )),
-            key_ground: $key,
-        }
-    };
-}
-
-macro_rules! part {
-    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal, $key:literal) => {
-        Part {
-            id: $id,
-            parent: $parent,
-            pivot: $pivot,
-            crop: $crop,
-            scale: $scale,
-            picture: art!($picture),
-            mask: include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/art/rigs/wanderer-body-",
-                $id,
-                ".mask.png"
-            )),
-            key_ground: $key,
-        }
-    };
-}
-
-/// A far limb drawn with its near twin's picture and mask (and so its pivot, crop and scale): the
-/// far leg's own fills came back a thin dark stocking and a jumble, and a far limb in shadow behind
-/// the body reads as the near one darkened (the vignette tints it).
-macro_rules! twin {
-    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal, $twin:literal, $key:literal) => {
-        Part {
-            id: $id,
-            parent: Some($parent),
-            pivot: $pivot,
-            crop: $crop,
-            scale: $scale,
-            picture: art!($picture),
-            mask: include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/art/rigs/wanderer-body-",
-                $twin,
-                ".mask.png"
-            )),
-            key_ground: $key,
-        }
-    };
-}
-
-/// The parts: the body's, then the clothes'. Pivots and parents are the rig files'; crops and
-/// scales the cut events'.
-pub const PARTS: [Part; 21] = [
-    part!(
-        "torso",
-        None,
-        (368.0, 532.0),
-        (293, 228, 173, 350),
-        2,
-        "masters/character/wanderer-body-torso-2.png",
-        true
-    ),
-    part!(
-        "head",
-        Some("torso"),
-        (372.0, 238.0),
-        (279, 28, 226, 244),
-        4,
-        "masters/character/wanderer-body-head-2.png",
-        false
-    ),
-    part!(
-        "near-thigh",
-        Some("torso"),
-        (362.0, 548.0),
-        (300, 520, 123, 236),
-        4,
-        "masters/character/bt-wanderer-body-near-thigh-fill-2.png",
-        true
-    ),
-    part!(
-        "near-shin",
-        Some("near-thigh"),
-        (370.0, 730.0),
-        (312, 700, 110, 226),
-        4,
-        "masters/character/bt-wanderer-body-near-shin-fill-2.png",
-        true
-    ),
-    part!(
-        "near-foot",
-        Some("near-shin"),
-        (372.0, 902.0),
-        (309, 883, 187, 123),
-        5,
-        "masters/character/wanderer-body-near-foot-2.png",
-        false
-    ),
-    twin!(
-        "far-thigh",
-        "torso",
-        (362.0, 548.0),
-        (300, 520, 123, 236),
-        4,
-        "masters/character/bt-wanderer-body-near-thigh-fill-2.png",
-        "near-thigh",
-        true
-    ),
-    twin!(
-        "far-shin",
-        "far-thigh",
-        (370.0, 730.0),
-        (312, 700, 110, 226),
-        4,
-        "masters/character/bt-wanderer-body-near-shin-fill-2.png",
-        "near-shin",
-        true
-    ),
-    twin!(
-        "far-foot",
-        "far-shin",
-        (372.0, 902.0),
-        (309, 883, 187, 123),
-        5,
-        "masters/character/wanderer-body-near-foot-2.png",
-        "near-foot",
-        false
-    ),
-    part!(
-        "near-upper-arm",
-        Some("torso"),
-        (360.0, 285.0),
-        (306, 246, 120, 215),
-        4,
-        "masters/character/wanderer-body-near-upper-arm-2.png",
-        false
-    ),
-    part!(
-        "near-forearm",
-        Some("near-upper-arm"),
-        (370.0, 432.0),
-        (322, 402, 115, 265),
-        3,
-        "masters/character/bt-wanderer-body-near-forearm-fill-2.png",
-        true
-    ),
-    part!(
-        "far-upper-arm",
-        Some("torso"),
-        (398.0, 285.0),
-        (358, 246, 91, 215),
-        4,
-        "masters/character/bt-wanderer-body-far-upper-arm-fill-3.png",
-        true
-    ),
-    part!(
-        "far-forearm",
-        Some("far-upper-arm"),
-        (414.0, 432.0),
-        (376, 402, 114, 248),
-        4,
-        "masters/character/bt-wanderer-body-far-forearm-fill-3.png",
-        true
-    ),
-    cloth!(
-        "near-hand",
-        "near-forearm",
-        (395.0, 594.0),
-        (352, 574, 85, 104),
-        8,
-        "masters/character/wanderer-clothes-near-hand-2.png"
-    ),
-    cloth!(
-        "far-hand",
-        "far-forearm",
-        (446.0, 545.0),
-        (412, 524, 66, 84),
-        8,
-        "masters/character/wanderer-clothes-far-hand-3.png"
-    ),
-    cloth!(
-        "lantern",
-        "far-hand",
-        (448.0, 575.0),
-        (410, 552, 86, 172),
-        5,
-        "masters/character/bt-wanderer-clothes-lantern-fill-2.png"
-    ),
-    cloth!(
-        "hood",
-        "head",
-        (360.0, 240.0),
-        (261, 29, 204, 249),
-        4,
-        "masters/character/wanderer-clothes-hood-2.png"
-    ),
-    cloth!(
-        "cape-upper",
-        "torso",
-        (300.0, 252.0),
-        (242, 221, 228, 265),
-        3,
-        "masters/character/bt-wanderer-clothes-cape-upper-fill-2.png"
-    ),
-    cloth!(
-        "cape-lower",
-        "cape-upper",
-        (272.0, 450.0),
-        (209, 414, 111, 448),
-        2,
-        "masters/character/bt-wanderer-clothes-cape-lower-fill-2.png"
-    ),
-    cloth!(
-        "cloak-top",
-        "torso",
-        (370.0, 268.0),
-        (284, 244, 204, 252),
-        4,
-        "masters/character/bt-wanderer-clothes-cloak-top-fill-3.png"
-    ),
-    cloth!(
-        "cloak-mid",
-        "cloak-top",
-        (370.0, 465.0),
-        (276, 434, 222, 282),
-        3,
-        "masters/character/bt-wanderer-clothes-cloak-mid-fill-4.png",
-        true
-    ),
-    cloth!(
-        "cloak-hem",
-        "cloak-mid",
-        (365.0, 685.0),
-        (223, 654, 277, 237),
-        3,
-        "masters/character/bt-wanderer-clothes-cloak-hem-fill-2.png"
-    ),
-];
 
 /// Draw order, back to front: the body (the arms behind the cloak), the cloak's bands from the hem
 /// up, the cape over it, the hood, then the lantern and the hands in front.
@@ -321,17 +61,194 @@ pub const DRAW: [&str; 21] = [
     "near-hand",
 ];
 
-const NO_JOINTS: [Joint; 0] = [];
+/// A far limb drawn with its near twin's picture, mask and log (and so its crop and scale), and,
+/// by [`body_rig`], its pivot: the far leg's own fills came back a thin dark stocking and a jumble,
+/// and a far limb in shadow behind the body reads as the near one darkened (the vignette tints
+/// it). Its id and parent stay its own.
+macro_rules! twin_art {
+    ($id:literal, $twin:literal, $picture:literal) => {
+        crate::cutout::PartArt {
+            id: $id.to_string(),
+            ..part_art!("wanderer-body", $twin, $picture)
+        }
+    };
+}
+
+/// Each far limb and the near twin it is drawn with ([`twin_art!`]).
+const TWINS: [(&str, &str); 3] = [
+    ("far-thigh", "near-thigh"),
+    ("far-shin", "near-shin"),
+    ("far-foot", "near-foot"),
+];
+
+/// The body's rig file with each far limb's pivot its near twin's ([`TWINS`]).
+fn body_rig() -> String {
+    let source = rig_file!("wanderer-body");
+    let blocks: Vec<&str> = source.split("[[part]]").collect();
+    let is = |block: &str, id: &str| {
+        block
+            .lines()
+            .any(|l| l.trim_end() == format!("id = \"{id}\""))
+    };
+    let pivot = |id: &str| -> &str {
+        blocks
+            .iter()
+            .find(|b| is(b, id))
+            .and_then(|b| b.lines().find(|l| l.starts_with("pivot = ")))
+            .map(str::trim_end)
+            .unwrap_or_else(|| panic!("the body's rig file has a pivot for `{id}`"))
+    };
+    blocks
+        .iter()
+        .map(|block| match TWINS.iter().find(|(far, _)| is(block, far)) {
+            Some((far, near)) => block.replacen(pivot(far), pivot(near), 1),
+            None => (*block).to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("[[part]]")
+}
 
 /// The figure's rig.
-pub const RIG: Rig = Rig {
-    name: "figure",
-    root: ROOT,
-    textures: TEXTURES,
-    parts: &PARTS,
-    joints: &NO_JOINTS,
-    draw: &DRAW,
-};
+///
+/// Read from its rig files and its parts' logs at first use (`engine-cutout`): each part's
+/// parent and pivot, and its latest cut's crop and scale. The parts are in the order given
+/// here, parent before child (the skeleton's order and their textures' offsets), each with the
+/// picture it uses.
+pub static RIG: LazyLock<Rig> = LazyLock::new(|| {
+    Rig::read(
+        "figure",
+        ROOT,
+        TEXTURES,
+        vec![
+            RigFile::new(
+                body_rig(),
+                vec![
+                    part_art!(
+                        "wanderer-body",
+                        "torso",
+                        "masters/character/wanderer-body-torso-2.png"
+                    )
+                    .keying_ground(),
+                    part_art!(
+                        "wanderer-body",
+                        "head",
+                        "masters/character/wanderer-body-head-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-body",
+                        "near-thigh",
+                        "masters/character/bt-wanderer-body-near-thigh-fill-2.png"
+                    )
+                    .keying_ground(),
+                    part_art!(
+                        "wanderer-body",
+                        "near-shin",
+                        "masters/character/bt-wanderer-body-near-shin-fill-2.png"
+                    )
+                    .keying_ground(),
+                    part_art!(
+                        "wanderer-body",
+                        "near-foot",
+                        "masters/character/wanderer-body-near-foot-2.png"
+                    ),
+                    twin_art!(
+                        "far-thigh",
+                        "near-thigh",
+                        "masters/character/bt-wanderer-body-near-thigh-fill-2.png"
+                    )
+                    .keying_ground(),
+                    twin_art!(
+                        "far-shin",
+                        "near-shin",
+                        "masters/character/bt-wanderer-body-near-shin-fill-2.png"
+                    )
+                    .keying_ground(),
+                    twin_art!(
+                        "far-foot",
+                        "near-foot",
+                        "masters/character/wanderer-body-near-foot-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-body",
+                        "near-upper-arm",
+                        "masters/character/wanderer-body-near-upper-arm-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-body",
+                        "near-forearm",
+                        "masters/character/bt-wanderer-body-near-forearm-fill-2.png"
+                    )
+                    .keying_ground(),
+                    part_art!(
+                        "wanderer-body",
+                        "far-upper-arm",
+                        "masters/character/bt-wanderer-body-far-upper-arm-fill-3.png"
+                    )
+                    .keying_ground(),
+                    part_art!(
+                        "wanderer-body",
+                        "far-forearm",
+                        "masters/character/bt-wanderer-body-far-forearm-fill-3.png"
+                    )
+                    .keying_ground(),
+                ],
+            ),
+            RigFile::new(
+                rig_file!("wanderer-clothes"),
+                vec![
+                    part_art!(
+                        "wanderer-clothes",
+                        "near-hand",
+                        "masters/character/wanderer-clothes-near-hand-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-clothes",
+                        "far-hand",
+                        "masters/character/wanderer-clothes-far-hand-3.png"
+                    ),
+                    part_art!(
+                        "wanderer-clothes",
+                        "lantern",
+                        "masters/character/bt-wanderer-clothes-lantern-fill-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-clothes",
+                        "hood",
+                        "masters/character/wanderer-clothes-hood-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-clothes",
+                        "cape-upper",
+                        "masters/character/bt-wanderer-clothes-cape-upper-fill-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-clothes",
+                        "cape-lower",
+                        "masters/character/bt-wanderer-clothes-cape-lower-fill-2.png"
+                    ),
+                    part_art!(
+                        "wanderer-clothes",
+                        "cloak-top",
+                        "masters/character/bt-wanderer-clothes-cloak-top-fill-3.png"
+                    ),
+                    part_art!(
+                        "wanderer-clothes",
+                        "cloak-mid",
+                        "masters/character/bt-wanderer-clothes-cloak-mid-fill-4.png"
+                    )
+                    .keying_ground(),
+                    part_art!(
+                        "wanderer-clothes",
+                        "cloak-hem",
+                        "masters/character/bt-wanderer-clothes-cloak-hem-fill-2.png"
+                    ),
+                ],
+            ),
+        ],
+    )
+    .and_then(|rig| rig.with_draw(&DRAW))
+    .unwrap_or_else(|e| panic!("the figure's rig: {e}"))
+});
 
 /// How it moves this step.
 #[derive(Clone, Copy, Debug, PartialEq)]

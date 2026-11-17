@@ -7,7 +7,7 @@
 //! the ground), scaled to a 1920 by 1080 view; the game is a plain struct stepped at 60 Hz, its
 //! scene built once and moved each step so the host interpolates between steps.
 
-use crate::cutout::{self, Rig};
+use crate::cutout::{self, PaperRig, Rig};
 use crate::figure::{self, Clothes, Motion};
 use crate::sound::{self, Audio};
 use crate::{forest_giant, thorn_beetle};

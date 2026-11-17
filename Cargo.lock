@@ -487,10 +487,10 @@ dependencies = [
 name = "bar-test"
 version = "0.1.0"
 dependencies = [
- "engine-agent",
  "engine-audio",
  "engine-audio-decode",
  "engine-core",
+ "engine-cutout",
  "engine-host",
  "engine-platform",
  "engine-render",
@@ -2887,6 +2887,15 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "engine-cutout"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-core",
+ "engine-render",
 ]
 
 [[package]]
