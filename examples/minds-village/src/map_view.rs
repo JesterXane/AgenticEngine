@@ -18,7 +18,9 @@
 //!
 //! - **Markings.** A line in its kind's colour for each act between two villagers it can show,
 //!   over a dark casing, as thick on the screen as the plan's; the plan's ring round the opened
-//!   villager; and each named place's cells washed by the heatmap's feeling about it.
+//!   villager; each named place's cells washed by the heatmap's feeling about it; and a ring in its
+//!   act's colour, growing and fading for two game seconds, where the player heard a loud act
+//!   from (decided Nov 17, "A sound mark at the door").
 //!
 //! Only the map the player stands on is drawn. Every colour here is the builder's placeholder
 //! (`DECISIONS.md`, "the map view": "Mine, not asked").
@@ -41,7 +43,7 @@ use crate::show::{
     ACT_CASING, ACT_LINE, ActLine, FIGURES_TEXTURE, MAX_ACT_LINES, SHADOWS_TEXTURE, SOLID,
     act_color, casing_color, dot_color, figure_cell, ring_edge_sprite, ring_sprite, solid,
 };
-use crate::sim::{Figure, Village};
+use crate::sim::{Figure, SOUND_SECONDS, Sound, Village};
 use engine_minds::geography::RegionId;
 use engine_minds_overlay::heat::heat_color;
 
@@ -58,6 +60,15 @@ pub const CASINGS_LAYER: i32 = 28;
 pub const ACTS_LAYER: i32 = 29;
 pub const RING_EDGE_LAYER: i32 = 30;
 pub const RING_LAYER: i32 = 31;
+pub const SOUND_EDGE_LAYER: i32 = 32;
+pub const SOUND_LAYER: i32 = 33;
+
+/// The most sounds marked at once; more than this many heard together are not drawn.
+pub const MAX_SOUNDS: usize = 8;
+
+/// How wide a sound's ring is when it is heard and when it has faded, in world units (mine):
+/// from a little over a tile to over two.
+const SOUND_RING: (f64, f64) = (40.0, 72.0);
 
 /// What the view marks on the map besides what stands there (`DECISIONS.md`, Nov 16, "Act
 /// lines", "Fear colour on each villager", "Ring on the opened villager", "Place washes").
@@ -69,6 +80,8 @@ pub struct Marks<'a> {
     pub open: Option<usize>,
     /// How each named place is felt about, as the heatmap shows it.
     pub heat: &'a [(RegionId, f32)],
+    /// The loud acts the player heard (decided Nov 17, "A sound mark at the door").
+    pub sounds: &'a [Sound],
 }
 
 /// The number of the texture that holds the traveller's sheet, the player's figure.
@@ -261,6 +274,8 @@ pub struct MapView {
     lines: Vec<(NodeId, NodeId)>,
     /// The ring round the opened villager, and its dark edge.
     ring: (NodeId, NodeId),
+    /// A ring for each sound heard, and its dark edge, hidden while it has none.
+    sounds: Vec<(NodeId, NodeId)>,
     /// Where each villager's figure was drawn at the last sync, its feet, if it was.
     seen: Vec<Option<(f64, f64)>>,
 }
@@ -351,6 +366,14 @@ impl MapView {
             under_figures(RING_LAYER, ring_sprite()),
             under_figures(RING_EDGE_LAYER, ring_edge_sprite()),
         );
+        let sounds = (0..MAX_SOUNDS)
+            .map(|_| {
+                (
+                    under_figures(SOUND_LAYER, ring_sprite()),
+                    under_figures(SOUND_EDGE_LAYER, ring_edge_sprite()),
+                )
+            })
+            .collect();
         let mut sorts: Vec<LayerSort> = scene
             .sorting()
             .iter()
@@ -376,6 +399,7 @@ impl MapView {
             walking_since: None,
             lines,
             ring,
+            sounds,
             seen: Vec::new(),
         }
     }
@@ -637,6 +661,46 @@ impl MapView {
                 scene.teleport(node, Transform::at(x, y));
             }
         }
+        // Each sound heard on this map: a ring in its act's colour where it is heard from, over
+        // a dark edge, growing and fading over the seconds it is kept (mine).
+        let mut heard = marks.sounds.iter().filter(|sound| {
+            let age = seconds - sound.seconds;
+            sound.map == on && (0.0..SOUND_SECONDS).contains(&age)
+        });
+        for &(ring, edge) in &self.sounds {
+            let Some(sound) = heard.next() else {
+                scene.set_visible(ring, false);
+                scene.set_visible(edge, false);
+                continue;
+            };
+            let age = (seconds - sound.seconds) / SOUND_SECONDS;
+            let across = SOUND_RING.0 + (SOUND_RING.1 - SOUND_RING.0) * age;
+            let fade = (1.0 - 0.7 * age) as f32;
+            let mut colour = act_color(crate::show::ActKind::of(&sound.action));
+            colour.a *= fade;
+            let mut dark = casing_color();
+            dark.a *= fade;
+            let place = (f64::from(sound.at.0) * tile, f64::from(sound.at.1) * tile);
+            scene.set_visual(ring, sound_sprite(ring_sprite(), across, colour));
+            scene.set_visual(edge, sound_sprite(ring_edge_sprite(), across + 6.0, dark));
+            for node in [ring, edge] {
+                scene.teleport(node, Transform::at(place.0, place.1));
+                scene.set_visible(node, true);
+            }
+        }
+    }
+}
+
+/// The ring `ring` made `across` world units wide and tall, tinted `tint`: a sound's ring or its
+/// edge.
+fn sound_sprite(ring: Visual, across: f64, tint: Color) -> Visual {
+    match ring {
+        Visual::Sprite(sprite) => Visual::Sprite(Sprite {
+            size: (across, across),
+            tint,
+            ..sprite
+        }),
+        other => other,
     }
 }
 

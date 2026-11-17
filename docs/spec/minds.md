@@ -2676,6 +2676,17 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_data.rs` 1 more (9, written first and seen failing): the two loud kinds, at 20 and 12 tiles, and no other.
 
+## The walkable village, map build 8, sixteenth part: a sound mark where the player hears a loud act
+
+**Decided** Nov 17 (`DECISIONS.md`, "how the map shows ... a quarrel heard through a door": "A sound mark at the door"). How is mine:
+
+- **What the player hears** (`sim.rs`): on the maps the village schedules `listen` after `hear`. It reads the step's events and notes each loud act: an event between two (`apart`), of a kind that is loud, with a spot, and the act whose `seen` kind it is. After the step the village hears each one from where the player stands, by the minds' rule: on the player's map, within `tiles` when the line is clear (`Ground::clear_between`) and `through_walls` when it isn't; on another map, through the door between them (`Census::heard_through`). The wolf's attack is loud but no act, and is not marked.
+- **Where it is heard from:** the spot, in the open; the middle of the doorway of the house or stall it is in, behind walls; the door between the maps (`Census::doorway`), from another map. Behind something that is not a building's walls, the spot.
+- **`Village::sounds()`** holds each `Sound` (map, where, action, when) for `SOUND_SECONDS`, 2; the plan village has none.
+- **The mark** (`map_view.rs`, `Marks::sounds`): for each sound on the shown map, up to `MAX_SOUNDS` (8), a ring in its act's colour over a near-black edge, on two layers above the opened villager's ring (32 and 33). It grows from 40 to 72 world units across its two seconds and fades to three tenths.
+
+**Tests:** `tests/sounds.rs` 6 (new; they did not build before the code): a quarrel behind a house's shut door heard at 8 tiles and marked at its doorway, and not at 15; one in the open marked where it is, and none past 20 tiles; one in the inn marked at the inn's door on the village's map; a mark kept two game seconds; the wolf not marked; the plan village keeping none. `tests/map_view.rs` 1 more (18, it did not build before the code): the ring in the act's colour where the sound is heard from, over its edge, growing and fading, none for a sound on another map or no longer kept.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

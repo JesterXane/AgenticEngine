@@ -20,14 +20,17 @@
 
 use engine_core::json::Json;
 use engine_ecs::entity::Entity;
+use engine_ecs::message::MessageReader;
 use engine_ecs::schedule::Schedule;
+use engine_ecs::schedule::{IntoSystem, Res, ResMut};
 use engine_ecs::world::{Threads, World};
 use engine_map::Map;
+use engine_minds::affordances::Affordances;
 use engine_minds::catalogue::Catalogue;
 use engine_minds::decisions::{Doing, Intent};
 use engine_minds::entropy::FixedEntropy;
 use engine_minds::episodes::Episodes;
-use engine_minds::events::{EventKindId, Happened};
+use engine_minds::events::{EventKindId, EventKinds, Happened, Loud};
 use engine_minds::feelings::GameTime;
 use engine_minds::geography::{Geography, RegionId};
 use engine_minds::gossip::GossipTally;
@@ -277,6 +280,62 @@ pub struct Village {
     maps: Vec<(&'static str, Map)>,
     /// The player.
     player: Entity,
+    /// The loud acts the player heard in the last [`SOUND_SECONDS`].
+    sounds: Vec<Sound>,
+}
+
+/// How long a sound the player heard is kept, in game seconds (decided Nov 17, "A sound mark at
+/// the door": "for a couple of seconds"; 2 is mine).
+pub const SOUND_SECONDS: f64 = 2.0;
+
+/// A loud act the player heard (the walkable village, map build 8; decided Nov 17, "A sound
+/// mark at the door").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sound {
+    /// The map it is heard on: the one the player stood on.
+    pub map: u8,
+    /// Where on that map it is heard from, in tiles: the spot in the open, the doorway of the
+    /// building it was in when walls are between, or the door between the maps.
+    pub at: (f32, f32),
+    /// The act, by its action in the affordances document.
+    pub action: String,
+    /// The game time it was heard, in seconds.
+    pub seconds: f64,
+}
+
+/// The loud acts sent since the last step: where each was, how far it carries, and its action.
+/// A resource [`listen`] fills and the village empties each step.
+#[derive(Default)]
+struct LoudActs(Vec<(u8, (f32, f32), Loud, String)>);
+
+/// Notes each loud act sent: an event between two that its act is seen as, of a loud kind, with
+/// a spot. Run after the minds hear, it changes nothing of theirs.
+fn listen(
+    kinds: Res<EventKinds>,
+    affordances: Res<Affordances>,
+    mut happened: MessageReader<Happened>,
+    mut loud: ResMut<LoudActs>,
+) {
+    for event in happened.read() {
+        let (Some(kind), Some(spot), Some(_)) = (event.kind, event.spot, event.apart[0]) else {
+            continue;
+        };
+        let Some(carries) = kinds.get(kind).and_then(|listed| listed.loud) else {
+            continue;
+        };
+        let action = affordances.all().iter().find(|affordance| {
+            affordance
+                .seen
+                .as_ref()
+                .and_then(|sight| sight.kind.as_ref())
+                .and_then(|named| named.kind)
+                == Some(kind)
+        });
+        if let Some(affordance) = action {
+            loud.0
+                .push((event.spot_map, spot, carries, affordance.action.clone()));
+        }
+    }
 }
 
 impl Village {
@@ -395,6 +454,11 @@ impl Village {
         // Living Minds' systems, one after another in the order each part's spec asks for.
         let mut schedule = Schedule::new();
         add_systems(&mut schedule);
+        // On the maps, what the player hears (map build 8).
+        if on_maps {
+            world.insert_resource(LoudActs::default());
+            schedule.add(listen.after("hear"));
+        }
         if let Err(problems) = schedule.build(&mut world) {
             panic!("the village's schedule doesn't build: {problems:?}");
         }
@@ -418,6 +482,7 @@ impl Village {
             ill_pace: people.ill,
             maps,
             player,
+            sounds: Vec::new(),
         }
     }
 
@@ -490,6 +555,7 @@ impl Village {
             .expect("the village's game time")
             .seconds = seconds;
         self.schedule.run(&mut self.world);
+        self.hear_as_the_player(seconds);
         for (villager, last) in self.villagers.iter().zip(&mut self.last_regions) {
             let Some(now) = self.world.get::<Whereabouts>(villager.entity) else {
                 continue;
@@ -499,6 +565,85 @@ impl Village {
                 self.arrivals[usize::from(now.0.0)] += 1;
             }
         }
+    }
+
+    /// The loud acts the player heard in the last [`SOUND_SECONDS`], oldest first. None for the
+    /// plan village.
+    pub fn sounds(&self) -> &[Sound] {
+        &self.sounds
+    }
+
+    /// Hears the step's loud acts from where the player stands, and lets go of those heard
+    /// [`SOUND_SECONDS`] ago or more.
+    fn hear_as_the_player(&mut self, now: f64) {
+        self.sounds
+            .retain(|sound| now - sound.seconds < SOUND_SECONDS);
+        let Some(loud) = self.world.resource_mut::<LoudActs>() else {
+            return;
+        };
+        let sent = std::mem::take(&mut loud.0);
+        for (map, spot, carries, action) in sent {
+            if let Some((on, at)) = self.heard_from(map, spot, carries) {
+                self.sounds.push(Sound {
+                    map: on,
+                    at,
+                    action,
+                    seconds: now,
+                });
+            }
+        }
+    }
+
+    /// Where on the player's map a loud thing at `spot` on `map` is heard from, if the player
+    /// hears it: by the minds' rule (`engine_minds::events::hear`), within its reach in the open
+    /// and its reach through walls when something is between, or through the door between two
+    /// maps. Heard behind a building's walls, it is heard from the building's doorway.
+    fn heard_from(&self, map: u8, spot: (f32, f32), carries: Loud) -> Option<(u8, (f32, f32))> {
+        let standing = self.world.get::<Standing>(self.player)?;
+        let census = self.world.resource::<Census>()?;
+        let here = standing.map();
+        if map != here {
+            let (far, clear) = census.heard_through(standing, (map, spot))?;
+            let reach = if clear {
+                carries.tiles
+            } else {
+                carries.through_walls
+            };
+            return (far <= reach)
+                .then(|| census.doorway(here, map))
+                .flatten()
+                .map(|door| (here, door));
+        }
+        let ground = census.ground_of(here)?;
+        let at = standing.at();
+        let (across, down) = (spot.0 - at.0, spot.1 - at.1);
+        let far = (across * across + down * down).sqrt();
+        let clear = ground.clear_between(at, spot);
+        let reach = if clear {
+            carries.tiles
+        } else {
+            carries.through_walls
+        };
+        if far > reach {
+            return None;
+        }
+        if clear {
+            return Some((here, spot));
+        }
+        let cell = (spot.0.floor() as i64, spot.1.floor() as i64);
+        let doorway = self.maps.get(usize::from(here)).and_then(|(_, map)| {
+            map.things()
+                .iter()
+                .filter(|thing| thing.inside.is_some() && thing.inside_map.is_none())
+                .find(|thing| {
+                    cell.0 >= i64::from(thing.at.0)
+                        && cell.1 >= i64::from(thing.at.1)
+                        && cell.0 < i64::from(thing.at.0 + thing.size.0)
+                        && cell.1 < i64::from(thing.at.1 + thing.size.1)
+                })
+                .and_then(doorway_of)
+        });
+        Some((here, doorway.unwrap_or(spot)))
     }
 
     /// A wolf attack at the mill, witnessed on the next step.
@@ -659,4 +804,17 @@ impl Village {
         }
         summary
     }
+}
+
+/// The middle of a building's doorway, in tiles: its door cell's middle, half a tile out through
+/// the door.
+fn doorway_of(building: &engine_map::Thing) -> Option<(f32, f32)> {
+    let (x, y) = building.door_cell()?;
+    let out = match building.inside?.side {
+        engine_map::Side::North => (0.0, -0.5),
+        engine_map::Side::South => (0.0, 0.5),
+        engine_map::Side::West => (-0.5, 0.0),
+        engine_map::Side::East => (0.5, 0.0),
+    };
+    Some((x as f32 + 0.5 + out.0, y as f32 + 0.5 + out.1))
 }

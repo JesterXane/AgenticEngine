@@ -723,3 +723,67 @@ fn a_small_buildings_roof_lifts_while_its_door_is_open() {
     assert_eq!(on_layer(&scene, ROOFS_LAYER).len(), roofs);
     assert!(!shown(&scene), "hidden again with the door shut");
 }
+
+// --- the sound mark (decided Nov 17, "A sound mark at the door") ---
+
+use minds_village::map_view::{SOUND_EDGE_LAYER, SOUND_LAYER};
+use minds_village::sim::{SOUND_SECONDS, Sound};
+
+/// A loud act the player heard is a ring in the act's colour where it is heard from, over a dark
+/// edge, growing and fading over its two seconds; one heard on another map isn't drawn, nor one
+/// no longer kept.
+#[test]
+fn a_sound_heard_is_a_ring_where_it_is_heard_from() {
+    let (village, mut scene, mut view) = drawn();
+    assert!(on_layer(&scene, SOUND_LAYER).is_empty());
+    let player = player_standing(&village).at();
+    let at = (player.0 + 1.5, player.1 - 1.0);
+    let sounds = [
+        Sound {
+            map: 0,
+            at,
+            action: "quarrel".into(),
+            seconds: 0.0,
+        },
+        Sound {
+            map: 1,
+            at,
+            action: "quarrel".into(),
+            seconds: 0.0,
+        },
+    ];
+    let heard = |seconds: f64, view: &mut MapView, scene: &mut Scene| {
+        view.sync(
+            &village,
+            scene,
+            seconds,
+            &Marks {
+                sounds: &sounds,
+                ..Marks::default()
+            },
+        );
+    };
+    heard(0.2, &mut view, &mut scene);
+    let rings = on_layer(&scene, SOUND_LAYER);
+    let edges = on_layer(&scene, SOUND_EDGE_LAYER);
+    assert_eq!((rings.len(), edges.len()), (1, 1));
+    let tile = f64::from(village_map(&village).tile());
+    let place = (f64::from(at.0) * tile, f64::from(at.1) * tile);
+    assert_eq!(origin(&rings[0]), place);
+    assert_eq!(origin(&edges[0]), place);
+    let early = sprite_of(&rings[0]);
+    let colour = act_color(ActKind::Quarrel);
+    assert_eq!(
+        (early.tint.r, early.tint.g, early.tint.b),
+        (colour.r, colour.g, colour.b)
+    );
+    assert_eq!(sprite_of(&edges[0]).tint.r, casing_color().r);
+    heard(SOUND_SECONDS - 0.2, &mut view, &mut scene);
+    let late = sprite_of(&on_layer(&scene, SOUND_LAYER)[0]);
+    assert!(late.size.0 > early.size.0, "it grows");
+    assert!(late.tint.a < early.tint.a, "it fades");
+    // Kept no longer: no ring.
+    view.sync(&village, &mut scene, SOUND_SECONDS + 0.2, &Marks::default());
+    assert!(on_layer(&scene, SOUND_LAYER).is_empty());
+    assert!(on_layer(&scene, SOUND_EDGE_LAYER).is_empty());
+}

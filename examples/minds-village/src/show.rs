@@ -1009,6 +1009,7 @@ impl Showcase {
             acts: &acts,
             open: self.open,
             heat: &heat,
+            sounds: self.village.sounds(),
         };
         map.sync(
             &self.village,
