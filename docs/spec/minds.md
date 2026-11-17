@@ -2768,6 +2768,14 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/tile_art.rs` 1 more (6): only water takes the water blues, and the committed floor holds none of them (written before the sheets were made again; not seen failing, as the sheets were remade in the same step); the palette test counts 22. `tests/map_view.rs` 1 more (21): every ground on the five maps has its art, water and the ford four frames; two tests that read a ground's plain colour now read its pieces (the cell under the player, the inn's own grounds). All minds-village tests pass but the long script test, run in a separate worktree at HEAD with these files: the shared folder's `engine-physics` was mid-change by another session and didn't build.
 
+## The walkable village, map build 7, third part: four variants a ground
+
+**Decided** Nov 17 (`DECISIONS.md`, "the grounds' repeat": "Variants scattered"). A ground's sheet holds four variants, each cut from its own part of the kept master (`tile_art::VARIANT_CORNERS`: the middle half, then crops from (96, 96), (416, 96) and (96, 416), clear of the edges a generated texture darkens; mine), row `variant × frames + frame`. The map view gives each ground its 64 pieces (256 texture numbers a ground), and the engine's tile layer picks a cell's set by its place (`docs/spec/render.md`, "Variants").
+
+**Seen:** the grass's regular pattern is broken up. The plank and board grounds vary, but each tile's edges still show where crops that aren't seamless meet.
+
+**Tests:** `tests/tile_art.rs`: a sheet holds four variants, each different; `tests/map_view.rs` 1 more (22): the grass in view mixes at least three of its variants; the piece lookups take a variant. All minds-village tests pass but the long script test, in the worktree at HEAD with these files.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

@@ -4,7 +4,9 @@
 
 use engine_render::image::Image;
 use engine_render::tiles::{EAST, NORTH, SOUTH, WEST};
-use minds_village::tile_art::{CROP_CELL, FRAMES_MOVING, Palette, TILE, cut, ground_sheet, reduce};
+use minds_village::tile_art::{
+    CROP_CELL, FRAMES_MOVING, Palette, TILE, VARIANTS, cut, ground_sheet, reduce,
+};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -103,17 +105,19 @@ fn a_stopped_side_is_cut_raggedly_with_a_darker_rim() {
 }
 
 /// A ground's sheet: its 16 pieces side by side in the tile layer's order of which sides
-/// continue, one row a frame; still grounds one row, water and the ford four.
+/// continue, a row a frame of each of its four variants (decided Nov 17, "Variants scattered"):
+/// row `variant × frames + frame`; still grounds a row a variant, water and the ford four.
 #[test]
 fn a_grounds_sheet_holds_its_sixteen_pieces_a_row_a_frame() {
     let palette = palette();
     let master =
         Image::decode_png(include_bytes!("../art/masters/tile/ground-grass-1.png")).unwrap();
     let still = ground_sheet(&master, &palette, 1);
-    assert_eq!(still.size(), (TILE * 16, TILE));
+    assert_eq!(VARIANTS, 4);
+    assert_eq!(still.size(), (TILE * 16, TILE * VARIANTS));
     let moving = ground_sheet(&master, &palette, FRAMES_MOVING);
     assert_eq!(FRAMES_MOVING, 4);
-    assert_eq!(moving.size(), (TILE * 16, TILE * 4));
+    assert_eq!(moving.size(), (TILE * 16, TILE * 4 * VARIANTS));
     // Piece 15 (every side continues) is whole; piece 0 is cut on every side.
     let alpha =
         |sheet: &Image, x: u32, y: u32| sheet.rgba()[((y * sheet.size().0 + x) * 4 + 3) as usize];
@@ -136,6 +140,16 @@ fn a_grounds_sheet_holds_its_sixteen_pieces_a_row_a_frame() {
             .to_vec()
     };
     assert_ne!(row(&moving, 0), row(&moving, 1));
+    // The variants differ: each is cut from its own part of the master.
+    for one in 0..VARIANTS {
+        for other in one + 1..VARIANTS {
+            assert_ne!(
+                row(&still, one),
+                row(&still, other),
+                "variants {one} and {other}"
+            );
+        }
+    }
 }
 
 /// The grass sheet the map draws is what the code makes from the owner's keep, byte for byte.

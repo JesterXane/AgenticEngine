@@ -150,8 +150,16 @@ fn the_ground_is_drawn_in_its_colours_near_the_view() {
     let Visual::Sprite(sprite) = &under.visual else {
         panic!("a tile is a sprite");
     };
-    let pieces: Vec<_> = (0..16)
-        .filter_map(|piece| minds_village::map_view::ground_tile_texture(&ground.name, 0, piece))
+    // Any of its variants' pieces (decided Nov 17, "Variants scattered").
+    let pieces: Vec<_> = (0..64u8)
+        .filter_map(|at| {
+            minds_village::map_view::ground_tile_texture(
+                &ground.name,
+                u32::from(at / 16),
+                0,
+                at % 16,
+            )
+        })
         .collect();
     assert!(pieces.contains(&sprite.texture), "{}", ground.name);
 }
@@ -266,9 +274,15 @@ fn inside_a_big_building_the_view_shows_its_own_map() {
         .grounds()
         .iter()
         .flat_map(|ground| {
-            (0..4).flat_map(move |frame| {
+            (0..16).flat_map(move |at| {
+                let (variant, frame) = (at / 4, at % 4);
                 (0..16).filter_map(move |piece| {
-                    minds_village::map_view::ground_tile_texture(&ground.name, frame, piece)
+                    minds_village::map_view::ground_tile_texture(
+                        &ground.name,
+                        variant,
+                        frame,
+                        piece,
+                    )
                 })
             })
         })
@@ -864,7 +878,7 @@ fn a_ground_with_a_sheet_is_drawn_from_its_pieces() {
     // Grass is still: 16 pieces, one frame each, 32 pixels square.
     let grass: Vec<u32> = (0..16)
         .map(|piece| {
-            ground_tile_texture("grass", 0, piece)
+            ground_tile_texture("grass", 0, 0, piece)
                 .expect("grass has a sheet")
                 .0
         })
@@ -883,7 +897,7 @@ fn a_ground_with_a_sheet_is_drawn_from_its_pieces() {
             row
         );
     }
-    assert_eq!(ground_tile_texture("lava", 0, 0), None);
+    assert_eq!(ground_tile_texture("lava", 0, 0, 0), None);
     // The village's grass cells are drawn from those pieces, with the player standing on grass.
     let (mut village, mut scene, mut view) = drawn();
     let map = village_map(&village).clone();
@@ -931,20 +945,49 @@ fn every_ground_has_its_pixel_art() {
     for (name, map) in village.maps() {
         for ground in map.grounds() {
             assert!(
-                ground_tile_texture(&ground.name, 0, 15).is_some(),
+                ground_tile_texture(&ground.name, 0, 0, 15).is_some(),
                 "{name}: {} has no sheet",
                 ground.name
             );
             let moving = matches!(ground.name.as_str(), "water" | "ford");
             assert_eq!(
-                ground_tile_texture(&ground.name, 3, 15).is_some()
+                ground_tile_texture(&ground.name, 0, 3, 15).is_some()
                     && minds_village::map_view::ground_tile_images()
                         .iter()
-                        .any(|(id, _)| Some(*id) == ground_tile_texture(&ground.name, 3, 15)),
+                        .any(|(id, _)| Some(*id) == ground_tile_texture(&ground.name, 0, 3, 15)),
                 moving,
                 "{}",
                 ground.name
             );
         }
     }
+}
+
+/// The grass in view is drawn from more than one of its four variants, so its repeat is broken
+/// up (decided Nov 17, "Variants scattered").
+#[test]
+fn the_grass_in_view_mixes_its_variants() {
+    use minds_village::map_view::ground_tile_texture;
+    let (mut village, mut scene, mut view) = drawn();
+    let player = village.player();
+    village
+        .world_mut()
+        .get_mut::<Standing>(player)
+        .unwrap()
+        .stand((122.5, 72.5));
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
+    let mut used = std::collections::BTreeSet::new();
+    for item in on_layer(&scene, GROUND_LAYER) {
+        let Visual::Sprite(sprite) = &item.visual else {
+            continue;
+        };
+        for variant in 0..4 {
+            if (0..16).any(|piece| {
+                ground_tile_texture("grass", variant, 0, piece) == Some(sprite.texture)
+            }) {
+                used.insert(variant);
+            }
+        }
+    }
+    assert!(used.len() >= 3, "{used:?}");
 }

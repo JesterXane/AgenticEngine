@@ -28,6 +28,14 @@ pub const CROP_CELL: u32 = 16;
 /// Where in the master the tile is cut from: the middle half, clear of its edges.
 pub const CROP_CORNER: (u32, u32) = (256, 256);
 
+/// A ground's variants, each cut from its own part of the master (decided Nov 17, "Variants
+/// scattered"): the middle half first, then three crops toward the corners, clear of the edges a
+/// generated texture darkens (mine).
+pub const VARIANTS: u32 = 4;
+
+/// Where in the master each variant's tile is cut from.
+pub const VARIANT_CORNERS: [(u32, u32); 4] = [CROP_CORNER, (96, 96), (416, 96), (96, 416)];
+
 /// Frames of a moving ground (decided Nov 17, "A short loop").
 pub const FRAMES_MOVING: u32 = 4;
 
@@ -221,13 +229,16 @@ pub fn cut(tile: &[usize], continues: u8, palette: &Palette) -> Vec<Option<usize
     piece
 }
 
-/// A ground's sheet: its 16 pieces side by side, in order of the sides that continue, one row a
-/// frame; `frames` 1 for a still ground, [`FRAMES_MOVING`] for water.
+/// A ground's sheet: its 16 pieces side by side, in order of the sides that continue, a row a
+/// frame of each of its [`VARIANTS`], row `variant × frames + frame`; `frames` 1 for a still
+/// ground, [`FRAMES_MOVING`] for water.
 pub fn ground_sheet(master: &Image, palette: &Palette, frames: u32) -> Image {
     let width = TILE * 16;
-    let mut rgba = vec![0u8; (width * TILE * frames * 4) as usize];
-    for frame in 0..frames {
-        let corner = (CROP_CORNER.0 + frame * DRIFT * CROP_CELL, CROP_CORNER.1);
+    let mut rgba = vec![0u8; (width * TILE * frames * VARIANTS * 4) as usize];
+    for row in 0..frames * VARIANTS {
+        let (variant, frame) = (row / frames, row % frames);
+        let start = VARIANT_CORNERS[variant as usize];
+        let corner = (start.0 + frame * DRIFT * CROP_CELL, start.1);
         let tile = reduce(master, corner, palette);
         for sides in 0..16u8 {
             let piece = cut(&tile, sides, palette);
@@ -237,12 +248,13 @@ pub fn ground_sheet(master: &Image, palette: &Palette, frames: u32) -> Image {
                         continue;
                     };
                     let [r, g, b] = palette.rgb(colour);
-                    let (px, py) = (u32::from(sides) * TILE + x, frame * TILE + y);
+                    let (px, py) = (u32::from(sides) * TILE + x, row * TILE + y);
                     let at = ((py * width + px) * 4) as usize;
                     rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
                 }
             }
         }
     }
-    Image::new((width, TILE * frames), rgba).expect("the sheet's size matches its pixels")
+    Image::new((width, TILE * frames * VARIANTS), rgba)
+        .expect("the sheet's size matches its pixels")
 }

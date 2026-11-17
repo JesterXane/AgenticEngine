@@ -175,8 +175,8 @@ pub fn swatch_images() -> Vec<(TextureId, Image)> {
         .collect()
 }
 
-/// The first texture of the grounds' pixel-art pieces (map build 7): a ground's sheet takes 64
-/// numbers, frame by frame, 16 pieces a frame.
+/// The first texture of the grounds' pixel-art pieces (map build 7): a ground's sheet takes 256
+/// numbers, 64 a variant, 16 a frame.
 pub const FIRST_GROUND_TILE: u32 = 300;
 
 /// How long a moving ground shows each frame, in game seconds (mine).
@@ -199,20 +199,26 @@ const GROUND_SHEETS: [(&str, &[u8]); 12] = [
     ("earth", include_bytes!("../assets/tiles/earth.png")),
 ];
 
-/// The texture of a ground's piece `piece` (by which sides continue) in frame `frame`, if the
-/// ground has a sheet with that frame.
-pub fn ground_tile_texture(ground: &str, frame: u32, piece: u8) -> Option<TextureId> {
+/// The texture of a ground's piece `piece` (by which sides continue) of variant `variant` in
+/// frame `frame`, if the ground has a sheet.
+pub fn ground_tile_texture(ground: &str, variant: u32, frame: u32, piece: u8) -> Option<TextureId> {
     let index = GROUND_SHEETS.iter().position(|(name, _)| *name == ground)?;
-    (frame < 4 && piece < 16)
-        .then(|| TextureId(FIRST_GROUND_TILE + index as u32 * 64 + frame * 16 + u32::from(piece)))
+    (variant < VARIANTS && frame < 4 && piece < 16).then(|| {
+        TextureId(
+            FIRST_GROUND_TILE + index as u32 * 256 + variant * 64 + frame * 16 + u32::from(piece),
+        )
+    })
 }
 
-/// How many frames a ground's sheet holds; none for a ground without one.
+/// A ground's variants (decided Nov 17, "Variants scattered").
+const VARIANTS: u32 = crate::tile_art::VARIANTS;
+
+/// How many frames a ground's sheet holds a variant; none for a ground without one.
 fn ground_frames(ground: &str) -> Option<u32> {
     let (_, bytes) = GROUND_SHEETS.iter().find(|(name, _)| *name == ground)?;
     Image::decode_png(bytes)
         .ok()
-        .map(|sheet| sheet.size().1 / TILE_PIXELS)
+        .map(|sheet| sheet.size().1 / TILE_PIXELS / VARIANTS)
 }
 
 /// A ground tile's side in art pixels, as the sheets are cut.
@@ -224,17 +230,20 @@ pub fn ground_tile_images() -> Vec<(TextureId, Image)> {
     for (ground, bytes) in GROUND_SHEETS {
         let sheet = Image::decode_png(bytes).expect("a ground's sheet is a PNG");
         let (width, height) = sheet.size();
-        for frame in 0..height / TILE_PIXELS {
+        let frames = height / TILE_PIXELS / VARIANTS;
+        for sheet_row in 0..height / TILE_PIXELS {
+            let (variant, frame) = (sheet_row / frames, sheet_row % frames);
             for piece in 0..16u8 {
                 let mut rgba = Vec::with_capacity((TILE_PIXELS * TILE_PIXELS * 4) as usize);
                 for y in 0..TILE_PIXELS {
-                    let row = frame * TILE_PIXELS + y;
+                    let row = sheet_row * TILE_PIXELS + y;
                     let from = ((row * width + u32::from(piece) * TILE_PIXELS) * 4) as usize;
                     rgba.extend_from_slice(&sheet.rgba()[from..from + (TILE_PIXELS * 4) as usize]);
                 }
                 let image =
                     Image::new((TILE_PIXELS, TILE_PIXELS), rgba).expect("a piece has its pixels");
-                let id = ground_tile_texture(ground, frame, piece).expect("a sheet's piece");
+                let id =
+                    ground_tile_texture(ground, variant, frame, piece).expect("a sheet's piece");
                 images.push((id, image));
             }
         }
@@ -869,12 +878,19 @@ fn draw_map(
             if let Some(frames) = ground_frames(&ground.name) {
                 return TileKind {
                     rank: ground.rank,
-                    pieces: (0..16u8)
-                        .map(|piece| TileArt {
+                    // Its variants' pieces, set by set (decided Nov 17, "Variants scattered").
+                    pieces: (0..VARIANTS * 16)
+                        .map(|at| (at / 16, (at % 16) as u8))
+                        .map(|(variant, piece)| TileArt {
                             frames: (0..frames)
                                 .map(|frame| FrameImage {
-                                    texture: ground_tile_texture(&ground.name, frame, piece)
-                                        .expect("a sheet's piece"),
+                                    texture: ground_tile_texture(
+                                        &ground.name,
+                                        variant,
+                                        frame,
+                                        piece,
+                                    )
+                                    .expect("a sheet's piece"),
                                     texels: (f64::from(TILE_PIXELS), f64::from(TILE_PIXELS)),
                                     size: (tile, tile),
                                     anchor: (0.0, 0.0),
