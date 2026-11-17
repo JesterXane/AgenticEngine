@@ -74,6 +74,12 @@ Decided Nov 17 (`DECISIONS.md`, "Track B beside lanternfold's ECS port" and "Tra
 
 Tests: `tests/runtime_solids.rs` (an added box found and a removed one not; a disabled box keeping its handle; a moved box found only where it is; handles for `new`'s boxes; lowest-slot reuse with a new generation; a stale handle panicking in debug builds; a box far outside the grid and in empty solids; only live, enabled boxes listed; 2,000 seeded edits answering 20 probes' queries and actor moves as a full rebuild over the same boxes, every 25 edits; the same edits giving the same ids), and `engine/glue/tests/debug_view.rs` (removed and disabled boxes not drawn).
 
+## Runtime tiles (track B1b)
+
+Decided Nov 17 (`DECISIONS.md`, "Track B beside lanternfold's ECS port": boxes and tiles change at run time, ground lines stay fixed). `Solids::set_tile(col, row, solid)` and `Solids::set_slope_tile(col, row, slope)` change the tile map in place, as `TileMap::set` and `set_slope` do (a tile set solid or empty stops being a slope tile). The tile map has no grid (tiles are found by column and row), so nothing else is rebuilt, and `tiles()` and the debug overlay see the change at once. **The builder's own (not asked):** setting a tile outside the map panics, as `TileMap::set` does, and so does setting a tile in solids built without a tile map.
+
+Tests: `tests/runtime_tiles.rs` (a tile set blocking and cleared letting through; a 1-in-2 slope set at run time walked up onto the tiles; a tile outside the map and solids without a map as errors; 500 seeded edits answering queries and walks as solids built with the edited map, every 10 edits).
+
 ## M9: projectiles and hit tests
 
 Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception.md` (X-Q1, X-Q2, M9-Q1 to Q12).

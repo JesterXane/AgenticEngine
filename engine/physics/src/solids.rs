@@ -562,6 +562,25 @@ impl Solids {
         })
     }
 
+    /// Sets one tile of the tile map solid or empty while the game runs (track B1b), as
+    /// [`TileMap::set`] does: a slope tile there stops being one. Panics outside the map, or if
+    /// these solids have no tile map.
+    pub fn set_tile(&mut self, col: i32, row: i32, solid: bool) {
+        self.tile_map_mut().set(col, row, solid);
+    }
+
+    /// Makes one tile of the tile map a slope tile while the game runs (track B1b), as
+    /// [`TileMap::set_slope`] does. Panics outside the map, or if these solids have no tile map.
+    pub fn set_slope_tile(&mut self, col: i32, row: i32, slope: SlopeTile) {
+        self.tile_map_mut().set_slope(col, row, slope);
+    }
+
+    fn tile_map_mut(&mut self) -> &mut TileMap {
+        self.tiles
+            .as_mut()
+            .expect("these solids have no tile map to set tiles in")
+    }
+
     /// The boxes that block: live and enabled, by slot, in slot order.
     pub fn live_boxes(&self) -> impl Iterator<Item = (SolidId, &SolidBox)> {
         self.gridded().map(|(i, b)| (SolidId(i), b))
