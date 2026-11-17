@@ -2,8 +2,9 @@
 //! walk the player, a click walks it or opens a villager's mind, E opens or shuts a door, Tab
 //! shows the plan, and the buttons take a click or a tap.
 //!
-//! With a stage to stop at ([`VillageGame::scripted`]; `?stage=<n>` in a page's address) the
-//! game plays the showcase's script to that stage by itself, many steps a frame, and holds
+//! With a stage to stop at ([`VillageGame::scripted_on_map`], `?map_stage=<n>` in a page's
+//! address, for the map's script; [`VillageGame::scripted`], `?stage=<n>`, for the plan's) the
+//! game plays that script to that stage by itself, many steps a frame, and holds
 //! there with live input ignored. The web stills are taken that way, so they show the moments
 //! the native stills do.
 
@@ -14,6 +15,7 @@ use engine_render::color::Color;
 use engine_render::gpu::Target;
 use engine_render::scene::Scene;
 
+use crate::map_script::{self, MAP_STAGES};
 use crate::plan::VIEWPORT;
 use crate::script::{STAGES, pass_start, perform};
 use crate::show::{Action, CLEAR, Showcase, Texts, bind_map_keys, load};
@@ -37,6 +39,8 @@ struct Script {
     left: u64,
     /// Whether the picture was settled once the script was done.
     settled: bool,
+    /// The map's script, with its part within the stage and the keys it holds, or the plan's.
+    on_map: Option<(usize, ActionMap<Action>)>,
 }
 
 /// The steps the page's game has run, for the driver that takes the web stills.
@@ -74,9 +78,28 @@ impl VillageGame {
                 begun: false,
                 left: 0,
                 settled: false,
+                on_map: None,
             }),
-            // The script is the plan's, until the map's new one replaces it.
+            // The plan's script, until it is retired.
             showcase: Showcase::new(seed),
+            waiting: Vec::new(),
+        }
+    }
+
+    /// A game that plays the map's script (the walkable village, map build 8) to its stage
+    /// `stages` on the village's maps and then holds: `scripted_on_map(seed, 3)` ends where the
+    /// map's third still is taken. More stages than the script has is its last.
+    pub fn scripted_on_map(seed: u64, stages: usize) -> VillageGame {
+        VillageGame {
+            script: Some(Script {
+                stages: stages.min(MAP_STAGES.len()),
+                stage: 0,
+                begun: false,
+                left: 0,
+                settled: false,
+                on_map: Some((0, map_script::keys())),
+            }),
+            showcase: Showcase::on_maps(seed),
             waiting: Vec::new(),
         }
     }
@@ -104,6 +127,35 @@ impl VillageGame {
             return;
         };
         let mut budget = BURST;
+        // The map's script: each stage's parts in turn, each its acts and then its steps, with
+        // the keys it holds.
+        if let Some((part, keys)) = &mut script.on_map {
+            while budget > 0 && script.stage < script.stages {
+                let parts = MAP_STAGES[script.stage].parts;
+                let Some(now) = parts.get(*part) else {
+                    script.stage += 1;
+                    *part = 0;
+                    continue;
+                };
+                if !script.begun {
+                    for &act in now.acts {
+                        map_script::perform(&mut self.showcase, keys, act);
+                    }
+                    script.begun = true;
+                    script.left = now.steps;
+                }
+                let run = budget.min(script.left);
+                for _ in 0..run {
+                    self.showcase.step(&keys.take_step());
+                }
+                script.left -= run;
+                budget -= run;
+                if script.left == 0 {
+                    *part += 1;
+                    script.begun = false;
+                }
+            }
+        }
         while budget > 0 && script.stage < script.stages {
             let stage = &STAGES[script.stage];
             if !script.begun {
@@ -230,24 +282,27 @@ impl Game for VillageGame {
 }
 
 /// The web build's entry point: runs the showcase in a canvas appended to the page. With
-/// `?stage=<n>` in the page's address it plays the script's first `n` stages and holds there, for
-/// the web stills.
+/// `?map_stage=<n>` in the page's address it plays the map's script's first `n` stages and holds
+/// there, for the web stills, and with `?stage=<n>` the plan's.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     engine_host::web_threads::install();
-    let stage = web_sys::window()
+    let query = web_sys::window()
         .and_then(|window| window.location().search().ok())
-        .and_then(|query| {
-            query
-                .trim_start_matches('?')
-                .split('&')
-                .find_map(|pair| pair.strip_prefix("stage="))
-                .and_then(|number| number.parse::<usize>().ok())
-        });
-    let game = match stage {
-        Some(stages) => VillageGame::scripted(SEED, stages),
-        None => VillageGame::default(),
+        .unwrap_or_default();
+    let number = |key: &str| {
+        query
+            .trim_start_matches('?')
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(key))
+            .and_then(|number| number.parse::<usize>().ok())
+    };
+    // The map's script with `?map_stage=<n>` (map build 8), the plan's with `?stage=<n>`.
+    let game = match (number("map_stage="), number("stage=")) {
+        (Some(stages), _) => VillageGame::scripted_on_map(SEED, stages),
+        (None, Some(stages)) => VillageGame::scripted(SEED, stages),
+        (None, None) => VillageGame::default(),
     };
     if let Err(error) = engine_host::run(game) {
         web_sys::console::error_1(&error.into());

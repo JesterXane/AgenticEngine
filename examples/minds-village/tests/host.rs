@@ -186,3 +186,47 @@ fn a_held_game_draws_its_buttons_whenever_it_was_first_drawn() {
     early.draw(0.7, &viewport);
     assert_eq!(screen(&early, 0.0), wanted);
 }
+
+// --- the map's script (map build 8, "A new script on the map") ---
+
+/// A game scripted on the map reaches exactly what playing the map's script reaches, its parts
+/// and their keys included, and holds there: the web stills are taken that way.
+#[test]
+fn a_game_scripted_on_the_map_plays_its_script_and_holds() {
+    use engine_minds::standing::Standing;
+    use minds_village::map_script::{self, MAP_STAGES};
+    let standing = |showcase: &Showcase| {
+        *showcase
+            .village()
+            .world()
+            .get::<Standing>(showcase.village().player())
+            .unwrap()
+    };
+    for stage in [2, 4] {
+        let mut game = VillageGame::scripted_on_map(SEED, stage);
+        assert_eq!(game.stage(), Some(stage));
+        run_until_held(&mut game);
+        let mut played = Showcase::on_maps(SEED);
+        let mut keys = map_script::keys();
+        for index in 0..stage {
+            map_script::play_to(&mut played, &mut keys, index);
+        }
+        assert!(game.showcase().showing_map());
+        assert_eq!(game.steps_run(), played.village().steps(), "stage {stage}");
+        assert_eq!(
+            standing(game.showcase()),
+            standing(&played),
+            "stage {stage}"
+        );
+        assert_eq!(game.showcase().opened(), played.opened(), "stage {stage}");
+        let nothing = ActionMap::<Action>::new().take_step();
+        for _ in 0..5 {
+            game.step(&nothing);
+        }
+        assert_eq!(game.steps_run(), played.village().steps());
+    }
+    assert_eq!(
+        VillageGame::scripted_on_map(SEED, 99).stage(),
+        Some(MAP_STAGES.len())
+    );
+}

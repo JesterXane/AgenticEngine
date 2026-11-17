@@ -2722,6 +2722,17 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/maps.rs` 1 more (14), seen failing first: in, walking west along the inn's front, facing north into the room; out, walking east along the room's south wall, facing south. All engine-minds (858), engine-minds-harness and minds-village tests pass.
 
+## The walkable village, map build 8, nineteenth part: the map's stills script
+
+**Decided** Nov 16 ("A new script on the map") and Nov 17 (the doorway still at the inn; "Any quarrel heard out of sight"). How is mine.
+
+- **`map_script.rs`:** `MAP_STAGES`, eight stills of one pass over seed 1's village on its maps, each reached by `Part`s of acts and then steps. The acts are a button, opening a villager by name, walking the player to a cell as a click does, E, Tab, and holding or letting go of a key (the arrows walk the player into a building's door and out of an inside). `play_to(showcase, keys, stage)` plays one stage with the keys the script holds (`keys()`, bound as the window binds them).
+- **The stills:** walking toward the inn (1:16); into the inn, once John has stopped idling on the cell in front of its door (2:17); Simon coming in through the door behind the player (2:36); Simon's mind opened, warming up at the hearth (2:37); the inn's door shut with E from outside (2:42); a quarrel inside the inn, Winifred's with Hester, heard three tiles out from its door, the ring on its doorstep (1:07:07); the village north of the market, Hester, Kit, Lettice and Thomas talking (1:09:54); and the plan by Tab.
+- **Found by scouting**, as the plan's were: every move of the player changes what the villagers do, so each moment was found by playing the script up to it with throwaway tests, and the steps are the counts that reach it. The village view is the seventh still, not the first: the first minute of the run had no more than two villagers in view on the way, and walking anywhere busier lost the quarrel of the sixth.
+- **`VillageGame::scripted_on_map(seed, stages)`** plays the map's script to a stage and holds, as `scripted` does the plan's; a page with `?map_stage=<n>` does the same. `minds-village-shots map [<folder>]` renders the eight stills, into `target/minds-village-map` by default. The plan's script and its seventeen stills stay as they were until it is retired.
+
+**Tests:** `tests/map_script.rs` (new, 1): the script played through, each still checked against what its caption says. Written after the scouting, against the script as found, and checked to pass. `tests/host.rs` 1 more (6): a game scripted on the map reaching what playing the script reaches at its second and fourth stills, and holding (it did not build before the code).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
