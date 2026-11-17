@@ -23,7 +23,7 @@ use crate::feelings::GameTime;
 use crate::geography::RegionId;
 use crate::places::Whereabouts;
 use crate::senses::Census;
-use crate::standing::{Ground, Standing};
+use crate::standing::{DoorOf, Ground, Standing};
 
 /// A walker's way on the current leg: the place it is walking to and the points it passes, from
 /// where it stood when it set off. A component, which minds on a map have; empty when not
@@ -162,11 +162,14 @@ type Walker<'a> = (
 /// `finish_on_time`, and **without tick rates**: where a walker stands is wanted every step. It
 /// needs the [`GameTime`] and [`Census`] resources, and reads where everyone stands from the census as
 /// [`take_census`](crate::senses::take_census) last took it: in `setup::add_systems`, a step before. In a world with no map it does nothing.
+///
+/// A door ([`DoorOf`]) stands in its doorway but takes no cell: walkers go through it.
 pub fn walk(
     time: Res<GameTime>,
     mut census: ResMut<Census>,
     affordances: Res<Affordances>,
     mut minds: Query<Walker<'_>>,
+    mut doors: Query<(Entity, &DoorOf)>,
 ) {
     // How long opening a door takes: the first act that opens one, or no time at all.
     let opening_seconds = affordances
@@ -187,11 +190,17 @@ pub fn walk(
     // The cells others stand on, and those walkers are bound for: no two stop on one cell, and
     // a way goes round those standing in it (decided Nov 15). Each mind is kept with its own, so
     // that it doesn't keep clear of itself.
+    // A door stands in its doorway and is no one in the way (a bug found Nov 17: with doors
+    // taking their cells, nobody went in or out of a house).
+    let mut door_entities: Vec<Entity> = Vec::new();
+    doors.for_each(|(entity, _)| door_entities.push(entity));
+    door_entities.sort_unstable();
     let cell = |spot: (f32, f32)| (spot.0.max(0.0) as u32, spot.1.max(0.0) as u32);
     // Kept by map: a cell on another map is no one's business here.
     let mut taken: Vec<(Entity, u8, (u32, u32))> = census_now
         .all()
         .iter()
+        .filter(|present| door_entities.binary_search(&present.entity).is_err())
         .filter_map(|present| {
             census_now
                 .standing_of(present.entity)

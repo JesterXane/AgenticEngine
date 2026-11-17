@@ -341,6 +341,44 @@ fn a_walker_opens_a_closed_door_on_its_way_and_takes_the_acts_time() {
     );
 }
 
+/// A door stands in its doorway as a thing, but doesn't take the cell from walkers: one goes in
+/// through it, and one inside comes out (a bug found scouting the map's stills, Nov 17: every
+/// house's door was spawned standing in its doorway, and walkers kept clear of the cell, so
+/// nobody went in or out of a house).
+#[test]
+fn a_door_standing_in_its_doorway_does_not_block_walkers() {
+    // In, through the closed door, with the door spawned.
+    let (mut world, mut schedule) = walking_world();
+    spawn_doors(&mut world, DOOR);
+    let going_in = walker(&mut world);
+    assert!(
+        arrival(&mut world, &mut schedule, going_in, 30.0).is_some(),
+        "it gets in past the door"
+    );
+    // Out, from inside the cottage to the yard.
+    let (mut world, mut schedule) = walking_world();
+    spawn_doors(&mut world, DOOR);
+    let entity = world.spawn((
+        Whereabouts(COTTAGE),
+        Standing::new((6.5, 4.5), (0.0, 1.0)),
+        Walking::default(),
+    ));
+    world.insert(
+        entity,
+        Intent::new(Doing::Going {
+            to: YARD,
+            next: YARD,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    );
+    assert!(
+        arrival(&mut world, &mut schedule, entity, 30.0).is_some(),
+        "it gets out past the door"
+    );
+    assert_eq!(world.get::<Whereabouts>(entity), Some(&Whereabouts(YARD)));
+}
+
 // --- warmth from shutting a door, only for one inside (map build 8; decided Nov 16, "Hearths,
 // and shutting from inside") ---
 

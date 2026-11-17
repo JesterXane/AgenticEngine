@@ -2696,6 +2696,14 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/map_show.rs` 4 more (14): the script walking the player as a click does, pressing E as the key does, pressing Tab as the key does (none built before the code), and every villager's panel ending on the screen on the map five game minutes in, and none with nobody open (Alice's ended at 1,162 before the bars were left out). `engine-minds-overlay`'s `tests/overlay.rs` 1 more: the bars left out and listed again (it did not build before the code).
 
+## The walkable village, map build 8, eighteenth part: a door doesn't block its doorway (a bug)
+
+**Found** Nov 17, scouting the map's stills: each house's and stall's door is a thing standing in its doorway (`spawn_doors`), and `walk` kept every cell the census has someone standing on, so no villager went in or out of a small building. Isabel, who starts in house_5, set off about every second for the whole run and never moved. **Fixed** (owner's answer: "Fix it first, then the stills"): `walk` leaves out every entity with a `DoorOf` from the cells others take. The test village of `tests/doors.rs` never spawned its door while walking, so nothing caught it.
+
+**Measured after** (a game hour at speed 8, release, seeds 1 to 3): talk 562 to 594, work 71 to 109, quarrels 6 to 11 (before, 473 to 652, 86 to 107, 14 to 23), warmth 0.38 to 0.40, indoors 7 to 9%; doors opened by the open act 1 or 2 times an hour (before, 4 to 76), walkers opening them on the way instead.
+
+**Tests:** `tests/doors.rs` 1 more (8), seen failing first: with the door spawned, a walker gets into the cottage through it and one inside gets out to the yard. All engine-minds (852), engine-minds-harness and minds-village tests pass; no golden moved.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
