@@ -258,3 +258,69 @@ pub fn ground_sheet(master: &Image, palette: &Palette, frames: u32) -> Image {
     Image::new((width, TILE * frames * VARIANTS), rgba)
         .expect("the sheet's size matches its pixels")
 }
+
+/// A roof's rim, in pixels: a shade darker round its footprint (decided Nov 17, "A texture per
+/// material"; the width mine).
+pub const ROOF_RIM: u32 = 2;
+
+/// A roof's ridge, in pixels: two shades darker through its middle along its length, across a
+/// roof as wide as it is tall (the width and the square's way mine).
+pub const ROOF_RIDGE: u32 = 2;
+
+/// A roof material's sheet: its keep's [`VARIANTS`] tiles side by side, cut where a ground's are.
+pub fn roof_sheet(master: &Image, palette: &Palette) -> Image {
+    let width = TILE * VARIANTS;
+    let mut rgba = vec![0u8; (width * TILE * 4) as usize];
+    for (variant, corner) in VARIANT_CORNERS.iter().enumerate() {
+        let tile = reduce(master, *corner, palette);
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let [r, g, b] = palette.rgb(tile[(y * TILE + x) as usize]);
+                let at = ((y * width + variant as u32 * TILE + x) * 4) as usize;
+                rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
+            }
+        }
+    }
+    Image::new((width, TILE), rgba).expect("the sheet's size matches its pixels")
+}
+
+/// A building's roof picture, `size` cells from `at`: each cell its material's tile of the variant
+/// its place picks ([`engine_render::tiles::variant`]), a [`ROOF_RIM`] round it a shade darker
+/// and a [`ROOF_RIDGE`] through its middle along its length two shades darker.
+pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32, u32)) -> Image {
+    let (sheet_width, _) = sheet.size();
+    let colours: Vec<usize> = sheet
+        .rgba()
+        .chunks(4)
+        .map(|pixel| palette.nearest([pixel[0], pixel[1], pixel[2]]))
+        .collect();
+    let (width, height) = (size.0 * TILE, size.1 * TILE);
+    let across = size.0 >= size.1;
+    let in_ridge = |along: u32, length: u32| {
+        along + ROOF_RIDGE / 2 >= length / 2 && along < length / 2 + ROOF_RIDGE / 2
+    };
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let variant = engine_render::tiles::variant(at.0 + x / TILE, at.1 + y / TILE, VARIANTS);
+            let colour = colours[(y % TILE * sheet_width + variant * TILE + x % TILE) as usize];
+            let rim =
+                x < ROOF_RIM || y < ROOF_RIM || x >= width - ROOF_RIM || y >= height - ROOF_RIM;
+            let ridge = if across {
+                in_ridge(y, height)
+            } else {
+                in_ridge(x, width)
+            };
+            let colour = if rim {
+                palette.darker(colour)
+            } else if ridge {
+                palette.darker(palette.darker(colour))
+            } else {
+                colour
+            };
+            let [r, g, b] = palette.rgb(colour);
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Image::new((width, height), rgba).expect("the picture's size matches its pixels")
+}

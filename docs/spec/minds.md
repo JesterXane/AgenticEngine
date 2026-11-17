@@ -2776,6 +2776,14 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/tile_art.rs`: a sheet holds four variants, each different; `tests/map_view.rs` 1 more (22): the grass in view mixes at least three of its variants; the piece lookups take a variant. All minds-village tests pass but the long script test, in the worktree at HEAD with these files.
 
+## The walkable village, map build 7, fourth part: roofs
+
+**Decided** Nov 17 (`DECISIONS.md`, "roofs, furniture and walls": "A texture per material"; "the roofs' keeps"). Three roof materials, each a generated texture kept by the owner: thatch on the houses, timber shingles on the four big buildings, striped canvas on the stalls (`map_view::roof_material`). Each keep is reduced to a sheet of four 32-pixel variant tiles, cut where a ground's are (`tile_art::roof_sheet`, `assets/tiles/roof-<material>.png`, made by `minds-village-tiles`). Each building gets its own roof picture, its footprint's size (`tile_art::roof_picture`, `map_view::roof_images`): each cell is the variant its place picks, as the grounds are, with a 2-pixel rim a shade darker all round and a 2-pixel ridge two shades darker through its middle along its length (across a roof as wide as it is tall). The rim's and ridge's widths and the square's way are mine. The roof is still one sprite a building, so it lifts as before.
+
+**Seen:** the thatch and shingles read as roofs; the canvas's stripes break at every cell edge where the variants meet, and the other two show faint seams there too (put to the owner).
+
+**Tests:** `tests/tile_art.rs` 2 more: a roof is its tiles with a darker rim and ridge (across a wide roof, down a tall one; every pixel a palette colour), and the committed roof sheets are made from the keeps. `tests/map_view.rs` 1 more: each building's roof is its own picture, its footprint's size, in its material (four shingle roofs, two canvas, the rest thatch).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

@@ -1,6 +1,7 @@
-//! Makes the walkable village's ground sheets from the owner's kept masters (map build 7):
-//! `cargo run -p minds-village --bin minds-village-tiles --release` writes `assets/tiles/<ground>.png`
-//! for each ground with a keep. `tests/tile_art.rs` checks each committed sheet is what this makes.
+//! Makes the walkable village's ground and roof sheets from the owner's kept masters (map build
+//! 7): `cargo run -p minds-village --bin minds-village-tiles --release` writes
+//! `assets/tiles/<ground>.png` for each ground with a keep and `assets/tiles/roof-<material>.png`
+//! for each roof material. `tests/tile_art.rs` checks each committed sheet is what this makes.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,7 +9,7 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
-    use minds_village::tile_art::{FRAMES_MOVING, ground_sheet, palette_for};
+    use minds_village::tile_art::{FRAMES_MOVING, ground_sheet, palette_for, roof_sheet};
     use std::path::Path;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -25,7 +26,21 @@ fn main() -> std::process::ExitCode {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
-            // A keep is `ground-<name>-<n>.png`.
+            // A roof's keep is `roof-<material>-<n>.png`, its sheet `roof-<material>.png`.
+            if let Some((material, _)) = name
+                .strip_prefix("roof-")
+                .and_then(|rest| rest.strip_suffix(".png"))
+                .and_then(|rest| rest.rsplit_once('-'))
+            {
+                let master = Image::decode_png(&std::fs::read(&path).map_err(|e| e.to_string())?)?;
+                let sheet = roof_sheet(&master, &palette_for(&bible, "roof")?);
+                let to = out.join(format!("roof-{material}.png"));
+                std::fs::write(&to, sheet.encode_png()?).map_err(|e| e.to_string())?;
+                println!("{} from {name}", to.display());
+                made += 1;
+                continue;
+            }
+            // A ground's keep is `ground-<name>-<n>.png`.
             let Some(ground) = name
                 .strip_prefix("ground-")
                 .and_then(|rest| rest.strip_suffix(".png"))

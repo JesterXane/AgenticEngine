@@ -991,3 +991,49 @@ fn the_grass_in_view_mixes_its_variants() {
     }
     assert!(used.len() >= 3, "{used:?}");
 }
+
+/// Each building's roof is drawn whole from its own picture, its footprint's size, made from its
+/// material's sheet: thatch on the houses, striped canvas on the stalls, timber shingles on the
+/// four big buildings (decided Nov 17, "A texture per material").
+#[test]
+fn each_roof_is_its_buildings_own_picture_in_its_material() {
+    use minds_village::map_view::{roof_images, roof_material, roof_texture};
+    let (village, scene, _) = drawn();
+    let map = village_map(&village);
+    let images: std::collections::HashMap<_, _> = roof_images().into_iter().collect();
+    let roofs = on_layer(&scene, ROOFS_LAYER);
+    let mut materials = std::collections::BTreeMap::new();
+    for (index, thing) in map.things().iter().enumerate() {
+        if thing.inside.is_none() {
+            continue;
+        }
+        let texture = roof_texture(0, index);
+        let image = images.get(&texture).expect("a roof picture");
+        assert_eq!(
+            image.size(),
+            (thing.size.0 * 32, thing.size.1 * 32),
+            "{}",
+            thing.name
+        );
+        assert!(
+            roofs.iter().any(|item| matches!(
+                &item.visual,
+                Visual::Sprite(sprite) if sprite.texture == texture
+            )),
+            "{}'s roof is drawn",
+            thing.name
+        );
+        let want = if thing.kind == "stall" {
+            "canvas"
+        } else if thing.inside_map.is_some() {
+            "shingles"
+        } else {
+            "thatch"
+        };
+        assert_eq!(roof_material(thing), want, "{}", thing.name);
+        *materials.entry(want).or_insert(0) += 1;
+    }
+    assert_eq!(materials.get("shingles"), Some(&4));
+    assert_eq!(materials.get("canvas"), Some(&2));
+    assert!(materials.get("thatch").copied().unwrap_or(0) > 4);
+}

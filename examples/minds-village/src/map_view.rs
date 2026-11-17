@@ -251,6 +251,86 @@ pub fn ground_tile_images() -> Vec<(TextureId, Image)> {
     images
 }
 
+/// The first texture of the buildings' roof pictures (map build 7): 256 numbers a map, one a
+/// thing on it, after the grounds' twelve sheets.
+pub const FIRST_ROOF: u32 = FIRST_GROUND_TILE + 12 * 256 + 28;
+
+/// Each roof material's sheet (decided Nov 17, "A texture per material").
+const ROOF_SHEETS: [(&str, &[u8]); 3] = [
+    ("thatch", include_bytes!("../assets/tiles/roof-thatch.png")),
+    (
+        "shingles",
+        include_bytes!("../assets/tiles/roof-shingles.png"),
+    ),
+    ("canvas", include_bytes!("../assets/tiles/roof-canvas.png")),
+];
+
+/// What a building's roof is made of: striped canvas on a stall, timber shingles on one of the
+/// four big buildings whose insides are maps of their own, thatch on a house.
+pub fn roof_material(thing: &engine_map::Thing) -> &'static str {
+    if thing.kind == "stall" {
+        "canvas"
+    } else if thing.inside_map.is_some() {
+        "shingles"
+    } else {
+        "thatch"
+    }
+}
+
+/// The texture of the roof of thing `thing` on the village's map `map` (by their places in their
+/// lists).
+pub fn roof_texture(map: usize, thing: usize) -> TextureId {
+    TextureId(FIRST_ROOF + map as u32 * 256 + thing as u32)
+}
+
+/// Every building's roof picture, made from its material's sheet, with its texture's number.
+pub fn roof_images() -> Vec<(TextureId, Image)> {
+    let palette = crate::tile_art::palette_for(include_str!("../art/bible.toml"), "roof")
+        .expect("the bible has a palette");
+    let sheets: Vec<(&str, Image)> = ROOF_SHEETS
+        .iter()
+        .map(|(name, bytes)| {
+            (
+                *name,
+                Image::decode_png(bytes).expect("a roof's sheet is a PNG"),
+            )
+        })
+        .collect();
+    let mut images = Vec::new();
+    for (map_index, (_, map)) in crate::sim::maps().iter().enumerate() {
+        for (index, thing) in map.things().iter().enumerate() {
+            if thing.inside.is_none() {
+                continue;
+            }
+            let material = roof_material(thing);
+            let (_, sheet) = sheets
+                .iter()
+                .find(|(name, _)| *name == material)
+                .expect("every material has a sheet");
+            let picture = crate::tile_art::roof_picture(sheet, &palette, thing.at, thing.size);
+            images.push((roof_texture(map_index, index), picture));
+        }
+    }
+    images
+}
+
+/// A building's roof: its picture across its footprint, `size` world units.
+fn roof_sprite(texture: TextureId, cells: (u32, u32), size: (f64, f64)) -> Visual {
+    let texels = crate::tile_art::TILE;
+    Visual::Sprite(Sprite {
+        texture,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: f64::from(cells.0 * texels),
+            height: f64::from(cells.1 * texels),
+        },
+        size,
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    })
+}
+
 /// The whole of a swatch's texture.
 const WHOLE: Rect = Rect {
     x: 0.0,
@@ -368,7 +448,8 @@ impl MapView {
         let maps = village
             .maps()
             .iter()
-            .map(|(name, map)| {
+            .enumerate()
+            .map(|(index, (name, map))| {
                 // The building this map is the inside of, if it is one.
                 let inside_of = village.maps().iter().find_map(|(_, outer)| {
                     outer
@@ -377,7 +458,7 @@ impl MapView {
                         .find(|thing| thing.inside_map.as_deref() == Some(*name))
                         .map(|thing| thing.name.as_str())
                 });
-                draw_map(map, inside_of, scene, |name| village.region(name))
+                draw_map(map, index, inside_of, scene, |name| village.region(name))
             })
             .collect();
         let figures_root = scene.add(
@@ -857,6 +938,7 @@ fn shadow_tint() -> Color {
 /// layer.
 fn draw_map(
     map: &Map,
+    map_index: usize,
     inside_of: Option<&str>,
     scene: &mut Scene,
     region: impl Fn(&str) -> RegionId,
@@ -928,7 +1010,15 @@ fn draw_map(
             Transform::at(at.0, at.1),
         )
     };
-    for thing in map.things() {
+    for (thing_index, thing) in map.things().iter().enumerate() {
+        let roof = roof_sprite(
+            roof_texture(map_index, thing_index),
+            thing.size,
+            (
+                f64::from(thing.size.0) * tile,
+                f64::from(thing.size.1) * tile,
+            ),
+        );
         let at = (f64::from(thing.at.0) * tile, f64::from(thing.at.1) * tile);
         let size = (
             f64::from(thing.size.0) * tile,
@@ -937,7 +1027,7 @@ fn draw_map(
         match (thing.inside, &thing.inside_map) {
             // A big building: a roofed block, its inside a map of its own.
             (Some(_), Some(_)) => {
-                add(scene, ROOFS_LAYER, block("big roof", size), at);
+                add(scene, ROOFS_LAYER, roof, at);
             }
             // A house or a stall: a floor, walls round it but its door, and a roof.
             (Some(_), None) => {
@@ -960,12 +1050,8 @@ fn draw_map(
                         }
                     }
                 }
-                let roof_name = if thing.kind == "stall" {
-                    "stall roof"
-                } else {
-                    "house roof"
-                };
-                let roof = add(scene, ROOFS_LAYER, block(roof_name, size), at);
+                // Its roof, in its material (decided Nov 17, "A texture per material").
+                let roof = add(scene, ROOFS_LAYER, roof, at);
                 roofs.push((roof, thing.at, thing.size, thing.name.clone()));
             }
             // Anything else that stands in the way: a plain block, inset a little.

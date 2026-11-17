@@ -195,3 +195,95 @@ fn only_water_takes_the_water_blues() {
         assert_eq!(eighteen.rgb(eighteen.nearest(rgb)), rgb, "{rgb:?}");
     }
 }
+
+// --- roofs (map build 7; DECISIONS.md, Nov 17, "roofs, furniture and walls": "A texture per
+// material", laid over each footprint with a darker rim and a ridge line) ---
+
+fn rgb_at(image: &Image, x: u32, y: u32) -> [u8; 3] {
+    let at = ((y * image.size().0 + x) * 4) as usize;
+    let rgba = image.rgba();
+    [rgba[at], rgba[at + 1], rgba[at + 2]]
+}
+
+/// A roof's sheet is its keep's four variant tiles side by side. A building's roof picture is its
+/// footprint of those tiles, each cell the variant its place picks, with a rim round it a shade
+/// darker and a ridge through its middle along its length two shades darker; every pixel a
+/// palette colour.
+#[test]
+fn a_roof_is_its_tiles_with_a_darker_rim_and_ridge() {
+    use engine_render::tiles::variant;
+    use minds_village::tile_art::{ROOF_RIDGE, ROOF_RIM, palette_for, roof_picture, roof_sheet};
+    let palette = palette_for(include_str!("../art/bible.toml"), "roof").unwrap();
+    let master =
+        Image::decode_png(include_bytes!("../art/masters/tile/roof-thatch-1.png")).unwrap();
+    let sheet = roof_sheet(&master, &palette);
+    assert_eq!(sheet.size(), (TILE * VARIANTS, TILE));
+    assert_eq!((ROOF_RIM, ROOF_RIDGE), (2, 2));
+    let colour = |rgb: [u8; 3]| palette.nearest(rgb);
+    // Wider than tall: the ridge runs across, rows 31 and 32 of 64.
+    let (at, size) = ((10, 4), (3, 2));
+    let roof = roof_picture(&sheet, &palette, at, size);
+    assert_eq!(roof.size(), (96, 64));
+    let tile_pixel = |cx: u32, cy: u32, x: u32, y: u32| {
+        let v = variant(at.0 + cx, at.1 + cy, VARIANTS);
+        rgb_at(&sheet, v * TILE + x, y)
+    };
+    for cy in 0..2 {
+        for cx in 0..3 {
+            // Clear of the rim and the ridge, a cell is its variant's tile.
+            assert_eq!(
+                rgb_at(&roof, cx * TILE + 8, cy * TILE + 8),
+                tile_pixel(cx, cy, 8, 8)
+            );
+        }
+    }
+    let darker = |rgb: [u8; 3]| palette.rgb(palette.darker(colour(rgb)));
+    let darkest = |rgb: [u8; 3]| palette.rgb(palette.darker(palette.darker(colour(rgb))));
+    assert_eq!(rgb_at(&roof, 0, 10), darker(tile_pixel(0, 0, 0, 10)));
+    assert_eq!(rgb_at(&roof, 95, 40), darker(tile_pixel(2, 1, 31, 8)));
+    assert_eq!(rgb_at(&roof, 40, 31), darkest(tile_pixel(1, 0, 8, 31)));
+    assert_eq!(rgb_at(&roof, 40, 32), darkest(tile_pixel(1, 1, 8, 0)));
+    assert_eq!(rgb_at(&roof, 40, 30), tile_pixel(1, 0, 8, 30));
+    for pixel in roof.rgba().chunks(4) {
+        assert_eq!(pixel[3], 255);
+        let rgb = [pixel[0], pixel[1], pixel[2]];
+        assert_eq!(palette.rgb(colour(rgb)), rgb);
+    }
+    // Taller than wide: the ridge runs down, columns 31 and 32 of 64.
+    let tall = roof_picture(&sheet, &palette, (0, 0), (2, 3));
+    assert_eq!(tall.size(), (64, 96));
+    let v = variant(0, 1, VARIANTS);
+    assert_eq!(
+        rgb_at(&tall, 31, 40),
+        darkest(rgb_at(&sheet, v * TILE + 31, 8))
+    );
+    assert_eq!(rgb_at(&tall, 30, 40), rgb_at(&sheet, v * TILE + 30, 8));
+}
+
+/// The roof sheets the map draws are what the code makes from the owner's keeps, byte for byte.
+#[test]
+fn the_committed_roof_sheets_are_made_from_the_keeps() {
+    use minds_village::tile_art::{palette_for, roof_sheet};
+    let palette = palette_for(include_str!("../art/bible.toml"), "roof").unwrap();
+    for (master, committed) in [
+        (
+            &include_bytes!("../art/masters/tile/roof-thatch-1.png")[..],
+            &include_bytes!("../assets/tiles/roof-thatch.png")[..],
+        ),
+        (
+            include_bytes!("../art/masters/tile/roof-shingles-1.png"),
+            include_bytes!("../assets/tiles/roof-shingles.png"),
+        ),
+        (
+            include_bytes!("../art/masters/tile/roof-canvas-1.png"),
+            include_bytes!("../assets/tiles/roof-canvas.png"),
+        ),
+    ] {
+        let made = roof_sheet(&Image::decode_png(master).unwrap(), &palette);
+        let committed = Image::decode_png(committed).unwrap();
+        assert!(
+            committed.rgba() == made.rgba(),
+            "run minds-village-tiles to make it again"
+        );
+    }
+}
