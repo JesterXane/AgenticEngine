@@ -1,0 +1,278 @@
+//! The cut-out rig (`engine-cutout`): reading a rig from its files, and building a part's picture.
+
+use engine_cutout::{Part, PartArt, Rig, RigFile, picture};
+use engine_render::image::Image;
+
+/// A PNG of `w` by `h` pixels, each `rgba`.
+fn png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    Image::new((w, h), rgba.repeat((w * h) as usize))
+        .unwrap()
+        .encode_png()
+        .unwrap()
+}
+
+/// A provenance log whose cuts recorded `crops` (x, y, w, h, scale), the last the latest.
+fn log(crops: &[(u32, u32, u32, u32, u32)]) -> String {
+    let mut text = String::from("format = 1\nasset = \"a\"\n");
+    // An event that isn't a cut, after them, doesn't count.
+    for (x, y, w, h, s) in crops {
+        text += &format!(
+            "\n[[event]]\nkind = \"cut\"\nactor = \"tool\"\ncrop = [{x}, {y}, {w}, {h}]\nscale = {s}\n"
+        );
+    }
+    text += "\n[[event]]\nkind = \"selected\"\nactor = \"owner\"\n";
+    text
+}
+
+/// Art for part `id` cut at `crop`.
+fn art(id: &str, crop: (u32, u32, u32, u32, u32)) -> PartArt {
+    PartArt::new(
+        id,
+        png(8, 8, [90, 120, 60, 255]),
+        png(16, 16, [255; 4]),
+        log(&[(0, 0, 1, 1, 1), crop]),
+    )
+}
+
+const BODY: &str = r#"format = 1
+id = "beast"
+master = "masters/c/beast-1.png"
+master_sha256 = "x"
+class = "c"
+
+[[part]]
+id = "head"
+parent = "neck"
+pivot = [12, 3]
+outline = [[0, 0], [1, 0], [1, 1]]
+
+[[part]]
+id = "neck"
+parent = "body"
+pivot = [10, 5]
+outline = [[0, 0], [1, 0], [1, 1]]
+
+[[part]]
+id = "body"
+pivot = [6, 8]
+outline = [[0, 0], [1, 0], [1, 1]]
+
+[[joint]]
+id = "hip"
+parent = "body"
+pivot = [4, 10]
+"#;
+
+const CLOTHES: &str = r#"format = 1
+id = "beast-clothes"
+master = "masters/c/beast-dressed-1.png"
+master_sha256 = "x"
+class = "c"
+
+[[part]]
+id = "collar"
+parent = "neck"
+pivot = [9, 6]
+outline = [[0, 0], [1, 0], [1, 1]]
+"#;
+
+fn beast() -> Result<Rig, String> {
+    Rig::read(
+        "beast",
+        (6.0, 15.0),
+        100,
+        vec![RigFile::new(
+            BODY,
+            vec![
+                art("body", (2, 3, 8, 7, 2)),
+                art("neck", (8, 2, 4, 5, 3)),
+                art("head", (10, 0, 5, 5, 1)),
+            ],
+        )],
+    )
+}
+
+#[test]
+fn a_rig_is_read_from_its_rig_file_and_its_parts_latest_cuts() {
+    let rig = beast().unwrap();
+    // Parts in the order the game gave their art; pivots and parents the rig file's.
+    let ids: Vec<&str> = rig.parts.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["body", "neck", "head"]);
+    let (i, neck) = rig.part("neck");
+    assert_eq!(i, 1);
+    assert_eq!(neck.parent.as_deref(), Some("body"));
+    assert_eq!(neck.pivot, (10.0, 5.0));
+    // Crop and scale the latest cut's.
+    assert_eq!(neck.crop, (8, 2, 4, 5));
+    assert_eq!(neck.scale, 3);
+    assert_eq!(rig.part("body").1.parent, None);
+    // The joint, from its own table.
+    assert_eq!(rig.joints.len(), 1);
+    assert_eq!(rig.joints[0].id, "hip");
+    assert_eq!(rig.joints[0].parent.as_deref(), Some("body"));
+    assert_eq!(rig.joints[0].pivot, (4.0, 10.0));
+}
+
+#[test]
+fn the_skeleton_has_a_bone_a_part_and_joint_parents_first() {
+    let rig = beast().unwrap();
+    let skeleton = rig.skeleton();
+    let names: Vec<&str> = skeleton.bones().iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["body", "neck", "head", "hip"]);
+    // Each bone sits at its pivot from its parent's; the root bone from the rig's root.
+    assert_eq!(rig.setup("body"), (0.0, -7.0));
+    assert_eq!(rig.setup("neck"), (4.0, -3.0));
+    assert_eq!(rig.setup("hip"), (-2.0, 2.0));
+    assert_eq!(rig.index("head"), 2);
+}
+
+#[test]
+fn the_draw_order_is_back_to_front_unless_the_game_gives_one() {
+    let rig = beast().unwrap();
+    // A rig file lists its parts front to back.
+    assert_eq!(rig.draw, ["body", "neck", "head"]);
+    let slots = rig.slots();
+    assert_eq!(slots[0].name, "body");
+    assert_eq!(slots[0].bone, rig.index("body"));
+    let rig = rig.with_draw(&["neck", "body", "head"]).unwrap();
+    assert_eq!(rig.draw, ["neck", "body", "head"]);
+    assert_eq!(rig.slots()[1].name, "body");
+    // Each part once, and only parts.
+    for bad in [
+        &["neck", "body"][..],
+        &["neck", "body", "head", "head"],
+        &["neck", "body", "hip"],
+        &["neck", "body", "tail"],
+    ] {
+        assert!(beast().unwrap().with_draw(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn each_drawn_part_is_a_sprite_anchored_at_its_pivot() {
+    let rig = beast().unwrap();
+    let skin = rig.skin();
+    assert_eq!(skin.entries.len(), 3);
+    let neck = &skin.entries[1];
+    assert_eq!((neck.slot, neck.name.as_str()), (1, "neck"));
+    let engine_render::scene::Visual::Sprite(s) = neck.visual else {
+        panic!("a sprite");
+    };
+    // The neck is the second part given: the first texture id plus one.
+    assert_eq!(s.texture.0, 101);
+    assert_eq!(s.size, (4.0, 5.0));
+    assert_eq!(s.anchor, (0.5, 0.6));
+}
+
+#[test]
+fn a_part_may_hang_from_a_part_in_another_rig_file() {
+    let rig = Rig::read(
+        "dressed",
+        (6.0, 15.0),
+        100,
+        vec![
+            RigFile::new(
+                BODY,
+                vec![
+                    art("body", (2, 3, 8, 7, 2)),
+                    art("neck", (8, 2, 4, 5, 3)),
+                    art("head", (10, 0, 5, 5, 1)),
+                ],
+            ),
+            RigFile::new(CLOTHES, vec![art("collar", (7, 4, 4, 4, 2))]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(rig.setup("collar"), (-1.0, 1.0));
+    // Each file's parts back to front, the first file's behind.
+    assert_eq!(rig.draw, ["body", "neck", "head", "collar"]);
+}
+
+#[test]
+fn a_rig_is_refused_where_its_files_and_art_disagree() {
+    let read =
+        |parts: Vec<PartArt>| Rig::read("beast", (0.0, 0.0), 0, vec![RigFile::new(BODY, parts)]);
+    let all = || {
+        vec![
+            art("body", (2, 3, 8, 7, 2)),
+            art("neck", (8, 2, 4, 5, 3)),
+            art("head", (10, 0, 5, 5, 1)),
+        ]
+    };
+    // A part with no art.
+    let mut parts = all();
+    parts.pop();
+    assert!(read(parts).unwrap_err().contains("head"));
+    // Art for a part the file hasn't.
+    let mut parts = all();
+    parts.push(art("tail", (0, 0, 1, 1, 1)));
+    assert!(read(parts).unwrap_err().contains("tail"));
+    // The same part's art twice.
+    let mut parts = all();
+    parts.push(art("neck", (0, 0, 1, 1, 1)));
+    assert!(read(parts).unwrap_err().contains("neck"));
+    // A log with no cut.
+    let mut parts = all();
+    parts[1].log = "format = 1\n".into();
+    assert!(read(parts).unwrap_err().contains("neck"));
+    // A parent no part or joint is.
+    let orphan = BODY.replace(
+        "parent = \"body\"\npivot = [4, 10]",
+        "parent = \"tail\"\npivot = [4, 10]",
+    );
+    let err = Rig::read("beast", (0.0, 0.0), 0, vec![RigFile::new(orphan, all())]).unwrap_err();
+    assert!(err.contains("tail"), "{err}");
+}
+
+/// A part over a 2 by 1 crop at scale 1, its kept picture `picture` and its mask `mask`.
+fn part(picture: [[u8; 4]; 2], mask: [[u8; 4]; 2]) -> Part {
+    let png = |pixels: [[u8; 4]; 2]| {
+        Image::new((2, 1), pixels.concat())
+            .unwrap()
+            .encode_png()
+            .unwrap()
+    };
+    Part {
+        id: "p".into(),
+        parent: None,
+        pivot: (0.0, 0.0),
+        crop: (0, 0, 2, 1),
+        scale: 1,
+        picture: png(picture).into(),
+        mask: png(mask).into(),
+        key_ground: false,
+    }
+}
+
+#[test]
+fn a_white_mask_cuts_the_part_as_before() {
+    let cut = picture(&part(
+        [[100, 150, 200, 255]; 2],
+        [[255, 255, 255, 255], [255, 255, 255, 0]],
+    ))
+    .unwrap();
+    assert_eq!(cut.rgba(), [100, 150, 200, 255, 0, 0, 0, 0]);
+}
+
+#[test]
+fn the_masks_grey_is_a_feather_drawn_after_the_colour_is_unmixed() {
+    // `DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details": the mask's alpha
+    // stays the silhouette, which the colour is un-mixed by; its grey scales the alpha drawn.
+    let cut = picture(&part(
+        [[100, 150, 200, 255]; 2],
+        [[128, 128, 128, 255], [0, 0, 0, 255]],
+    ))
+    .unwrap();
+    // The colour is the picture's, not un-mixed as though half of it were the grey ground.
+    assert_eq!(&cut.rgba()[..3], [100, 150, 200]);
+    assert_eq!(cut.rgba()[3], 128);
+    // A feather of 0 draws nothing.
+    assert_eq!(cut.rgba()[7], 0);
+    // On a soft edge of the master, the alpha drawn is the edge's times the feather.
+    let soft = picture(&part(
+        [[100, 150, 200, 255]; 2],
+        [[128, 128, 128, 128], [255, 255, 255, 255]],
+    ))
+    .unwrap();
+    assert_eq!(soft.rgba()[3], 64);
+}
