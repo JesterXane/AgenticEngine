@@ -170,7 +170,8 @@ pub fn depth_scale(group: &LayerGroup, eye: Eye, zoom: f64) -> Option<f64> {
 /// What a group sees of a `view` with an eye: its center times the parallax, its zoom
 /// `f / (depth - e)` times its zoom factor (the view's zoom without a depth; `f` for a billboard
 /// group whose plane is at or behind the eye, a plane one unit ahead), and the eye's pan folded in
-/// ([`panned`]), so it is flat and has no eye.
+/// ([`panned`]), so it is flat and has no eye. A billboard group with a depth takes only the
+/// look's pan, not the turn's: [`place`] turns each of its nodes exactly.
 pub fn group_view(group: &LayerGroup, view: View) -> View {
     let center = (
         view.center.0 * group.parallax.0,
@@ -180,11 +181,21 @@ pub fn group_view(group: &LayerGroup, view: View) -> View {
         (Some(eye), Some(depth)) => eye.zoom_at(depth).unwrap_or(eye.focal),
         _ => view.zoom,
     };
-    panned(View {
+    let seen = panned(View {
         center,
         zoom: zoom * group.zoom,
         ..view
-    })
+    });
+    if group.billboard && group.depth.is_some() && view.eye.is_some() {
+        // Carried as a pan, the turn is f · tan(yaw), about 1e19 looking exactly along x; added
+        // to each node and taken off again, it lost every node's place (`DECISIONS.md`,
+        // 2026-11-17, "Track G: ground and trees vanish when the eye looks exactly along x").
+        return View {
+            center: (center.0, seen.center.1),
+            ..seen
+        };
+    }
+    seen
 }
 
 /// How much of a thing at view depth `depth` shows under `eye`'s near band: none at or nearer
@@ -290,11 +301,10 @@ pub(crate) fn place(group: &LayerGroup, item: &mut DrawItem, views: [View; 3]) -
             return None;
         }
         // The node's own zoom over the group's: its scale in the group's world. The group's
-        // view pans by the turn, which the exact place already has, so it is taken back out
-        // across; the look's shear stays.
+        // view takes no pan across ([`group_view`]), since this exact place has the turn; the
+        // look's shear stays.
         let r = focal / ahead / seen.zoom;
-        let turn = 0.0 - eye.pan().0;
-        let to = (center.0 + (x + turn) / seen.zoom, center.1 + y / seen.zoom);
+        let to = (center.0 + x / seen.zoom, center.1 + y / seen.zoom);
         let about = Affine {
             m: [r, 0.0, 0.0, r, to.0 - r * origin.0, to.1 - r * origin.1],
         };

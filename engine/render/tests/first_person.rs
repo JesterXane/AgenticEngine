@@ -1052,3 +1052,44 @@ fn a_camera_pan_gives_no_motion_to_still_nodes_when_only_objects_blur() {
     let batches = batch(&frame, region, |_| true, |_, _| None);
     assert!(batches.instances.iter().any(|i| i.motion != [0.0; 6]));
 }
+
+#[test]
+fn billboards_are_placed_looking_exactly_along_x() {
+    // `DECISIONS.md`, 2026-11-17, "Track G: ground and trees vanish when the eye looks exactly
+    // along x": at a quarter turn either way, tan(yaw) is about 1.6e16, and the turn must not be
+    // carried as a pan of that size.
+    let center = (0.0, -10.0);
+    for (yaw, x) in [
+        (std::f64::consts::FRAC_PI_2, 400.0),
+        (-std::f64::consts::FRAC_PI_2, -400.0),
+    ] {
+        let eye = Eye {
+            yaw,
+            ..Eye::new(-100.0, 500.0)
+        };
+        let mut scene = Scene::new();
+        // Ahead along x, a little to the side in depth.
+        let node = scene.add(Pass::World, None, 0, sprite(), Transform::at(x, 5.0));
+        scene.teleport_z(node, Some(-90.0)).unwrap();
+        scene.teleport_view(looking(center, eye));
+        let groups = validate(&[billboard(0..=0, 20.0)]).unwrap();
+        let items = drawn(&scene, &groups);
+        assert_eq!(items.len(), 1, "yaw {yaw}");
+        let (_, on_screen) = &items[0];
+        let (screen, ahead) = pinhole(center, eye, (x, 5.0), -70.0);
+        assert!(ahead > 0.0);
+        let at = on_screen.apply((0.0, 0.0));
+        assert!(
+            (at.0 - screen.0).abs() < 1e-6,
+            "x at yaw {yaw}: {} against {}",
+            at.0,
+            screen.0
+        );
+        assert!(
+            (at.1 - screen.1).abs() < 1e-6,
+            "y at yaw {yaw}: {} against {}",
+            at.1,
+            screen.1
+        );
+    }
+}
