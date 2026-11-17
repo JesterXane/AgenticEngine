@@ -1,21 +1,21 @@
 # Living Minds showcase, the walkable village: the bed on the village's maps (AgenticEngine
 # DECISIONS.md, 2026-11-17, "map build 7: roofs, furniture and walls": generated per kind, reduced
-# in code to the bible's colours and scaled to its footprint; "the furniture's background": on a
-# plain backdrop the code keys out). The brief is the builder's, approved by the owner on Nov 17.
+# in code to the bible's colours and scaled to its footprint; "the furniture's background" and "the
+# furniture's backdrop colour": on a plain magenta backdrop the code keys out). The brief is the builder's, approved by the owner on Nov 17.
 format = 1
 id = "thing-bed"
 kind = "image"
 class = "prop"
 route = "model"
-brief = "A wooden bed with a wool blanket, seen from directly above, alone on a flat chroma-key green backdrop."
+brief = "A wooden bed with a wool blanket, seen from directly above, alone on a flat solid magenta backdrop."
 seed = 9601
 gpu_seconds = 150
 
 [model]
 workflow = "templates/sd3.5-large-fp8.api.json"
 workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
-prompt = "pixel art of a simple wooden bed with a cream wool blanket and a pillow, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat chroma key green background, limited palette, flat colours, crisp hard pixel edges"
-negative = "photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+prompt = "pixel art of a simple wooden bed with a cream wool blanket and a pillow, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, limited palette, flat colours, crisp hard pixel edges"
+negative = "grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
 width = 1024
 height = 1024
 
