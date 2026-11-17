@@ -361,8 +361,61 @@ fn thing_swatch(kind: &str) -> &'static str {
     }
 }
 
-/// How thick a wall or a door is drawn, in world units.
-const WALL: f64 = 3.0;
+/// How thick a wall or a door is drawn, in world units (decided Nov 17, "Thicker pixel walls";
+/// the thickness mine).
+const WALL: f64 = 4.0;
+
+/// The texture of a wall running across: a column of its pixels, the light top edge first.
+pub const WALL_ACROSS: TextureId = TextureId(290);
+
+/// The texture of a wall running down: a row of its pixels, the light left edge first.
+pub const WALL_DOWN: TextureId = TextureId(291);
+
+/// A wall's body, the bible's dark bark, and its light top edge, the bible's fawn (mine).
+const WALL_BODY: [u8; 3] = [0x3f, 0x2b, 0x22];
+const WALL_EDGE: [u8; 3] = [0xc7, 0xb6, 0x9f];
+
+/// The two wall textures: a pixel of the light edge, then the body to the wall's thickness.
+pub fn wall_images() -> Vec<(TextureId, Image)> {
+    let thick = WALL as u32;
+    let rgba: Vec<u8> = (0..thick)
+        .flat_map(|i| {
+            let [r, g, b] = if i == 0 { WALL_EDGE } else { WALL_BODY };
+            [r, g, b, 255]
+        })
+        .collect();
+    vec![
+        (
+            WALL_ACROSS,
+            Image::new((1, thick), rgba.clone()).expect("a wall's pixels"),
+        ),
+        (
+            WALL_DOWN,
+            Image::new((thick, 1), rgba).expect("a wall's pixels"),
+        ),
+    ]
+}
+
+/// A wall along one side of a cell, `size` world units: lit along its top if it runs across, its
+/// left if it runs down.
+fn wall(side: Side, size: (f64, f64)) -> Visual {
+    let (texture, texels) = match side {
+        Side::North | Side::South => (WALL_ACROSS, (1.0, WALL)),
+        Side::East | Side::West => (WALL_DOWN, (WALL, 1.0)),
+    };
+    Visual::Sprite(Sprite {
+        texture,
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: texels.0,
+            height: texels.1,
+        },
+        size,
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    })
+}
 
 /// The rectangle along one edge of a cell, `tile` units square: its top left and size.
 fn edge(cell: (u32, u32), side: Side, tile: f64) -> ((f64, f64), (f64, f64)) {
@@ -1045,7 +1098,7 @@ fn draw_map(
                                 && next.1 < thing.at.1 + thing.size.1;
                             if !inside && map.wall_between(cell, next) {
                                 let (place, size) = edge(cell, side, tile);
-                                add(scene, WALLS_LAYER, block("ink", size), place);
+                                add(scene, WALLS_LAYER, wall(side, size), place);
                             }
                         }
                     }

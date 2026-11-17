@@ -2786,6 +2786,12 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Changed** Nov 17 (`DECISIONS.md`, "the roofs' seams": "Cut each roof whole"). The cell-by-cell variants left a seam at each cell edge, so a roof is now cut whole: a material's sheet is its whole keep reduced to a 128-pixel square, 8 master pixels to one (`tile_art::ROOF_CROP_CELL`, `ROOF_SIDE`), and a building's picture is that square repeated mirrored, starting in the one of its four mirrorings the building's place picks. A house's or stall's roof (128 by 96 pixels) has no seam and no mirror line; a big building's crosses a mirror line, which joins without a seam. The rim and ridge are as before. **Tests:** `tests/tile_art.rs`'s roof test now checks every pixel of eight houses' roofs, a big building's and a tall one against the mirrored sheet, the rim and the ridge, and that all four mirrorings are picked (it failed to build before the code).
 
+## The walkable village, map build 7, fifth part: walls
+
+**Decided** Nov 17 (`DECISIONS.md`, "roofs, furniture and walls": "Thicker pixel walls"). A house's or stall's walls, seen when its roof lifts, are drawn in code 4 units thick (was 3) in the bible's dark bark (#3f2b22) with a 1-pixel light top edge in its fawn (#c7b69f): along the top of a wall running across (`map_view::WALL_ACROSS`), down the left of one running down (`WALL_DOWN`), as if lit from the upper left. Still one sprite a cell's edge, the door gap kept; a door is as thick as the wall. The thickness, the two colours and the light's side are mine.
+
+**Tests:** `tests/map_view.rs` 1 more (24): the two wall textures' pixels (both colours the bible's), every wall a sprite of one of them 4 units thick, and every door 4 thick (it failed to build before the code). The count of wall pieces round each building is unchanged.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

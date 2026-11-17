@@ -1037,3 +1037,62 @@ fn each_roof_is_its_buildings_own_picture_in_its_material() {
     assert_eq!(materials.get("canvas"), Some(&2));
     assert!(materials.get("thatch").copied().unwrap_or(0) > 4);
 }
+
+/// A house's or stall's walls are 4 units thick, in the bible's dark bark with a light top edge
+/// of its fawn, drawn in code: a wall running across lit along its top, one running down along
+/// its left (decided Nov 17, "Thicker pixel walls"; the colours, thickness and light's side are
+/// the builder's). A door across a doorway is as thick as the wall.
+#[test]
+fn a_wall_is_dark_bark_with_a_light_top_edge() {
+    use minds_village::map_view::{WALL_ACROSS, WALL_DOWN, wall_images};
+    use minds_village::tile_art::Palette;
+    const BARK: [u8; 3] = [0x3f, 0x2b, 0x22];
+    const FAWN: [u8; 3] = [0xc7, 0xb6, 0x9f];
+    let palette = Palette::from_bible(include_str!("../art/bible.toml")).unwrap();
+    for colour in [BARK, FAWN] {
+        assert_eq!(
+            palette.rgb(palette.nearest(colour)),
+            colour,
+            "a bible colour"
+        );
+    }
+    let images: std::collections::HashMap<_, _> = wall_images().into_iter().collect();
+    let pixel = |texture, x: u32, y: u32| {
+        let image: &engine_render::image::Image = &images[&texture];
+        let at = ((y * image.size().0 + x) * 4) as usize;
+        [image.rgba()[at], image.rgba()[at + 1], image.rgba()[at + 2]]
+    };
+    assert_eq!(images[&WALL_ACROSS].size(), (1, 4));
+    assert_eq!(images[&WALL_DOWN].size(), (4, 1));
+    assert_eq!(pixel(WALL_ACROSS, 0, 0), FAWN);
+    assert_eq!(pixel(WALL_DOWN, 0, 0), FAWN);
+    for i in 1..4 {
+        assert_eq!(pixel(WALL_ACROSS, 0, i), BARK);
+        assert_eq!(pixel(WALL_DOWN, i, 0), BARK);
+    }
+    let (village, scene, _) = drawn();
+    let _ = village;
+    let mut kinds = std::collections::BTreeSet::new();
+    for item in on_layer(&scene, WALLS_LAYER) {
+        let Visual::Sprite(sprite) = &item.visual else {
+            panic!("a wall is a sprite");
+        };
+        if sprite.texture == WALL_ACROSS {
+            assert_eq!(sprite.size.1, 4.0);
+            assert_eq!(sprite.size.0, 36.0);
+        } else {
+            assert_eq!(sprite.texture, WALL_DOWN);
+            assert_eq!(sprite.size, (4.0, 36.0));
+        }
+        kinds.insert(sprite.texture.0);
+    }
+    assert_eq!(kinds.len(), 2);
+    let doors = on_layer(&scene, DOORS_LAYER);
+    assert!(!doors.is_empty());
+    for item in doors {
+        let Visual::Sprite(sprite) = &item.visual else {
+            panic!("a door is a sprite");
+        };
+        assert_eq!(sprite.size.0.min(sprite.size.1), 4.0);
+    }
+}
