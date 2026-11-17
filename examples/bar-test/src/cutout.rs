@@ -475,6 +475,10 @@ pub fn picture(part: &Part) -> Result<Image, String> {
     let (mw, _) = mask.size();
     let (src, m) = (kept.rgba(), mask.rgba());
     let mut out = Vec::with_capacity((w * h * 4) as usize);
+    // Each pixel's silhouette alpha, the alpha keyed, and its feather.
+    let mut silhouette = vec![0u8; (w * h) as usize];
+    let mut drawn = vec![0u8; (w * h) as usize];
+    let mut feathers = vec![0u32; (w * h) as usize];
     for y in 0..h {
         for x in 0..w {
             let mut sum = [0u32; 4];
@@ -489,7 +493,7 @@ pub fn picture(part: &Part) -> Result<Image, String> {
             let n = k * k;
             let a = m[(((y0 + y) * mw + x0 + x) * 4 + 3) as usize];
             if sum[3] == 0 || a == 0 {
-                out.extend([0, 0, 0, 0]);
+                out.extend([0, 0, 0]);
                 continue;
             }
             let af = f64::from(a) / 255.0;
@@ -501,15 +505,77 @@ pub fn picture(part: &Part) -> Result<Image, String> {
                 rgb[c] = s.round().clamp(0.0, 255.0) as u8;
             }
             out.extend(rgb);
-            let drawn = if part.key_ground { keyed(rgb, a) } else { a };
+            let i = (y * w + x) as usize;
+            silhouette[i] = a;
+            drawn[i] = if part.key_ground { keyed(rgb, a) } else { a };
             // The mask's grey is the part's feather (white for none), applied after the colour
             // is un-mixed by the silhouette's alpha (`DECISIONS.md`, 2026-11-16, "Track G,
             // M15's feather: the details").
-            let feather = u32::from(m[(((y0 + y) * mw + x0 + x) * 4) as usize]);
-            out.push(((u32::from(drawn) * feather + 127) / 255) as u8);
+            feathers[i] = u32::from(m[(((y0 + y) * mw + x0 + x) * 4) as usize]);
         }
     }
-    Image::new((w, h), out)
+    if part.key_ground {
+        keep_specks(&silhouette, &mut drawn, (w as usize, h as usize));
+    }
+    // The colours were pushed three to a pixel; each pixel's alpha goes in after its three.
+    let rgba = out
+        .chunks(3)
+        .zip(drawn.iter().zip(&feathers))
+        .flat_map(|(rgb, (&a, &feather))| {
+            [
+                rgb[0],
+                rgb[1],
+                rgb[2],
+                ((u32::from(a) * feather + 127) / 255) as u8,
+            ]
+        })
+        .collect();
+    Image::new((w, h), rgba)
+}
+
+/// The most pixels a keyed-out patch inside a part may have and still be paint that happens to
+/// be grey (a wash's neutral fleck), kept, rather than the ground the fill left round it.
+const SPECK: usize = 400;
+
+/// Puts back every patch of `drawn` keyed out (to under half its `silhouette` alpha) that is
+/// smaller than [`SPECK`]: keying a part's ground otherwise pierces pinholes in its paint.
+fn keep_specks(silhouette: &[u8], drawn: &mut [u8], (w, h): (usize, usize)) {
+    let gone: Vec<bool> = silhouette
+        .iter()
+        .zip(drawn.iter())
+        .map(|(&a, &d)| a > 0 && u16::from(d) * 2 < u16::from(a))
+        .collect();
+    let mut seen = vec![false; w * h];
+    let (mut stack, mut patch) = (Vec::new(), Vec::new());
+    for start in 0..w * h {
+        if seen[start] || !gone[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        patch.clear();
+        while let Some(i) = stack.pop() {
+            patch.push(i);
+            let (x, y) = (i % w, i / w);
+            let next = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < w).then(|| i + 1),
+                (y > 0).then(|| i - w),
+                (y + 1 < h).then(|| i + w),
+            ];
+            for j in next.into_iter().flatten() {
+                if !seen[j] && gone[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        if patch.len() < SPECK {
+            for &i in &patch {
+                drawn[i] = silhouette[i];
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -402,8 +402,8 @@ pub const WAKE_X: f64 = 4100.0;
 const NEAR_END: f64 = 160.0;
 const STILL_FOR: f64 = 1.0;
 const BOW_TIME: f64 = 1.5;
-const NECK_BOW: f64 = 0.15;
-const HEAD_BOW: f64 = 0.3;
+const NECK_BOW: f64 = 0.32;
+const HEAD_BOW: f64 = 0.25;
 const FADE_START: f64 = 2.0;
 const FADE_TIME: f64 = 2.0;
 /// The fade in after a start or a restart, and the fade's layer over everything.

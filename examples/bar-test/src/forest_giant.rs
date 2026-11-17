@@ -31,7 +31,7 @@ macro_rules! art {
 }
 
 macro_rules! part {
-    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal) => {
+    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal, $key:literal) => {
         Part {
             id: $id,
             parent: $parent,
@@ -45,13 +45,15 @@ macro_rules! part {
                 $id,
                 ".mask.png"
             )),
-            key_ground: false,
+            key_ground: $key,
         }
     };
 }
 
 /// The parts, parent before child (the skeleton's order). Pivots and parents are the rig file's;
-/// crops and scales the cut events' (`tests/forest_giant.rs` checks both).
+/// crops and scales the cut events' (`tests/forest_giant.rs` checks both). The neck keys out the
+/// grey its fill left in the corner under the back of the head, so its top ends where the fill
+/// painted a nape and no straight-cut sliver pokes out as the head bows.
 pub const PARTS: [Part; 4] = [
     part!(
         "body",
@@ -59,7 +61,8 @@ pub const PARTS: [Part; 4] = [
         (700.0, 700.0),
         (57, 424, 1352, 539),
         1,
-        "masters/character/bt-forest-giant-body-fill-2.png"
+        "masters/character/bt-forest-giant-body-fill-3.png",
+        false
     ),
     part!(
         "neck",
@@ -67,7 +70,8 @@ pub const PARTS: [Part; 4] = [
         (1070.0, 770.0),
         (922, 344, 344, 487),
         2,
-        "masters/character/bt-forest-giant-neck-fill-2.png"
+        "masters/character/bt-forest-giant-neck-fill-3.png",
+        true
     ),
     part!(
         "head",
@@ -75,7 +79,8 @@ pub const PARTS: [Part; 4] = [
         (1090.0, 480.0),
         (511, 19, 865, 520),
         1,
-        "masters/character/bt-forest-giant-head-fill-2.png"
+        "masters/character/bt-forest-giant-head-fill-2.png",
+        false
     ),
     part!(
         "eye",
@@ -83,7 +88,8 @@ pub const PARTS: [Part; 4] = [
         (1110.0, 366.0),
         (1064, 329, 90, 73),
         8,
-        "masters/character/forest-giant-eye-2.png"
+        "masters/character/forest-giant-eye-2.png",
+        false
     ),
 ];
 
