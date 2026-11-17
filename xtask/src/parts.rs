@@ -294,18 +294,19 @@ fn distance(seed: &[bool], (w, h): (u32, u32)) -> Vec<f64> {
     grid.into_iter().map(f64::sqrt).collect()
 }
 
-/// A part's feather (`DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details"): over its
-/// mask (`mask` above 0), the alpha eases with smoothstep from 0 at an inner seam to full `width`
-/// pixels in, by straight-line distance. An inner seam is the boundary with a pixel just outside
-/// the mask (left, right, above or below) that the master shows opaque, so another part's; the
-/// boundary with a clear pixel, or with the picture's edge, is the outer silhouette and stays
-/// hard. The seam lies between pixels, half a pixel from each side's centre.
-fn feather_of(mask: &[u8], src: &[u8], (w, h): (u32, u32), width: f64) -> Vec<u8> {
+/// Part `k`'s feather (`DECISIONS.md`, 2026-11-16, "Track G, M15's feather: the details" and
+/// "only seams over a part behind"): over its mask (`mask` above 0), the alpha eases with
+/// smoothstep from 0 at a seam to full `width` pixels in, by straight-line distance. A seam is the
+/// boundary with a pixel just outside the mask (left, right, above or below) that a part behind
+/// owns (`owner` above `k`). The boundary with a part in front, with a clear pixel, with opaque
+/// paint no part holds, or with the picture's edge stays hard. The seam lies between pixels, half
+/// a pixel from each side's centre.
+fn feather_of(mask: &[u8], owner: &[usize], k: usize, (w, h): (u32, u32), width: f64) -> Vec<u8> {
     let mut seam = vec![false; mask.len()];
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) as usize;
-            if mask[i] > 0 || src[i * 4 + 3] < OPAQUE {
+            if mask[i] > 0 || owner[i] <= k || owner[i] == usize::MAX {
                 continue;
             }
             let near = [
@@ -479,7 +480,7 @@ pub fn cut(rig: &Rig, master: &Image) -> Vec<Cut> {
                 (x0, y0, x1, y1) = (0, 0, w, h);
             }
             let feather = match part.feather {
-                Some(width) => feather_of(&mask, src, (w, h), width),
+                Some(width) => feather_of(&mask, &owner, k, (w, h), width),
                 None => vec![255; mask.len()],
             };
             let seed = seed_hidden(&px, src, (w, h));
@@ -808,6 +809,29 @@ mod tests {
         assert_eq!(at(9, 9), ramp(1.0, 8.0));
         // Pixel (2, 6): 4 down to the seam row, 8 across.
         assert_eq!(at(2, 6), ramp(4.0, 8.0));
+    }
+
+    #[test]
+    fn an_edge_against_a_part_in_front_stays_hard_and_needs_nothing_behind() {
+        // `DECISIONS.md`, 2026-11-16, "Track G, M15's feather: only seams over a part behind".
+        // The middle part (x 0 to 30) meets a part in front (x 30 to 34) on its right, and has
+        // a part behind only beyond that (x 34 on), so it has no seam over a part behind.
+        let rig = Rig::parse(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"cap\"\npivot = [0, 0]\noutline = [[30, 0], [34, 0], [34, 3], [30, 3]]\n\n[[part]]\nid = \"mid\"\npivot = [0, 0]\noutline = [[0, 0], [30, 0], [30, 3], [0, 3]]\nfeather = 4\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[34, 0], [40, 0], [40, 3], [34, 3]]\n",
+        )
+        .unwrap();
+        let cuts = match try_cut(&rig, &opaque(40, 3)) {
+            Ok(cuts) => cuts,
+            Err(problems) => panic!("{problems:?}"),
+        };
+        assert!(cuts[1].feather.iter().all(|&f| f == 255));
+        // With the part behind reaching it instead, the same edge is a seam and ramps.
+        let over = Rig::parse(
+            "format = 1\nid = \"r\"\nmaster = \"m.png\"\nmaster_sha256 = \"x\"\nclass = \"c\"\n\n[[part]]\nid = \"mid\"\npivot = [0, 0]\noutline = [[0, 0], [30, 0], [30, 3], [0, 3]]\nfeather = 4\n\n[[part]]\nid = \"back\"\npivot = [0, 0]\noutline = [[0, 0], [40, 0], [40, 3], [0, 3]]\n",
+        )
+        .unwrap();
+        let cuts = try_cut(&over, &opaque(40, 3)).unwrap_or_else(|p| panic!("{p:?}"));
+        assert_eq!(cuts[0].feather[29], ramp(1.0, 4.0));
     }
 
     #[test]
