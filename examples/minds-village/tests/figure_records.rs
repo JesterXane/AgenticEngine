@@ -189,3 +189,17 @@ fn the_pipeline_has_a_record_of_the_traveller_as_drawn_now() {
         recorded.log.display()
     );
 }
+
+/// The owner kept the traveller's seed 51 on its contact sheet (Nov 17), and the showcase draws
+/// the traveller with the kept seed.
+#[test]
+fn the_traveller_is_drawn_with_the_seed_the_owner_kept() {
+    let path = art().join("masters/figure/traveller.prov.toml");
+    let log = Log::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(log.chosen_seed(), Some(51), "the owner's keep is in the log");
+    assert_eq!(
+        minds_village::show::traveller_seed(),
+        51,
+        "the showcase draws the kept seed"
+    );
+}
