@@ -88,9 +88,14 @@ impl Eye {
 
     /// The turn and look on screen before the view's roll, in logical pixels: `(-f · tan θ,
     /// f · tan φ)`. Turning right moves the world left; looking up moves it down.
+    ///
+    /// Within [`HELD_TURN`]'s degree of looking along x (θ near ±π/2, where tan θ runs off to
+    /// about 1.6e16), the turn's pan is held at `f · tan(89°)` toward the side turned to, so a flat
+    /// backdrop that wide stays in view at every heading (`DECISIONS.md`, 2026-11-17, "Track G:
+    /// flat backdrops stay in place at every heading"). It flips side exactly where tan does.
     pub fn pan(&self) -> (f64, f64) {
         (
-            0.0 - self.focal * tan(self.yaw),
+            0.0 - self.focal * held_tan(self.yaw),
             self.focal * tan(self.pitch),
         )
     }
@@ -100,6 +105,21 @@ impl Eye {
         let far = depth - self.depth;
         (far > 0.0).then(|| self.focal / far)
     }
+}
+
+/// How far a turn may come toward looking along x before its pan is held: 89°, in radians
+/// ([`Eye::pan`]). Short of it the pan is `f · tan θ` exactly, as M5-Q3 B has it.
+pub const HELD_TURN: f64 = 89.0 * (PI / 180.0);
+
+/// `tan(yaw)`, held at `tan(HELD_TURN)` (its sign tan's) within a degree of a quarter turn
+/// either way.
+fn held_tan(yaw: f64) -> f64 {
+    let (s, c) = (sin(yaw), cos(yaw));
+    if c.abs() >= cos(HELD_TURN) {
+        return tan(yaw);
+    }
+    let side = if (s >= 0.0) == (c >= 0.0) { 1.0 } else { -1.0 };
+    side * tan(HELD_TURN)
 }
 
 impl Lerp for Eye {
