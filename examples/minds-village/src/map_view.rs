@@ -6,9 +6,9 @@
 //! - **The ground** is a tile layer of each map, in a plain colour a kind of ground until the art
 //!   (build 7), drawn only near the view.
 //! - **Buildings.** A house or a stall has a floor, thin dark walls along its edges with a gap
-//!   for its door, and a roof that lifts while the player stands on its floor. The four big
-//!   buildings, whose insides are maps of their own, are roofed blocks. A closed door is drawn
-//!   across its doorway; an open one is not.
+//!   for its door, and a roof that lifts while the player stands on its floor or its door is
+//!   open. The four big buildings, whose insides are maps of their own, are roofed blocks. A
+//!   closed door is drawn across its doorway; an open one is not.
 //! - **Other things** (the furniture of the insides) are plain blocks in a colour a kind.
 //!
 //! - **Figures.** Each villager on the player's map stands as its figure, its feet at its place,
@@ -216,14 +216,14 @@ fn beyond(cell: (u32, u32), side: Side) -> Option<(u32, u32)> {
 }
 
 /// A small building's roof: its node, and the corner and size of its footprint.
-type Roof = (NodeId, (u32, u32), (u32, u32));
+type Roof = (NodeId, (u32, u32), (u32, u32), String);
 
 /// What the view drew of one map.
 struct Drawn {
     /// The node everything of this map but its ground hangs from.
     root: NodeId,
     tiles: TileLayer,
-    /// Each small building's roof, by its index among the map's things, and its footprint.
+    /// Each small building's roof, its footprint, and the building's name.
     roofs: Vec<Roof>,
     /// Each door, by its building's name.
     doors: Vec<(NodeId, String)>,
@@ -475,7 +475,12 @@ impl MapView {
             height: down + 2.0 * tile,
         };
         drawn.tiles.sync(scene, near, seconds);
-        // A roof lifts while the player stands on its building's floor.
+        // A roof lifts while the player stands on its building's floor, or while its door is open
+        // (decided Nov 17, "Lift the roof when open").
+        let ground = village
+            .world()
+            .resource::<Census>()
+            .and_then(|census| census.ground_of(on));
         let within = |at: (f32, f32), corner: (u32, u32), size: (u32, u32)| {
             let cell = (at.0.floor() as i64, at.1.floor() as i64);
             cell.0 >= i64::from(corner.0)
@@ -484,18 +489,15 @@ impl MapView {
                 && cell.1 < i64::from(corner.1 + size.1)
         };
         let mut roofed: Vec<((u32, u32), (u32, u32))> = Vec::new();
-        for &(roof, at, size) in &drawn.roofs {
-            let lifted = within(standing.at(), at, size);
+        for &(roof, at, size, ref building) in &drawn.roofs {
+            let open = ground.and_then(|ground| ground.door_open(building)) == Some(true);
+            let lifted = open || within(standing.at(), at, size);
             scene.set_visible(roof, !lifted);
             if !lifted {
                 roofed.push((at, size));
             }
         }
         // A door is drawn while it is shut.
-        let ground = village
-            .world()
-            .resource::<Census>()
-            .and_then(|census| census.ground_of(on));
         for (door, building) in &drawn.doors {
             let shut = ground.and_then(|ground| ground.door_open(building)) == Some(false);
             scene.set_visible(*door, shut);
@@ -763,7 +765,7 @@ fn draw_map(map: &Map, scene: &mut Scene, region: impl Fn(&str) -> RegionId) -> 
                     "house roof"
                 };
                 let roof = add(scene, ROOFS_LAYER, block(roof_name, size), at);
-                roofs.push((roof, thing.at, thing.size));
+                roofs.push((roof, thing.at, thing.size, thing.name.clone()));
             }
             // Anything else that stands in the way: a plain block, inset a little.
             (None, _) if thing.solid => {

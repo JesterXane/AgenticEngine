@@ -671,3 +671,55 @@ fn a_place_is_washed_by_how_it_is_felt_about() {
     expected.sort_unstable();
     assert_eq!(covered, expected);
 }
+
+/// A small building's roof lifts while its door is open, so whoever is inside shows from the yard
+/// (decided Nov 17, "Lift the roof when open"); shut, the roof is on again and they are hidden.
+#[test]
+fn a_small_buildings_roof_lifts_while_its_door_is_open() {
+    let (mut village, mut scene, mut view) = drawn();
+    let map = village_map(&village).clone();
+    let small = small_buildings(&map);
+    let house = map.things()[small[0]].clone();
+    let names: Vec<String> = small
+        .iter()
+        .map(|&index| map.things()[index].name.clone())
+        .collect();
+    let set_door = |village: &mut Village, open: bool| {
+        let census = village.world_mut().resource_mut::<Census>().unwrap();
+        let ground = census.ground_of_mut(0).unwrap();
+        for name in &names {
+            ground.set_door_open(name, false);
+        }
+        ground.set_door_open(&house.name, open);
+    };
+    let entity = village.villagers()[0].entity;
+    village
+        .world_mut()
+        .get_mut::<Standing>(entity)
+        .unwrap()
+        .stand((house.at.0 as f32 + 0.5, house.at.1 as f32 + 0.5));
+    // The player stays in the market, outside every house.
+    set_door(&mut village, false);
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
+    let at = feet(&village, *village.world().get::<Standing>(entity).unwrap());
+    let shown = |scene: &Scene| {
+        on_layer(scene, FIGURES_LAYER)
+            .iter()
+            .any(|item| origin(item) == at)
+    };
+    let roofs = on_layer(&scene, ROOFS_LAYER).len();
+    assert!(!shown(&scene), "hidden under {}'s roof", house.name);
+    set_door(&mut village, true);
+    view.sync(&village, &mut scene, 0.2, &Marks::default());
+    assert_eq!(
+        on_layer(&scene, ROOFS_LAYER).len(),
+        roofs - 1,
+        "{}",
+        house.name
+    );
+    assert!(shown(&scene), "seen with the door open");
+    set_door(&mut village, false);
+    view.sync(&village, &mut scene, 0.3, &Marks::default());
+    assert_eq!(on_layer(&scene, ROOFS_LAYER).len(), roofs);
+    assert!(!shown(&scene), "hidden again with the door shut");
+}

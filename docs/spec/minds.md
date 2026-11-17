@@ -2662,6 +2662,12 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_data.rs` 2 more (8, written first and seen failing): the map village's breaking off and weight per tile, with the plan village's unchanged; and every act on another villager holding them, and only those.
 
+## The walkable village, map build 8, fourteenth part: a roof lifts while its door is open
+
+**Decided** Nov 17 (`DECISIONS.md`, "how the map shows someone seen through a doorway": "Lift the roof when open"). A house's or a stall's roof lifts while its door is open, as well as while the player stands on its floor, so whoever is inside shows from the yard; shut, it is on again and they are hidden. The four big buildings stay roofed blocks (my reading). `MapView` keeps each roof's building name and reads its door from the census each sync.
+
+**Tests:** `tests/map_view.rs` 1 more (17, written first and seen failing): a villager in a house hidden with its door shut, shown with it open while the player stays in the market, and hidden again once it is shut.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
