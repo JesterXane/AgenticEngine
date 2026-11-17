@@ -2792,6 +2792,14 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/map_view.rs` 1 more (24): the two wall textures' pixels (both colours the bible's), every wall a sprite of one of them 4 units thick, and every door 4 thick (it failed to build before the code). The count of wall pieces round each building is unchanged.
 
+## The walkable village, map build 7, sixth part: furniture, keyed out
+
+**Decided** Nov 17 (`DECISIONS.md`, "roofs, furniture and walls": "Generated per kind"; "the furniture's background": "Plain backdrop, keyed out"). Ten recipes, one a kind (`art/recipes/prop/thing-<kind>.recipe.toml`, the bible's `prop` class): each thing alone, seen from above, on a flat chroma-key green backdrop. `tile_art::thing_sprite` makes a thing's sprite from its keep: the backdrop's colour is the mean of the keep's four 8-pixel corners, and a pixel within `KEY_DISTANCE` (0.12 ΔEOK) of it is backdrop; the thing's bounding box is scaled to its footprint (32 pixels a cell), each pixel the palette colour most of its square is nearest, or clear where most of it is backdrop; a 1-pixel outline two shades darker runs where the thing meets the clear or the sprite's edge. The backdrop's measure, the distance, the box's scaling and the outline's shade are mine.
+
+**Seen:** of the variants made so far (anvil, barrel, bellows, stool; the other six stopped when ComfyUI, shared with another session, went down), most drew the thing on a square of green ground rather than a plain backdrop, which the key leaves in; only a few came out clean (put to the owner).
+
+**Tests:** `tests/tile_art.rs` 1 more: a block keyed out fills its 2 by 1 footprint, outlined at the edge; a disc is clear in its box's corners and outlined wherever it meets the clear; a keep of nothing but backdrop is refused (it failed to build before the code).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

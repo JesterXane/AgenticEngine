@@ -318,3 +318,78 @@ fn the_committed_roof_sheets_are_made_from_the_keeps() {
         );
     }
 }
+
+// --- furniture (map build 7; DECISIONS.md, Nov 17, "Generated per kind" and "Plain backdrop,
+// keyed out") ---
+
+/// A master of `side` pixels: a slightly uneven green backdrop, and `paint(x, y)` where it says.
+fn on_backdrop(side: u32, paint: impl Fn(u32, u32) -> Option<[u8; 3]>) -> Image {
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let [r, g, b] =
+                paint(x, y).unwrap_or([0, 0xb1 - ((x + y) % 7) as u8, 0x40 + (x % 5) as u8]);
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Image::new((side, side), rgba).unwrap()
+}
+
+/// A thing's sprite: its keep with the backdrop (the colour of its corners) keyed out, the
+/// thing's bounding box scaled to its footprint, each pixel the palette colour most of its
+/// square is, or clear where most is backdrop, and a 1-pixel outline two shades darker where
+/// the thing meets the clear or the edge.
+#[test]
+fn a_things_sprite_is_its_keep_keyed_out_and_outlined() {
+    use minds_village::tile_art::thing_sprite;
+    let palette = palette();
+    let rust = palette.rgb(palette.nearest([0xbe, 0x71, 0x3b]));
+    let outline = palette.rgb(palette.darker(palette.darker(palette.nearest(rust))));
+    // A rust block 400 by 200: its box fills a 2 by 1 footprint.
+    let block = on_backdrop(1024, |x, y| {
+        ((300..700).contains(&x) && (400..600).contains(&y)).then_some(rust)
+    });
+    let sprite = thing_sprite(&block, &palette, (2, 1)).unwrap();
+    assert_eq!(sprite.size(), (64, 32));
+    let at = |image: &Image, x: u32, y: u32| {
+        let i = ((y * image.size().0 + x) * 4) as usize;
+        let p = &image.rgba()[i..i + 4];
+        (p[3] == 255).then(|| [p[0], p[1], p[2]])
+    };
+    for y in 0..32 {
+        for x in 0..64 {
+            let edge = x == 0 || y == 0 || x == 63 || y == 31;
+            let want = if edge { outline } else { rust };
+            assert_eq!(at(&sprite, x, y), Some(want), "{x},{y}");
+        }
+    }
+    // A disc: clear in its box's corners, outlined where it meets the clear.
+    let disc = on_backdrop(1024, |x, y| {
+        let (dx, dy) = (x as i64 - 512, y as i64 - 512);
+        (dx * dx + dy * dy < 300 * 300).then_some(rust)
+    });
+    let sprite = thing_sprite(&disc, &palette, (1, 1)).unwrap();
+    assert_eq!(sprite.size(), (32, 32));
+    assert_eq!(at(&sprite, 0, 0), None);
+    assert_eq!(at(&sprite, 31, 31), None);
+    assert_eq!(at(&sprite, 16, 16), Some(rust));
+    assert_eq!(at(&sprite, 16, 0), Some(outline));
+    for y in 0..32 {
+        for x in 0..32 {
+            let Some(colour) = at(&sprite, x, y) else {
+                continue;
+            };
+            let clear_beside = [(0i32, -1i32), (1, 0), (0, 1), (-1, 0)]
+                .iter()
+                .any(|(dx, dy)| {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    !(0..32).contains(&nx)
+                        || !(0..32).contains(&ny)
+                        || at(&sprite, nx as u32, ny as u32).is_none()
+                });
+            assert_eq!(colour, if clear_beside { outline } else { rust }, "{x},{y}");
+        }
+    }
+    // Nothing but backdrop is refused.
+    assert!(thing_sprite(&on_backdrop(256, |_, _| None), &palette, (1, 1)).is_err());
+}

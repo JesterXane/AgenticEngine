@@ -355,3 +355,119 @@ pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32
     }
     Image::new((width, height), rgba).expect("the picture's size matches its pixels")
 }
+
+/// How far from the backdrop's colour a keep's pixel must be, in ΔEOK, to be part of the thing
+/// (decided Nov 17, "Plain backdrop, keyed out"; the distance mine).
+pub const KEY_DISTANCE: f64 = 0.12;
+
+/// The backdrop's colour: the mean of the keep's four 8-pixel corners.
+fn backdrop(master: &Image) -> Oklab {
+    let (width, height) = master.size();
+    let rgba = master.rgba();
+    let mut sum = [0u64; 3];
+    let mut count = 0u64;
+    for (cx, cy) in [
+        (0, 0),
+        (width - 8, 0),
+        (0, height - 8),
+        (width - 8, height - 8),
+    ] {
+        for y in cy..cy + 8 {
+            for x in cx..cx + 8 {
+                let at = ((y * width + x) * 4) as usize;
+                for (channel, total) in sum.iter_mut().enumerate() {
+                    *total += u64::from(rgba[at + channel]);
+                }
+                count += 1;
+            }
+        }
+    }
+    let mean = |c: usize| (sum[c] / count) as u8;
+    oklab([mean(0), mean(1), mean(2)])
+}
+
+/// A thing's sprite, `cells` tiles big: its keep with the backdrop keyed out, the thing's bounding
+/// box scaled to the footprint, each pixel the palette colour most of its square is nearest, or
+/// clear where most of it is backdrop, and a 1-pixel outline two shades darker where the thing
+/// meets the clear or the sprite's edge. An error if the keep is all backdrop.
+pub fn thing_sprite(master: &Image, palette: &Palette, cells: (u32, u32)) -> Result<Image, String> {
+    let (width, height) = master.size();
+    let rgba = master.rgba();
+    let back = backdrop(master);
+    let colour_at = |x: u32, y: u32| -> Option<[u8; 3]> {
+        let at = ((y * width + x) * 4) as usize;
+        let rgb = [rgba[at], rgba[at + 1], rgba[at + 2]];
+        (delta_e_ok(oklab(rgb), back) > KEY_DISTANCE).then_some(rgb)
+    };
+    // The thing's bounding box.
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for y in 0..height {
+        for x in 0..width {
+            if colour_at(x, y).is_some() {
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x + 1);
+                bottom = bottom.max(y + 1);
+            }
+        }
+    }
+    if right <= left {
+        return Err("the keep is all backdrop".to_owned());
+    }
+    let (out_w, out_h) = (cells.0 * TILE, cells.1 * TILE);
+    let (box_w, box_h) = (u64::from(right - left), u64::from(bottom - top));
+    let mut pixels: Vec<Option<usize>> = Vec::with_capacity((out_w * out_h) as usize);
+    let mut counts = vec![0u32; palette.len()];
+    for oy in 0..out_h {
+        for ox in 0..out_w {
+            let span = |o: u32, out: u32, length: u64, start: u32| {
+                let from = start + (u64::from(o) * length / u64::from(out)) as u32;
+                let to = start + (u64::from(o + 1) * length / u64::from(out)) as u32;
+                from..to.max(from + 1)
+            };
+            counts.iter_mut().for_each(|count| *count = 0);
+            let mut clear = 0u32;
+            let mut total = 0u32;
+            for y in span(oy, out_h, box_h, top) {
+                for x in span(ox, out_w, box_w, left) {
+                    total += 1;
+                    match colour_at(x, y) {
+                        Some(rgb) => counts[palette.nearest(rgb)] += 1,
+                        None => clear += 1,
+                    }
+                }
+            }
+            pixels.push(if clear * 2 > total {
+                None
+            } else {
+                (0..counts.len()).max_by(|&a, &b| counts[a].cmp(&counts[b]).then(b.cmp(&a)))
+            });
+        }
+    }
+    let mut out = Vec::with_capacity((out_w * out_h * 4) as usize);
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let Some(colour) = pixels[(y * out_w + x) as usize] else {
+                out.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            };
+            let clear = |nx: i64, ny: i64| {
+                nx < 0
+                    || ny < 0
+                    || nx >= i64::from(out_w)
+                    || ny >= i64::from(out_h)
+                    || pixels[(ny as u32 * out_w + nx as u32) as usize].is_none()
+            };
+            let (x, y) = (i64::from(x), i64::from(y));
+            let edge = clear(x, y - 1) || clear(x + 1, y) || clear(x, y + 1) || clear(x - 1, y);
+            let colour = if edge {
+                palette.darker(palette.darker(colour))
+            } else {
+                colour
+            };
+            let [r, g, b] = palette.rgb(colour);
+            out.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Image::new((out_w, out_h), out)
+}
