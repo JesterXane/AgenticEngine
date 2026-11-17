@@ -602,7 +602,7 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
         let sha = hex_digest(&png);
         let log_path = class_dir.join(format!("{asset}.prov.toml"));
         let existing = std::fs::read_to_string(&log_path).ok();
-        // The same cut again changes nothing; a changed one is the next number.
+        // A cut that reproduces a file on disk reuses it; a new one is the next number.
         let mut n = 1;
         while class_dir.join(format!("{asset}-{n}.png")).exists() {
             let old = std::fs::read(class_dir.join(format!("{asset}-{n}.png"))).unwrap_or_default();
@@ -613,58 +613,44 @@ pub fn run(art: &Path, rig_id: &str, date: &str) -> Result<Vec<String>, String> 
         }
         let file = format!("{asset}-{n}.png");
         let path = class_dir.join(&file);
-        let new_file = !path.exists();
-        // The feather changes the mask only, not the derived master, so a changed feather is
-        // recorded with a new `cut` event of the same file. A log that doesn't read is left to
-        // the masters check, and gains no event here.
-        let feather_changed = existing
-            .as_deref()
-            .and_then(|text| engine_agent::provenance::Log::parse(text).ok())
-            .is_some_and(|log| {
-                let last = log
-                    .events
-                    .iter()
-                    .rev()
-                    .find(|e| e.kind == "cut" && e.text("master") == Some(file.as_str()));
-                last.is_some_and(|e| e.number("feather") != part.feather)
-            });
-        if new_file || feather_changed {
-            if new_file {
-                std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
-            }
-            let outline: Vec<String> = part
-                .outline
-                .iter()
-                .map(|(x, y)| format!("[{x}, {y}]"))
-                .collect();
-            let extend: Vec<String> = part
-                .extend
-                .iter()
-                .map(|(x, y)| format!("[{x}, {y}]"))
-                .collect();
-            let event = format!(
-                "\n[[event]]\nkind = \"cut\"\nactor = \"tool\"\ndate = {}\nmaster = {}\nsha256 = {}\nfrom = {}\nfrom_sha256 = {}\nrig = {}\npart = {}\ncrop = [{}, {}, {}, {}]\nscale = {}\noutline = [{}]\nextend = [{}]\n",
-                doc::quote(date),
-                doc::quote(&file),
-                doc::quote(&sha),
-                doc::quote(&rig.master),
-                doc::quote(&rig.master_sha256),
-                doc::quote(&rig.id),
-                doc::quote(&part.id),
-                cut.crop.0,
-                cut.crop.1,
-                cut.crop.2,
-                cut.crop.3,
-                cut.scale,
-                outline.join(", "),
-                extend.join(", "),
-            ) + &part
-                .feather
-                .map(|width| format!("feather = {width:?}\n"))
-                .unwrap_or_default();
-            let log = existing.unwrap_or_else(|| header(&source_log, &asset, &rig.hash)) + &event;
-            std::fs::write(&log_path, log).map_err(|e| format!("{}: {e}", log_path.display()))?;
+        // Every recut is logged, whether or not it wrote a new file (`DECISIONS.md`, 2026-11-17,
+        // "Track G, M15: the cutter logs every recut"): a recut that reproduces an older file, or
+        // only changes the feather (the mask, not the derived master), still names its cut last.
+        if !path.exists() {
+            std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
         }
+        let outline: Vec<String> = part
+            .outline
+            .iter()
+            .map(|(x, y)| format!("[{x}, {y}]"))
+            .collect();
+        let extend: Vec<String> = part
+            .extend
+            .iter()
+            .map(|(x, y)| format!("[{x}, {y}]"))
+            .collect();
+        let event = format!(
+            "\n[[event]]\nkind = \"cut\"\nactor = \"tool\"\ndate = {}\nmaster = {}\nsha256 = {}\nfrom = {}\nfrom_sha256 = {}\nrig = {}\npart = {}\ncrop = [{}, {}, {}, {}]\nscale = {}\noutline = [{}]\nextend = [{}]\n",
+            doc::quote(date),
+            doc::quote(&file),
+            doc::quote(&sha),
+            doc::quote(&rig.master),
+            doc::quote(&rig.master_sha256),
+            doc::quote(&rig.id),
+            doc::quote(&part.id),
+            cut.crop.0,
+            cut.crop.1,
+            cut.crop.2,
+            cut.crop.3,
+            cut.scale,
+            outline.join(", "),
+            extend.join(", "),
+        ) + &part
+            .feather
+            .map(|width| format!("feather = {width:?}\n"))
+            .unwrap_or_default();
+        let log = existing.unwrap_or_else(|| header(&source_log, &asset, &rig.hash)) + &event;
+        std::fs::write(&log_path, log).map_err(|e| format!("{}: {e}", log_path.display()))?;
         let mask_rgba = mask_rgba(&cut);
         let mask_path = rigs_dir.join(format!("{asset}.mask.png"));
         std::fs::write(
@@ -915,15 +901,16 @@ mod tests {
             ramp(1.0, 4.0),
             "the grey is the feather"
         );
-        // The same cut again adds nothing.
+        // The same cut again is logged again (`DECISIONS.md`, 2026-11-17, "Track G, M15: the cutter
+        // logs every recut").
         run(&art, "r", "2026-11-16").unwrap();
-        assert_eq!(cut_feathers(&art), [Some(4.0)]);
+        assert_eq!(cut_feathers(&art), [Some(4.0), Some(4.0)]);
         // The derived master doesn't change with the feather, but the log says it changed, and
         // the mask is written anew.
         let sha = hex_digest(&std::fs::read(art.join("masters/c/m-1.png")).unwrap());
         set_rig(&art, &sha, "feather = 6");
         run(&art, "r", "2026-11-16").unwrap();
-        assert_eq!(cut_feathers(&art), [Some(4.0), Some(6.0)]);
+        assert_eq!(cut_feathers(&art), [Some(4.0), Some(4.0), Some(6.0)]);
         assert!(!art.join("masters/c/r-front-2.png").exists());
         let mask =
             Image::decode_png(&std::fs::read(art.join("rigs/r-front.mask.png")).unwrap()).unwrap();
@@ -931,10 +918,76 @@ mod tests {
         // Taken away again: recorded as a cut with no feather.
         set_rig(&art, &sha, "");
         run(&art, "r", "2026-11-16").unwrap();
-        assert_eq!(cut_feathers(&art), [Some(4.0), Some(6.0), None]);
-        // A part that never had one gets one event, as before.
+        assert_eq!(cut_feathers(&art), [Some(4.0), Some(4.0), Some(6.0), None]);
+        // A part that never had one is logged at every recut too.
         let back = std::fs::read_to_string(art.join("masters/c/r-back.prov.toml")).unwrap();
-        assert_eq!(back.matches("kind = \"cut\"").count(), 1);
+        assert_eq!(back.matches("kind = \"cut\"").count(), 4);
+    }
+
+    #[test]
+    fn a_recut_that_reproduces_an_older_file_is_logged_with_its_own_crop() {
+        // `DECISIONS.md`, 2026-11-17, "Track G, M15: the cutter logs every recut": cut, recut
+        // narrower (a new file), then back as first cut (the first file again, already on disk).
+        let art = strip_art("recut-log", "");
+        run(&art, "r", "2026-11-17").unwrap();
+        let first = latest_cut(&art);
+        let sha = hex_digest(&std::fs::read(art.join("masters/c/m-1.png")).unwrap());
+        let narrow = |outline: &str| {
+            let rig = std::fs::read_to_string(art.join("rigs/r.rig.toml")).unwrap();
+            rig.replacen("outline = [[0, 0], [20, 0], [20, 3], [0, 3]]", outline, 1)
+        };
+        std::fs::write(
+            art.join("rigs/r.rig.toml"),
+            narrow("outline = [[0, 0], [10, 0], [10, 3], [0, 3]]"),
+        )
+        .unwrap();
+        run(&art, "r", "2026-11-17").unwrap();
+        let second = latest_cut(&art);
+        assert_eq!(second.0, "r-front-2.png");
+        assert_ne!(second.1, first.1);
+        set_rig(&art, &sha, "");
+        run(&art, "r", "2026-11-17").unwrap();
+        // The log's latest cut is the first file again, with its crop.
+        assert_eq!(latest_cut(&art), first);
+        assert!(!art.join("masters/c/r-front-3.png").exists());
+    }
+
+    /// The front part's latest `cut` event: its file and crop.
+    fn latest_cut(art: &Path) -> (String, Vec<i64>) {
+        let text = std::fs::read_to_string(art.join("masters/c/r-front.prov.toml")).unwrap();
+        let root = doc::parse(&text).unwrap();
+        let Some(Item::Array(events)) = root.get("event").map(|e| &e.item) else {
+            panic!("the log has events");
+        };
+        let cut = events
+            .items
+            .iter()
+            .rev()
+            .find_map(|e| match &e.item {
+                Item::Table(t) if text_of(t, "kind") == Some("cut") => Some(t),
+                _ => None,
+            })
+            .expect("a cut");
+        let Some(Item::Array(crop)) = cut.get("crop").map(|e| &e.item) else {
+            panic!("a crop");
+        };
+        (
+            text_of(cut, "master").unwrap().to_string(),
+            crop.items
+                .iter()
+                .filter_map(|e| match e.item {
+                    Item::Int(i) => Some(i),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    fn text_of<'a>(t: &'a Table, key: &str) -> Option<&'a str> {
+        match &t.get(key)?.item {
+            Item::Str(s) => Some(s),
+            _ => None,
+        }
     }
 
     #[test]
