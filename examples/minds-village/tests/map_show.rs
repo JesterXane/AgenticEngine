@@ -418,3 +418,36 @@ fn on_the_map_an_open_villagers_panel_ends_on_the_screen() {
     showcase.step_alone();
     assert_eq!(showcase.panel_bottom(), None, "no panel with nobody open");
 }
+
+/// On the map the screen has its own words (decided Nov 17, "Map's own notes"): a title for the
+/// walkable village, the clock and speed alone, and notes on the keys and on what the map's marks
+/// mean; the plan view keeps its own.
+#[test]
+fn the_map_has_its_own_words_and_the_plan_keeps_its() {
+    let mut showcase = opened();
+    assert!(showcase.showing_map());
+    assert_eq!(showcase.title(), "The walkable village: Living Minds");
+    let [clock, rest] = showcase.status_lines();
+    assert!(clock.contains("game time, speed"), "{clock}");
+    assert!(rest.is_empty(), "{rest}");
+    let notes = showcase.notes().join(" ");
+    for words in [
+        "WASD",
+        "a click",
+        "E opens or shuts",
+        "Tab shows the plan",
+        "fear the mill",
+        "red a quarrel",
+        "A wash",
+        "pale ring",
+        "heard",
+    ] {
+        assert!(notes.contains(words), "{words}: {notes}");
+    }
+    assert!(!notes.contains("Arrived"), "{notes}");
+    showcase.press_plan();
+    showcase.step_alone();
+    assert_eq!(showcase.title(), "Fear at the mill: Living Minds, Phase 0");
+    assert!(showcase.status_lines()[1].contains("fear the mill"));
+    assert!(showcase.notes()[1].starts_with("Arrived"));
+}

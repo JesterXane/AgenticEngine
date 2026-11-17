@@ -787,3 +787,59 @@ fn a_sound_heard_is_a_ring_where_it_is_heard_from() {
     assert!(on_layer(&scene, SOUND_LAYER).is_empty());
     assert!(on_layer(&scene, SOUND_EDGE_LAYER).is_empty());
 }
+
+// --- an inside's entrance (decided Nov 17, "Draw it, as outside") ---
+
+/// On an inside's map the entrance is a gap in the wall, the floor carried through it, with the
+/// door drawn across it while the building's door is shut, as the village's map draws a door.
+#[test]
+fn an_insides_entrance_is_a_gap_with_its_door_drawn_while_shut() {
+    let (mut village, mut scene, mut view) = drawn();
+    let inn = village
+        .maps()
+        .iter()
+        .position(|(name, _)| *name == "inn")
+        .unwrap() as u8;
+    let entrance = village.maps()[usize::from(inn)].1.entrance().unwrap();
+    assert_eq!(entrance.side, engine_map::Side::South);
+    let tile = f64::from(village.maps()[usize::from(inn)].1.tile());
+    let player = village.player();
+    let mut standing = *village.world().get::<Standing>(player).unwrap();
+    standing.cross(
+        inn,
+        (entrance.at.0 as f32 + 0.5, entrance.at.1 as f32 - 2.5),
+    );
+    *village.world_mut().get_mut::<Standing>(player).unwrap() = standing;
+    let set_door = |village: &mut Village, open: bool| {
+        let census = village.world_mut().resource_mut::<Census>().unwrap();
+        census.ground_of_mut(0).unwrap().set_door_open("inn", open);
+    };
+    // The door lies along the entrance cell's south edge.
+    let door_at = (
+        f64::from(entrance.at.0) * tile - 1.0,
+        f64::from(entrance.at.1 + 1) * tile - 1.0,
+    );
+    set_door(&mut village, false);
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
+    let doors = on_layer(&scene, DOORS_LAYER);
+    assert_eq!(doors.len(), 1, "the shut door across the entrance");
+    let at = origin(&doors[0]);
+    assert!(
+        (at.0 - door_at.0).abs() < 2.0 && (at.1 - door_at.1).abs() < 2.0,
+        "{at:?} {door_at:?}"
+    );
+    // The gap: floor drawn over the wall cell beyond the entrance.
+    let gap = (
+        f64::from(entrance.at.0) * tile,
+        f64::from(entrance.at.1 + 1) * tile,
+    );
+    assert!(
+        on_layer(&scene, minds_village::map_view::THINGS_LAYER)
+            .iter()
+            .any(|item| origin(item) == gap),
+        "the gap in the wall"
+    );
+    set_door(&mut village, true);
+    view.sync(&village, &mut scene, 0.2, &Marks::default());
+    assert!(on_layer(&scene, DOORS_LAYER).is_empty(), "open: no door");
+}

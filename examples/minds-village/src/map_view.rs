@@ -9,6 +9,8 @@
 //!   for its door, and a roof that lifts while the player stands on its floor or its door is
 //!   open. The four big buildings, whose insides are maps of their own, are roofed blocks. A
 //!   closed door is drawn across its doorway; an open one is not.
+//! - **An inside's entrance** is a gap in its wall, the floor carried through, with its building's
+//!   door drawn across it while that door is shut (decided Nov 17, "Draw it, as outside").
 //! - **Other things** (the furniture of the insides) are plain blocks in a colour a kind.
 //!
 //! - **Figures.** Each villager on the player's map stands as its figure, its feet at its place,
@@ -240,6 +242,9 @@ struct Drawn {
     roofs: Vec<Roof>,
     /// Each door, by its building's name.
     doors: Vec<(NodeId, String)>,
+    /// On an inside's map, the door across its entrance and the building it is the inside of
+    /// (decided Nov 17, "Draw it, as outside").
+    entrance: Option<(NodeId, String)>,
     /// The place washes: a run of a row's cells of one named place each, with its place.
     washes: Vec<(NodeId, RegionId, (f64, f64))>,
 }
@@ -287,7 +292,17 @@ impl MapView {
         let maps = village
             .maps()
             .iter()
-            .map(|(_, map)| draw_map(map, scene, |name| village.region(name)))
+            .map(|(name, map)| {
+                // The building this map is the inside of, if it is one.
+                let inside_of = village.maps().iter().find_map(|(_, outer)| {
+                    outer
+                        .things()
+                        .iter()
+                        .find(|thing| thing.inside_map.as_deref() == Some(*name))
+                        .map(|thing| thing.name.as_str())
+                });
+                draw_map(map, inside_of, scene, |name| village.region(name))
+            })
             .collect();
         let figures_root = scene.add(
             Pass::World,
@@ -526,6 +541,18 @@ impl MapView {
             let shut = ground.and_then(|ground| ground.door_open(building)) == Some(false);
             scene.set_visible(*door, shut);
         }
+        // An inside's entrance door, drawn while its building's door is shut.
+        if let Some((door, building)) = &drawn.entrance {
+            let census = village.world().resource::<Census>();
+            let shut = census.and_then(|census| {
+                let link = census
+                    .links()
+                    .iter()
+                    .find(|link| link.building == *building)?;
+                census.ground_of(link.outside.0)?.door_open(building)
+            }) == Some(false);
+            scene.set_visible(*door, shut);
+        }
         // The place washes, by the heatmap's feeling about each place.
         for &(wash, region, size) in &drawn.washes {
             let feeling = marks
@@ -752,7 +779,12 @@ fn shadow_tint() -> Color {
 
 /// Adds one map's buildings and things to the scene under a hidden root, and makes its tile
 /// layer.
-fn draw_map(map: &Map, scene: &mut Scene, region: impl Fn(&str) -> RegionId) -> Drawn {
+fn draw_map(
+    map: &Map,
+    inside_of: Option<&str>,
+    scene: &mut Scene,
+    region: impl Fn(&str) -> RegionId,
+) -> Drawn {
     let tile = f64::from(map.tile());
     let root = scene.add(
         Pass::World,
@@ -853,6 +885,22 @@ fn draw_map(map: &Map, scene: &mut Scene, region: impl Fn(&str) -> RegionId) -> 
             doors.push((node, thing.name.clone()));
         }
     }
+    // An inside's entrance: a gap in its wall, the floor carried through, and the building's
+    // door across it, drawn while that door is shut.
+    let mut entrance = None;
+    if let (Some(building), Some(way_in)) = (inside_of, map.entrance()) {
+        if let Some(gap) = beyond(way_in.at, way_in.side) {
+            add(
+                scene,
+                THINGS_LAYER,
+                block("floor", (tile, tile)),
+                (f64::from(gap.0) * tile, f64::from(gap.1) * tile),
+            );
+        }
+        let (place, size) = edge(way_in.at, way_in.side, tile);
+        let node = add(scene, DOORS_LAYER, block("door", size), place);
+        entrance = Some((node, building.to_owned()));
+    }
     // The place washes: each row's runs of one named place's cells, hidden until felt about.
     let mut washes = Vec::new();
     for y in 0..map.rows() {
@@ -883,6 +931,7 @@ fn draw_map(map: &Map, scene: &mut Scene, region: impl Fn(&str) -> RegionId) -> 
         tiles,
         roofs,
         doors,
+        entrance,
         washes,
     }
 }

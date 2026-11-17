@@ -67,7 +67,7 @@ pub const NORTH_OF_THE_MARKET: (u32, u32) = (192, 52);
 pub const MAP_STAGES: [MapStage; 8] = [
     MapStage {
         name: "01-walking",
-        caption: "A minute and sixteen game seconds in, at eight times speed. The traveller, the player's figure, walks north beside the river on its way to the inn, having come by the mill; its walk is four frames for each way it can face. The arrow keys or WASD walk it, and so does a click on the ground. The ground and the buildings are in plain colours until the art.",
+        caption: "A minute and sixteen game seconds in, at eight times speed: the traveller, the player's figure, seen from behind as it walks north beside the river (the blue) on its way from the mill to the inn. The ground is in plain placeholder colours until the art. The notes along the bottom give the keys.",
         parts: &[
             // By the mill, and on toward the inn.
             Part {
@@ -82,7 +82,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "02-into-the-inn",
-        caption: "Into the inn, at 2:17. John had been idling on the cell in front of its door, and the player waited until he moved on; then the up key walked it into the door and through, onto the inn's own map, the taproom. The view shows only the map the player stands on.",
+        caption: "Into the inn, at 2:17: the player walked into the inn's door and through it, onto the inn's own map, the taproom, with a beige floor and its tables as grey blocks. The gap in the dark wall along the bottom, below the traveller, is the entrance. The view shows only the map the player stands on. Before it could go in, the player waited for John, who was idling on the cell in front of the door, to move on.",
         parts: &[
             // On to the inn's door, once John, idling in front of it, has moved on; in through it
             // with the up key.
@@ -102,7 +102,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "03-seen-through-a-doorway",
-        caption: "Eighteen game seconds later, Simon comes in from the green through the inn's door behind the player and stands on the taproom's doorway. He has come to warm up at the hearth.",
+        caption: "Eighteen game seconds later Simon, in the hat, has come in from the green through the inn's open doorway, the gap in the wall, and stands just inside it, behind the traveller. He has come to warm up at the hearth, out of view at the top of the room.",
         parts: &[Part {
             acts: &[],
             steps: 138,
@@ -110,7 +110,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "04-a-mind-opened",
-        caption: "Two seconds on, Simon's mind, opened as a click on him opens it, with the ring round him. His panel says he is warming up at the taproom's hearth, which he chose with a chance of 28% among the 12 things open to him, and that his warmth is 0.67 of full: warmth falls only out of doors.",
+        caption: "Two seconds on, Simon's mind, opened as a click on him opens it; the pale ring marks him. His panel says he is warming up at the taproom's hearth (he is on his way to it) and that his warmth is 0.67 of full; the choice had a chance of 28% among the 12 things open to him.",
         parts: &[
             Part {
                 acts: &[],
@@ -124,7 +124,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "05-a-door-shut",
-        caption: "Five game seconds later, outside. The player walked back out through the door and pressed E on the cell in front of it: the inn's door is shut, drawn across the doorway behind the traveller.",
+        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, mostly behind the traveller, at the foot of the inn's roof (the red-brown block).",
         parts: &[
             // Out of the inn by its door, back to the cell in front of it, and E.
             Part {
@@ -143,7 +143,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "06-a-quarrel-heard-out-of-sight",
-        caption: "An hour on, at 1:07:07. Inside the inn, by the hearth, Winifred has quarrelled with Hester. The player stands three tiles out from the inn's door and cannot see in, but hears it: the red ring on the inn's doorstep is where the sound reaches the player from, in a quarrel's colour, for two game seconds. A villager had opened the door again since. Clement walks by below.",
+        caption: "An hour on, at 1:07:07. Inside the inn, by the hearth, Winifred has quarrelled with Hester. The player, three tiles out from the inn's door, cannot see in but hears it: the red ring on the inn's doorstep is where the sound reaches the player from, drawn in a quarrel's colour for two game seconds. The villager below is Clement.",
         parts: &[
             // Away from the inn for most of an hour, then back to stand by its door.
             Part {
@@ -158,7 +158,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "07-the-village",
-        caption: "Nearly three game minutes later, north of the market. Hester, Kit, Lettice and Thomas are talking with one another and with Faith (a talk draws no line), and Clement and Rose are on their way to the green.",
+        caption: "Nearly three game minutes later, north of the market, among villagers: Hester, Kit, Lettice and Thomas are talking (a talk draws no line), and Clement and Rose are passing. One of the six stands behind the buttons at the top right.",
         parts: &[
             // A while by the inn, then up the way north of the market, where several are about.
             Part {
@@ -173,7 +173,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "08-the-plan",
-        caption: "Tab shows the plan: every place in the village and the roads between, each villager drawn in the place it is in, the four insides among the places. Tab again shows the map.",
+        caption: "Tab shows the plan: every place in the village, the inn's taproom and the three other insides among them, with the roads between, and the villagers in their places or on the roads between. Tab again shows the map.",
         parts: &[Part {
             acts: &[MapAct::Plan],
             steps: 2,

@@ -2733,6 +2733,17 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/map_script.rs` (new, 1): the script played through, each still checked against what its caption says. Written after the scouting, against the script as found, and checked to pass. `tests/host.rs` 1 more (6): a game scripted on the map reaching what playing the script reaches at its second and fourth stills, and holding (it did not build before the code).
 
+## The walkable village, map build 8, twentieth part: the map's own words, and an inside's door
+
+**Decided** Nov 17 (`DECISIONS.md`: "Map's own notes"; "Draw it, as outside"), after the independent review of the map stills.
+
+- **On the map** the title is "The walkable village: Living Minds", the status the clock and speed alone, and the notes the map's keys, what its marks mean and who is open (`Showcase::title`, `status_lines`, `notes`; the words are mine). Tab to the plan brings back the plan's own words; the title is handed to the renderer whenever it changes.
+- **An inside's entrance** (`map_view.rs`): on an inside's map, the floor is carried through the wall cell beyond the entrance, a gap, and the building's door is drawn across the entrance while that door is shut (read from the village's map through the census's links).
+- **The captions** say only what each still shows or plainly states, after the review: the hidden door of the fifth still and the villager behind the buttons in the seventh are said; the fifth's door can't be shown clear of the traveller without losing the sixth's quarrel.
+- **Left as found:** white status text over the inside's light floor is faint; the plan's figures stand on roads and borders as they walk.
+
+**Tests:** `tests/map_view.rs` 1 more (19): the gap and the door across the inn's entrance while shut, none while open. `tests/map_show.rs` 1 more (15): the map's words, and the plan's back after Tab. Both seen failing first. `tests/map_script.rs` still passes with the new captions.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

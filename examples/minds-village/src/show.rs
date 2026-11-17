@@ -595,6 +595,8 @@ pub struct Showcase {
     at_wolf: Option<(u64, u64)>,
     /// The names and the title have been handed over.
     labelled: bool,
+    /// The title as last handed to the renderer.
+    said_title: String,
     /// The status line as last handed over.
     said: Vec<String>,
     /// The node the plan's world hangs from, hidden while the map shows.
@@ -940,6 +942,7 @@ impl Showcase {
             mill,
             at_wolf: None,
             labelled: false,
+            said_title: String::new(),
             said: Vec::new(),
             plan_root,
             map: None,
@@ -1366,7 +1369,20 @@ impl Showcase {
     pub fn status_lines(&self) -> [String; 2] {
         let status = self.status();
         let (first, second) = status.split_once("; ").expect("the status has two parts");
+        // On the map, the clock and speed alone (decided Nov 17, "Map's own notes").
+        if self.on_map {
+            return [first.to_owned(), String::new()];
+        }
         [first.to_owned(), second.to_owned()]
+    }
+
+    /// The title at the top left: the walkable village's on the map, the plan's on the plan.
+    pub fn title(&self) -> &'static str {
+        if self.on_map {
+            "The walkable village: Living Minds"
+        } else {
+            "Fear at the mill: Living Minds, Phase 0"
+        }
     }
 
     /// The three notes under the map: what the picture's marks mean, how many have arrived at
@@ -1408,6 +1424,23 @@ impl Showcase {
                 format!("Open: {}, {figure}{ill}.", villager.name)
             }
         };
+        // On the map, its keys and what its marks mean (decided Nov 17, "Map's own notes"; the
+        // words are mine).
+        if self.on_map {
+            let keys =
+                "Arrows or WASD walk; a click walks there, or on a villager opens its mind; E \
+                        opens or shuts a door beside you; Tab shows the plan."
+                    .to_owned();
+            let marks = "Redder figures fear the mill more. A line joins two villagers while one \
+                         does something to the other: red a quarrel, green a kindness, blue \
+                         making peace."
+                .to_owned();
+            let open = format!(
+                "{open} The pale ring marks who is open; a coloured ring, a loud act heard. A \
+                 wash shows how a place is felt about."
+            );
+            return [keys, marks, open];
+        }
         // What a line between two villagers is, beside who is open.
         let open = format!(
             "{open} A line joins two villagers while one does something to the other: red a \
@@ -1457,12 +1490,14 @@ impl Showcase {
             set: changes.set,
             removed: changes.removed,
         };
+        if self.said_title != self.title() {
+            self.said_title = self.title().to_owned();
+            texts
+                .set
+                .push((TITLE_TEXT, TextSpec::new(FONT, self.title(), 30.0)));
+        }
         if !self.labelled {
             self.labelled = true;
-            texts.set.push((
-                TITLE_TEXT,
-                TextSpec::new(FONT, "Fear at the mill: Living Minds, Phase 0", 30.0),
-            ));
             for (index, name) in self.village.regions().iter().enumerate() {
                 let mut label = TextSpec::new(FONT, name, 20.0);
                 label.color = Color::linear(0.9, 0.9, 0.92, 1.0);
