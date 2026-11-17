@@ -587,3 +587,52 @@ fn the_renderer_draws_a_lights_radius_from_the_frame_with_no_game_code() {
         (r, g, b)
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_games_shapes_draw_over_the_frames_so_a_quad_never_hides_a_solid() {
+    // A sprite (its texture not loaded, so only its quad shows) exactly over a solid box: their
+    // shared left side is the solid's green, not the quad's magenta (track A step 5's review).
+    use engine_render::gpu::{Target, read_rgba};
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::{Pass, TextureId};
+    use engine_render::transform::Transform;
+    use engine_testkit::pixels::{Rasterizer, block_on, gpu};
+
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+    renderer.set_hdr(&gpu, false).unwrap();
+    renderer.set_debug_shown(true);
+    let mut scene = Scene::default();
+    let quad = Sprite {
+        texture: TextureId(7),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (40.0, 20.0),
+        anchor: (0.0, 0.0),
+        tint: Color::WHITE,
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Sprite(quad),
+        Transform::at(-20.0, -10.0),
+    );
+    scene.set_debug(vec![solid(-20.0, -10.0, 40.0, 20.0)]);
+    let target = Target::new(&gpu, (96, 64));
+    let clear = Color::srgb8(30, 30, 40, 255);
+    renderer.render(&gpu, &scene.frame(1.0, VIEWPORT), VIEWPORT, &target, clear);
+    let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+    let i = ((32 * 96 + 28) * 4) as usize;
+    let [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
+    assert!(
+        g > 200 && r < 120 && b < 140,
+        "green on top: {:?}",
+        (r, g, b)
+    );
+}

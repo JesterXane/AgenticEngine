@@ -10586,8 +10586,9 @@ impl Renderer {
                 water_runs.push(waters..batches.water_instances.len() as u32);
             };
             // The debug overlay (track A, `crate::debug`) draws before the screen pass, in its run.
-            // The game's shapes through the world view, then what each group (or the straight
-            // world pass) draws, through its own view (track A step 3).
+            // What each group (or the straight world pass) draws, through its own view, then the
+            // game's shapes through the world view on top, so a sprite's quad never hides the
+            // collision box under it (track A step 3; the order changed at step 5's review).
             #[cfg(feature = "debug-view")]
             let drawn: Vec<(Vec<crate::debug::DebugShape>, Affine)> = if !self.debug_shown {
                 Vec::new()
@@ -10603,15 +10604,13 @@ impl Renderer {
             };
             #[cfg(feature = "debug-view")]
             let debug = {
-                let mut runs: Vec<(&[crate::debug::DebugShape], Affine)> = Vec::new();
+                let mut runs: Vec<(&[crate::debug::DebugShape], Affine)> = drawn
+                    .iter()
+                    .map(|(shapes, view)| (shapes.as_slice(), *view))
+                    .collect();
                 if self.debug_shown {
                     runs.push((&frame.debug, frame.world.view));
                 }
-                runs.extend(
-                    drawn
-                        .iter()
-                        .map(|(shapes, view)| (shapes.as_slice(), *view)),
-                );
                 crate::debug::screen_pass_runs(&runs, viewport)
             };
             let mut screen: Vec<&PassFrame> = Vec::with_capacity(2);

@@ -1,0 +1,37 @@
+[package]
+name = "debug-view"
+version = "0.1.0"
+description = "Track A shown: the debug overlay, the drawn-versus-solid lint, and F3 to F6, in a scene drawn in code."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "debug-view-shots"
+path = "src/main.rs"
+
+# Off by default (`DECISIONS.md`, 2026-11-17, "Track A step 5"): Cargo unifies features across one
+# build, so turning the engine's `debug-view` on here unconditionally would turn it on for every
+# crate in a whole-workspace build. Without it, this crate builds empty.
+[features]
+debug-view = [
+    "engine-render/debug-view",
+    "engine-glue/debug-view",
+    "engine-host/debug-view",
+]
+
+[dependencies]
+engine-core = { path = "../../engine/core" }
+engine-glue = { path = "../../engine/glue" }
+engine-host = { path = "../../engine/host" }
+engine-physics = { path = "../../engine/physics" }
+engine-platform = { path = "../../engine/platform" }
+engine-render = { path = "../../engine/render" }
+engine-testkit = { path = "../../engine/testkit" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
+web-sys = { version = "=0.3.107", features = ["console", "OffscreenCanvas"] }

@@ -2516,6 +2516,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "debug-view"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+ "engine-glue",
+ "engine-host",
+ "engine-physics",
+ "engine-platform",
+ "engine-render",
+ "engine-testkit",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "depth-demo"
 version = "0.1.0"
 dependencies = [
