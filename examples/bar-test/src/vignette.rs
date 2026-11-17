@@ -30,11 +30,12 @@ use engine_render::gpu::Gpu;
 use engine_render::groups::{DepthBlur, LayerGroup};
 use engine_render::image::Image;
 use engine_render::light::{Light, PointLight};
-use engine_render::particles::{Emitter, Spawn};
+use engine_render::particles::{Emitter, FireLights, Spawn};
 use engine_render::ramp::LayerRamp;
 use engine_render::renderer::Renderer;
 use engine_render::rig::{RigNodes, Skin, add_rig, add_slots};
 use engine_render::scene::{NodeId, Pass, Rect, Scene, Sprite, TextureId, View, Visual};
+use engine_render::simulation::Simulation;
 use engine_render::spectacle::{Impact, Place, impact};
 use engine_render::transform::Transform;
 
@@ -413,11 +414,20 @@ const FADE_LAYER: i32 = 100;
 /// The light (`docs/design/bar-test.md`, step 6): a dusky blue ambient over the playfield (the
 /// backdrop's layers are left as painted), the lantern's warm light (brighter by `LANTERN_RISE`
 /// as the giant bows), the giant's flowers' soft blue, a faint amber at the beetle's thorns.
+/// Radii and cores are world units (a light under a rig's bone is scaled by the rig, so [`light`]
+/// divides it back out).
 const AMBIENT: (f32, f32, f32) = (0.4, 0.42, 0.6);
-const LANTERN: (f32, f32, f32) = (3.2, 1.9, 0.75);
-const LANTERN_RADIUS: f64 = 380.0;
-const LANTERN_CORE: f64 = 90.0;
+const LANTERN: (f32, f32, f32) = (3.0, 1.8, 0.66);
+const LANTERN_RADIUS: f64 = 520.0;
+const LANTERN_CORE: f64 = 130.0;
 const LANTERN_RISE: f64 = 1.8;
+/// The lantern's flame (`lantern_flame`): soft glowing dots in its glass, lighting what is near
+/// with the flicker of their own births and deaths (fire lights), this much of their summed colour.
+const FLAME_LIGHT: f64 = 0.14;
+const FLAME_RADIUS: f64 = 380.0;
+/// The lantern's embers (`lantern_embers`): a few sparks drifting up out of it and off on the
+/// air, left behind where they rose as the wanderer walks on.
+const EMBER_LAYER: i32 = MOTE_LAYER;
 /// The lantern's glass in its part's bone (master pixels from the lantern's pivot).
 const LANTERN_GLASS: (f64, f64) = (4.0, 73.0);
 /// The giant's flower light, from its body's pivot (master pixels, before the mirror).
@@ -531,6 +541,8 @@ pub struct Vignette {
     fade: NodeId,
     /// The lantern's light.
     lantern: NodeId,
+    /// The lantern's embers, an emitter at its glass in the world.
+    embers: NodeId,
     /// The scenery standing on the cards, folding up into view.
     cards: Vec<Card>,
     /// Sparks from a hit, and the scene time they are gone.
@@ -696,24 +708,46 @@ impl Vignette {
             t: 0.0,
             pose: g_skeleton.setup_pose(),
         };
+        let lantern_bone = w_rig.bones[figure::RIG.index("lantern")];
         let lantern = light(
             &mut scene,
-            w_rig.bones[figure::RIG.index("lantern")],
-            HERO_LAYER,
+            lantern_bone,
+            (HERO_LAYER, HERO_SCALE),
             LANTERN_GLASS,
             lantern_light(0.0),
+        );
+        scene.add(
+            Pass::World,
+            Some(lantern_bone),
+            HERO_LAYER + 1,
+            Visual::Particles(lantern_flame()),
+            Transform::at(LANTERN_GLASS.0, LANTERN_GLASS.1),
+        );
+        scene.add(
+            Pass::World,
+            Some(lantern_bone),
+            HERO_LAYER + 1,
+            Visual::Particles(lantern_haze()),
+            Transform::at(LANTERN_GLASS.0, LANTERN_GLASS.1),
+        );
+        let embers = scene.add(
+            Pass::World,
+            None,
+            EMBER_LAYER,
+            Visual::Particles(lantern_embers()),
+            Transform::IDENTITY,
         );
         light(
             &mut scene,
             g_rig.bones[forest_giant::RIG.index("body")],
-            GIANT_LAYER,
+            (GIANT_LAYER, GIANT_SCALE),
             FLOWERS,
             PointLight::new(Color::linear(0.25, 0.7, 1.0, 1.0), 420.0, 130.0),
         );
         light(
             &mut scene,
             b_rig.bones[thorn_beetle::RIG.index("body")],
-            BEETLE_LAYER,
+            (BEETLE_LAYER, BEETLE_SCALE),
             THORNS,
             PointLight::new(Color::linear(1.0, 0.5, 0.15, 1.0), 140.0, 50.0),
         );
@@ -750,6 +784,7 @@ impl Vignette {
             since: 0.0,
             fade,
             lantern,
+            embers,
             cards,
             sparks: Vec::new(),
             time: 0.0,
@@ -1226,6 +1261,10 @@ impl Vignette {
         root.scale = (HERO_SCALE * self.hero.facing, HERO_SCALE);
         let rigs = [&self.w_rig, &self.rims[0], &self.shadows[0]];
         pose_rig(scene, rigs, root, &self.hero.pose);
+        // The embers rise from the lantern's glass, wherever the walk has swung it.
+        let bones = self.w_skeleton.world(&self.hero.pose, root.matrix());
+        let glass = bones[figure::RIG.index("lantern")].apply(LANTERN_GLASS);
+        set(scene, self.embers, Transform::at(glass.0, glass.1));
         // Blinks five times a second of scaled time while safe.
         let shown = self
             .safe
@@ -1304,8 +1343,18 @@ fn lantern_light(rise: f64) -> PointLight {
     )
 }
 
-/// A point light under `bone`, at `at` in its frame.
-fn light(scene: &mut Scene, bone: NodeId, layer: i32, at: (f64, f64), light: PointLight) -> NodeId {
+/// A point light under `bone` of a rig drawn at `scale`, on `layer`, at `at` in the bone's frame;
+/// its radius and core in world units (the renderer scales a light by its node, so they are
+/// divided by the rig's scale here).
+fn light(
+    scene: &mut Scene,
+    bone: NodeId,
+    (layer, scale): (i32, f64),
+    at: (f64, f64),
+    mut light: PointLight,
+) -> NodeId {
+    light.radius /= scale;
+    light.core /= scale;
     scene.add(
         Pass::World,
         Some(bone),
@@ -1313,6 +1362,75 @@ fn light(scene: &mut Scene, bone: NodeId, layer: i32, at: (f64, f64), light: Poi
         Visual::Light(Light::Point(light)),
         Transform::at(at.0, at.1),
     )
+}
+
+/// The lantern's flame: soft warm dots welling up in its glass and fading, drawn as light (with
+/// bloom, a glow round the glass), their fire lights flickering on what is near. In the lantern
+/// bone's space, so in master pixels (world units over `HERO_SCALE`).
+fn lantern_flame() -> Emitter {
+    let k = 1.0 / HERO_SCALE;
+    let mut flame = Emitter::new(0x1a47_e2a0, 16.0, 0.7);
+    flame.spawn = Spawn::Box {
+        size: (5.0 * k, 5.0 * k),
+    };
+    flame.life_spread = 0.35;
+    flame.velocity = (0.0, -9.0 * k);
+    flame.spread = 0.6;
+    flame.speed_spread = 0.6;
+    flame.wobble = (1.5 * k, 1.7);
+    flame.size = (34.0 * k, 12.0 * k);
+    flame.color = (
+        Color::linear(1.5, 0.78, 0.22, 0.6),
+        Color::linear(0.0, 0.0, 0.0, 0.0),
+    );
+    flame.glow = true;
+    flame.lights = Some(FireLights {
+        count: 1,
+        strength: FLAME_LIGHT,
+        radius: FLAME_RADIUS * k,
+    });
+    flame
+}
+
+/// The lantern's haze: a few wide, faint warm dots swelling at the glass and fading, overlapping
+/// so the air round the lantern glows and gently breathes. In the lantern bone's space.
+fn lantern_haze() -> Emitter {
+    let k = 1.0 / HERO_SCALE;
+    let mut haze = Emitter::new(0x1a47_e2a2, 2.5, 1.8);
+    haze.life_spread = 0.3;
+    haze.size = (120.0 * k, 200.0 * k);
+    haze.color = (
+        Color::linear(0.5, 0.28, 0.08, 0.0),
+        Color::linear(0.0, 0.0, 0.0, 0.0),
+    );
+    haze.glow = true;
+    haze
+}
+
+/// The lantern's embers: gold sparks rising out of it and wandering off on the air, fading to
+/// amber, glowing dots like the forest's motes. Simulated in the world where the GPU can (left
+/// behind where they rose as the wanderer walks on); elsewhere they rise with the lantern.
+fn lantern_embers() -> Emitter {
+    let mut embers = Emitter::new(0x1a47_e2a1, 4.5, 2.6);
+    embers.spawn = Spawn::Box { size: (10.0, 8.0) };
+    embers.life_spread = 0.4;
+    embers.velocity = (0.0, -34.0);
+    embers.spread = 0.8;
+    embers.speed_spread = 0.5;
+    embers.gravity = (0.0, -6.0);
+    embers.drag = 0.5;
+    embers.wobble = (10.0, 0.45);
+    embers.size = (12.0, 5.0);
+    embers.color = (
+        Color::linear(2.4, 1.5, 0.5, 1.0),
+        Color::linear(0.9, 0.35, 0.06, 0.0),
+    );
+    embers.glow = true;
+    let mut air = Simulation::new(64);
+    air.world_space = true;
+    air.turbulence = (35.0, 90.0);
+    embers.simulate = Some(air);
+    embers
 }
 
 /// Glowing motes drifting low over the whole level, pale green, rising a little and swaying.

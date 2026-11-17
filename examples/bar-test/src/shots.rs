@@ -620,7 +620,7 @@ mod native {
     fn stills(gpu: &Gpu, folder: &str) -> Result<(), String> {
         use bar_test::vignette::{self, Action, VIEW, Vignette};
         use engine_platform::input::ActionMap;
-        const AT: [u32; 6] = [120, 330, 420, 820, 900, 990];
+        const AT: [u32; 8] = [120, 330, 420, 820, 900, 990, 1030, 1070];
         let mut renderer = Renderer::with_samples(gpu, 1)?;
         renderer.set_hdr(gpu, true)?;
         vignette::load(gpu, &mut renderer)?;
@@ -629,17 +629,25 @@ mod native {
         let mut game = Vignette::new();
         let mut script = Script::new();
         let size = (VIEW.0 as u32, VIEW.1 as u32);
+        let target = Target::new(gpu, size);
+        // Each still's last 90 steps are drawn too, so what the GPU simulates (the lantern's
+        // embers) has run as it would in play.
+        const LEAD: u32 = 90;
         for step in 0..=AT[AT.len() - 1] {
             script.input(&game, &mut map, step);
             game.step(&map.take_step());
-            if AT.contains(&step) {
-                let target = Target::new(gpu, size);
+            if AT
+                .iter()
+                .any(|&at| (at.saturating_sub(LEAD)..=at).contains(&step))
+            {
                 let frame = game.scene.frame(1.0, VIEW);
                 renderer.render(gpu, &frame, VIEW, &target, vignette::sky());
-                let rgba = block_on(read_rgba(gpu, &target))?;
-                let path = format!("{folder}/still-{step}.png");
-                save(&path, size, rgba)?;
-                println!("{path}");
+                if AT.contains(&step) {
+                    let rgba = block_on(read_rgba(gpu, &target))?;
+                    let path = format!("{folder}/still-{step}.png");
+                    save(&path, size, rgba)?;
+                    println!("{path}");
+                }
             }
         }
         Ok(())
