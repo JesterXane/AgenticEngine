@@ -440,6 +440,45 @@ fn a_walker_goes_out_by_the_door_it_came_in_by() {
     assert_eq!(world.get::<Whereabouts>(walker), Some(&Whereabouts(YARD)));
 }
 
+/// One who comes through a door faces on into the room, and one who goes out faces away from the
+/// door, whichever way it was walking up to it (a bug found Nov 17, scouting the walkable
+/// village's stills: a villager walking along the inn's front came in facing the wall, saw
+/// nothing of the room and went straight out again).
+#[test]
+fn through_a_door_one_faces_on_the_way_it_went() {
+    // In, walking west along the inn's front to its door: facing north into the room.
+    let (mut world, mut schedule) = walking_world(true);
+    let walker = to_the_inn(&mut world);
+    world
+        .get_mut::<Standing>(walker)
+        .unwrap()
+        .stand((16.5, 7.5));
+    arrives(&mut world, &mut schedule, walker, 30.0).expect("it gets in");
+    let standing = *world.get::<Standing>(walker).unwrap();
+    assert_eq!(standing.map(), INSIDE);
+    assert_eq!(standing.facing(), (0.0, -1.0));
+    // Out, walking east along the room's south wall to its entrance: facing south, away.
+    let (mut world, mut schedule) = walking_world(true);
+    let walker = world.spawn((
+        Whereabouts(INN),
+        Standing::on(INSIDE, (1.5, 6.5), (1.0, 0.0)),
+        Walking::default(),
+    ));
+    world.insert(
+        walker,
+        Intent::new(Doing::Going {
+            to: YARD,
+            next: YARD,
+            since: 0.0,
+            seconds: 1.0,
+        }),
+    );
+    arrives(&mut world, &mut schedule, walker, 30.0).expect("it gets out");
+    let standing = *world.get::<Standing>(walker).unwrap();
+    assert_eq!(standing.map(), OUTSIDE);
+    assert_eq!(standing.facing(), (0.0, 1.0));
+}
+
 /// A trip to a place on another map is weighed by its walk too (decided Nov 15, "what a trip
 /// costs on a map"): to the door, through, and on to the place.
 #[test]

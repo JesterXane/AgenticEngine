@@ -2714,6 +2714,14 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/journeys.rs` (new, 5): a stage done short of the destination going on to it from now, for its link's time, though going home is what it would choose afresh; at the destination choosing afresh; a failed stage ending the journey; without the setting choosing afresh at each place; and the key read, left out and refused when not true or false. The first failed before the code (it chose home on the lane). Sixteen test files' hand-built settings say `keep_to_destination: false`. `minds-village` `tests/map_data.rs`: the map village keeps to its destination and the plan village doesn't (seen failing before the data).
 
+## Through a door, a walker faces on the way it went (`walking`; a bug)
+
+**Found** Nov 17, scouting the map's stills: a walker crossing between maps kept the facing it walked up to the door with, so one walking along the inn's front came in facing the wall, saw nothing of the room (not the hearth it came for) and went straight out again. **Fixed (mine, not asked):** crossing in, it faces on into the room, away from the entrance's way out (`Link::sides.1`); crossing out, away from the door, the way out of the outside door (`Link::sides.0`). The player's own crossing (`player`) is left as it was.
+
+**Measured after** (with the journey setting; a game hour at speed 8, release, seeds 1 to 3): warmth 0.45 to 0.49 and 223 to 239 warm-ups (before, 0.38 to 0.42 and 158 to 185), quarrels 10 to 16, talk 410 to 474; at the inn's door in the scouted run, 46 crossings in where there were 113, most visits now lasting twenty seconds or more.
+
+**Tests:** `tests/maps.rs` 1 more (14), seen failing first: in, walking west along the inn's front, facing north into the room; out, walking east along the room's south wall, facing south. All engine-minds (858), engine-minds-harness and minds-village tests pass.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

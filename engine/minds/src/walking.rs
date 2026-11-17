@@ -372,13 +372,18 @@ pub fn walk(
                 }
                 to_open.push((outside_map, building.to_owned()));
             }
-            let (to_map, to_cell) = if link.outside.0 == map {
-                link.inside
+            // Going in it faces on into the room, away from the entrance's way out; going out,
+            // away from the door, the outside door's way out (a bug found Nov 17: it kept the way
+            // it walked up to the door, and came in facing the wall).
+            let (to_map, to_cell, facing) = if link.outside.0 == map {
+                let out = way_of(link.sides.1);
+                (link.inside.0, link.inside.1, (-out.0, -out.1))
             } else {
-                link.outside
+                (link.outside.0, link.outside.1, way_of(link.sides.0))
             };
             let spot = (to_cell.0 as f32 + 0.5, to_cell.1 as f32 + 0.5);
             standing.cross(to_map, spot);
+            standing.face(facing);
             if let Some(place) = census_now
                 .ground_of(to_map)
                 .and_then(|ground| ground.place_at(spot))
@@ -416,4 +421,14 @@ pub fn walk(
 /// by the census's route. Nothing if no door leads on.
 fn door_towards(census: &Census, map: u8, place: RegionId) -> Option<usize> {
     census.route(map, place)?.first().copied()
+}
+
+/// The way a side faces out, one tile long.
+fn way_of(side: engine_map::Side) -> (f32, f32) {
+    match side {
+        engine_map::Side::North => (0.0, -1.0),
+        engine_map::Side::South => (0.0, 1.0),
+        engine_map::Side::West => (-1.0, 0.0),
+        engine_map::Side::East => (1.0, 0.0),
+    }
 }
