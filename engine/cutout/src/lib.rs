@@ -15,6 +15,7 @@
 //! are its master's pixels; its root is a point the game gives (the ground under it), and the game
 //! scales the root. Rotations are clockwise on screen (y down).
 
+pub mod figure;
 mod picture;
 
 pub use picture::{picture, picture_at};

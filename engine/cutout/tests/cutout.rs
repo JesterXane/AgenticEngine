@@ -77,10 +77,15 @@ outline = [[0, 0], [1, 0], [1, 1]]
 "#;
 
 fn beast() -> Result<Rig, String> {
+    beast_at(100)
+}
+
+/// The beast, its textures from `textures`.
+fn beast_at(textures: u32) -> Result<Rig, String> {
     Rig::read(
         "beast",
         (6.0, 15.0),
-        100,
+        textures,
         vec![RigFile::new(
             BODY,
             vec![
@@ -442,4 +447,183 @@ fn a_swap_is_refused_where_it_cannot_be_drawn() {
             .with_alternate("head", "raised", two)
             .is_err()
     );
+}
+
+// ---- The multi-view figure (`DECISIONS.md`, 2026-11-16, "Track G, the engine's cut-out rig: the
+// details", 4 and 5) ----
+
+use engine_core::bone_clip::{BoneClip, blend};
+use engine_cutout::figure::{Figure, View, ViewClip};
+use engine_render::scene::{Pass, Scene, Visual};
+use engine_render::transform::Transform;
+
+/// The beast seen from view `n`: its textures from 100 + 10n, its "stand" clip turning the neck
+/// from 0 to 0.5 over 1 s and its "walk" turning it from 1 to 2 over `walk` seconds, both looping.
+fn view(n: u32, walk: f64) -> View {
+    let rig = beast_at(100 + 10 * n)
+        .unwrap()
+        .with_alternate(
+            "head",
+            "raised",
+            RigFile::new(RAISED, vec![art("head-raised", (16, 20, 8, 12, 1))]),
+        )
+        .unwrap();
+    let neck = |keys: &[(f64, f64)]| BoneClip {
+        tracks: vec![rig.turns("neck", keys)],
+    };
+    let clips = vec![
+        ViewClip::looping("stand", 1.0, neck(&[(0.0, 0.0), (1.0, 0.5)])),
+        ViewClip::looping("walk", walk, neck(&[(0.0, 1.0), (walk, 2.0)])),
+    ];
+    View { rig, clips }
+}
+
+fn figure() -> (Figure, Scene) {
+    let mut figure = Figure::new(vec![view(0, 2.0), view(1, 1.0)], "stand").unwrap();
+    let mut scene = Scene::new();
+    figure.add_to(&mut scene, Pass::World, None, 3, Transform::at(50.0, 60.0));
+    (figure, scene)
+}
+
+fn step(figure: &mut Figure, scene: &mut Scene, dt: f64) {
+    scene.begin_step();
+    figure.step(scene, dt);
+}
+
+/// The frame's sprites, in draw order: (texture, tint alpha, x scale of its transform).
+fn drawn(scene: &Scene) -> Vec<(u32, f32, f64)> {
+    scene
+        .frame(1.0, (400.0, 400.0))
+        .world
+        .items
+        .iter()
+        .filter_map(|item| match item.visual {
+            Visual::Sprite(s) => Some((s.texture.0, s.tint.a, item.transform.m[0])),
+            _ => None,
+        })
+        .collect()
+}
+
+fn neck_turn(figure: &Figure) -> f64 {
+    let rig = &figure.views()[figure.view().0].rig;
+    figure.pose().local[rig.index("neck")].rotation
+}
+
+#[test]
+fn a_figure_draws_its_view_as_one_item_playing_its_clip() {
+    let (mut figure, mut scene) = figure();
+    step(&mut figure, &mut scene, 0.0);
+    // The beast's three parts, back to front, solid.
+    let textures: Vec<u32> = drawn(&scene).iter().map(|d| d.0).collect();
+    assert_eq!(textures, [100, 101, 102]);
+    assert!(drawn(&scene).iter().all(|d| d.1 == 1.0));
+    step(&mut figure, &mut scene, 0.5);
+    assert!(
+        (neck_turn(&figure) - 0.25).abs() < 0.05,
+        "{}",
+        neck_turn(&figure)
+    );
+    assert_eq!(figure.clip(), ("stand", 0.5));
+    // Looping on.
+    step(&mut figure, &mut scene, 0.75);
+    assert!((figure.clip().1 - 0.25).abs() < 1e-9);
+}
+
+#[test]
+fn a_new_clip_blends_in_over_a_fifth_of_a_second() {
+    let (mut figure, mut scene) = figure();
+    step(&mut figure, &mut scene, 0.5);
+    let left = figure.pose();
+    figure.play("walk").unwrap();
+    step(&mut figure, &mut scene, 0.1);
+    let (skeleton, clip, neck) = {
+        let v = &figure.views()[0];
+        (
+            v.rig.skeleton(),
+            v.clips[1].bones.clone(),
+            v.rig.index("neck"),
+        )
+    };
+    let walk = clip.pose_at(&skeleton, 0.1);
+    let expected = blend(&left, &walk, 0.5);
+    assert!((figure.pose().local[neck].rotation - expected.local[neck].rotation).abs() < 1e-9);
+    step(&mut figure, &mut scene, 0.1);
+    let walk = clip.pose_at(&skeleton, 0.2);
+    assert!((figure.pose().local[neck].rotation - walk.local[neck].rotation).abs() < 1e-9);
+    assert!(figure.play("run").is_err());
+}
+
+#[test]
+fn a_new_view_fades_in_over_the_old_one_and_carries_the_clip_on() {
+    let (mut figure, mut scene) = figure();
+    figure.play("walk").unwrap();
+    step(&mut figure, &mut scene, 0.5);
+    // A quarter through view 0's 2 s walk.
+    assert_eq!(figure.clip(), ("walk", 0.25));
+    figure.face(&mut scene, 1, false).unwrap();
+    step(&mut figure, &mut scene, 0.05);
+    let d = drawn(&scene);
+    // The old view solid underneath, the new one over it half faded in.
+    let textures: Vec<u32> = d.iter().map(|d| d.0).collect();
+    assert_eq!(textures, [100, 101, 102, 110, 111, 112]);
+    assert!(d[..3].iter().all(|d| d.1 == 1.0));
+    assert!(d[3..].iter().all(|d| (d.1 - 0.5).abs() < 1e-6), "{d:?}");
+    step(&mut figure, &mut scene, 0.05);
+    // Done: the old view gone, the new one solid.
+    let d = drawn(&scene);
+    assert_eq!(d.iter().map(|d| d.0).collect::<Vec<_>>(), [110, 111, 112]);
+    assert!(d.iter().all(|d| d.1 == 1.0));
+    // The walk carried on at the same point in its cycle: 0.35 of the way through, which is 0.35 s
+    // into view 1's 1 s walk.
+    assert_eq!(figure.view(), (1, false));
+    assert!((figure.clip().1 - 0.35).abs() < 1e-9);
+    let v = &figure.views()[1];
+    let walk = v.clips[1].bones.pose_at(&v.rig.skeleton(), 0.35);
+    let neck = v.rig.index("neck");
+    assert!((figure.pose().local[neck].rotation - walk.local[neck].rotation).abs() < 1e-9);
+    assert!(figure.face(&mut scene, 2, false).is_err());
+}
+
+#[test]
+fn a_mirrored_view_flips_its_root() {
+    let (mut figure, mut scene) = figure();
+    figure.face(&mut scene, 0, true).unwrap();
+    step(&mut figure, &mut scene, 0.1);
+    let d = drawn(&scene);
+    assert_eq!(d.len(), 3);
+    assert!(d.iter().all(|d| d.2 < 0.0), "{d:?}");
+}
+
+#[test]
+fn a_swap_shows_in_every_view_from_then_on() {
+    let (mut figure, mut scene) = figure();
+    figure.show("head", "raised").unwrap();
+    step(&mut figure, &mut scene, 0.0);
+    // The raised head's texture follows the parts'.
+    assert_eq!(
+        drawn(&scene).iter().map(|d| d.0).collect::<Vec<_>>(),
+        [100, 101, 103]
+    );
+    figure.face(&mut scene, 1, false).unwrap();
+    step(&mut figure, &mut scene, 0.1);
+    assert_eq!(
+        drawn(&scene).iter().map(|d| d.0).collect::<Vec<_>>(),
+        [110, 111, 113]
+    );
+    figure.show("head", "head").unwrap();
+    step(&mut figure, &mut scene, 0.0);
+    assert_eq!(
+        drawn(&scene).iter().map(|d| d.0).collect::<Vec<_>>(),
+        [110, 111, 112]
+    );
+    assert!(figure.show("head", "lowered").is_err());
+}
+
+#[test]
+fn a_figure_needs_the_same_clips_in_every_view() {
+    let mut odd = view(1, 1.0);
+    odd.clips.pop();
+    assert!(Figure::new(vec![view(0, 2.0), odd], "stand").is_err());
+    assert!(Figure::new(vec![view(0, 2.0)], "run").is_err());
+    assert!(Figure::new(Vec::new(), "stand").is_err());
 }
