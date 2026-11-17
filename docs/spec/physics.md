@@ -80,6 +80,17 @@ Decided Nov 17 (`DECISIONS.md`, "Track B beside lanternfold's ECS port": boxes a
 
 Tests: `tests/runtime_tiles.rs` (a tile set blocking and cleared letting through; a 1-in-2 slope set at run time walked up onto the tiles; a tile outside the map and solids without a map as errors; 500 seeded edits answering queries and walks as solids built with the edited map, every 10 edits).
 
+## Trigger shapes (track B4a, `trigger`)
+
+Decided Nov 17 (`DECISIONS.md`, "Track B4a, trigger shapes"; boxes, circles and polygons from "Track B beside lanternfold's ECS port"): the areas triggers will report actors entering and leaving (B4b).
+
+- **`TriggerShape`:** `Box(Aabb)`, `Circle(Circle)` or `Polygon(ConvexPolygon)`, in whole world units. `Circle::new(centre, radius)` is an error for a negative radius (a radius of 0 holds nothing). `ConvexPolygon::new(corners)` takes corners in either winding and is an error unless there are at least 3, not all in a line, every turn goes the same way (corners in a line along a side are allowed) and the outline goes round once (the edges' x and y directions each change sign at most twice, which a star drawn in one stroke fails).
+- **`overlaps(&Aabb)`:** whether an actor's box shares area with the shape, exactly, in i128, as solids' boxes overlap: touching an edge or a circle's rim doesn't count, and a box of no size counts only strictly inside. A box: `Aabb::overlaps`. A circle: the box's nearest point to the centre lies strictly inside the rim. A polygon: on every separating axis (the box's two and each side's normal) the projections overlap by more than a point.
+- **`bounds()`:** the smallest box holding the shape, held to what an `Aabb` can hold.
+- **The builder's own (not asked):** the radius of 0 allowed (holding nothing); the go-round-once test by sign changes; bounds clamped to `i32`.
+
+Tests: `tests/trigger_shapes.rs` (a box sharing area, touching and a point inside and on its edge; a circle reached by a box's nearest point, touching its rim, corners at 98 and 128 squared, a box around it, points inside and on the rim; a radius of 0 and a negative one; a triangle in both windings against boxes inside, across, touching at a corner and along a side, far off and around it, and points inside and on a side; too few corners, corners in a line, a chevron and a one-stroke star rejected, corners in a line along a side allowed; each shape's bounds; coordinates near `i32::MAX` without overflow).
+
 ## M9: projectiles and hit tests
 
 Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception.md` (X-Q1, X-Q2, M9-Q1 to Q12).
