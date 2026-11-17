@@ -268,6 +268,23 @@ fn without_a_map_the_panel_lists_a_bar_for_each_feeling() {
     );
 }
 
+/// A game that shows the feelings some other way, as the walkable village's map does with its
+/// place washes, can leave the bars out: the panel is then the open NPC's view and nothing else,
+/// as with a map to tint.
+#[test]
+fn a_game_can_leave_the_bars_out() {
+    let (world, ada, _bo) = village();
+    let (_ui, mut overlay) = overlay();
+    assert!(overlay.lists_bars());
+    overlay.set_bars(false);
+    assert!(!overlay.lists_bars());
+    assert!(overlay.lines(&world).is_empty());
+    overlay.open(ada);
+    assert_eq!(overlay.lines(&world), inspect(&world, ada).unwrap().lines());
+    overlay.set_bars(true);
+    assert!(overlay.lines(&world).len() > inspect(&world, ada).unwrap().lines().len());
+}
+
 // --- on screen ---
 
 #[test]

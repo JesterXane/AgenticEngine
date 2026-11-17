@@ -326,3 +326,95 @@ fn the_textures_hold_the_traveller_and_the_plain_colours() {
         minds_village::figures::draw_traveller(minds_village::show::traveller_seed()).rgba()
     );
 }
+
+// --- the script's hand on the map (map build 8, the stills: "A new script on the map") ---
+
+/// The script walks the player as a click would: `walk_to` a cell, and the steps that follow
+/// bring it there.
+#[test]
+fn the_script_walks_the_player_as_a_click_does() {
+    let mut showcase = opened();
+    let start = player(&showcase).at();
+    let cell = (start.0 as u32 - 2, start.1 as u32);
+    showcase.walk_to(cell);
+    for _ in 0..90 {
+        showcase.step_alone();
+    }
+    let at = player(&showcase).at();
+    assert_eq!((at.0.floor() as u32, at.1.floor() as u32), cell, "{at:?}");
+}
+
+/// The script presses E as the key does: beside a door, it opens or shuts it.
+#[test]
+fn the_script_presses_e_as_the_key_does() {
+    let mut showcase = opened();
+    let village_map = showcase.village().maps()[0].1.clone();
+    let house = village_map
+        .things()
+        .iter()
+        .find(|thing| thing.kind == "house")
+        .unwrap();
+    let (x, y) = house.door_cell().unwrap();
+    let entity = showcase.village().player();
+    showcase
+        .village_mut()
+        .world_mut()
+        .get_mut::<Standing>(entity)
+        .unwrap()
+        .stand((x as f32 + 0.5, y as f32 + 0.5));
+    let open = |showcase: &Showcase| {
+        let census = showcase.village().world().resource::<Census>().unwrap();
+        census.ground_of(0).unwrap().door_open(&house.name)
+    };
+    let before = open(&showcase).expect("a door");
+    showcase.press_door();
+    showcase.step_alone();
+    assert_eq!(open(&showcase), Some(!before));
+    showcase.press_door();
+    showcase.step_alone();
+    assert_eq!(open(&showcase), Some(before));
+}
+
+/// The script presses Tab as the key does: the plan shows, and again the map.
+#[test]
+fn the_script_presses_tab_as_the_key_does() {
+    let mut showcase = opened();
+    assert!(showcase.showing_map());
+    showcase.press_plan();
+    showcase.step_alone();
+    assert!(!showcase.showing_map());
+    showcase.press_plan();
+    showcase.step_alone();
+    assert!(showcase.showing_map());
+}
+
+/// On the map the place washes show the feelings, so an open villager's panel lists no bars for
+/// them (mine, not asked), and every villager's panel ends on the screen. The map village has
+/// more feelings than the plan's (warmth and privacy), and with the bars a full mind's panel ran
+/// off the bottom of the first map stills.
+#[test]
+fn on_the_map_an_open_villagers_panel_ends_on_the_screen() {
+    let mut showcase = opened();
+    showcase.act(Control::Speed);
+    // Five game minutes at eight times speed.
+    for _ in 0..2_250 {
+        showcase.step_alone();
+    }
+    let names: Vec<String> = showcase
+        .village()
+        .villagers()
+        .iter()
+        .map(|villager| villager.name.clone())
+        .collect();
+    for name in &names {
+        assert!(showcase.open_named(name));
+        showcase.step_alone();
+        showcase.step_alone();
+        let bottom = showcase.panel_bottom().expect("someone is open");
+        assert!(bottom <= 1080.0, "{name}'s panel ends at {bottom}");
+    }
+    showcase.act(Control::Close);
+    showcase.step_alone();
+    showcase.step_alone();
+    assert_eq!(showcase.panel_bottom(), None, "no panel with nobody open");
+}

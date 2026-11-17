@@ -2687,6 +2687,15 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/sounds.rs` 6 (new; they did not build before the code): a quarrel behind a house's shut door heard at 8 tiles and marked at its doorway, and not at 15; one in the open marked where it is, and none past 20 tiles; one in the inn marked at the inn's door on the village's map; a mark kept two game seconds; the wolf not marked; the plan village keeping none. `tests/map_view.rs` 1 more (18, it did not build before the code): the ring in the act's colour where the sound is heard from, over its edge, growing and fading, none for a sound on another map or no longer kept.
 
+## The walkable village, map build 8, seventeenth part: the stills' hand, and a panel that fits on the map
+
+For the map's stills script ("A new script on the map", decided Nov 16). Mine, not asked:
+
+- **The script's hand** (`show.rs`): `Showcase::walk_to(cell)` walks the player as a click on that cell does, `press_door()` presses E and `press_plan()` presses Tab, each from the next step, as play does.
+- **No bars on the map** (`engine-minds-overlay`): `MindOverlay::set_bars(false)` leaves out the bar a place the panel lists when the game gives no map to tint (`lists_bars()` says which). The map showcase sets it: its place washes show the feelings, the bars repeated them in a "village feelings" box beside the map, and with the map village's two more feelings (warmth and privacy) a full mind's panel ran off the bottom of the first map stills. The plan view keeps its heatmap and its panel as before.
+
+**Tests:** `tests/map_show.rs` 4 more (14): the script walking the player as a click does, pressing E as the key does, pressing Tab as the key does (none built before the code), and every villager's panel ending on the screen on the map five game minutes in, and none with nobody open (Alice's ended at 1,162 before the bars were left out). `engine-minds-overlay`'s `tests/overlay.rs` 1 more: the bars left out and listed again (it did not build before the code).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

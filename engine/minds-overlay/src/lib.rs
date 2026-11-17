@@ -43,6 +43,8 @@ pub struct MindOverlay {
     heat: HeatOf,
     /// Whether the panel shows the short form of a view.
     brief: bool,
+    /// Whether the panel lists a bar for each feeling when the game gives no map to tint.
+    bars: bool,
 }
 
 impl MindOverlay {
@@ -54,6 +56,7 @@ impl MindOverlay {
             open: None,
             heat: HeatOf::default(),
             brief: false,
+            bars: true,
         }
     }
 
@@ -89,6 +92,18 @@ impl MindOverlay {
     /// for a mind that holds everything it can, or the long form again.
     pub fn set_brief(&mut self, brief: bool) {
         self.brief = brief;
+    }
+
+    /// Whether the panel lists a bar for each feeling when the game gives no [`RegionRects`].
+    pub fn lists_bars(&self) -> bool {
+        self.bars
+    }
+
+    /// Has the panel leave out the bars it lists when there is no map to tint, for a game that
+    /// shows the feelings some other way (the walkable village's map washes its places), or list
+    /// them again. They are listed unless a game says.
+    pub fn set_bars(&mut self, bars: bool) {
+        self.bars = bars;
     }
 
     /// The open NPC's view, if one is open and still there.
@@ -132,7 +147,8 @@ impl MindOverlay {
     }
 
     /// The panel's lines: the open NPC's view, and, when the game has given no [`RegionRects`]
-    /// for a map, a bar for each feeling the heatmap would have shown. Nothing with no NPC open
+    /// for a map and hasn't left them out ([`set_bars`](MindOverlay::set_bars)), a bar for each
+    /// feeling the heatmap would have shown. Nothing with no NPC open
     /// and a map to tint.
     pub fn lines(&self, world: &World) -> Vec<String> {
         let view = self.view(world);
@@ -141,7 +157,7 @@ impl MindOverlay {
             (Some(view), false) => view.lines(),
             (None, _) => Vec::new(),
         };
-        if world.resource::<RegionRects>().is_none() {
+        if self.bars && world.resource::<RegionRects>().is_none() {
             let title = match &view {
                 Some(view) if self.showing_open(Some(view)) => {
                     format!("feelings of {}", view.name)

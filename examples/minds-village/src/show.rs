@@ -669,6 +669,8 @@ impl Showcase {
     pub fn on_maps(seed: u64) -> Showcase {
         let mut showcase = Showcase::built(Village::on_maps(seed), seed);
         showcase.map = Some(MapView::new(&showcase.village, &mut showcase.scene));
+        // The map's place washes show the feelings: the panel lists no bars for them (mine).
+        showcase.overlay.set_bars(false);
         showcase.show_map(true);
         showcase
     }
@@ -1017,6 +1019,30 @@ impl Showcase {
             self.village.seconds(),
             &marks,
         );
+    }
+
+    /// Walks the player to a cell of the map it stands on, as a click there does, from the next
+    /// step: the stills' script's hand (map build 8). Nothing for a showcase off the maps.
+    pub fn walk_to(&mut self, cell: (u32, u32)) {
+        let player = self.village.player();
+        if let Some(control) = self.village.world_mut().get_mut::<PlayerControl>(player) {
+            control.click(cell);
+        }
+    }
+
+    /// Presses E for the player, as the key does, on the next step: a door beside it opens or
+    /// shuts.
+    pub fn press_door(&mut self) {
+        let player = self.village.player();
+        if let Some(control) = self.village.world_mut().get_mut::<PlayerControl>(player) {
+            control.press_door();
+        }
+    }
+
+    /// Presses Tab, as the key does: the plan shows, or the map again.
+    pub fn press_plan(&mut self) {
+        let on = !self.on_map;
+        self.show_map(on);
     }
 
     /// Whether a point on the screen is on a button, or on the open villager's panel.
