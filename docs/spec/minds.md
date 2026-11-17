@@ -2652,6 +2652,16 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_data.rs` 2 more (6, written first and seen failing): each hearth a fireside standing on its inside's map in its place, at home there and known of, with the four places known; the warm-up act at a fireside, and shutting warming only indoors. Then 0 more: the warm-up test also checks warmth to full and the pull of 0.25 (seen failing first).
 
+## The walkable village, map build 8, thirteenth part: breaking off, holding and a walk's cost, in the map village's data
+
+**Decided** Nov 15 ("the pull to carry on", "the steadiest", "The other stays to hear it", "Both: links plus walk") and Nov 17 (`DECISIONS.md`, "0.005 a tile").
+
+- **`data/map/decisions.json`**, the map village's seventh document of its own: the plan's, with `"breaking_off": { "every_seconds": 5, "carry_on": 1.2, "at_most": 1.1 }` and `"travel_per_tile": 0.005`.
+- **Holding:** in `data/map/affordances.json`, `"holds": true` on every act a villager offers that reaches another (comfort, share_food, quarrel, make_up, mediate), and on no other act.
+- **Measured** (Nov 17, a game hour at speed 8, release, seeds 1 to 3; tiles walked a villager): with no weight per tile, about 6,600 tiles, talk 180 to 229, work 85 to 90, quarrels 3 to 7; at 0.005, 5,400 to 5,700 tiles, talk 531 to 655, work 72 to 106, quarrels 11 to 23, indoors 9 to 11%; at 0.01, 4,400 to 4,700, talk 990 to 1,172, quarrels 36 to 56; at 0.02, 1,800 to 2,700, quarrels 118 to 442. Breaking off and holding alone changed little; the weight per tile keeps villagers nearer each other, so they meet, talk and quarrel more.
+
+**Tests:** `tests/map_data.rs` 2 more (8, written first and seen failing): the map village's breaking off and weight per tile, with the plan village's unchanged; and every act on another villager holding them, and only those.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
