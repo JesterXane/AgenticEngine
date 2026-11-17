@@ -2757,6 +2757,17 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/tile_art.rs` (new, 5): the palette's 18 colours and their darker ones; a square's most common colour; a stopped side's ragged cut, rim and rounded corner; a sheet's pieces and frames, all palette colours, the frames differing; the committed grass sheet made from the keep byte for byte. `tests/map_view.rs` 1 more (20): grass drawn from its pieces, each cut from the sheet and loaded. None built before the code. The figures' logs gained critic records: `tests/figure_records.rs` measured them again under the bible with its new class.
 
+## The walkable village, map build 7, second part: all twelve grounds
+
+**Decided** Nov 17 (`DECISIONS.md`, "the grounds' keeps and water's blues"). Every ground on the village's five maps is now drawn from its pixel art; none is left in its plain colour.
+
+- **Eleven more recipes** (`art/recipes/tile/ground-<name>.recipe.toml`), seeds 7201 to 8201, each the approved brief as a seamless top-down pixel-art texture; eleven variants each.
+- **Water's blues:** the bible copy gains four approved water colours, marked as an addition (`deep-water`, `river-teal`, `shallow-teal`, `ripple-light`). `tile_art::palette_for(bible, ground)` gives water and the ford the whole palette (22) and every other ground the bible's without them (18, `WATER_COLOURS`); found when the inn's floorboards came out with blue in them, and checked by a test.
+- **The keeps** are recorded with `asset-pick`, each reason saying whose pick it was. `minds-village-tiles` makes all twelve sheets; water and the ford move in four frames.
+- **Seen:** the river's ragged edge reads well against the grass. The plank, brick and board textures show their 32-pixel repeat strongly, the inn's floor most; the inn's furniture is still plain blocks until the things' art.
+
+**Tests:** `tests/tile_art.rs` 1 more (6): only water takes the water blues, and the committed floor holds none of them (written before the sheets were made again; not seen failing, as the sheets were remade in the same step); the palette test counts 22. `tests/map_view.rs` 1 more (21): every ground on the five maps has its art, water and the ford four frames; two tests that read a ground's plain colour now read its pieces (the cell under the player, the inn's own grounds). All minds-village tests pass but the long script test, run in a separate worktree at HEAD with these files: the shared folder's `engine-physics` was mid-change by another session and didn't build.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

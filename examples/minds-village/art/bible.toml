@@ -189,6 +189,46 @@ decided = "2026-11-12"
 decision = "Living Minds showcase, the greens added to its palette"
 rationale = "Measured from the green and orchard variants: 26.2% of their pixels outside the game's palette."
 
+# Not in the game's bible: four water colours for the walkable village's water and ford (AgenticEngine
+# DECISIONS.md, 2026-11-17, "map build 7, the art": "Add a few blues"). Measured by clustering the eleven
+# water variants' pixels into four in OKLab; approved by the owner as measured ("Approve as measured").
+
+[[palette.color]]
+id = "deep-water"
+value = "#193642"
+status = "approved"
+check = "exact"
+decided = "2026-11-17"
+decision = "Living Minds, the walkable village, map build 7, water's blues"
+rationale = "Measured from the eleven water variants: the darkest of four clusters in OKLab."
+
+[[palette.color]]
+id = "river-teal"
+value = "#107b7e"
+status = "approved"
+check = "exact"
+decided = "2026-11-17"
+decision = "Living Minds, the walkable village, map build 7, water's blues"
+rationale = "Measured from the eleven water variants: the second of four clusters in OKLab."
+
+[[palette.color]]
+id = "shallow-teal"
+value = "#14b1a2"
+status = "approved"
+check = "exact"
+decided = "2026-11-17"
+decision = "Living Minds, the walkable village, map build 7, water's blues"
+rationale = "Measured from the eleven water variants: the third of four clusters in OKLab."
+
+[[palette.color]]
+id = "ripple-light"
+value = "#2cd4c2"
+status = "approved"
+check = "exact"
+decided = "2026-11-17"
+decision = "Living Minds, the walkable village, map build 7, water's blues"
+rationale = "Measured from the eleven water variants: the lightest of four clusters in OKLab."
+
 [line_shape]
 line_weight = { status = "pending", check = "geometry" }
 

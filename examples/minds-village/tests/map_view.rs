@@ -9,7 +9,7 @@ use engine_minds::standing::Standing;
 use engine_render::scene::{DrawItem, Scene, Visual};
 use minds_village::map_view::{
     DOORS_LAYER, GROUND_LAYER, MapView, Marks, ROOFS_LAYER, VIEW_TILES, WALLS_LAYER, ZOOM,
-    ground_color, swatch_texture,
+    ground_color,
 };
 use minds_village::sim::Village;
 #[cfg(target_arch = "wasm32")]
@@ -121,8 +121,9 @@ fn the_view_follows_the_player_four_times_over() {
     assert_eq!(view.view().center, frame.view.center);
 }
 
-/// The ground is drawn in its plain colours, only near the view: the cell under the player is
-/// its ground's colour, and no more is drawn than the chunks the view touches.
+/// The ground is drawn from its art, only near the view: the cell under the player is one of its
+/// ground's pieces (map build 7; its plain colour before), and no more is drawn than the chunks the
+/// view touches.
 #[test]
 fn the_ground_is_drawn_in_its_colours_near_the_view() {
     let (village, scene, _) = drawn();
@@ -149,12 +150,10 @@ fn the_ground_is_drawn_in_its_colours_near_the_view() {
     let Visual::Sprite(sprite) = &under.visual else {
         panic!("a tile is a sprite");
     };
-    assert_eq!(
-        sprite.texture,
-        swatch_texture(&ground.name).unwrap(),
-        "{}",
-        ground.name
-    );
+    let pieces: Vec<_> = (0..16)
+        .filter_map(|piece| minds_village::map_view::ground_tile_texture(&ground.name, 0, piece))
+        .collect();
+    assert!(pieces.contains(&sprite.texture), "{}", ground.name);
 }
 
 /// A house's or a stall's walls are dark lines along its edges, one a cell's edge, with a gap
@@ -262,10 +261,17 @@ fn inside_a_big_building_the_view_shows_its_own_map() {
         .cross(inn_map, (entrance.0 as f32 + 0.5, entrance.1 as f32 + 0.5));
     view.sync(&village, &mut scene, 0.1, &Marks::default());
     let inn = &village.maps()[usize::from(inn_map)].1;
+    // Its own grounds' pieces, in any frame (map build 7: every ground has its pixel art).
     let inn_swatches: Vec<_> = inn
         .grounds()
         .iter()
-        .map(|ground| swatch_texture(&ground.name).unwrap())
+        .flat_map(|ground| {
+            (0..4).flat_map(move |frame| {
+                (0..16).filter_map(move |piece| {
+                    minds_village::map_view::ground_tile_texture(&ground.name, frame, piece)
+                })
+            })
+        })
         .collect();
     let tiles = on_layer(&scene, GROUND_LAYER);
     assert!(!tiles.is_empty());
@@ -914,4 +920,31 @@ fn a_ground_with_a_sheet_is_drawn_from_its_pieces() {
         .map(|(id, _)| id.0)
         .collect();
     assert!(grass.iter().all(|id| loaded.contains(id)));
+}
+
+/// Every ground on the village's five maps has its pixel art now (map build 7): none is left in
+/// its placeholder colour; water and the ford move in four frames, the rest are still.
+#[test]
+fn every_ground_has_its_pixel_art() {
+    use minds_village::map_view::ground_tile_texture;
+    let village = Village::on_maps(1);
+    for (name, map) in village.maps() {
+        for ground in map.grounds() {
+            assert!(
+                ground_tile_texture(&ground.name, 0, 15).is_some(),
+                "{name}: {} has no sheet",
+                ground.name
+            );
+            let moving = matches!(ground.name.as_str(), "water" | "ford");
+            assert_eq!(
+                ground_tile_texture(&ground.name, 3, 15).is_some()
+                    && minds_village::map_view::ground_tile_images()
+                        .iter()
+                        .any(|(id, _)| Some(*id) == ground_tile_texture(&ground.name, 3, 15)),
+                moving,
+                "{}",
+                ground.name
+            );
+        }
+    }
 }

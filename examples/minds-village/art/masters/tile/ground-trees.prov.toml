@@ -1,0 +1,613 @@
+format = 1
+asset = "ground-trees"
+recipe_hash = "8c3dee548be2aa8a"
+route = "model"
+source_type = "trainedAlgorithmicMedia"
+disclosure = "graphics"
+
+[bible]
+name = "harvest-1621"
+format = 1
+hash = "a888ed6bf7baba09"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 0
+file = "v000.png"
+sha256 = "12133e4a45fe044c3fdd07bc0c0190af8219a19f1639d328b55fcf39ca01ae0f"
+seed = "11263720878350588052"
+gpu_seconds = 16.347
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 1
+file = "v001.png"
+sha256 = "adb4e0722a4ec24434a584a336e5cdc55e4b132692770d69056eb2f5784299e4"
+seed = "12891368256801020736"
+gpu_seconds = 13.871
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 2
+file = "v002.png"
+sha256 = "e9b4323d78a242edbd9012101a376b0355ca4e697431e21fe1b3e0e8e67bc027"
+seed = "464113042206942496"
+gpu_seconds = 13.737
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 3
+file = "v003.png"
+sha256 = "4c855d9979bb49c24aa89affe76b985403702dd2006baad15447c0fd9e54d969"
+seed = "7890586561718191422"
+gpu_seconds = 13.816
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 4
+file = "v004.png"
+sha256 = "4dd88e03ed68d167276520142425d77a16b1a916fbde7722c12cad538efa3231"
+seed = "13811249559415154782"
+gpu_seconds = 13.794
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 5
+file = "v005.png"
+sha256 = "df04210848285b06f81ba10d919d1d9997c13863ab99dad663c39167e41eab29"
+seed = "6537315145625491775"
+gpu_seconds = 13.869
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 6
+file = "v006.png"
+sha256 = "94b22fb9de0b4be5b11ad04ce6a89dc9f9a46f9d04c03fffa322f82c01f50618"
+seed = "11942907820429269816"
+gpu_seconds = 13.872
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 7
+file = "v007.png"
+sha256 = "2e8575bdc8c02418c50159b18daef8a038db35ed68cad38c04ec8553e641ac3b"
+seed = "892744848716424003"
+gpu_seconds = 13.814
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 8
+file = "v008.png"
+sha256 = "030c1ff7e1fed74e2d378f3c110435e6690a2b0b54700ca632b60ff4518cd985"
+seed = "16757250920749413470"
+gpu_seconds = 13.914
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 9
+file = "v009.png"
+sha256 = "c85bfda202db1cecf35d9a630060eea3e10e48b2bfbaee09a0066666a5b77654"
+seed = "8995469878800026800"
+gpu_seconds = 13.771
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-17"
+variant = 10
+file = "v010.png"
+sha256 = "2a25541a4b7328be6f30a9b43ac4c7bcd3c112486e2de05267801ad7d5031e58"
+seed = "486912682390087506"
+gpu_seconds = 13.965
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of a dense woodland tree canopy of dark green leaves, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 0
+file = "v000.png"
+sha256 = "12133e4a45fe044c3fdd07bc0c0190af8219a19f1639d328b55fcf39ca01ae0f"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.11905797420928087
+lightness_high = 0.7377272350519243
+chroma_high = 0.2278563150084542
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.16215991973876953
+findings = ["fail palette.share_within: 0.162 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.119 to 0.738", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.228", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 0
+file = "v000.png"
+sha256 = "12133e4a45fe044c3fdd07bc0c0190af8219a19f1639d328b55fcf39ca01ae0f"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.04502552112310781
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 1
+file = "v001.png"
+sha256 = "adb4e0722a4ec24434a584a336e5cdc55e4b132692770d69056eb2f5784299e4"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.11166281265396141
+lightness_high = 0.9000707510637026
+chroma_high = 0.2620721645117877
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.2649955749511719
+findings = ["fail palette.share_within: 0.265 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.112 to 0.900", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.262", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 1
+file = "v001.png"
+sha256 = "adb4e0722a4ec24434a584a336e5cdc55e4b132692770d69056eb2f5784299e4"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.03317635309625362
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 2
+file = "v002.png"
+sha256 = "e9b4323d78a242edbd9012101a376b0355ca4e697431e21fe1b3e0e8e67bc027"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.11097834712415197
+lightness_high = 0.8568176366694914
+chroma_high = 0.268659806154514
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.23635292053222656
+findings = ["fail palette.share_within: 0.236 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.111 to 0.857", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.269", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 2
+file = "v002.png"
+sha256 = "e9b4323d78a242edbd9012101a376b0355ca4e697431e21fe1b3e0e8e67bc027"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.03870287835556858
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 3
+file = "v003.png"
+sha256 = "4c855d9979bb49c24aa89affe76b985403702dd2006baad15447c0fd9e54d969"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.13577992133554875
+lightness_high = 0.8783443752750786
+chroma_high = 0.27360602860337685
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.13950157165527344
+findings = ["fail palette.share_within: 0.140 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.136 to 0.878", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.274", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 3
+file = "v003.png"
+sha256 = "4c855d9979bb49c24aa89affe76b985403702dd2006baad15447c0fd9e54d969"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.038588425272188406
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 4
+file = "v004.png"
+sha256 = "4dd88e03ed68d167276520142425d77a16b1a916fbde7722c12cad538efa3231"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.13880523056735544
+lightness_high = 0.8459930620363328
+chroma_high = 0.2703674125568253
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.096221923828125
+findings = ["fail palette.share_within: 0.096 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.139 to 0.846", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.270", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 4
+file = "v004.png"
+sha256 = "4dd88e03ed68d167276520142425d77a16b1a916fbde7722c12cad538efa3231"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.03858449128558867
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 5
+file = "v005.png"
+sha256 = "df04210848285b06f81ba10d919d1d9997c13863ab99dad663c39167e41eab29"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.14245973676436474
+lightness_high = 0.8289048044116268
+chroma_high = 0.2704049584083716
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.1281909942626953
+findings = ["fail palette.share_within: 0.128 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.142 to 0.829", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.270", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 5
+file = "v005.png"
+sha256 = "df04210848285b06f81ba10d919d1d9997c13863ab99dad663c39167e41eab29"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.04472903505031144
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 6
+file = "v006.png"
+sha256 = "94b22fb9de0b4be5b11ad04ce6a89dc9f9a46f9d04c03fffa322f82c01f50618"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.09107626622446907
+lightness_high = 0.8374315136241748
+chroma_high = 0.27395644747325326
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.27800750732421875
+findings = ["fail palette.share_within: 0.278 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.091 to 0.837", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.274", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 6
+file = "v006.png"
+sha256 = "94b22fb9de0b4be5b11ad04ce6a89dc9f9a46f9d04c03fffa322f82c01f50618"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.03402085664320471
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 7
+file = "v007.png"
+sha256 = "2e8575bdc8c02418c50159b18daef8a038db35ed68cad38c04ec8553e641ac3b"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.1084429317628387
+lightness_high = 0.8513457600370526
+chroma_high = 0.2540927568005134
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.30824851989746094
+findings = ["fail palette.share_within: 0.308 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.108 to 0.851", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.254", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 7
+file = "v007.png"
+sha256 = "2e8575bdc8c02418c50159b18daef8a038db35ed68cad38c04ec8553e641ac3b"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.030831630688452204
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 8
+file = "v008.png"
+sha256 = "030c1ff7e1fed74e2d378f3c110435e6690a2b0b54700ca632b60ff4518cd985"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.10935133938872099
+lightness_high = 0.794427843735132
+chroma_high = 0.23034781338058632
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.34296512603759766
+findings = ["fail palette.share_within: 0.343 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.109 to 0.794", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.230", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 8
+file = "v008.png"
+sha256 = "030c1ff7e1fed74e2d378f3c110435e6690a2b0b54700ca632b60ff4518cd985"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.03487012065772533
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 9
+file = "v009.png"
+sha256 = "c85bfda202db1cecf35d9a630060eea3e10e48b2bfbaee09a0066666a5b77654"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.13111045998291262
+lightness_high = 0.8755619677625719
+chroma_high = 0.269860297857365
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.1965198516845703
+findings = ["fail palette.share_within: 0.197 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.131 to 0.876", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.270", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 9
+file = "v009.png"
+sha256 = "c85bfda202db1cecf35d9a630060eea3e10e48b2bfbaee09a0066666a5b77654"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.026113902529781234
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 10
+file = "v010.png"
+sha256 = "2a25541a4b7328be6f30a9b43ac4c7bcd3c112486e2de05267801ad7d5031e58"
+critic = "pixel"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.1295995387415946
+lightness_high = 0.8189906716748945
+chroma_high = 0.265395733590549
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.09014225006103516
+findings = ["fail palette.share_within: 0.090 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.130 to 0.819", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.265", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-17"
+variant = 10
+file = "v010.png"
+sha256 = "2a25541a4b7328be6f30a9b43ac4c7bcd3c112486e2de05267801ad7d5031e58"
+critic = "duplicate"
+version = 1
+bible_hash = "a888ed6bf7baba09"
+outcome = "pass"
+ssim = 0.03955349772584143
+masters_hash = "f451042e2aa39175"
+nearest = "ground-grass-1.png"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-17"
+variant = 3
+master = "ground-trees-1.png"
+why = "The builder's pick from a preview of all eleven variants reduced to the bible's 18 colours on a 32-pixel tile; the owner approved the builder's nine picks as listed, in chat on Nov 17."

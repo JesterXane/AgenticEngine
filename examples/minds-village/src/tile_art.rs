@@ -40,6 +40,25 @@ const RIM_DARKER: f64 = 0.12;
 /// Two stopped sides that meet are cut off where a pixel's distances to both add up to less.
 const CORNER: u32 = 12;
 
+/// The four water colours the village's bible adds (decided Nov 17, "Add a few blues" and "Approve
+/// as measured"), by their ids: only water and the ford are reduced with them.
+pub const WATER_COLOURS: [&str; 4] = ["deep-water", "river-teal", "shallow-teal", "ripple-light"];
+
+/// Whether a ground is water, reduced with the water colours, and moving.
+pub fn is_water(ground: &str) -> bool {
+    matches!(ground, "water" | "ford")
+}
+
+/// The palette a ground is reduced to: the whole bible's for water and the ford, the bible's
+/// without the water colours for every other ground, which is left as it was.
+pub fn palette_for(bible: &str, ground: &str) -> Result<Palette, String> {
+    if is_water(ground) {
+        Palette::from_bible(bible)
+    } else {
+        Palette::from_bible_without(bible, &WATER_COLOURS)
+    }
+}
+
 /// The bible's palette, with each colour's OKLab and its darker colour for a rim.
 #[derive(Clone, Debug)]
 pub struct Palette {
@@ -51,10 +70,16 @@ pub struct Palette {
 impl Palette {
     /// The colours of a bible's palette, in the bible's order.
     pub fn from_bible(text: &str) -> Result<Palette, String> {
+        Palette::from_bible_without(text, &[])
+    }
+
+    /// The colours of a bible's palette but those with the ids `left_out`, in the bible's order.
+    pub fn from_bible_without(text: &str, left_out: &[&str]) -> Result<Palette, String> {
         let bible = Bible::parse(text).map_err(|error| format!("{error:?}"))?;
         let rgb: Vec<[u8; 3]> = bible
             .colors()
             .iter()
+            .filter(|rule| !left_out.contains(&rule.record.id.as_str()))
             .filter_map(|rule| match &rule.value {
                 Some(Value::Color(colour)) => Some([colour.r, colour.g, colour.b]),
                 _ => None,

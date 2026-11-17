@@ -14,12 +14,13 @@ fn palette() -> Palette {
 
 const ALL: u8 = NORTH | EAST | SOUTH | WEST;
 
-/// The palette is the bible's 18 approved colours; each maps to itself, and each has a darker
+/// The palette is the bible's 22 colours (harvest-1621's 14, the village's four greens and its four
+/// water blues, decided Nov 17, "Approve as measured"); each maps to itself, and each has a darker
 /// one for a rim (the darkest its own).
 #[test]
-fn the_palette_is_the_bibles_eighteen_colours() {
+fn the_palette_is_the_bibles_twenty_two_colours() {
     let palette = palette();
-    assert_eq!(palette.len(), 18);
+    assert_eq!(palette.len(), 22);
     for index in 0..palette.len() {
         assert_eq!(palette.nearest(palette.rgb(index)), index);
         let darker = palette.darker(index);
@@ -150,4 +151,33 @@ fn the_committed_grass_sheet_is_made_from_the_keep() {
         committed.rgba() == made.rgba(),
         "run minds-village-tiles to make it again"
     );
+}
+
+/// Only water and the ford are reduced with the four water blues; every other ground keeps to
+/// the bible's 18 (decided Nov 17, "Add a few blues": water and the ford reduce to blue, the rest
+/// unchanged).
+#[test]
+fn only_water_takes_the_water_blues() {
+    use minds_village::tile_art::{WATER_COLOURS, palette_for};
+    let bible = include_str!("../art/bible.toml");
+    let all = Palette::from_bible(bible).unwrap();
+    assert_eq!(WATER_COLOURS.len(), 4);
+    for ground in ["water", "ford"] {
+        assert_eq!(palette_for(bible, ground).unwrap().len(), 22, "{ground}");
+    }
+    for ground in ["grass", "floor", "path", "trees"] {
+        let palette = palette_for(bible, ground).unwrap();
+        assert_eq!(palette.len(), 18, "{ground}");
+        for index in 0..palette.len() {
+            let rgb = palette.rgb(index);
+            assert!(all.nearest(rgb) < 18, "{ground}: a water colour {rgb:?}");
+        }
+    }
+    // The committed floor sheet holds no water colour.
+    let floor = Image::decode_png(include_bytes!("../assets/tiles/floor.png")).unwrap();
+    let eighteen = palette_for(bible, "floor").unwrap();
+    for pixel in floor.rgba().chunks(4).filter(|pixel| pixel[3] == 255) {
+        let rgb = [pixel[0], pixel[1], pixel[2]];
+        assert_eq!(eighteen.rgb(eighteen.nearest(rgb)), rgb, "{rgb:?}");
+    }
 }

@@ -8,14 +8,13 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
-    use minds_village::tile_art::{FRAMES_MOVING, Palette, ground_sheet};
+    use minds_village::tile_art::{FRAMES_MOVING, ground_sheet, palette_for};
     use std::path::Path;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let run = || -> Result<(), String> {
-        let palette = Palette::from_bible(
-            &std::fs::read_to_string(root.join("art/bible.toml")).map_err(|e| e.to_string())?,
-        )?;
+        let bible =
+            std::fs::read_to_string(root.join("art/bible.toml")).map_err(|e| e.to_string())?;
         let out = root.join("assets/tiles");
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let masters = root.join("art/masters/tile");
@@ -41,7 +40,7 @@ fn main() -> std::process::ExitCode {
                 1
             };
             let master = Image::decode_png(&std::fs::read(&path).map_err(|e| e.to_string())?)?;
-            let sheet = ground_sheet(&master, &palette, frames);
+            let sheet = ground_sheet(&master, &palette_for(&bible, &ground)?, frames);
             let to = out.join(format!("{ground}.png"));
             std::fs::write(&to, sheet.encode_png()?).map_err(|e| e.to_string())?;
             println!("{} from {name}, {frames} frame(s)", to.display());

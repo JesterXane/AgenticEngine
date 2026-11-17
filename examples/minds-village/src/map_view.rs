@@ -184,7 +184,20 @@ const GROUND_FRAME_SECONDS: f64 = 0.4;
 
 /// The grounds with a sheet of pixel art, made by `minds-village-tiles` from the owner's keeps
 /// (map build 7; `crate::tile_art`); the rest are drawn in their plain colour until theirs come.
-const GROUND_SHEETS: [(&str, &[u8]); 1] = [("grass", include_bytes!("../assets/tiles/grass.png"))];
+const GROUND_SHEETS: [(&str, &[u8]); 12] = [
+    ("grass", include_bytes!("../assets/tiles/grass.png")),
+    ("field", include_bytes!("../assets/tiles/field.png")),
+    ("orchard", include_bytes!("../assets/tiles/orchard.png")),
+    ("path", include_bytes!("../assets/tiles/path.png")),
+    ("cobbles", include_bytes!("../assets/tiles/cobbles.png")),
+    ("trees", include_bytes!("../assets/tiles/trees.png")),
+    ("water", include_bytes!("../assets/tiles/water.png")),
+    ("ford", include_bytes!("../assets/tiles/ford.png")),
+    ("bridge", include_bytes!("../assets/tiles/bridge.png")),
+    ("floor", include_bytes!("../assets/tiles/floor.png")),
+    ("wall", include_bytes!("../assets/tiles/wall.png")),
+    ("earth", include_bytes!("../assets/tiles/earth.png")),
+];
 
 /// The texture of a ground's piece `piece` (by which sides continue) in frame `frame`, if the
 /// ground has a sheet with that frame.
