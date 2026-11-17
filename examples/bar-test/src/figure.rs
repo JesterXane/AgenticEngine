@@ -83,6 +83,29 @@ macro_rules! part {
     };
 }
 
+/// A far limb drawn with its near twin's picture and mask (and so its pivot, crop and scale): the
+/// far leg's own fills came back a thin dark stocking and a jumble, and a far limb in shadow behind
+/// the body reads as the near one darkened (the vignette tints it).
+macro_rules! twin {
+    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal, $twin:literal, $key:literal) => {
+        Part {
+            id: $id,
+            parent: Some($parent),
+            pivot: $pivot,
+            crop: $crop,
+            scale: $scale,
+            picture: art!($picture),
+            mask: include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/art/rigs/wanderer-body-",
+                $twin,
+                ".mask.png"
+            )),
+            key_ground: $key,
+        }
+    };
+}
+
 /// The parts: the body's, then the clothes'. Pivots and parents are the rig files'; crops and
 /// scales the cut events'.
 pub const PARTS: [Part; 21] = [
@@ -131,32 +154,35 @@ pub const PARTS: [Part; 21] = [
         "masters/character/wanderer-body-near-foot-2.png",
         false
     ),
-    part!(
+    twin!(
         "far-thigh",
-        Some("torso"),
-        (398.0, 548.0),
-        (380, 520, 80, 236),
+        "torso",
+        (362.0, 548.0),
+        (300, 520, 123, 236),
         4,
-        "masters/character/bt-wanderer-body-far-thigh-fill-3.png",
+        "masters/character/bt-wanderer-body-near-thigh-fill-2.png",
+        "near-thigh",
         true
     ),
-    part!(
+    twin!(
         "far-shin",
-        Some("far-thigh"),
-        (404.0, 730.0),
-        (374, 700, 64, 218),
+        "far-thigh",
+        (370.0, 730.0),
+        (312, 700, 110, 226),
         4,
-        "masters/character/bt-wanderer-body-far-shin-fill-3.png",
+        "masters/character/bt-wanderer-body-near-shin-fill-2.png",
+        "near-shin",
         true
     ),
-    part!(
+    twin!(
         "far-foot",
-        Some("far-shin"),
-        (414.0, 893.0),
-        (356, 866, 150, 114),
-        6,
-        "masters/character/bt-wanderer-body-far-foot-fill-3.png",
-        true
+        "far-shin",
+        (372.0, 902.0),
+        (309, 883, 187, 123),
+        5,
+        "masters/character/wanderer-body-near-foot-2.png",
+        "near-foot",
+        false
     ),
     part!(
         "near-upper-arm",

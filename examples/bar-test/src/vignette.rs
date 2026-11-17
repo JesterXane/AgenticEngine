@@ -56,6 +56,8 @@ const MOUND_SINK: f64 = 20.0;
 const MOUND_BASE: f64 = 507.0;
 /// The steepest rise a walk climbs (per unit run); steeper is a step to jump.
 const WALKABLE: f64 = 0.8;
+/// The most the wanderer is drawn below its box to stand on a slope (world units).
+const SETTLE_MOST: f64 = 18.0;
 /// Seconds a jump is still allowed after walking off an edge (coyote time).
 const COYOTE: f64 = 0.1;
 /// Where the wanderer may go no further right: before the giant.
@@ -82,6 +84,7 @@ const LANDING: f64 = 0.35;
 /// wanderer, the fern clumps in front.
 const SKY_LAYER: i32 = -400;
 const FAR_LAYER: i32 = -200;
+const DISTANT_LAYER: i32 = -150;
 const MID_LAYER: i32 = -100;
 const GROUND_LAYER: i32 = 0;
 /// The mound stands just behind the floor, which overlaps its foot.
@@ -98,6 +101,7 @@ const WHITE: TextureId = TextureId(TEXTURES + 8);
 const GRAIN: TextureId = TextureId(TEXTURES + 9);
 const PAGES: TextureId = TextureId(TEXTURES + 10);
 const GUTTER: TextureId = TextureId(TEXTURES + 11);
+const FACING: TextureId = TextureId(TEXTURES + 12);
 
 macro_rules! art {
     ($path:literal) => {
@@ -310,6 +314,10 @@ pub struct Hero {
     airborne: Option<f64>,
     /// What is left of a landing's squash (1 at touchdown, 0 done).
     landing: f64,
+    /// How far below its box the wanderer is drawn, eased: on a slope the box rests on the
+    /// uphill ground under its width, and the figure is settled onto the ground under its middle
+    /// so it walks on the slope rather than hovering up it.
+    settle: f64,
     pose: Pose,
 }
 
@@ -317,6 +325,12 @@ impl Hero {
     /// The ground point under the wanderer: its rig's root.
     pub fn feet(&self) -> (f64, f64) {
         (self.pos.0 + HERO_SIZE.0 * 0.5, self.pos.1 + HERO_SIZE.1)
+    }
+
+    /// Where its figure stands: its feet, settled onto the ground under its middle.
+    pub fn drawn_feet(&self) -> (f64, f64) {
+        let (x, y) = self.feet();
+        (x, y + self.settle)
     }
 
     pub fn center(&self) -> (f64, f64) {
@@ -398,15 +412,26 @@ const GIANT_LAYER: i32 = 20;
 pub const WAKE_X: f64 = 4100.0;
 /// The ending (`DECISIONS.md`, 2026-11-15): standing still within `NEAR_END` of the end wall
 /// for `STILL_FOR` before the awake giant, it bows (its neck and head lowered a further
-/// `NECK_BOW` and `HEAD_BOW` over `BOW_TIME`), and from `FADE_START` the screen fades to the
-/// night sky over `FADE_TIME`.
+/// `NECK_BOW` and `HEAD_BOW` over `BOW_TIME`); from `NIGHT_START` night falls over `NIGHT_TIME`
+/// (the playfield's ambient sinks to `NIGHT_AMBIENT` and a wash darkens the cards behind it, while
+/// the lantern, the embers, the motes and the giant's flowers go on glowing), and from `FADE_START`
+/// the screen fades to the night sky over `FADE_TIME`.
 const NEAR_END: f64 = 160.0;
 const STILL_FOR: f64 = 1.0;
 const BOW_TIME: f64 = 1.5;
 const NECK_BOW: f64 = 0.32;
 const HEAD_BOW: f64 = 0.25;
-const FADE_START: f64 = 2.0;
-const FADE_TIME: f64 = 2.0;
+const NIGHT_START: f64 = 0.6;
+const NIGHT_TIME: f64 = 3.0;
+const NIGHT_AMBIENT: (f32, f32, f32) = (0.05, 0.06, 0.13);
+/// The ferns' card in front, unlit at dusk (as painted), darkened this far by night.
+const NIGHT_NEAR: (f32, f32, f32) = (0.2, 0.22, 0.34);
+/// The night's wash over the cards: the front of the mid card's group (over its trunks and so
+/// over every card behind it, behind the playfield); how dark it gets at most.
+const NIGHT_LAYER: i32 = MID_LAYER + 29;
+const NIGHT_WASH: f64 = 0.86;
+const FADE_START: f64 = 5.5;
+const FADE_TIME: f64 = 2.5;
 /// The fade in after a start or a restart, and the fade's layer over everything.
 const FADE_IN: f64 = 0.6;
 const FADE_LAYER: i32 = 100;
@@ -417,14 +442,25 @@ const FADE_LAYER: i32 = 100;
 /// Radii and cores are world units (a light under a rig's bone is scaled by the rig, so [`light`]
 /// divides it back out).
 const AMBIENT: (f32, f32, f32) = (0.4, 0.42, 0.6);
-const LANTERN: (f32, f32, f32) = (3.0, 1.8, 0.66);
+const LANTERN: (f32, f32, f32) = (1.7, 1.0, 0.38);
 const LANTERN_RADIUS: f64 = 520.0;
-const LANTERN_CORE: f64 = 130.0;
-const LANTERN_RISE: f64 = 1.8;
+const LANTERN_CORE: f64 = 110.0;
+const LANTERN_RISE: f64 = 1.4;
 /// The lantern's flame (`lantern_flame`): soft glowing dots in its glass, lighting what is near
 /// with the flicker of their own births and deaths (fire lights), this much of their summed colour.
-const FLAME_LIGHT: f64 = 0.14;
+const FLAME_LIGHT: f64 = 0.08;
 const FLAME_RADIUS: f64 = 380.0;
+/// The lantern drawn a little larger than the figure's hand would hold (a storybook lantern), so it
+/// reads at the wanderer's size; and how much of the scene's light its painted glass takes: none (it is
+/// lit from within, so it shows as painted, never bleached by its own light).
+const LANTERN_SIZE: f64 = 1.35;
+const LANTERN_LIT: f32 = 0.0;
+/// The far leg's shade: the near leg's picture darkened and cooled, in shadow behind the body.
+fn far_shade() -> Color {
+    Color::linear(0.58, 0.6, 0.7, 1.0)
+}
+/// The far leg's parts.
+const FAR_LEG: [&str; 3] = ["far-thigh", "far-shin", "far-foot"];
 /// The lantern's embers (`lantern_embers`): a few sparks drifting up out of it and off on the
 /// air, left behind where they rose as the wanderer walks on.
 const EMBER_LAYER: i32 = MOTE_LAYER;
@@ -524,6 +560,9 @@ pub struct Vignette {
     /// The characters' rims and shadows: copies of each rig behind it (the wanderer's, the
     /// beetle's, the giant's).
     rims: [RigNodes; 3],
+    /// The rims' sprites: unlit at dusk, taking the light as night falls (so they sink into the
+    /// dark but for what the lantern lights).
+    rim_sprites: Vec<NodeId>,
     shadows: [RigNodes; 3],
     /// The lantern icons, one a life.
     icons: Vec<NodeId>,
@@ -539,6 +578,10 @@ pub struct Vignette {
     since: f64,
     /// The full-screen fade.
     fade: NodeId,
+    /// The night's wash over the cards in the ending, and how far night had fallen when the
+    /// playfield's ambient was last set.
+    night_wash: NodeId,
+    lit_night: f64,
     /// The lantern's light.
     lantern: NodeId,
     /// The lantern's embers, an emitter at its glass in the world.
@@ -605,6 +648,7 @@ fn hero_at_start(skeleton: &Skeleton) -> Hero {
         walking: 0.0,
         airborne: None,
         landing: 0.0,
+        settle: 0.0,
         pose: skeleton.setup_pose(),
     }
 }
@@ -623,12 +667,20 @@ impl Vignette {
             Transform::IDENTITY,
             &w_skeleton,
         );
-        add_slots(
-            &mut scene,
-            &w_rig,
-            &figure::RIG.slots(),
-            &[&figure::RIG.skin()],
-        );
+        let mut w_skin = figure::RIG.skin();
+        for entry in &mut w_skin.entries {
+            if let Visual::Sprite(sprite) = &mut entry.visual
+                && FAR_LEG.contains(&entry.name.as_str())
+            {
+                sprite.tint = far_shade();
+            }
+        }
+        let w_slots = add_slots(&mut scene, &w_rig, &figure::RIG.slots(), &[&w_skin]);
+        for (name, node, _) in w_slots.slots.iter().flatten() {
+            if name == "lantern" {
+                scene.set_lit(*node, LANTERN_LIT);
+            }
+        }
         let b_skeleton = thorn_beetle::RIG.skeleton();
         let b_rig = add_rig(
             &mut scene,
@@ -676,25 +728,28 @@ impl Vignette {
                 skeleton,
             );
             let sprites = add_slots(scene, &nodes, slots, &[skin]);
+            let drawn: Vec<NodeId> = sprites.slots.iter().flatten().map(|s| s.1).collect();
             if !lit {
-                for (_, node, _) in sprites.slots.iter().flatten() {
+                for node in &drawn {
                     scene.set_lit(*node, 0.0);
                 }
             }
-            nodes
+            (nodes, drawn)
         };
         let rigs: [(&Rig, &Skeleton, i32); 3] = [
             (&figure::RIG, &w_skeleton, HERO_LAYER),
             (&thorn_beetle::RIG, &b_skeleton, BEETLE_LAYER),
             (&forest_giant::RIG, &g_skeleton, GIANT_LAYER),
         ];
-        let rims = rigs.map(|(rig, skeleton, layer)| {
+        let rim_copies = rigs.map(|(rig, skeleton, layer)| {
             let skin = rig.rim_skin(rim_tint());
             copy(&mut scene, skeleton, &rig.slots(), &skin, layer - 1, false)
         });
+        let rim_sprites: Vec<NodeId> = rim_copies.iter().flat_map(|c| c.1.clone()).collect();
+        let rims = rim_copies.map(|c| c.0);
         let shadows = rigs.map(|(rig, skeleton, layer)| {
             let skin = rig.shadow_skin(shadow_tint());
-            copy(&mut scene, skeleton, &rig.slots(), &skin, layer - 2, true)
+            copy(&mut scene, skeleton, &rig.slots(), &skin, layer - 2, true).0
         });
         let fade = scene.add(
             Pass::Screen,
@@ -703,6 +758,15 @@ impl Vignette {
             fade_visual(1.0),
             Transform::IDENTITY,
         );
+        let night_wash = scene.add(
+            Pass::World,
+            None,
+            NIGHT_LAYER,
+            night_visual(0.0),
+            Transform::at(-MARGIN - 3000.0, -1200.0),
+        );
+        scene.set_lit(night_wash, 0.0);
+        scene.set_visible(night_wash, false);
         let giant = Giant {
             waking: Waking::Asleep,
             t: 0.0,
@@ -712,7 +776,7 @@ impl Vignette {
         let lantern = light(
             &mut scene,
             lantern_bone,
-            (HERO_LAYER, HERO_SCALE),
+            (HERO_LAYER, HERO_SCALE * LANTERN_SIZE),
             LANTERN_GLASS,
             lantern_light(0.0),
         );
@@ -773,6 +837,7 @@ impl Vignette {
             b_skeleton,
             b_rig,
             rims,
+            rim_sprites,
             shadows,
             icons,
             g_clips: forest_giant::bone_clips(),
@@ -783,6 +848,8 @@ impl Vignette {
             ending: None,
             since: 0.0,
             fade,
+            night_wash,
+            lit_night: 0.0,
             lantern,
             embers,
             cards,
@@ -916,6 +983,18 @@ impl Vignette {
                 hero.on_ground = false;
                 hero.coyote = (hero.coyote - dt).max(0.0);
             }
+        }
+        {
+            // Settled onto the ground under its middle while on a slope; eased, so a step
+            // onto the slope doesn't jump.
+            let hero = &mut self.hero;
+            let (x, y) = hero.feet();
+            let want = if hero.on_ground {
+                (self.ground.at(x) - y).clamp(0.0, SETTLE_MOST)
+            } else {
+                0.0
+            };
+            hero.settle += (want - hero.settle) * (dt * 18.0).min(1.0);
         }
         self.step_beetle(dt);
 
@@ -1056,7 +1135,7 @@ impl Vignette {
                 time: self.time,
             };
             let mut pose = figure::pose(&self.w_skeleton, &motion);
-            let feet = hero.feet();
+            let feet = hero.drawn_feet();
             let mut root = Transform::at(feet.0, feet.1);
             root.scale = (HERO_SCALE * hero.facing, HERO_SCALE);
             self.clothes.step(
@@ -1066,6 +1145,8 @@ impl Vignette {
                 dt,
                 breeze(self.time),
             );
+            // The lantern, larger at its handle.
+            pose.local[figure::RIG.index("lantern")].scale = (LANTERN_SIZE, LANTERN_SIZE);
             hero.pose = pose;
         }
 
@@ -1228,6 +1309,12 @@ impl Vignette {
 
     /// How dark the fade is: in from the night sky at a start, out to it as the last life goes
     /// or as the ending finishes.
+    /// How far night has fallen in the ending, 0 to 1.
+    pub fn night(&self) -> f64 {
+        self.ending
+            .map_or(0.0, |ending| ramp((ending - NIGHT_START) / NIGHT_TIME))
+    }
+
     pub fn fade(&self) -> f64 {
         if let Some(ending) = self.ending {
             ramp((ending - FADE_START) / FADE_TIME)
@@ -1242,6 +1329,7 @@ impl Vignette {
     /// placed outright on a `cut`.
     fn place(&mut self, cut: bool) {
         let fade = self.fade();
+        let night = self.night();
         let scene = &mut self.scene;
         let set = |scene: &mut Scene, node, t| {
             if cut {
@@ -1262,7 +1350,7 @@ impl Vignette {
                 }
             }
         };
-        let feet = self.hero.feet();
+        let feet = self.hero.drawn_feet();
         let mut root = Transform::at(feet.0, feet.1);
         root.scale = (HERO_SCALE * self.hero.facing, HERO_SCALE);
         let rigs = [&self.w_rig, &self.rims[0], &self.shadows[0]];
@@ -1317,6 +1405,15 @@ impl Vignette {
         pose_rig(scene, rigs, root, &self.giant.pose);
         scene.set_visual(self.fade, fade_visual(fade));
         scene.set_visible(self.fade, fade > 0.0);
+        scene.set_visual(self.night_wash, night_visual(night));
+        scene.set_visible(self.night_wash, night > 0.0);
+        if night != self.lit_night {
+            set_ambient(scene, night);
+            for node in &self.rim_sprites {
+                scene.set_lit(*node, night as f32);
+            }
+            self.lit_night = night;
+        }
 
         // The scenery folds up into view: each piece, hinged at its base, stands as it comes
         // `FOLD_BAND` in from either side of the screen (its own half width counted), and lies down
@@ -1383,24 +1480,25 @@ fn light(
     )
 }
 
-/// The lantern's flame: soft warm dots welling up in its glass and fading, drawn as light (with
-/// bloom, a glow round the glass), their fire lights flickering on what is near. In the lantern
-/// bone's space, so in master pixels (world units over `HERO_SCALE`).
+/// The lantern's flame: small bright tongues welling up inside its glass and fading, drawn as
+/// light (bloom gives the glass its glow), their fire lights flickering on what is near; the
+/// painted lantern shows round them. In the lantern bone's space, so in master pixels (world units
+/// over the lantern's scale).
 fn lantern_flame() -> Emitter {
-    let k = 1.0 / HERO_SCALE;
-    let mut flame = Emitter::new(0x1a47_e2a0, 16.0, 0.7);
+    let k = 1.0 / (HERO_SCALE * LANTERN_SIZE);
+    let mut flame = Emitter::new(0x1a47_e2a0, 22.0, 0.4);
     flame.spawn = Spawn::Box {
-        size: (5.0 * k, 5.0 * k),
+        size: (1.5 * k, 1.5 * k),
     };
     flame.life_spread = 0.35;
-    flame.velocity = (0.0, -9.0 * k);
-    flame.spread = 0.6;
+    flame.velocity = (0.0, -4.0 * k);
+    flame.spread = 0.4;
     flame.speed_spread = 0.6;
-    flame.wobble = (1.5 * k, 1.7);
-    flame.size = (34.0 * k, 12.0 * k);
+    flame.wobble = (0.6 * k, 2.3);
+    flame.size = (8.0 * k, 3.0 * k);
     flame.color = (
-        Color::linear(1.5, 0.78, 0.22, 0.6),
-        Color::linear(0.0, 0.0, 0.0, 0.0),
+        Color::linear(3.2, 1.7, 0.5, 0.9),
+        Color::linear(0.3, 0.08, 0.0, 0.0),
     );
     flame.glow = true;
     flame.lights = Some(FireLights {
@@ -1411,15 +1509,16 @@ fn lantern_flame() -> Emitter {
     flame
 }
 
-/// The lantern's haze: a few wide, faint warm dots swelling at the glass and fading, overlapping
-/// so the air round the lantern glows and gently breathes. In the lantern bone's space.
+/// The lantern's haze: a few wide, very faint warm dots swelling at the glass and fading,
+/// overlapping, so the air just round the lantern glows and gently breathes without hiding it. In
+/// the lantern bone's space.
 fn lantern_haze() -> Emitter {
-    let k = 1.0 / HERO_SCALE;
+    let k = 1.0 / (HERO_SCALE * LANTERN_SIZE);
     let mut haze = Emitter::new(0x1a47_e2a2, 2.5, 1.8);
     haze.life_spread = 0.3;
-    haze.size = (120.0 * k, 200.0 * k);
+    haze.size = (40.0 * k, 70.0 * k);
     haze.color = (
-        Color::linear(0.5, 0.28, 0.08, 0.0),
+        Color::linear(0.15, 0.08, 0.02, 0.0),
         Color::linear(0.0, 0.0, 0.0, 0.0),
     );
     haze.glow = true;
@@ -1482,12 +1581,7 @@ fn motes(scene: &mut Scene) {
 /// a blue fog thickening with each card's depth, and blur from depth, both nothing on the
 /// playfield; bloom on what the lantern lights past white.
 fn set_atmosphere(scene: &mut Scene) {
-    let ambient = Color::linear(AMBIENT.0, AMBIENT.1, AMBIENT.2, 1.0);
-    let lit = scene.set_lighting(vec![LayerRamp {
-        layers: -50..=99,
-        near: ambient,
-        far: ambient,
-    }]);
+    set_ambient(scene, 0.0);
     let mist = Fog {
         color: Color::srgb8(62, 76, 148, 255),
         depths: (0.0, 3500.0),
@@ -1496,9 +1590,9 @@ fn set_atmosphere(scene: &mut Scene) {
         ..Fog::NONE
     };
     let fogged = scene.set_fog(
-        [FAR_LAYER, MID_LAYER]
+        [FAR_LAYER, DISTANT_LAYER, MID_LAYER]
             .map(|layer| LayerRamp {
-                layers: layer - 30..=layer + 30,
+                layers: layer - 15..=layer + 15,
                 near: mist,
                 far: mist,
             })
@@ -1510,11 +1604,67 @@ fn set_atmosphere(scene: &mut Scene) {
         max: 5.0,
     }));
     let bloomed = scene.set_bloom(Bloom::new(0.45, 1.0));
-    for result in [lit, fogged, blurred, bloomed] {
+    for result in [fogged, blurred, bloomed] {
         if let Err(error) = result {
             eprintln!("bar-test: {error}");
         }
     }
+}
+
+/// The playfield's ambient light, `night` (0 to 1) of the way from the dusk's to the night's.
+fn set_ambient(scene: &mut Scene, night: f64) {
+    let n = night as f32;
+    let mix = |a: f32, b: f32| a + (b - a) * n;
+    let ambient = Color::linear(
+        mix(AMBIENT.0, NIGHT_AMBIENT.0),
+        mix(AMBIENT.1, NIGHT_AMBIENT.1),
+        mix(AMBIENT.2, NIGHT_AMBIENT.2),
+        1.0,
+    );
+    // The ferns' card takes night as it falls; at dusk it is as painted.
+    let near = Color::linear(
+        mix(1.0, NIGHT_NEAR.0),
+        mix(1.0, NIGHT_NEAR.1),
+        mix(1.0, NIGHT_NEAR.2),
+        1.0,
+    );
+    let mut ranges = vec![LayerRamp {
+        layers: -50..=99,
+        near: ambient,
+        far: ambient,
+    }];
+    if night > 0.0 {
+        ranges.push(LayerRamp {
+            layers: NEAR_LAYER - 30..=NEAR_LAYER + 30,
+            near,
+            far: near,
+        });
+    }
+    if let Err(error) = scene.set_lighting(ranges) {
+        eprintln!("bar-test: {error}");
+    }
+}
+
+/// The night's wash over the cards: a deep night blue, `night` (0 to 1) of the way to
+/// `NIGHT_WASH`, over the whole mid card and past it (in its units, at its scale).
+fn night_visual(night: f64) -> Visual {
+    Visual::Sprite(Sprite {
+        texture: WHITE,
+        source: Rect {
+            x: 1.0,
+            y: 1.0,
+            width: 2.0,
+            height: 2.0,
+        },
+        size: (WIDTH + 2.0 * MARGIN + 7000.0, VIEW.1 + 2400.0),
+        anchor: (0.0, 0.0),
+        tint: Color::srgb8(
+            5,
+            12,
+            36,
+            (night.clamp(0.0, 1.0) * NIGHT_WASH * 255.0).round() as u8,
+        ),
+    })
 }
 
 /// The fade: the night sky's colour over the whole view at `amount` (0 clear, 1 opaque).
@@ -1756,6 +1906,7 @@ fn pieces() -> Vec<(TextureId, &'static [u8])> {
 pub const DISTANCE: f64 = 1500.0;
 /// The cards' depths behind the playfield (the ferns' in front of it).
 const FAR_DEPTH: f64 = 2500.0;
+const DISTANT_DEPTH: f64 = 1500.0;
 const MID_DEPTH: f64 = 800.0;
 const NEAR_DEPTH: f64 = -350.0;
 
@@ -1855,14 +2006,46 @@ fn pages() -> Result<Image, String> {
     Image::new((w, h), rgba)
 }
 
-/// The gutter: a shadow deepening toward the book's fold (the picture's right), clear at its left.
+/// The gutter's shadow over the page as it curves down into the fold: clear, then deepening
+/// slowly and more steeply toward the crease, eased at both ends as a curve's falling light is.
 fn gutter() -> Result<Image, String> {
-    let w = 64u32;
+    let w = 128u32;
     let mut rgba = Vec::with_capacity((w * 4 * 4) as usize);
     for _ in 0..4 {
         for x in 0..w {
             let t = f64::from(x) / f64::from(w - 1);
-            rgba.extend([10, 12, 22, (engine_core::math::pow(t, 1.4) * 245.0) as u8]);
+            let shade = 0.96 * engine_core::math::pow(ramp(t), 1.4);
+            rgba.extend([10, 12, 22, (shade * 255.0).round() as u8]);
+        }
+    }
+    Image::new((w, 4), rgba)
+}
+
+/// How wide the facing page shows past the fold, and its paper's colour in the dusk (dimmer than
+/// the painted page's cream, unpainted).
+const FACING_WIDTH: f64 = 900.0;
+fn facing_paper() -> [f64; 3] {
+    [118.0, 110.0, 92.0]
+}
+
+/// The facing page past the fold: rising out of the crease's dark, its paper catching the light as
+/// it curves up, then lying flat and plain (the next spread, unpainted).
+fn facing() -> Result<Image, String> {
+    let w = 128u32;
+    let dark = [10.0, 12.0, 22.0];
+    let paper = facing_paper();
+    let mut rgba = Vec::with_capacity((w * 4 * 4) as usize);
+    for _ in 0..4 {
+        for x in 0..w {
+            let t = f64::from(x) / f64::from(w - 1);
+            // Out of the crease over the first eighth, a soft highlight where it turns, then flat.
+            let rise = ramp(t / 0.12);
+            let turn = 0.12 * (1.0 - ((t - 0.16) / 0.1).abs()).max(0.0);
+            for c in 0..3 {
+                let v = dark[c] + (paper[c] - dark[c]) * rise + 255.0 * turn * rise;
+                rgba.push(v.round().clamp(0.0, 255.0) as u8);
+            }
+            rgba.push(255);
         }
     }
     Image::new((w, 4), rgba)
@@ -1930,22 +2113,22 @@ fn book(scene: &mut Scene) {
         Transform::at(FOLD_X, -100.0),
     );
     scene.set_lit(fold, 0.0);
-    // Past the fold, the book's dark spine: nothing of the page shows beyond the gutter.
+    // Past the fold, the facing page rising out of the crease: plain paper, nothing painted on it.
     let spine = scene.add(
         Pass::World,
         None,
         BOOK_LAYER,
         Visual::Sprite(Sprite {
-            texture: WHITE,
+            texture: FACING,
             source: Rect {
-                x: 1.0,
+                x: 0.0,
                 y: 1.0,
-                width: 2.0,
+                width: 128.0,
                 height: 2.0,
             },
-            size: (MARGIN + 600.0, tall),
+            size: (FACING_WIDTH, tall),
             anchor: (0.0, 0.0),
-            tint: Color::srgb8(10, 12, 22, 255),
+            tint: Color::WHITE,
         }),
         Transform::at(FOLD_X, -100.0),
     );
@@ -1996,8 +2179,12 @@ const GIANT_HALF: f64 = 330.0;
 const FOLD_BAND: f64 = 300.0;
 const FOLD_FLAT: f64 = 0.02;
 
-/// The trunks' size on screen against their pictures'.
+/// The trunks' size on screen against their pictures': the mid card's, and the distant card's.
 const TREE_SIZE: f64 = 0.62;
+const DISTANT_TREE_SIZE: f64 = 0.4;
+/// Where the distant trunks' feet show on screen: behind the floor, so they rise out of the
+/// mist beyond it.
+const DISTANT_FEET: f64 = 960.0;
 
 /// Where the trunks' feet show on screen: below the floor's grass line (900) by their root flares'
 /// height, so the floor covers their roots and mushrooms and the trunks rise out of the ground.
@@ -2029,6 +2216,11 @@ pub fn groups() -> Vec<LayerGroup> {
     vec![
         sky,
         card(FAR_LAYER - 30..=FAR_LAYER + 30, FAR_DEPTH),
+        // Distant and soft, so drawn at half resolution.
+        LayerGroup {
+            scale: 0.5,
+            ..card(DISTANT_LAYER - 15..=DISTANT_LAYER + 15, DISTANT_DEPTH)
+        },
         card(MID_LAYER - 30..=MID_LAYER + 30, MID_DEPTH),
         card(-50..=99, 0.0),
         card(NEAR_LAYER - 30..=NEAR_LAYER + 30, NEAR_DEPTH),
@@ -2094,6 +2286,8 @@ fn shadow_tint() -> Color {
 fn scale_of(layer: i32) -> f64 {
     if (FAR_LAYER - 30..=FAR_LAYER + 30).contains(&layer) {
         card_scale(FAR_DEPTH)
+    } else if (DISTANT_LAYER - 15..=DISTANT_LAYER + 15).contains(&layer) {
+        card_scale(DISTANT_DEPTH)
     } else if (MID_LAYER - 30..=MID_LAYER + 30).contains(&layer) {
         card_scale(MID_DEPTH)
     } else if (NEAR_LAYER - 30..=NEAR_LAYER + 30).contains(&layer) {
@@ -2186,6 +2380,36 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         });
         x += (w - OVERLAP) * scale;
         i += 1;
+    }
+
+    // The distant card: the trunks again, smaller and the other way round, a row of forest half
+    // lost in the mist between the far bands and the mid card.
+    let s = card_scale(DISTANT_DEPTH);
+    let scale = DISTANT_TREE_SIZE / s;
+    let (from, to) = card_span(s, 0.0);
+    let count = TREES.len();
+    for (k, p) in TREES.iter().rev().enumerate() {
+        let (_, _, w, _) = source(p);
+        let hinge = (
+            from + (to - from) * (k as f64 + 0.15) / count as f64,
+            card_y(DISTANT_FEET, s),
+        );
+        let (node, shadow) = add_card(
+            scene,
+            DISTANT_LAYER,
+            sprite(p.texture, source(p), (0.5, 1.0)),
+            placed(hinge, scale, k % 2 == 0),
+        );
+        cards.push(Card {
+            node,
+            shadow,
+            hinge,
+            scale,
+            card: s,
+            half: w * scale * 0.5,
+            mirror: k % 2 == 0,
+            folds: true,
+        });
     }
 
     // The mid card: every trunk once, rising from behind the floor, at `TREE_SIZE` of its picture
@@ -2336,6 +2560,7 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     atlas.add(GRAIN, grain()?);
     atlas.add(PAGES, pages()?);
     atlas.add(GUTTER, gutter()?);
+    atlas.add(FACING, facing()?);
     renderer.load_atlas(gpu, &atlas)?;
     renderer.set_groups(groups())?;
     Ok(())
