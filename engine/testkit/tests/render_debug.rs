@@ -56,6 +56,67 @@ fn describe_lists_the_debug_shapes_after_both_passes() {
 }
 
 #[test]
+fn describe_names_circles_crosses_and_the_step_3_kinds() {
+    // Track A step 3: hurt and hit boxes, the camera's boxes, light circles, sprite crosses.
+    let unit = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    let mut scene = Scene::new();
+    scene.set_debug(vec![
+        DebugShape::Box {
+            kind: DebugKind::Hurt,
+            rect: unit,
+        },
+        DebugShape::Box {
+            kind: DebugKind::Hit,
+            rect: unit,
+        },
+        DebugShape::Box {
+            kind: DebugKind::CameraBounds,
+            rect: unit,
+        },
+        DebugShape::Box {
+            kind: DebugKind::CameraRegion,
+            rect: unit,
+        },
+        DebugShape::Circle {
+            kind: DebugKind::LightRadius,
+            centre: (10.0, 20.0),
+            radius: 60.0,
+        },
+        DebugShape::Circle {
+            kind: DebugKind::LightCore,
+            centre: (10.0, 20.0),
+            radius: 12.5,
+        },
+        DebugShape::Polygon {
+            kind: DebugKind::SpriteBounds,
+            points: vec![(0.0, 0.0), (2.0, 0.0), (2.0, 1.0)],
+        },
+        DebugShape::Cross {
+            kind: DebugKind::SpriteAnchor,
+            at: (1.0, 1.0),
+        },
+    ]);
+    assert_eq!(
+        describe(&scene.frame(1.0, (320.0, 180.0))),
+        [
+            "debug hurt: box (0.00, 0.00) to (1.00, 1.00)",
+            "debug hit: box (0.00, 0.00) to (1.00, 1.00)",
+            "debug camera bounds: box (0.00, 0.00) to (1.00, 1.00)",
+            "debug camera region: box (0.00, 0.00) to (1.00, 1.00)",
+            "debug light radius: circle at (10.00, 20.00) radius 60.00",
+            "debug light core: circle at (10.00, 20.00) radius 12.50",
+            "debug sprite bounds: polygon (0.00, 0.00) (2.00, 0.00) (2.00, 1.00)",
+            "debug sprite anchor: cross at (1.00, 1.00)",
+        ]
+    );
+}
+
+#[test]
 fn a_frame_without_debug_shapes_describes_as_before() {
     let frame = Scene::new().frame(1.0, (320.0, 180.0));
     assert!(describe(&frame).is_empty());

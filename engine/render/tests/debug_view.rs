@@ -210,6 +210,7 @@ fn the_renderer_draws_the_overlay_over_the_world() {
             let gpu = gpu(r).unwrap();
             let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
             renderer.set_hdr(&gpu, hdr).unwrap();
+            renderer.set_debug_shown(true);
             let mut scene = Scene::default();
             // World (0, 0) is the viewport's middle: the box covers 28 to 68 across, 22 to 42 down.
             scene.set_debug(vec![solid(-20.0, -10.0, 40.0, 20.0)]);
@@ -263,6 +264,7 @@ fn a_frame_with_no_debug_shapes_draws_no_overlay() {
     let gpu = gpu(Rasterizer::Warp).unwrap();
     let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
     renderer.set_hdr(&gpu, false).unwrap();
+    renderer.set_debug_shown(true);
     let clear = Color::srgb8(30, 30, 40, 255);
     let mut render = |scene: &Scene| {
         let target = Target::new(&gpu, (96, 64));
@@ -281,7 +283,9 @@ fn a_frame_with_no_debug_shapes_draws_no_overlay() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn hidden_the_overlay_draws_nothing_and_shown_again_it_returns() {
+fn hidden_by_default_the_overlay_draws_nothing_and_shown_it_draws() {
+    // Hidden until shown (track A step 3: with lights and sprites drawn from the frame, a tool
+    // rendering with the feature on would otherwise box every sprite).
     use engine_render::gpu::{Target, read_rgba};
     use engine_render::renderer::Renderer;
     use engine_testkit::pixels::{Rasterizer, block_on, gpu};
@@ -298,10 +302,288 @@ fn hidden_the_overlay_draws_nothing_and_shown_again_it_returns() {
     let never = render(&mut renderer, &Scene::default());
     let mut scene = Scene::default();
     scene.set_debug(vec![solid(-20.0, -10.0, 40.0, 20.0)]);
-    let shown = render(&mut renderer, &scene);
-    assert!(shown != never, "shown by default");
-    renderer.set_debug_shown(false);
-    assert!(render(&mut renderer, &scene) == never, "hidden");
+    assert!(render(&mut renderer, &scene) == never, "hidden by default");
     renderer.set_debug_shown(true);
-    assert!(render(&mut renderer, &scene) == shown, "shown again");
+    let shown = render(&mut renderer, &scene);
+    assert!(shown != never, "shown");
+    renderer.set_debug_shown(false);
+    assert!(render(&mut renderer, &scene) == never, "hidden again");
+}
+
+// Step 3 (`DECISIONS.md`, 2026-11-17, "Track A step 3"): hurt and hit boxes the game hands,
+// camera bounds and regions, and lights and sprites drawn from the frame itself.
+
+#[test]
+fn the_new_kinds_have_their_colours() {
+    assert_eq!(
+        colour(DebugKind::Hurt),
+        Color::linear(0.95, 0.15, 0.15, 1.0)
+    );
+    assert_eq!(colour(DebugKind::Hit), Color::linear(1.0, 0.55, 0.05, 1.0));
+    assert_eq!(colour(DebugKind::CameraBounds), Color::WHITE);
+    assert_eq!(
+        colour(DebugKind::CameraRegion),
+        Color::linear(0.45, 0.7, 1.0, 1.0)
+    );
+    assert_eq!(
+        colour(DebugKind::LightRadius),
+        Color::linear(0.9, 0.6, 0.15, 1.0)
+    );
+    assert_eq!(
+        colour(DebugKind::LightCore),
+        Color::linear(1.0, 0.8, 0.35, 1.0)
+    );
+    assert_eq!(
+        colour(DebugKind::SpriteBounds),
+        Color::linear(0.9, 0.1, 0.9, 1.0)
+    );
+    assert_eq!(
+        colour(DebugKind::SpriteAnchor),
+        colour(DebugKind::SpriteBounds)
+    );
+}
+
+#[test]
+fn hurt_and_hit_boxes_are_filled_and_camera_boxes_are_outlines_only() {
+    let b = |kind| DebugShape::Box {
+        kind,
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 8.0,
+        },
+    };
+    for (kind, fill) in [
+        (DebugKind::Hurt, true),
+        (DebugKind::Hit, true),
+        (DebugKind::CameraBounds, false),
+        (DebugKind::CameraRegion, false),
+    ] {
+        let drawn = sprites(&[b(kind)], Affine::IDENTITY);
+        assert_eq!(drawn.len(), if fill { 5 } else { 4 }, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_circle_is_32_sides_on_its_radius() {
+    let circle = DebugShape::Circle {
+        kind: DebugKind::LightRadius,
+        centre: (10.0, 20.0),
+        radius: 30.0,
+    };
+    let drawn = sprites(&[circle], Affine::IDENTITY);
+    assert_eq!(drawn.len(), 32);
+    for (at, _) in &drawn {
+        let (x, y) = at.apply((0.0, 0.0));
+        let (dx, dy) = (x - 10.0, y - 20.0);
+        let r = (dx * dx + dy * dy).sqrt();
+        assert!((r - 30.0).abs() < 1e-9, "{r}");
+    }
+}
+
+#[test]
+fn a_cross_is_two_8_px_arms_whatever_the_zoom() {
+    let cross = DebugShape::Cross {
+        kind: DebugKind::SpriteAnchor,
+        at: (5.0, 5.0),
+    };
+    let view = Affine {
+        m: [4.0, 0.0, 0.0, 4.0, 0.0, 0.0],
+    };
+    let drawn = sprites(&[cross], view);
+    assert_eq!(drawn.len(), 2);
+    let ends: Vec<_> = drawn
+        .iter()
+        .map(|(at, s)| (at.apply((0.0, 0.0)), at.apply((s.size.0, 0.0))))
+        .collect();
+    assert!(
+        near(ends[0].0, (16.0, 20.0)) && near(ends[0].1, (24.0, 20.0)),
+        "{ends:?}"
+    );
+    assert!(
+        near(ends[1].0, (20.0, 16.0)) && near(ends[1].1, (20.0, 24.0)),
+        "{ends:?}"
+    );
+}
+
+#[test]
+fn camera_bounds_and_each_regions_area_and_edges_become_boxes() {
+    use engine_core::camera::{Bounds, Region};
+    use engine_render::debug::camera_shapes;
+    let edges = Bounds {
+        min: (0.0, 0.0),
+        max: (2000.0, 600.0),
+    };
+    let mut region = Region::new(Bounds {
+        min: (800.0, 0.0),
+        max: (1200.0, 600.0),
+    });
+    region.bounds = Some(Bounds {
+        min: (800.0, 100.0),
+        max: (1200.0, 500.0),
+    });
+    let r = |x: f64, y: f64, w: f64, h: f64| Rect {
+        x,
+        y,
+        width: w,
+        height: h,
+    };
+    assert_eq!(
+        camera_shapes(Some(edges), &[region]),
+        [
+            DebugShape::Box {
+                kind: DebugKind::CameraBounds,
+                rect: r(0.0, 0.0, 2000.0, 600.0),
+            },
+            DebugShape::Box {
+                kind: DebugKind::CameraRegion,
+                rect: r(800.0, 0.0, 400.0, 600.0),
+            },
+            DebugShape::Box {
+                kind: DebugKind::CameraBounds,
+                rect: r(800.0, 100.0, 400.0, 400.0),
+            },
+        ]
+    );
+    assert!(camera_shapes(None, &[]).is_empty());
+}
+
+#[test]
+fn a_lights_radius_and_core_are_drawn_in_world_units_under_a_scaled_node() {
+    // The Nov 17 lantern bug: a light under a node scaled 0.2 is drawn a fifth of its radius.
+    use engine_render::debug::frame_shapes;
+    use engine_render::light::{Light, PointLight};
+    use engine_render::scene::Pass;
+    use engine_render::transform::Transform;
+    let mut scene = Scene::default();
+    let rig = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Group,
+        Transform {
+            translation: (100.0, 50.0),
+            rotation: 0.0,
+            scale: (0.2, 0.2),
+        },
+    );
+    let light = PointLight::new(Color::WHITE, 300.0, 60.0);
+    scene.add(
+        Pass::World,
+        Some(rig),
+        0,
+        Visual::Light(Light::Point(light)),
+        Transform::at(50.0, 0.0),
+    );
+    let frame = scene.frame(1.0, VIEWPORT);
+    let shapes = frame_shapes(&frame.world.items);
+    assert_eq!(shapes.len(), 2, "{shapes:?}");
+    let circle = |s: &DebugShape| match s {
+        DebugShape::Circle {
+            kind,
+            centre,
+            radius,
+        } => (*kind, *centre, *radius),
+        other => panic!("not a circle: {other:?}"),
+    };
+    let (kind, centre, radius) = circle(&shapes[0]);
+    assert_eq!(kind, DebugKind::LightRadius);
+    assert!(
+        near(centre, (110.0, 50.0)) && (radius - 60.0).abs() < 1e-9,
+        "{shapes:?}"
+    );
+    let (kind, centre, radius) = circle(&shapes[1]);
+    assert_eq!(kind, DebugKind::LightCore);
+    assert!(
+        near(centre, (110.0, 50.0)) && (radius - 12.0).abs() < 1e-9,
+        "{shapes:?}"
+    );
+}
+
+#[test]
+fn a_sprites_bounds_are_its_quad_and_its_anchor_a_cross_at_its_origin() {
+    use engine_render::debug::frame_shapes;
+    use engine_render::scene::{Pass, TextureId};
+    use engine_render::transform::Transform;
+    let mut scene = Scene::default();
+    let sprite = Sprite {
+        texture: TextureId(7),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4.0,
+            height: 4.0,
+        },
+        size: (40.0, 20.0),
+        anchor: (0.5, 1.0),
+        tint: Color::WHITE,
+    };
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Sprite(sprite),
+        Transform::at(100.0, 80.0),
+    );
+    // Screen-pass sprites (the UI) are not in the world pass's items.
+    scene.add(
+        Pass::Screen,
+        None,
+        0,
+        Visual::Sprite(sprite),
+        Transform::at(5.0, 5.0),
+    );
+    let frame = scene.frame(1.0, VIEWPORT);
+    assert_eq!(
+        frame_shapes(&frame.world.items),
+        [
+            DebugShape::Polygon {
+                kind: DebugKind::SpriteBounds,
+                points: vec![(80.0, 60.0), (120.0, 60.0), (120.0, 80.0), (80.0, 80.0)],
+            },
+            DebugShape::Cross {
+                kind: DebugKind::SpriteAnchor,
+                at: (100.0, 80.0),
+            },
+        ]
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_renderer_draws_a_lights_radius_from_the_frame_with_no_game_code() {
+    use engine_render::gpu::{Target, read_rgba};
+    use engine_render::light::{Light, PointLight};
+    use engine_render::renderer::Renderer;
+    use engine_render::scene::Pass;
+    use engine_render::transform::Transform;
+    use engine_testkit::pixels::{Rasterizer, block_on, gpu};
+
+    let size = (96u32, 64u32);
+    let clear = Color::srgb8(30, 30, 40, 255);
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+    renderer.set_hdr(&gpu, false).unwrap();
+    renderer.set_debug_shown(true);
+    let mut scene = Scene::default();
+    // A dim light at world (0, 0), the viewport's middle, reaching 20: its ring passes (68, 32).
+    let light = PointLight::new(Color::linear(0.01, 0.01, 0.01, 1.0), 20.0, 4.0);
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Light(Light::Point(light)),
+        Transform::IDENTITY,
+    );
+    let target = Target::new(&gpu, size);
+    renderer.render(&gpu, &scene.frame(1.0, VIEWPORT), VIEWPORT, &target, clear);
+    let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
+    let i = ((32 * size.0 + 68) * 4) as usize;
+    let [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
+    assert!(
+        r > 150 && g > 90 && b < 140,
+        "amber at the ring: {:?}",
+        (r, g, b)
+    );
 }

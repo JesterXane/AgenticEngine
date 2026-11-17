@@ -114,6 +114,14 @@ fn describe_debug(shapes: &[engine_render::debug::DebugShape], lines: &mut Vec<S
         DebugKind::Actor => "actor",
         DebugKind::Slope => "slope",
         DebugKind::GroundLine => "ground line",
+        DebugKind::Hurt => "hurt",
+        DebugKind::Hit => "hit",
+        DebugKind::CameraBounds => "camera bounds",
+        DebugKind::CameraRegion => "camera region",
+        DebugKind::LightRadius => "light radius",
+        DebugKind::LightCore => "light core",
+        DebugKind::SpriteBounds => "sprite bounds",
+        DebugKind::SpriteAnchor => "sprite anchor",
     };
     let point = |(x, y): (f64, f64)| format!("({x:.2}, {y:.2})");
     for shape in shapes {
@@ -133,6 +141,18 @@ fn describe_debug(shapes: &[engine_render::debug::DebugShape], lines: &mut Vec<S
             DebugShape::Polygon { kind, points } => {
                 let points: Vec<String> = points.iter().map(|&p| point(p)).collect();
                 format!("debug {}: polygon {}", name(*kind), points.join(" "))
+            }
+            DebugShape::Circle {
+                kind,
+                centre,
+                radius,
+            } => format!(
+                "debug {}: circle at {} radius {radius:.2}",
+                name(*kind),
+                point(*centre)
+            ),
+            DebugShape::Cross { kind, at } => {
+                format!("debug {}: cross at {}", name(*kind), point(*at))
             }
         });
     }

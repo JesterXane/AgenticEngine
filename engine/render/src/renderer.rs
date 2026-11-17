@@ -6821,7 +6821,7 @@ pub struct Renderer {
     /// Whether a frame is being drawn, and how many pipelines frames have had to make.
     in_frame: bool,
     frame_pipelines: usize,
-    /// Whether frames' debug overlay shapes are drawn (track A); shown until set otherwise.
+    /// Whether frames' debug overlay shapes are drawn (track A); hidden until set otherwise.
     #[cfg(feature = "debug-view")]
     debug_shown: bool,
 }
@@ -7434,7 +7434,7 @@ impl Renderer {
             in_frame: false,
             frame_pipelines: 0,
             #[cfg(feature = "debug-view")]
-            debug_shown: true,
+            debug_shown: false,
         };
         for kind in ITEM_KINDS {
             renderer.pipeline(gpu, kind, TARGET_FORMAT, samples);
@@ -10053,9 +10053,9 @@ impl Renderer {
         self.overlay_margin = margin;
     }
 
-    /// Whether frames' debug overlay shapes are drawn (track A; [`crate::debug`]): shown until
-    /// set otherwise; the window host sets it from F3 every frame. Hidden, frames draw as if
-    /// they had no shapes.
+    /// Whether frames' debug overlay shapes are drawn (track A; [`crate::debug`]): hidden until
+    /// set otherwise (track A step 3); the window host sets it from F3 every frame. Hidden,
+    /// frames draw as if they had no shapes.
     #[cfg(feature = "debug-view")]
     pub fn set_debug_shown(&mut self, shown: bool) {
         self.debug_shown = shown;
@@ -10341,12 +10341,10 @@ impl Renderer {
         if self.compile_pending {
             self.compile_pipelines(gpu);
         }
-        // The debug overlay's white texel, loaded the first time a frame needs it.
+        // The debug overlay's white texel, loaded the first frame it is shown (it draws the
+        // frame's own lights and sprites too, so any frame may need it).
         #[cfg(feature = "debug-view")]
-        if self.debug_shown
-            && !frame.debug.is_empty()
-            && !self.regions.contains_key(&crate::debug::DEBUG_TEXTURE)
-        {
+        if self.debug_shown && !self.regions.contains_key(&crate::debug::DEBUG_TEXTURE) {
             let mut white = AtlasBuilder::new(0);
             let image = crate::image::Image::new((3, 3), vec![255; 36]).expect("a 3×3 image");
             white.add(crate::debug::DEBUG_TEXTURE, image);
@@ -10430,6 +10428,10 @@ impl Renderer {
         } else {
             split(frame, &self.groups, viewport)
         };
+        // Each group's view before a blurred group's guard band shifts it: the debug overlay
+        // draws the group's lights and sprites through it (track A step 3).
+        #[cfg(feature = "debug-view")]
+        let group_views: Vec<Affine> = groups.iter().map(|g| g.frame.world.view).collect();
         // A blurred group's pass sees past the viewport by its guard band: its view moves by
         // the band, in logical pixels, and its viewport grows by it on each side.
         let layouts: Vec<GroupLayout> = groups
@@ -10584,11 +10586,34 @@ impl Renderer {
                 water_runs.push(waters..batches.water_instances.len() as u32);
             };
             // The debug overlay (track A, `crate::debug`) draws before the screen pass, in its run.
+            // The game's shapes through the world view, then what each group (or the straight
+            // world pass) draws, through its own view (track A step 3).
             #[cfg(feature = "debug-view")]
-            let shapes: &[crate::debug::DebugShape] =
-                if self.debug_shown { &frame.debug } else { &[] };
+            let drawn: Vec<(Vec<crate::debug::DebugShape>, Affine)> = if !self.debug_shown {
+                Vec::new()
+            } else if direct {
+                let shapes = crate::debug::frame_shapes(&frame.world.items);
+                vec![(shapes, frame.world.view)]
+            } else {
+                groups
+                    .iter()
+                    .zip(&group_views)
+                    .map(|(g, view)| (crate::debug::frame_shapes(&g.frame.world.items), *view))
+                    .collect()
+            };
             #[cfg(feature = "debug-view")]
-            let debug = crate::debug::screen_pass(shapes, frame.world.view, viewport);
+            let debug = {
+                let mut runs: Vec<(&[crate::debug::DebugShape], Affine)> = Vec::new();
+                if self.debug_shown {
+                    runs.push((&frame.debug, frame.world.view));
+                }
+                runs.extend(
+                    drawn
+                        .iter()
+                        .map(|(shapes, view)| (shapes.as_slice(), *view)),
+                );
+                crate::debug::screen_pass_runs(&runs, viewport)
+            };
             let mut screen: Vec<&PassFrame> = Vec::with_capacity(2);
             #[cfg(feature = "debug-view")]
             screen.push(&debug);
