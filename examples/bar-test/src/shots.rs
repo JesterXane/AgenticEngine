@@ -850,6 +850,7 @@ mod native {
                 pace,
                 urge,
                 airborne,
+                rise: airborne.map_or(0.0, |a| 2.0 * a / 0.6 - 1.0),
                 landing,
                 time: t,
             };

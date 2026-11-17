@@ -1051,6 +1051,7 @@ impl Vignette {
                 pace,
                 urge: hero.eased_urge,
                 airborne: hero.airborne,
+                rise: (hero.vel.1 / JUMP).clamp(-1.0, 1.0),
                 landing: squash,
                 time: self.time,
             };
@@ -1058,8 +1059,13 @@ impl Vignette {
             let feet = hero.feet();
             let mut root = Transform::at(feet.0, feet.1);
             root.scale = (HERO_SCALE * hero.facing, HERO_SCALE);
-            self.clothes
-                .step(&self.w_skeleton, &mut pose, root.matrix(), dt, (0.0, 0.0));
+            self.clothes.step(
+                &self.w_skeleton,
+                &mut pose,
+                root.matrix(),
+                dt,
+                breeze(self.time),
+            );
             hero.pose = pose;
         }
 
@@ -1331,6 +1337,19 @@ impl Vignette {
             }
         }
     }
+}
+
+/// The evening breeze on the wanderer's clothes, the most it blows (world units a second squared;
+/// the clothes' gravity at the wanderer's scale is about 3,400).
+const BREEZE: f64 = 900.0;
+
+/// The breeze at `t` seconds: from the right (behind the wanderer as it sets out), gusting slowly
+/// and never quite still, with a quick flutter over it that lifts the hem a little.
+fn breeze(t: f64) -> (f64, f64) {
+    use engine_core::math::sin;
+    let gust = 0.55 + 0.45 * sin(t * 0.7) * sin(t * 0.31 + 1.3);
+    let flutter = 0.3 * sin(t * 5.3) * sin(t * 2.9 + 0.5);
+    (-BREEZE * (gust + flutter), -0.2 * BREEZE * flutter.abs())
 }
 
 /// The lantern's light, `rise` (0 to 1) of the way to its brightest in the ending.

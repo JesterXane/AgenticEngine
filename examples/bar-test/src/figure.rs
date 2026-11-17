@@ -320,6 +320,9 @@ pub struct Motion {
     pub urge: f64,
     /// Seconds since it left the ground, while airborne.
     pub airborne: Option<f64>,
+    /// Where it is in a jump's arc: −1 leaving the ground at full speed, 0 at the top, 1 falling
+    /// as fast as it took off (its vertical speed over the jump's).
+    pub rise: f64,
     /// How hard it is landing: 0 none, 1 the deepest squash.
     pub landing: f64,
     /// Seconds since it started, for its breathing and the variation in its rhythm.
@@ -471,6 +474,11 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
     let t = motion.time;
     let breath = sin(TAU * t / 2.4);
     let tuck = motion.airborne.map_or(0.0, |a| smooth(a / 0.15));
+    // Through the arc: rising (driving up), over the top (tucked), falling (reaching for the
+    // ground); shares of the tuck that sum to it.
+    let rising = tuck * smooth(-motion.rise / 0.7);
+    let falling = tuck * smooth(motion.rise / 0.7);
+    let top = tuck - rising - falling;
     // A slow variation, so no two strides are quite the same.
     let vary = 1.0 + 0.12 * sin(t * 0.71) * sin(t * 0.43 + 1.0);
 
@@ -494,8 +502,10 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
     pose.local[torso].translation.1 += drop - 20.0 * tuck;
     // The lean: more running, more setting off, back when stopping; a rock with each push-off.
     let rock = 0.02 * w * sin(TAU * half + 0.6);
+    // In the air it leans into the rise and straightens to fall.
     pose.local[torso].rotation =
-        g.lean * w + 0.07 * motion.urge + rock + sway + 0.04 * motion.landing;
+        g.lean * w + 0.07 * motion.urge + rock + sway + 0.04 * motion.landing + 0.08 * rising
+            - 0.04 * falling;
     // The head stays level, nodding a beat behind the hips, and looks about now and then standing.
     let nod = 0.035 * w * sin(TAU * half - 1.1) * vary;
     let look = idle * 0.05 * sin(TAU * t / 7.7) * sin(TAU * t / 3.1);
@@ -534,10 +544,20 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
             0.0
         };
         let walk = (rest.0 + stride_x * w, rest.1 - (lift + lifted) * w);
-        let tucked = if n == 0 {
-            (40.0, -sole - 130.0)
+        // In the air, by the arc: rising, the near knee drives high and the far leg trails back;
+        // over the top, both tuck; falling, both reach down and a little forward for the ground.
+        let ((ux, uy), (tx, ty), (fx, fy)) = if n == 0 {
+            ((70.0, 180.0), (40.0, 130.0), (30.0, 35.0))
         } else {
-            (-50.0, -sole - 70.0)
+            ((-90.0, 45.0), (-50.0, 70.0), (-5.0, 20.0))
+        };
+        let tucked = if tuck > 0.0 {
+            (
+                (ux * rising + tx * top + fx * falling) / tuck,
+                -sole - (uy * rising + ty * top + fy * falling) / tuck,
+            )
+        } else {
+            (tx, -sole - ty)
         };
         let target = (
             walk.0 + (tucked.0 - walk.0 + rest.0) * tuck,
@@ -591,18 +611,40 @@ pub fn pose(skeleton: &Skeleton, motion: &Motion) -> Pose {
     // forearms following a beat behind; walking loose, running bent and pumping; in the air drawn
     // back a little, elbows bent up. The far arm, behind the body, swings less forward and bends
     // less, so its elbow stays tucked behind the chest.
-    for (upper, fore, sign, reach, bend) in [
-        ("near-upper-arm", "near-forearm", 1.0, 0.6, 1.0),
-        ("far-upper-arm", "far-forearm", -1.0, 0.45, 0.5),
+    // In the air, by the arc: rising, the near arm reaches forward and up and the far arm swings
+    // back; over the top, drawn in, elbows bent; falling, both open for balance. Each as (upper,
+    // forearm) turns for rising, the top and falling; an upper arm's positive turn is back.
+    for (upper, fore, sign, reach, bend, air) in [
+        (
+            "near-upper-arm",
+            "near-forearm",
+            1.0,
+            0.6,
+            1.0,
+            [(-0.85, -0.55), (0.3, -0.9), (-0.45, -0.25)],
+        ),
+        (
+            "far-upper-arm",
+            "far-forearm",
+            -1.0,
+            0.45,
+            0.5,
+            [(0.55, -0.35), (0.3, -0.9), (0.6, -0.2)],
+        ),
     ] {
         let swing = g.swing * w * cos(TAU * phase) * sign * vary;
         let swing = if swing < 0.0 { swing * reach } else { swing };
         let follow = 0.12 * w * cos(TAU * phase - 0.9) * sign;
         let idle_hang = idle * 0.03 * sin(TAU * t / 4.1 + sign);
+        let [u, o, f] = air;
         pose.local[index(upper)].rotation =
-            (swing + idle_hang) * (1.0 - tuck) + 0.3 * tuck - 0.01 * breath;
-        pose.local[index(fore)].rotation =
-            (-(0.15 + g.elbow * bend * w) + follow * bend) * (1.0 - tuck) - 0.9 * tuck;
+            (swing + idle_hang) * (1.0 - tuck) + u.0 * rising + o.0 * top + f.0 * falling
+                - 0.01 * breath;
+        pose.local[index(fore)].rotation = (-(0.15 + g.elbow * bend * w) + follow * bend)
+            * (1.0 - tuck)
+            + u.1 * rising
+            + o.1 * top
+            + f.1 * falling;
     }
     pose
 }
@@ -660,9 +702,9 @@ impl Clothes {
                 &["cloak-mid", "cloak-hem"],
                 (355.0, 872.0),
                 Settings {
-                    stiffness: 0.1,
-                    damping: 0.14,
-                    limit: Some(0.55),
+                    stiffness: 0.06,
+                    damping: 0.1,
+                    limit: Some(0.65),
                     ..Settings::default()
                 },
             )
