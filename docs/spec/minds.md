@@ -2668,6 +2668,14 @@ Within the owner's answers of Nov 15; how is mine (`docs/design/minds-village-ma
 
 **Tests:** `tests/map_view.rs` 1 more (17, written first and seen failing): a villager in a house hidden with its door shut, shown with it open while the player stays in the market, and hidden again once it is shut.
 
+## The walkable village, map build 8, fifteenth part: a quarrel and the wolf are loud on the map
+
+**Decided** Nov 15 (`DECISIONS.md`, "trees block sight, what is loud": "Quarrels and the wolf, about 20 tiles"). The engine has read `loud` since map build 4, but the village's data never said it, so nobody on the map heard anything. The map village's events document now gives `"loud": { "tiles": 20, "through_walls": 12 }` to `saw_quarrel` (what a quarrel is seen as, so a quarrel is loud) and `wolf_attack`. The plan village's events are as they were.
+
+**Measured** (Nov 17, a game hour at speed 8, release, seeds 1 to 3): talk 473 to 652, work 86 to 107, quarrels 14 to 23, `private` averaging 0.12 to 0.22, indoors 9 to 11%; just before, without it, talk 531 to 655, work 72 to 106, quarrels 11 to 23.
+
+**Tests:** `tests/map_data.rs` 1 more (9, written first and seen failing): the two loud kinds, at 20 and 12 tiles, and no other.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

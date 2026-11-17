@@ -1,7 +1,7 @@
 {
   "events": [
     { "name": "wolf_attack", "place_feeling": -0.9, "moods": { "afraid": 0.9, "private": 0.3 },
-      "makes_known": true, "wakes": true, "salience": 0.9,
+      "makes_known": true, "wakes": true, "salience": 0.9, "loud": { "tiles": 20, "through_walls": 12 },
       "chance": { "every_seconds": 109500, "where": ["wild", "river"], "about": "wolf" } },
     { "name": "fire", "place_feeling": -0.6, "moods": { "afraid": 0.6 },
       "wakes": true, "salience": 0.7,
@@ -21,7 +21,7 @@
 
     { "name": "saw_quarrel", "place_feeling": -0.1,
       "moods": { "cheerful": -0.05, "afraid": 0.03, "private": 0.1 }, "salience": 0.3,
-      "told_as": "heard_quarrel" },
+      "told_as": "heard_quarrel", "loud": { "tiles": 20, "through_walls": 12 } },
     { "name": "saw_set_on", "salience": 0.3 },
     { "name": "saw_kindness", "place_feeling": 0.05, "moods": { "cheerful": 0.03 },
       "salience": 0.2, "told_as": "heard_kindness" },

@@ -265,3 +265,20 @@ fn every_act_on_another_villager_holds_them() {
         .count();
     assert_eq!(holding, held.len(), "only acts on a villager hold");
 }
+
+/// A quarrel and the wolf's attack are loud: heard to 20 tiles in the open and 12 through walls
+/// (decided Nov 15, "Quarrels and the wolf, about 20 tiles"); nothing else is.
+#[test]
+fn a_quarrel_and_the_wolf_are_loud_and_nothing_else_is() {
+    let loaded = map_loaded();
+    let mut loud: Vec<&str> = Vec::new();
+    for kind in loaded.events.kinds() {
+        if let Some(carries) = kind.loud {
+            assert_eq!(carries.tiles, 20.0, "{}", kind.name);
+            assert_eq!(carries.through_walls, 12.0, "{}", kind.name);
+            loud.push(&kind.name);
+        }
+    }
+    loud.sort_unstable();
+    assert_eq!(loud, ["saw_quarrel", "wolf_attack"]);
+}
