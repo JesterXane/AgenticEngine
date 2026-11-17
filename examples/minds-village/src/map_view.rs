@@ -314,6 +314,104 @@ pub fn roof_images() -> Vec<(TextureId, Image)> {
     images
 }
 
+/// The first texture of the furniture's sprites (map build 7), after the roofs' five maps.
+pub const FIRST_THING: u32 = FIRST_ROOF + 5 * 256;
+
+/// Each piece of furniture's sprite, by its kind and its footprint in cells (decided Nov 17,
+/// "Generated per kind"; made by `minds-village-tiles` from the owner's keeps).
+const THING_SPRITES: [(&str, (u32, u32), &[u8]); 14] = [
+    (
+        "anvil",
+        (1, 1),
+        include_bytes!("../assets/things/anvil-1x1.png"),
+    ),
+    (
+        "barrel",
+        (1, 1),
+        include_bytes!("../assets/things/barrel-1x1.png"),
+    ),
+    (
+        "bed",
+        (2, 1),
+        include_bytes!("../assets/things/bed-2x1.png"),
+    ),
+    (
+        "bellows",
+        (1, 1),
+        include_bytes!("../assets/things/bellows-1x1.png"),
+    ),
+    (
+        "counter",
+        (1, 5),
+        include_bytes!("../assets/things/counter-1x5.png"),
+    ),
+    (
+        "hearth",
+        (1, 2),
+        include_bytes!("../assets/things/hearth-1x2.png"),
+    ),
+    (
+        "hearth",
+        (2, 2),
+        include_bytes!("../assets/things/hearth-2x2.png"),
+    ),
+    (
+        "hearth",
+        (4, 1),
+        include_bytes!("../assets/things/hearth-4x1.png"),
+    ),
+    (
+        "seat",
+        (1, 1),
+        include_bytes!("../assets/things/seat-1x1.png"),
+    ),
+    (
+        "table",
+        (2, 2),
+        include_bytes!("../assets/things/table-2x2.png"),
+    ),
+    (
+        "table",
+        (3, 2),
+        include_bytes!("../assets/things/table-3x2.png"),
+    ),
+    (
+        "table",
+        (6, 2),
+        include_bytes!("../assets/things/table-6x2.png"),
+    ),
+    (
+        "tub",
+        (1, 1),
+        include_bytes!("../assets/things/tub-1x1.png"),
+    ),
+    (
+        "workbench",
+        (1, 3),
+        include_bytes!("../assets/things/workbench-1x3.png"),
+    ),
+];
+
+/// The texture of a kind of thing's sprite at a footprint, if it has one.
+pub fn thing_texture(kind: &str, size: (u32, u32)) -> Option<TextureId> {
+    THING_SPRITES
+        .iter()
+        .position(|(listed, cells, _)| *listed == kind && *cells == size)
+        .map(|index| TextureId(FIRST_THING + index as u32))
+}
+
+/// Every piece of furniture's sprite, with its texture's number.
+pub fn thing_images() -> Vec<(TextureId, Image)> {
+    THING_SPRITES
+        .iter()
+        .enumerate()
+        .map(|(index, (_, _, bytes))| {
+            let image = Image::decode_png(bytes).expect("a thing's sprite is a PNG");
+            (TextureId(FIRST_THING + index as u32), image)
+        })
+        .collect()
+}
+
 /// A building's roof: its picture across its footprint, `size` world units.
 fn roof_sprite(texture: TextureId, cells: (u32, u32), size: (f64, f64)) -> Visual {
     let texels = crate::tile_art::TILE;
@@ -1106,6 +1204,29 @@ fn draw_map(
                 // Its roof, in its material (decided Nov 17, "A texture per material").
                 let roof = add(scene, ROOFS_LAYER, roof, at);
                 roofs.push((roof, thing.at, thing.size, thing.name.clone()));
+            }
+            // A piece of furniture with a sprite: the sprite across its footprint (map build 7,
+            // "Generated per kind").
+            (None, _) if thing_texture(&thing.kind, thing.size).is_some() => {
+                let texture = thing_texture(&thing.kind, thing.size).expect("a sprite");
+                let texels = crate::tile_art::TILE;
+                add(
+                    scene,
+                    THINGS_LAYER,
+                    Visual::Sprite(Sprite {
+                        texture,
+                        source: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: f64::from(thing.size.0 * texels),
+                            height: f64::from(thing.size.1 * texels),
+                        },
+                        size,
+                        anchor: (0.0, 0.0),
+                        tint: Color::WHITE,
+                    }),
+                    at,
+                );
             }
             // Anything else that stands in the way: a plain block, inset a little.
             (None, _) if thing.solid => {

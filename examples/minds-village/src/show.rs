@@ -524,6 +524,8 @@ pub fn textures() -> Result<Vec<(TextureId, Image)>, String> {
     textures.extend(crate::map_view::roof_images());
     // The walls' two textures (map build 7).
     textures.extend(crate::map_view::wall_images());
+    // The furniture's sprites (map build 7).
+    textures.extend(crate::map_view::thing_images());
     // Every kept region picture, so any seed's pick is there.
     let mut texture = FIRST_REGION_TEXTURE;
     for (_, pictures) in REGION_ART {

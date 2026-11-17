@@ -1096,3 +1096,68 @@ fn a_wall_is_dark_bark_with_a_light_top_edge() {
         assert_eq!(sprite.size.0.min(sprite.size.1), 4.0);
     }
 }
+
+/// Every piece of furniture on the maps has its kind's sprite at its footprint's size, made from
+/// the owner's keep (decided Nov 17, "Generated per kind"; the keeps "Approve my picks"); inside
+/// the inn each of its things is drawn as that sprite at its place, the whole of its footprint.
+#[test]
+fn each_piece_of_furniture_is_its_kinds_sprite() {
+    use minds_village::map_view::{THINGS_LAYER, thing_images, thing_texture};
+    let images: std::collections::HashMap<_, _> = thing_images().into_iter().collect();
+    for (name, map) in minds_village::sim::maps() {
+        for thing in map.things() {
+            if thing.inside.is_some() || thing.kind == "field" {
+                continue;
+            }
+            let texture = thing_texture(&thing.kind, thing.size)
+                .unwrap_or_else(|| panic!("{name}'s {} has a sprite", thing.name));
+            let image = images.get(&texture).expect("the sprite is loaded");
+            assert_eq!(
+                image.size(),
+                (thing.size.0 * 32, thing.size.1 * 32),
+                "{}",
+                thing.name
+            );
+        }
+    }
+    assert_eq!(thing_texture("lava", (1, 1)), None);
+    let (mut village, mut scene, mut view) = drawn();
+    let (inn_map, entrance) = {
+        let census = village.world().resource::<Census>().unwrap();
+        census
+            .links()
+            .iter()
+            .find(|link| link.building == "inn")
+            .expect("the inn's door")
+            .inside
+    };
+    let player = village.player();
+    village
+        .world_mut()
+        .get_mut::<Standing>(player)
+        .unwrap()
+        .cross(inn_map, (entrance.0 as f32 + 0.5, entrance.1 as f32 + 0.5));
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
+    let inn = village.maps()[usize::from(inn_map)].1.clone();
+    let tile = f64::from(inn.tile());
+    let drawn = on_layer(&scene, THINGS_LAYER);
+    let mut things = 0;
+    for thing in inn.things() {
+        let texture = thing_texture(&thing.kind, thing.size).unwrap();
+        let at = (f64::from(thing.at.0) * tile, f64::from(thing.at.1) * tile);
+        let size = (
+            f64::from(thing.size.0) * tile,
+            f64::from(thing.size.1) * tile,
+        );
+        assert!(
+            drawn.iter().any(|item| matches!(
+                &item.visual,
+                Visual::Sprite(sprite) if sprite.texture == texture && sprite.size == size
+            ) && origin(item) == at),
+            "{} at {at:?}",
+            thing.name
+        );
+        things += 1;
+    }
+    assert!(things > 5);
+}

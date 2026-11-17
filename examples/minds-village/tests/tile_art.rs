@@ -393,3 +393,36 @@ fn a_things_sprite_is_its_keep_keyed_out_and_outlined() {
     // Nothing but backdrop is refused.
     assert!(thing_sprite(&on_backdrop(256, |_, _| None), &palette, (1, 1)).is_err());
 }
+
+/// Each furniture sprite the map draws is what the code makes from the owner's keep at its size,
+/// byte for byte: `assets/things/<kind>-<cols>x<rows>.png`.
+#[test]
+fn the_committed_furniture_sprites_are_made_from_the_keeps() {
+    use minds_village::tile_art::{palette_for, thing_sprite};
+    let root = env!("CARGO_MANIFEST_DIR");
+    let palette = palette_for(include_str!("../art/bible.toml"), "thing").unwrap();
+    let mut checked = 0;
+    for entry in std::fs::read_dir(format!("{root}/assets/things")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let (kind, size) = name.rsplit_once('-').unwrap();
+        let (cols, rows) = size.split_once('x').unwrap();
+        let master = Image::decode_png(
+            &std::fs::read(format!("{root}/art/masters/prop/thing-{kind}-1.png")).unwrap(),
+        )
+        .unwrap();
+        let made = thing_sprite(
+            &master,
+            &palette,
+            (cols.parse().unwrap(), rows.parse().unwrap()),
+        )
+        .unwrap();
+        let committed = Image::decode_png(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(
+            committed.rgba() == made.rgba(),
+            "{name}: run minds-village-tiles"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 14);
+}

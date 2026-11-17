@@ -2800,6 +2800,10 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/tile_art.rs` 1 more: a block keyed out fills its 2 by 1 footprint, outlined at the edge; a disc is clear in its box's corners and outlined wherever it meets the clear; a keep of nothing but backdrop is refused (it failed to build before the code).
 
+**Drawn** Nov 17 (`DECISIONS.md`, "the furniture's backdrop colour": "Re-prompt on magenta"; "the furniture's keeps"). The recipes ask for a solid magenta backdrop with no ground or grass, which came out clean far more often. `minds-village-tiles` makes each kind's sprite at every footprint it has on the maps from its keep (`art/masters/prop/thing-<kind>-1.png`), 14 in all (`assets/things/<kind>-<cols>x<rows>.png`); the map view draws every thing that has one as its sprite across its whole footprint (`map_view::thing_texture`, `thing_images`), so the stools, which as things you can walk past had no block before, now show too; any other solid thing keeps its plain block. A sprite is its keep's box scaled to the footprint, so a hearth 4 cells by 1 is the same fireplace stretched (mine).
+
+**Tests:** `tests/tile_art.rs` 1 more: the 14 committed sprites are made from the keeps. `tests/map_view.rs` 1 more (25): every thing on the maps (but the fields and the buildings) has its kind's sprite at its size, and inside the inn each thing is drawn as it at its place (it failed to build before the code).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

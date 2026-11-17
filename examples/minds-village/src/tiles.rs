@@ -9,7 +9,9 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
-    use minds_village::tile_art::{FRAMES_MOVING, ground_sheet, palette_for, roof_sheet};
+    use minds_village::tile_art::{
+        FRAMES_MOVING, ground_sheet, palette_for, roof_sheet, thing_sprite,
+    };
     use std::path::Path;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -61,7 +63,29 @@ fn main() -> std::process::ExitCode {
             println!("{} from {name}, {frames} frame(s)", to.display());
             made += 1;
         }
-        println!("{made} sheet(s)");
+        // Each piece of furniture's sprite, at every size its kind has on the maps, from its keep
+        // `art/masters/prop/thing-<kind>-<n>.png` (map build 7, "Generated per kind").
+        let things = root.join("assets/things");
+        std::fs::create_dir_all(&things).map_err(|e| e.to_string())?;
+        let palette = palette_for(&bible, "thing")?;
+        let mut sizes = std::collections::BTreeSet::new();
+        for (_, map) in minds_village::sim::maps() {
+            for thing in map.things() {
+                if thing.inside.is_none() && thing.kind != "field" {
+                    sizes.insert((thing.kind.clone(), thing.size));
+                }
+            }
+        }
+        for (kind, size) in sizes {
+            let keep = root.join(format!("art/masters/prop/thing-{kind}-1.png"));
+            let master = Image::decode_png(&std::fs::read(&keep).map_err(|e| e.to_string())?)?;
+            let sprite = thing_sprite(&master, &palette, size)?;
+            let to = things.join(format!("{kind}-{}x{}.png", size.0, size.1));
+            std::fs::write(&to, sprite.encode_png()?).map_err(|e| e.to_string())?;
+            println!("{}", to.display());
+            made += 1;
+        }
+        println!("{made} sheet(s) and sprite(s)");
         Ok(())
     };
     match run() {
