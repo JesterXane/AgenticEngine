@@ -28,7 +28,7 @@ fn log(crops: &[(u32, u32, u32, u32, u32)]) -> String {
 fn art(id: &str, crop: (u32, u32, u32, u32, u32)) -> PartArt {
     PartArt::new(
         id,
-        png(8, 8, [90, 120, 60, 255]),
+        png(32, 32, [90, 120, 60, 255]),
         png(16, 16, [255; 4]),
         log(&[(0, 0, 1, 1, 1), crop]),
     )
@@ -275,4 +275,45 @@ fn the_masks_grey_is_a_feather_drawn_after_the_colour_is_unmixed() {
     ))
     .unwrap();
     assert_eq!(soft.rgba()[3], 64);
+}
+
+#[test]
+fn a_rig_builds_its_pictures_at_the_scale_the_game_gives() {
+    // `DECISIONS.md`, 2026-11-16, "Track G, the engine's cut-out rig: the details", 6.
+    let rig = beast().unwrap();
+    assert_eq!(rig.scale, 1.0);
+    let rig = rig.with_scale(0.5).unwrap();
+    let (_, body) = rig.part("body");
+    // The body's crop is 8 by 7 master pixels: its picture is half that, rounded.
+    assert_eq!(engine_cutout::picture_at(body, 0.5).unwrap().size(), (4, 4));
+    // The sprite keeps its size in master pixels and reads the whole smaller picture.
+    let engine_render::scene::Visual::Sprite(s) = rig.skin().entries[0].visual else {
+        panic!("a sprite");
+    };
+    assert_eq!(s.size, (8.0, 7.0));
+    assert_eq!((s.source.width, s.source.height), (4.0, 4.0));
+    // At 1 the picture is the master-scale one, exactly.
+    assert_eq!(
+        engine_cutout::picture_at(body, 1.0).unwrap().rgba(),
+        picture(body).unwrap().rgba()
+    );
+    for bad in [0.0, -0.5, 1.5, f64::NAN] {
+        assert!(beast().unwrap().with_scale(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_smaller_picture_averages_colour_by_alpha() {
+    // One opaque red pixel beside a clear one: half as opaque, still red (not darkened by the
+    // clear pixel's colour).
+    let half = engine_cutout::picture_at(
+        &part(
+            [[200, 0, 0, 255], [0, 0, 0, 255]],
+            [[255, 255, 255, 255], [255, 255, 255, 0]],
+        ),
+        0.5,
+    )
+    .unwrap();
+    assert_eq!(half.size(), (1, 1));
+    assert_eq!(half.rgba(), [200, 0, 0, 128]);
 }

@@ -17,7 +17,7 @@
 
 mod picture;
 
-pub use picture::picture;
+pub use picture::{picture, picture_at};
 
 use engine_agent::doc::{self, Item, Table};
 use engine_core::bone_clip::BoneTrack;
@@ -134,6 +134,9 @@ pub struct Rig {
     pub parts: Vec<Part>,
     pub joints: Vec<Joint>,
     pub draw: Vec<String>,
+    /// The scale its pictures are built at, of the master's (1 unless the game gives another,
+    /// [`Rig::with_scale`]).
+    pub scale: f64,
     /// The bones in skeleton order: (id, parent, pivot).
     bones: Vec<BoneEntry>,
 }
@@ -207,10 +210,24 @@ impl Rig {
             parts,
             joints,
             draw,
+            scale: 1.0,
             bones: Vec::new(),
         };
         rig.bones = rig.order()?;
         Ok(rig)
+    }
+
+    /// The same rig with its pictures built at `scale` of the master's (above 0, at most 1:
+    /// [`picture_at`]), to save memory where it is drawn small. Its sprites keep their size in
+    /// master pixels.
+    pub fn with_scale(self, scale: f64) -> Result<Rig, String> {
+        if !(scale > 0.0 && scale <= 1.0) {
+            return Err(format!(
+                "{}: a build scale is above 0 and at most 1, not {scale}",
+                self.name
+            ));
+        }
+        Ok(Rig { scale, ..self })
     }
 
     /// The same rig drawn in `draw` order, back to front: each part once (joints draw nothing).
@@ -350,7 +367,11 @@ impl Rig {
                 SkinEntry {
                     slot,
                     name: id.clone(),
-                    visual: Visual::Sprite(sprite(p, TextureId(self.textures + i as u32))),
+                    visual: Visual::Sprite(sprite(
+                        p,
+                        TextureId(self.textures + i as u32),
+                        self.scale,
+                    )),
                     local: Transform::IDENTITY,
                 }
             })
@@ -364,7 +385,10 @@ impl Rig {
     /// Adds the parts' pictures to `atlas`.
     pub fn add_to(&self, atlas: &mut AtlasBuilder) -> Result<(), String> {
         for (i, part) in self.parts.iter().enumerate() {
-            atlas.add(TextureId(self.textures + i as u32), picture(part)?);
+            atlas.add(
+                TextureId(self.textures + i as u32),
+                picture_at(part, self.scale)?,
+            );
         }
         Ok(())
     }
@@ -400,18 +424,19 @@ impl Rig {
     }
 }
 
-/// Part `p`'s sprite with texture `texture`, its size its crop's (master pixels), anchored at its
-/// pivot.
-fn sprite(p: &Part, texture: TextureId) -> Sprite {
+/// Part `p`'s sprite with texture `texture` (its picture built at `scale`), its size its crop's
+/// (master pixels), anchored at its pivot.
+fn sprite(p: &Part, texture: TextureId, scale: f64) -> Sprite {
     let (x, y, w, h) = p.crop;
+    let (tw, th) = picture::scaled((w, h), scale);
     let (w, h) = (f64::from(w), f64::from(h));
     Sprite {
         texture,
         source: Rect {
             x: 0.0,
             y: 0.0,
-            width: w,
-            height: h,
+            width: f64::from(tw),
+            height: f64::from(th),
         },
         size: (w, h),
         anchor: (

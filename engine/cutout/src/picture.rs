@@ -147,3 +147,50 @@ fn keep_specks(silhouette: &[u8], drawn: &mut [u8], (w, h): (usize, usize)) {
         }
     }
 }
+
+/// [`picture`] built at `scale` of the master's (above 0, at most 1): the master-scale picture
+/// shrunk to its size times `scale` (rounded, at least a pixel), each pixel the area-weighted mean
+/// of those it covers, its colour weighted by their alpha.
+pub fn picture_at(part: &Part, scale: f64) -> Result<Image, String> {
+    let full = picture(part)?;
+    if scale == 1.0 {
+        return Ok(full);
+    }
+    let (w, h) = full.size();
+    let (tw, th) = scaled((w, h), scale);
+    let (fx, fy) = (f64::from(w) / f64::from(tw), f64::from(h) / f64::from(th));
+    let src = full.rgba();
+    let mut out = Vec::with_capacity((tw * th * 4) as usize);
+    for ty in 0..th {
+        let (y0, y1) = (f64::from(ty) * fy, f64::from(ty + 1) * fy);
+        for tx in 0..tw {
+            let (x0, x1) = (f64::from(tx) * fx, f64::from(tx + 1) * fx);
+            let (mut area, mut alpha, mut colour) = (0.0, 0.0, [0.0; 3]);
+            for sy in (y0.floor() as u32)..(y1.ceil() as u32).min(h) {
+                let cover_y = y1.min(f64::from(sy + 1)) - y0.max(f64::from(sy));
+                for sx in (x0.floor() as u32)..(x1.ceil() as u32).min(w) {
+                    let cover = cover_y * (x1.min(f64::from(sx + 1)) - x0.max(f64::from(sx)));
+                    let i = ((sy * w + sx) * 4) as usize;
+                    let a = f64::from(src[i + 3]) / 255.0;
+                    area += cover;
+                    alpha += cover * a;
+                    for c in 0..3 {
+                        colour[c] += cover * a * f64::from(src[i + c]);
+                    }
+                }
+            }
+            for c in colour {
+                let v = if alpha > 0.0 { c / alpha } else { 0.0 };
+                out.push(v.round().clamp(0.0, 255.0) as u8);
+            }
+            out.push((alpha / area * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+    }
+    Image::new((tw, th), out)
+}
+
+/// `size` times `scale`, rounded, at least a pixel each way.
+pub(crate) fn scaled((w, h): (u32, u32), scale: f64) -> (u32, u32) {
+    let one = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
+    (one(w), one(h))
+}
