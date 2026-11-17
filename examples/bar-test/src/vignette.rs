@@ -1583,8 +1583,11 @@ const STRIPS: [(Piece, f64); 3] = [
 const MOUND: TextureId = TextureId(TEXTURES + 42);
 const MOUND_PNG: &[u8] = art!("masters/backdrop/bt-ink-mound-1.png");
 const MOUND_SIZE: (f64, f64) = (1536.0, 640.0);
-/// How far the floor's strips and the far bands overlap at their ragged ends.
+/// How far the far bands overlap at their ragged ends.
 const OVERLAP: f64 = 70.0;
+/// How far the floor's strips overlap: wide, so one meadow blends into the next (its grass, its
+/// flowers, the depth of its soil) rather than meeting it at a line.
+const STRIP_OVERLAP: f64 = 240.0;
 /// The earth under the floor: its colour, from the strips' dark earth.
 fn earth() -> Color {
     Color::srgb8(26, 34, 44, 255)
@@ -2098,9 +2101,9 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
         }),
         Transform::at(-MARGIN, FLOOR + 40.0),
     );
-    let mut x = -OVERLAP;
+    let mut x = -STRIP_OVERLAP;
     let mut i = 0;
-    while x < WIDTH + OVERLAP {
+    while x < WIDTH + STRIP_OVERLAP {
         let (p, grass) = &STRIPS[i % STRIPS.len()];
         let (sx, sy, w, h) = source(p);
         add_card(
@@ -2109,7 +2112,7 @@ fn backdrop(scene: &mut Scene) -> Vec<Card> {
             sprite(p.texture, (sx, sy, w, h), (0.0, (grass - sy) / h)),
             placed((x, FLOOR), 1.0, false),
         );
-        x += w - OVERLAP;
+        x += w - STRIP_OVERLAP;
         i += 1;
     }
     // The mound, just behind the floor, its base below the floor's grass line.
@@ -2167,26 +2170,29 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
     }
     for (id, png) in pieces() {
         let image = Image::decode_png(png)?;
-        // The far bands and the floor's strips run into their neighbours: their ends fade over
-        // the overlap, so no straight cut shows.
-        let ends = FARS
-            .iter()
-            .chain(STRIPS.iter().map(|(p, _)| p))
-            .find(|p| p.texture == id)
-            .map(|p| p.bbox);
-        let image = match ends {
-            Some((x0, _, x1, _)) => fade(&image, |x, _| {
-                ramp((x - x0) / OVERLAP) * ramp((x1 - x) / OVERLAP)
-            })?,
-            None => image,
-        };
         let image = if papered(id) {
-            let paper = cutout::paper(&image, BACKDROP_RIM)?;
-            atlas.add(TextureId(id.0 + PAPER_SHADOW), cutout::shadow(&paper)?);
-            paper
+            cutout::paper(&image, BACKDROP_RIM)?
         } else {
             image
         };
+        // The far bands and the floor's strips run into their neighbours: their ends fade over
+        // the overlap, after the paper is cut, so neighbours cross-fade (paper and all) and no
+        // straight cut shows.
+        let ends = FARS
+            .iter()
+            .map(|p| (p, OVERLAP))
+            .chain(STRIPS.iter().map(|(p, _)| (p, STRIP_OVERLAP)))
+            .find(|(p, _)| p.texture == id)
+            .map(|(p, overlap)| (p.bbox, overlap));
+        let image = match ends {
+            Some(((x0, _, x1, _), overlap)) => fade(&image, |x, _| {
+                ramp((x - x0) / overlap) * ramp((x1 - x) / overlap)
+            })?,
+            None => image,
+        };
+        if papered(id) {
+            atlas.add(TextureId(id.0 + PAPER_SHADOW), cutout::shadow(&image)?);
+        }
         atlas.add(id, image);
     }
     atlas.add(WHITE, Image::new((4, 4), vec![255; 64])?);
