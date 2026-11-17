@@ -201,6 +201,12 @@ fn warming_up_is_at_a_fireside_and_a_shut_door_warms_only_inside() {
     let warm = &warm[..warm.find("\"action\"").unwrap()];
     assert!(warm.contains("\"offered_by\": \"fireside\""));
     assert!(warm.contains("\"warmth\""));
+    // Restores warmth to full, with a weaker pull to go (decided Nov 16, "Weaker pull, 0.25").
+    assert!(warm.contains("\"drives\": { \"warmth\": 1.0 }"), "{warm}");
+    assert!(
+        warm.contains("\"appeal\": { \"needs\": { \"warmth\": 0.25 } }"),
+        "{warm}"
+    );
     let close = documents
         .affordances
         .split("\"action\": \"close_door\"")
