@@ -10328,6 +10328,16 @@ impl Renderer {
         if self.compile_pending {
             self.compile_pipelines(gpu);
         }
+        // The debug overlay's white texel, loaded the first time a frame needs it.
+        #[cfg(feature = "debug-view")]
+        if !frame.debug.is_empty() && !self.regions.contains_key(&crate::debug::DEBUG_TEXTURE) {
+            let mut white = AtlasBuilder::new(0);
+            let image = crate::image::Image::new((3, 3), vec![255; 36]).expect("a 3×3 image");
+            white.add(crate::debug::DEBUG_TEXTURE, image);
+            if let Err(e) = self.load_atlas(gpu, &white) {
+                panic!("the debug overlay's white texel didn't load: {e}");
+            }
+        }
         self.in_frame = true;
         let stats = self.render_marked(gpu, frame, viewport, target, clear);
         self.in_frame = false;
@@ -10557,13 +10567,22 @@ impl Renderer {
                 distortion_runs.push(distortions..batches.distortion_draws.len());
                 water_runs.push(waters..batches.water_instances.len() as u32);
             };
+            // The debug overlay (track A, `crate::debug`) draws before the screen pass, in its run.
+            #[cfg(feature = "debug-view")]
+            let debug = crate::debug::screen_pass(&frame.debug, frame.world.view, viewport);
+            let mut screen: Vec<&PassFrame> = Vec::with_capacity(2);
+            #[cfg(feature = "debug-view")]
+            screen.push(&debug);
+            screen.push(&frame.screen);
             if direct {
-                add(&[&frame.world, &frame.screen]);
+                let mut all = vec![&frame.world];
+                all.extend(screen);
+                add(&all);
             } else {
                 for group in &groups {
                     add(&[&group.frame.world]);
                 }
-                add(&[&frame.screen]);
+                add(&screen);
             }
         }
         self.push_overlay(&mut batches, viewport, target.size);

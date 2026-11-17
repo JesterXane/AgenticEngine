@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The debug overlay's lines in `render::describe` (track A; `DECISIONS.md`, 2026-11-17, "Track A
+# step 2").
+debug-view = ["engine-render/debug-view"]
+
 [dependencies]
 # The recording audio sink (`audio`).
 engine-audio = { path = "../audio" }

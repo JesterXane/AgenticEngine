@@ -95,9 +95,45 @@ fn describe_pass(name: &str, pass: &PassFrame, lines: &mut Vec<String>) {
 
 /// One line per item in draw order (world pass, then screen pass): its pass, layer, what it
 /// draws, where its origin lands in logical viewport pixels, and any tint other than white.
+/// With the `debug-view` feature, then one line per debug overlay shape, in world units.
 pub fn describe(frame: &Frame) -> Vec<String> {
     let mut lines = Vec::new();
     describe_pass("world", &frame.world, &mut lines);
     describe_pass("screen", &frame.screen, &mut lines);
+    #[cfg(feature = "debug-view")]
+    describe_debug(&frame.debug, &mut lines);
     lines
+}
+
+#[cfg(feature = "debug-view")]
+fn describe_debug(shapes: &[engine_render::debug::DebugShape], lines: &mut Vec<String>) {
+    use engine_render::debug::{DebugKind, DebugShape};
+    let name = |kind: DebugKind| match kind {
+        DebugKind::Solid => "solid",
+        DebugKind::Tile => "tile",
+        DebugKind::Actor => "actor",
+        DebugKind::Slope => "slope",
+        DebugKind::GroundLine => "ground line",
+    };
+    let point = |(x, y): (f64, f64)| format!("({x:.2}, {y:.2})");
+    for shape in shapes {
+        lines.push(match shape {
+            DebugShape::Box { kind, rect } => format!(
+                "debug {}: box {} to {}",
+                name(*kind),
+                point((rect.x, rect.y)),
+                point((rect.x + rect.width, rect.y + rect.height))
+            ),
+            DebugShape::Line { kind, from, to } => format!(
+                "debug {}: line {} to {}",
+                name(*kind),
+                point(*from),
+                point(*to)
+            ),
+            DebugShape::Polygon { kind, points } => {
+                let points: Vec<String> = points.iter().map(|&p| point(p)).collect();
+                format!("debug {}: polygon {}", name(*kind), points.join(" "))
+            }
+        });
+    }
 }

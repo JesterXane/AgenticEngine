@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Physics as the debug overlay's shapes (track A; `DECISIONS.md`, 2026-11-17, "Track A step 2").
+debug-view = ["engine-render/debug-view"]
+
 # Path dependencies on engine crates only (`DECISIONS.md`, 2026-11-13, "Track G, the ECS glue crate", Q1).
 [dependencies]
 engine-core = { path = "../core" }

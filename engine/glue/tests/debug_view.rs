@@ -1,0 +1,81 @@
+//! Physics as the debug overlay's plain shapes (track A step 2; `DECISIONS.md`, 2026-11-17,
+//! "Track A step 2"): solid boxes, solid tiles, slope tiles, ground lines and actors.
+
+#![cfg(feature = "debug-view")]
+
+use engine_core::vec::IVec2;
+use engine_glue::debug_shapes;
+use engine_physics::{Aabb, Actor, GroundLine, SlopeTile, SolidBox, Solids, TileMap};
+use engine_render::debug::{DebugKind, DebugShape};
+use engine_render::scene::Rect;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+fn v(x: i32, y: i32) -> IVec2 {
+    IVec2::new(x, y)
+}
+
+fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+#[test]
+fn every_kind_of_solid_and_each_actor_becomes_its_shape_in_order() {
+    let mut map = TileMap::new(v(100, 0), v(16, 16), 3, 2, 1);
+    map.set(0, 1, true);
+    map.set_slope(1, 1, SlopeTile::Rise45);
+    let boxes = vec![SolidBox {
+        aabb: Aabb::new(v(0, 40), v(64, 8)),
+        layer: 1,
+        height: None,
+    }];
+    let solids = Solids::new(boxes, Some(map), 64).with_lines(vec![GroundLine::new(
+        vec![v(0, 80), v(30, 70), v(60, 70)],
+        1,
+    )]);
+    let wanderer = Actor::new(v(10, 8), v(12, 32), 1, u32::MAX);
+
+    let shapes = debug_shapes(&solids, [wanderer.aabb()]);
+    assert_eq!(
+        shapes,
+        [
+            DebugShape::Box {
+                kind: DebugKind::Solid,
+                rect: rect(0.0, 40.0, 64.0, 8.0),
+            },
+            DebugShape::Box {
+                kind: DebugKind::Tile,
+                rect: rect(100.0, 16.0, 16.0, 16.0),
+            },
+            DebugShape::Polygon {
+                kind: DebugKind::Slope,
+                points: vec![(116.0, 32.0), (116.0, 32.0), (132.0, 16.0), (132.0, 32.0)],
+            },
+            DebugShape::Line {
+                kind: DebugKind::GroundLine,
+                from: (0.0, 80.0),
+                to: (30.0, 70.0),
+            },
+            DebugShape::Line {
+                kind: DebugKind::GroundLine,
+                from: (30.0, 70.0),
+                to: (60.0, 70.0),
+            },
+            DebugShape::Box {
+                kind: DebugKind::Actor,
+                rect: rect(10.0, 8.0, 12.0, 32.0),
+            },
+        ]
+    );
+}
+
+#[test]
+fn empty_physics_shows_nothing() {
+    let solids = Solids::new(Vec::new(), None, 64);
+    assert!(debug_shapes(&solids, []).is_empty());
+}

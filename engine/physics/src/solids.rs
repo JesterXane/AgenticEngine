@@ -150,6 +150,17 @@ impl TileMap {
         self.index(col, row).and_then(|i| self.slopes[i])
     }
 
+    /// A slope tile's outline in world units, for drawing it (the debug overlay, track A step 2):
+    /// its bottom left corner, its top at the left side, its top at the right side and its bottom
+    /// right corner. A 45° tile repeats a corner where its top meets its bottom. None unless the
+    /// tile is a slope tile.
+    pub fn slope_outline(&self, col: i32, row: i32) -> Option<[(f64, f64); 4]> {
+        let ramp = self.ramp(col as i64, row as i64)?;
+        let (x0, x1, bottom) = (ramp.x0 as f64, ramp.x1 as f64, ramp.bottom as f64);
+        let (ya, yb) = (ramp.ya2 as f64 / 2.0, ramp.yb2 as f64 / 2.0);
+        Some([(x0, bottom), (x0, ya), (x1, yb), (x1, bottom)])
+    }
+
     /// The ramp a slope tile makes.
     pub(crate) fn ramp(&self, col: i64, row: i64) -> Option<Ramp> {
         self.slope(col as i32, row as i32)

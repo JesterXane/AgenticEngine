@@ -59,6 +59,8 @@ Tests:
 
 Tests: `tests/slopes.rs` (7): 30° exactly; a 1-in-2 slope walked up to a ledge one tile higher with no hit, at a flat walk's speed; a 45° tile stops a walk and is slid down toward its low side; a valley ground line (1 in 3 down, 1 in 2 up) walked with the feet on it every unit; a 60° rise in a line stops a walk, and the line is solid deep below; lines sort after boxes; 1,000 seeded actors with ten random walks and moves each, among every slope tile and a ground line, never end inside a solid. Ran 2026-11-17 natively: 7 passed; and after the change `aabb.rs` 13, `solids.rs` 7, `moves.rs` 15, `actor_grid.rs` 5, `replay.rs` 2 and `projectile_replay.rs` 3, all passed, their goldens unchanged. The three replays that name every `SolidRef` (`engine/behavior/tests/hunt_replay.rs`, `engine/glue/tests/hunt_replay.rs` and `projectile_replay.rs`) gain an arm for `Line` and compile; they were not run (no slopes in them).
 
+**`TileMap::slope_outline(col, row)`** (track A step 2, for the debug overlay; `DECISIONS.md`, 2026-11-17, "Track A step 2"): a slope tile's outline in world units, its bottom left corner, its top at the left side, its top at the right side and its bottom right corner (a 45° tile repeats a corner); none for other tiles or outside the map. Test: `tests/slopes.rs`, a 45° and a 1-in-2 tile's outlines.
+
 ## M9: projectiles and hit tests
 
 Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception.md` (X-Q1, X-Q2, M9-Q1 to Q12).

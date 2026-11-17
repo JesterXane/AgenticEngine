@@ -14,6 +14,8 @@ mod awareness;
 mod bodies;
 mod brains;
 mod clock;
+#[cfg(feature = "debug-view")]
+mod debug;
 mod eye;
 mod flipbooks;
 mod keys;
@@ -35,6 +37,8 @@ pub use awareness::{
 pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
 pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
+#[cfg(feature = "debug-view")]
+pub use debug::debug_shapes;
 pub use eye::{
     Eye, EyeHeight, Facing, ShownView, ViewMargin, Viewer, direction_views,
     direction_views_with_margin, eye_follows_body, view, viewer_forward,

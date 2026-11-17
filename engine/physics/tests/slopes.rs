@@ -191,3 +191,22 @@ fn moves_and_walks_never_end_inside_a_slope() {
         }
     }
 }
+
+#[test]
+fn a_slope_tiles_outline_runs_along_its_bottom_up_its_sides_and_across_its_top() {
+    // Track A step 2: the debug overlay draws slope tiles from this outline.
+    let mut map = TileMap::new(v(0, 0), v(16, 16), 4, 2, 1);
+    map.set_slope(1, 1, SlopeTile::Rise45);
+    map.set_slope(2, 1, SlopeTile::Rise2Low);
+    // Bottom left, the top at the left side, the top at the right side, bottom right.
+    assert_eq!(
+        map.slope_outline(1, 1),
+        Some([(16.0, 32.0), (16.0, 32.0), (32.0, 16.0), (32.0, 32.0)])
+    );
+    assert_eq!(
+        map.slope_outline(2, 1),
+        Some([(32.0, 32.0), (32.0, 32.0), (48.0, 24.0), (48.0, 32.0)])
+    );
+    assert_eq!(map.slope_outline(0, 1), None, "not a slope tile");
+    assert_eq!(map.slope_outline(9, 9), None, "outside the map");
+}

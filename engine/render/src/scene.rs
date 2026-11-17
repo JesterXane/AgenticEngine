@@ -565,6 +565,10 @@ pub struct Frame {
     pub screen_flash: ScreenFlash,
     /// Group blur from depth ([`crate::groups::DepthBlur`]; M4 step 7), blended; none when off.
     pub depth_blur: Option<crate::groups::DepthBlur>,
+    /// The debug overlay's shapes in world units, as [`Scene::set_debug`] last set them (track
+    /// A; [`crate::debug`]). Layer group frames carry none: the renderer draws them once.
+    #[cfg(feature = "debug-view")]
+    pub debug: Vec<crate::debug::DebugShape>,
 }
 
 #[derive(Clone, Debug)]
@@ -666,6 +670,8 @@ pub struct Scene {
     sorting: Vec<LayerSort>,
     /// Whether the camera's own motion is left out of motion blur (track G, M5-Q13 B).
     object_motion_only: bool,
+    #[cfg(feature = "debug-view")]
+    debug: Vec<crate::debug::DebugShape>,
 }
 
 impl Default for Scene {
@@ -699,6 +705,8 @@ impl Default for Scene {
             gi_layers: Vec::new(),
             sorting: Vec::new(),
             object_motion_only: false,
+            #[cfg(feature = "debug-view")]
+            debug: Vec::new(),
         }
     }
 }
@@ -707,6 +715,14 @@ impl Scene {
     /// An empty scene viewing world (0, 0) at zoom 1.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The debug overlay's shapes, in world units (track A; [`crate::debug`]): kept, and carried
+    /// in every frame, until set again; an empty list draws nothing. Not interpolated: a game
+    /// sets the shapes of each step.
+    #[cfg(feature = "debug-view")]
+    pub fn set_debug(&mut self, shapes: Vec<crate::debug::DebugShape>) {
+        self.debug = shapes;
     }
 
     /// Adds a node to `pass`, after its siblings. A parent must be a live node in the same
@@ -1647,6 +1663,8 @@ impl Scene {
                 self.depth_blur_current,
                 alpha,
             ),
+            #[cfg(feature = "debug-view")]
+            debug: self.debug.clone(),
         }
     }
 }

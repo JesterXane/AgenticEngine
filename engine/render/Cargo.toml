@@ -10,6 +10,9 @@ publish.workspace = true
 default = ["runtime-text"]
 # Runtime text with cosmic-text (about 1.4 MB of wasm code); MSDF-only games can turn it off.
 runtime-text = ["dep:cosmic-text"]
+# The debug overlay (track A; `DECISIONS.md`, 2026-11-17, "Track A step 2"): off by default, so
+# release builds never carry it; a game's dev profile turns it on.
+debug-view = []
 
 [dependencies]
 engine-core = { path = "../core" }

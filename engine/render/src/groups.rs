@@ -432,6 +432,8 @@ pub fn split(frame: &Frame, groups: &[LayerGroup], viewport: (f64, f64)) -> Vec<
                             motion_blur: frame.motion_blur,
                             screen_flash: frame.screen_flash,
                             depth_blur: frame.depth_blur,
+                            #[cfg(feature = "debug-view")]
+                            debug: Vec::new(),
                         },
                     },
                 ));
