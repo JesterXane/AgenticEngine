@@ -10,3 +10,4 @@ pub mod region_art;
 pub mod script;
 pub mod show;
 pub mod sim;
+pub mod tile_art;

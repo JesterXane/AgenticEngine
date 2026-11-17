@@ -1,0 +1,27 @@
+# Living Minds showcase, the walkable village: the grass of the village's map (AgenticEngine
+# DECISIONS.md, 2026-11-17, "map build 7, the art": generated, then reduced in code to the bible's
+# 18 colours on a 32-pixel tile, its 16 edge pieces cut in code). The brief is the builder's,
+# approved by the owner on Nov 17 with the eleven other grounds'.
+format = 1
+id = "ground-grass"
+kind = "image"
+class = "tile"
+route = "model"
+brief = "Short meadow grass with a little clover and a few daisies, as a seamless top-down ground texture for the village's map."
+seed = 7101
+gpu_seconds = 150
+
+[model]
+workflow = "templates/sd3.5-large-fp8.api.json"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+width = 1024
+height = 1024
+
+[model.slots]
+prompt = { node = "16", input = "text" }
+negative = { node = "40", input = "text" }
+seed = { node = "3", input = "seed" }
+width = { node = "53", input = "width" }
+height = { node = "53", input = "height" }

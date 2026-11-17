@@ -2744,6 +2744,19 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/map_view.rs` 1 more (19): the gap and the door across the inn's entrance while shut, none while open. `tests/map_show.rs` 1 more (15): the map's words, and the plan's back after Tab. Both seen failing first. `tests/map_script.rs` still passes with the new captions.
 
+## The walkable village, map build 7, first part: the ground's pixel art, and grass
+
+**Decided** Nov 17 (`DECISIONS.md`, "map build 7, the art": "Generated, then pixelled"; "Crisp pixel art"; "The bible's 18 colours"; "Cut in code from one texture"; "A short loop"). The twelve grounds' briefs are the builder's, approved by the owner on Nov 17; grass first, carried through to the map.
+
+- **A ground's recipe** (`art/recipes/tile/ground-<name>.recipe.toml`, the bible's new `tile` class, marked as an addition to the copy): the local Stable Diffusion 3.5 at 1,024 pixels square, a seamless top-down pixel-art texture of the brief. Grass: eleven variants (seed 7101 on), all failing the critics, which measure against the bible's hand-painted exemplars.
+- **The keep:** the owner chose v001 in chat from a preview of all eleven reduced to the palette on a 32-pixel tile, repeated four by four (the contact sheet shows only the masters); recorded with `asset-pick`, its reason saying so (`art/masters/tile/ground-grass-1.png`).
+- **`tile_art.rs`:** `Palette::from_bible` (the bible's 18 colours, each with a darker one for a rim: the nearest darker colour to its own 0.12 darker in OKLab lightness); `reduce` (the master's middle half, each 16-pixel square the palette colour most of its pixels are nearest by ΔEOK); `cut` (a piece for the sides that continue: a stopped side cut away 2 to 5 pixels deep, changing every two pixels, the same in every tile; two stopped sides that meet rounded off where a pixel's two distances add to less than 12; the pixels beside the cut in the darker colour); `ground_sheet` (16 pieces side by side, a row a frame; a moving ground's frames drift two pixels each). The crop, depths, rounding, rim and drift are mine.
+- **`minds-village-tiles`** writes `assets/tiles/<ground>.png` from each kept master; water and the ford get four frames.
+- **On the map:** a ground with a sheet is drawn from its 16 pieces, each cut from the sheet as a texture of its own (from texture 300, 64 a ground), a moving ground 0.4 game seconds a frame (mine); the rest keep their plain colour until theirs come. Grass is the first.
+- **Seen:** grass reduces to the palette's olive greens, and its 32-pixel repeat shows as a regular pattern over open ground.
+
+**Tests:** `tests/tile_art.rs` (new, 5): the palette's 18 colours and their darker ones; a square's most common colour; a stopped side's ragged cut, rim and rounded corner; a sheet's pieces and frames, all palette colours, the frames differing; the committed grass sheet made from the keep byte for byte. `tests/map_view.rs` 1 more (20): grass drawn from its pieces, each cut from the sheet and loaded. None built before the code. The figures' logs gained critic records: `tests/figure_records.rs` measured them again under the bible with its new class.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

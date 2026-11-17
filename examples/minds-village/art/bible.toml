@@ -221,6 +221,11 @@ style = "hand_painted"
 [classes.figure]
 style = "hand_painted"
 
+# Not in the game's bible: the walkable village's ground tiles, generated and reduced to the
+# palette's pixels (AgenticEngine DECISIONS.md, 2026-11-17, "map build 7, the art").
+[classes.tile]
+style = "hand_painted"
+
 # CLAUDE.md rule 8, as text rules. They are proposed, so a match reports and stops nothing until
 # the owner approves them. The words are rule 8's own, with the singular or plural of the same
 # word added; other spellings (such as "tipi") are not in the rule and are not added here.

@@ -518,6 +518,8 @@ pub fn textures() -> Result<Vec<(TextureId, Image)>, String> {
         ),
     ];
     textures.extend(swatch_images());
+    // The grounds' pixel-art pieces (map build 7).
+    textures.extend(crate::map_view::ground_tile_images());
     // Every kept region picture, so any seed's pick is there.
     let mut texture = FIRST_REGION_TEXTURE;
     for (_, pictures) in REGION_ART {

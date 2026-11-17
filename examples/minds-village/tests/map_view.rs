@@ -843,3 +843,75 @@ fn an_insides_entrance_is_a_gap_with_its_door_drawn_while_shut() {
     view.sync(&village, &mut scene, 0.2, &Marks::default());
     assert!(on_layer(&scene, DOORS_LAYER).is_empty(), "open: no door");
 }
+
+// --- the ground's pixel art (map build 7, "Generated, then pixelled") ---
+
+/// A ground with a kept sheet is drawn from it: its 16 pieces, each a texture of its own cut from
+/// the sheet; the textures the showcase loads include them; grass on the village's map is drawn
+/// from its pieces, not its placeholder colour.
+#[test]
+fn a_ground_with_a_sheet_is_drawn_from_its_pieces() {
+    use engine_render::image::Image;
+    use engine_render::scene::Visual as Drawn;
+    use minds_village::map_view::{ground_tile_images, ground_tile_texture};
+    let images = ground_tile_images();
+    // Grass is still: 16 pieces, one frame each, 32 pixels square.
+    let grass: Vec<u32> = (0..16)
+        .map(|piece| {
+            ground_tile_texture("grass", 0, piece)
+                .expect("grass has a sheet")
+                .0
+        })
+        .collect();
+    for id in &grass {
+        let (_, image) = images.iter().find(|(at, _)| at.0 == *id).expect("loaded");
+        assert_eq!(image.size(), (32, 32));
+    }
+    let sheet = Image::decode_png(include_bytes!("../assets/tiles/grass.png")).unwrap();
+    let (_, whole) = images.iter().find(|(at, _)| at.0 == grass[15]).unwrap();
+    for y in 0..32u32 {
+        let row =
+            &sheet.rgba()[((y * 512 + 15 * 32) * 4) as usize..((y * 512 + 16 * 32) * 4) as usize];
+        assert_eq!(
+            &whole.rgba()[(y * 32 * 4) as usize..((y + 1) * 32 * 4) as usize],
+            row
+        );
+    }
+    assert_eq!(ground_tile_texture("lava", 0, 0), None);
+    // The village's grass cells are drawn from those pieces, with the player standing on grass.
+    let (mut village, mut scene, mut view) = drawn();
+    let map = village_map(&village).clone();
+    let grass_index = map
+        .grounds()
+        .iter()
+        .position(|ground| ground.name == "grass")
+        .unwrap() as u8;
+    let on_grass = (0..map.rows())
+        .flat_map(|y| (0..map.cols()).map(move |x| (x, y)))
+        .find(|&(x, y)| x > 10 && y > 10 && map.ground_at(x, y) == Some(grass_index))
+        .unwrap();
+    let player = village.player();
+    village
+        .world_mut()
+        .get_mut::<Standing>(player)
+        .unwrap()
+        .stand((on_grass.0 as f32 + 0.5, on_grass.1 as f32 + 0.5));
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
+    let textures: Vec<u32> = on_layer(&scene, GROUND_LAYER)
+        .iter()
+        .filter_map(|item| match &item.visual {
+            Drawn::Sprite(sprite) => Some(sprite.texture.0),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        textures.iter().any(|id| grass.contains(id)),
+        "grass is drawn from its art"
+    );
+    let loaded: Vec<u32> = minds_village::show::textures()
+        .unwrap()
+        .iter()
+        .map(|(id, _)| id.0)
+        .collect();
+    assert!(grass.iter().all(|id| loaded.contains(id)));
+}

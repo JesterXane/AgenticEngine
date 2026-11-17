@@ -25,6 +25,11 @@ path = "src/shots.rs"
 name = "minds-village-pack"
 path = "src/pack.rs"
 
+# Makes the ground's pixel-art sheets from the owner's kept masters (map build 7).
+[[bin]]
+name = "minds-village-tiles"
+path = "src/tiles.rs"
+
 [dependencies]
 # The window, and the GPU device for the stills.
 engine-host = { path = "../../engine/host" }
@@ -44,6 +49,8 @@ engine-platform = { path = "../../engine/platform" }
 engine-render = { path = "../../engine/render", default-features = false }
 # The buttons.
 engine-ui = { path = "../../engine/ui" }
+# The bible's palette and OKLab, to reduce the map's art to pixels (the walkable village, map build 7).
+engine-agent = { path = "../../engine/agent" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The page's entry point and its step count, as the sample game has them.
@@ -54,8 +61,6 @@ web-sys = { version = "=0.3.107", features = ["console", "Window", "Location"] }
 [dev-dependencies]
 # The recording render backend and `describe`.
 engine-testkit = { path = "../../engine/testkit" }
-# Recipes, dates and logs, for the record of the code-drawn figures.
-engine-agent = { path = "../../engine/agent" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

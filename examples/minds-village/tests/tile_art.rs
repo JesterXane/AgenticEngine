@@ -1,0 +1,153 @@
+//! The walkable village, map build 7: the ground's pixel art (`DECISIONS.md`, Nov 17, "map build
+//! 7, the art": generated, then reduced in code to the bible's 18 colours on a 32-pixel tile, its
+//! 16 edge pieces cut in code with a ragged edge and a darker rim; water a 4-frame loop).
+
+use engine_render::image::Image;
+use engine_render::tiles::{EAST, NORTH, SOUTH, WEST};
+use minds_village::tile_art::{CROP_CELL, FRAMES_MOVING, Palette, TILE, cut, ground_sheet, reduce};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+fn palette() -> Palette {
+    Palette::from_bible(include_str!("../art/bible.toml")).unwrap()
+}
+
+const ALL: u8 = NORTH | EAST | SOUTH | WEST;
+
+/// The palette is the bible's 18 approved colours; each maps to itself, and each has a darker
+/// one for a rim (the darkest its own).
+#[test]
+fn the_palette_is_the_bibles_eighteen_colours() {
+    let palette = palette();
+    assert_eq!(palette.len(), 18);
+    for index in 0..palette.len() {
+        assert_eq!(palette.nearest(palette.rgb(index)), index);
+        let darker = palette.darker(index);
+        assert!(
+            palette.lightness(darker) <= palette.lightness(index),
+            "{index}"
+        );
+    }
+    let darkest = (0..palette.len())
+        .min_by(|a, b| palette.lightness(*a).total_cmp(&palette.lightness(*b)))
+        .unwrap();
+    assert_eq!(palette.darker(darkest), darkest);
+}
+
+/// A master square of pixels becomes the palette colour most of its pixels are nearest, so a
+/// few stray pixels don't move it.
+#[test]
+fn each_square_becomes_its_most_common_palette_colour() {
+    let palette = palette();
+    let side = TILE * CROP_CELL;
+    let (one, two) = (palette.rgb(3), palette.rgb(12));
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            // The left half `one`, the right half `two`, a stray pixel of `two` in every square.
+            let c = if x % CROP_CELL == 0 && y % CROP_CELL == 0 || x >= side / 2 {
+                two
+            } else {
+                one
+            };
+            rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    let master = Image::new((side, side), rgba).unwrap();
+    let tile = reduce(&master, (0, 0), &palette);
+    assert_eq!(tile.len(), (TILE * TILE) as usize);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let want = if x < TILE / 2 { 3 } else { 12 };
+            assert_eq!(tile[(y * TILE + x) as usize], want, "{x},{y}");
+        }
+    }
+}
+
+/// The piece whose every side continues is the tile untouched; a stopped side is cut away 2 to
+/// 5 pixels deep, raggedly, with a rim of the darker colour inside the cut; the others are left.
+#[test]
+fn a_stopped_side_is_cut_raggedly_with_a_darker_rim() {
+    let palette = palette();
+    let tile = vec![12usize; (TILE * TILE) as usize];
+    let whole = cut(&tile, ALL, &palette);
+    assert!(whole.iter().all(|pixel| *pixel == Some(12)));
+    let south = cut(&tile, ALL & !SOUTH, &palette);
+    let mut depths = Vec::new();
+    for x in 0..TILE {
+        let column: Vec<Option<usize>> =
+            (0..TILE).map(|y| south[(y * TILE + x) as usize]).collect();
+        let depth = column
+            .iter()
+            .rev()
+            .take_while(|pixel| pixel.is_none())
+            .count() as u32;
+        assert!((2..=5).contains(&depth), "column {x} cut {depth} deep");
+        // The first pixel inside the cut is the rim; above it the tile as it was.
+        assert_eq!(
+            column[(TILE - 1 - depth) as usize],
+            Some(palette.darker(12))
+        );
+        assert_eq!(column[0], Some(12));
+        depths.push(depth);
+    }
+    depths.dedup();
+    assert!(depths.len() > 4, "the edge is ragged: {depths:?}");
+    // Two stopped sides meet in a rounded corner: the corner pixel inside both cuts' reach.
+    let corner = cut(&tile, NORTH | WEST, &palette);
+    let at = |x: u32, y: u32| corner[(y * TILE + x) as usize];
+    assert_eq!(at(TILE - 1, TILE - 1), None);
+    assert_eq!(at(TILE - 6, TILE - 6), None, "the corner is rounded off");
+    assert_eq!(at(0, 0), Some(12));
+}
+
+/// A ground's sheet: its 16 pieces side by side in the tile layer's order of which sides
+/// continue, one row a frame; still grounds one row, water and the ford four.
+#[test]
+fn a_grounds_sheet_holds_its_sixteen_pieces_a_row_a_frame() {
+    let palette = palette();
+    let master =
+        Image::decode_png(include_bytes!("../art/masters/tile/ground-grass-1.png")).unwrap();
+    let still = ground_sheet(&master, &palette, 1);
+    assert_eq!(still.size(), (TILE * 16, TILE));
+    let moving = ground_sheet(&master, &palette, FRAMES_MOVING);
+    assert_eq!(FRAMES_MOVING, 4);
+    assert_eq!(moving.size(), (TILE * 16, TILE * 4));
+    // Piece 15 (every side continues) is whole; piece 0 is cut on every side.
+    let alpha =
+        |sheet: &Image, x: u32, y: u32| sheet.rgba()[((y * sheet.size().0 + x) * 4 + 3) as usize];
+    for y in 0..TILE {
+        for x in 0..TILE {
+            assert_eq!(alpha(&still, 15 * TILE + x, y), 255);
+        }
+    }
+    assert_eq!(alpha(&still, 0, 0), 0);
+    assert_eq!(alpha(&still, TILE / 2, TILE / 2), 255);
+    // Every opaque pixel is a palette colour.
+    for pixel in still.rgba().chunks(4).filter(|pixel| pixel[3] == 255) {
+        let rgb = [pixel[0], pixel[1], pixel[2]];
+        assert_eq!(palette.rgb(palette.nearest(rgb)), rgb);
+    }
+    // The frames differ: the water drifts.
+    let row = |sheet: &Image, frame: u32| {
+        let w = sheet.size().0 as usize * 4;
+        sheet.rgba()[frame as usize * TILE as usize * w..(frame as usize + 1) * TILE as usize * w]
+            .to_vec()
+    };
+    assert_ne!(row(&moving, 0), row(&moving, 1));
+}
+
+/// The grass sheet the map draws is what the code makes from the owner's keep, byte for byte.
+#[test]
+fn the_committed_grass_sheet_is_made_from_the_keep() {
+    let palette = palette();
+    let master =
+        Image::decode_png(include_bytes!("../art/masters/tile/ground-grass-1.png")).unwrap();
+    let made = ground_sheet(&master, &palette, 1);
+    let committed = Image::decode_png(include_bytes!("../assets/tiles/grass.png")).unwrap();
+    assert_eq!(committed.size(), made.size());
+    assert!(
+        committed.rgba() == made.rgba(),
+        "run minds-village-tiles to make it again"
+    );
+}

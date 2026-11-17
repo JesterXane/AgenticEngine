@@ -175,6 +175,60 @@ pub fn swatch_images() -> Vec<(TextureId, Image)> {
         .collect()
 }
 
+/// The first texture of the grounds' pixel-art pieces (map build 7): a ground's sheet takes 64
+/// numbers, frame by frame, 16 pieces a frame.
+pub const FIRST_GROUND_TILE: u32 = 300;
+
+/// How long a moving ground shows each frame, in game seconds (mine).
+const GROUND_FRAME_SECONDS: f64 = 0.4;
+
+/// The grounds with a sheet of pixel art, made by `minds-village-tiles` from the owner's keeps
+/// (map build 7; `crate::tile_art`); the rest are drawn in their plain colour until theirs come.
+const GROUND_SHEETS: [(&str, &[u8]); 1] = [("grass", include_bytes!("../assets/tiles/grass.png"))];
+
+/// The texture of a ground's piece `piece` (by which sides continue) in frame `frame`, if the
+/// ground has a sheet with that frame.
+pub fn ground_tile_texture(ground: &str, frame: u32, piece: u8) -> Option<TextureId> {
+    let index = GROUND_SHEETS.iter().position(|(name, _)| *name == ground)?;
+    (frame < 4 && piece < 16)
+        .then(|| TextureId(FIRST_GROUND_TILE + index as u32 * 64 + frame * 16 + u32::from(piece)))
+}
+
+/// How many frames a ground's sheet holds; none for a ground without one.
+fn ground_frames(ground: &str) -> Option<u32> {
+    let (_, bytes) = GROUND_SHEETS.iter().find(|(name, _)| *name == ground)?;
+    Image::decode_png(bytes)
+        .ok()
+        .map(|sheet| sheet.size().1 / TILE_PIXELS)
+}
+
+/// A ground tile's side in art pixels, as the sheets are cut.
+const TILE_PIXELS: u32 = crate::tile_art::TILE;
+
+/// Every ground piece's texture, cut from the sheets, with its texture's number.
+pub fn ground_tile_images() -> Vec<(TextureId, Image)> {
+    let mut images = Vec::new();
+    for (ground, bytes) in GROUND_SHEETS {
+        let sheet = Image::decode_png(bytes).expect("a ground's sheet is a PNG");
+        let (width, height) = sheet.size();
+        for frame in 0..height / TILE_PIXELS {
+            for piece in 0..16u8 {
+                let mut rgba = Vec::with_capacity((TILE_PIXELS * TILE_PIXELS * 4) as usize);
+                for y in 0..TILE_PIXELS {
+                    let row = frame * TILE_PIXELS + y;
+                    let from = ((row * width + u32::from(piece) * TILE_PIXELS) * 4) as usize;
+                    rgba.extend_from_slice(&sheet.rgba()[from..from + (TILE_PIXELS * 4) as usize]);
+                }
+                let image =
+                    Image::new((TILE_PIXELS, TILE_PIXELS), rgba).expect("a piece has its pixels");
+                let id = ground_tile_texture(ground, frame, piece).expect("a sheet's piece");
+                images.push((id, image));
+            }
+        }
+    }
+    images
+}
+
 /// The whole of a swatch's texture.
 const WHOLE: Rect = Rect {
     x: 0.0,
@@ -797,17 +851,39 @@ fn draw_map(
     let kinds = map
         .grounds()
         .iter()
-        .map(|ground| TileKind {
-            rank: ground.rank,
-            pieces: vec![TileArt {
-                frames: vec![FrameImage {
-                    texture: swatch_texture(&ground.name).unwrap_or(TextureId(FIRST_SWATCH)),
-                    texels: (f64::from(SWATCH), f64::from(SWATCH)),
-                    size: (tile, tile),
-                    anchor: (0.0, 0.0),
+        .map(|ground| {
+            // A ground with a sheet: its 16 pieces, each its frames (map build 7).
+            if let Some(frames) = ground_frames(&ground.name) {
+                return TileKind {
+                    rank: ground.rank,
+                    pieces: (0..16u8)
+                        .map(|piece| TileArt {
+                            frames: (0..frames)
+                                .map(|frame| FrameImage {
+                                    texture: ground_tile_texture(&ground.name, frame, piece)
+                                        .expect("a sheet's piece"),
+                                    texels: (f64::from(TILE_PIXELS), f64::from(TILE_PIXELS)),
+                                    size: (tile, tile),
+                                    anchor: (0.0, 0.0),
+                                })
+                                .collect(),
+                            seconds: GROUND_FRAME_SECONDS,
+                        })
+                        .collect(),
+                };
+            }
+            TileKind {
+                rank: ground.rank,
+                pieces: vec![TileArt {
+                    frames: vec![FrameImage {
+                        texture: swatch_texture(&ground.name).unwrap_or(TextureId(FIRST_SWATCH)),
+                        texels: (f64::from(SWATCH), f64::from(SWATCH)),
+                        size: (tile, tile),
+                        anchor: (0.0, 0.0),
+                    }],
+                    seconds: 1.0,
                 }],
-                seconds: 1.0,
-            }],
+            }
         })
         .collect();
     let tiles = TileLayer::new(map_tiles(map), kinds, tile, (0.0, 0.0), GROUND_LAYER)
