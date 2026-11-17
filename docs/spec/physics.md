@@ -61,6 +61,19 @@ Tests: `tests/slopes.rs` (7): 30° exactly; a 1-in-2 slope walked up to a ledge 
 
 **`TileMap::slope_outline(col, row)`** (track A step 2, for the debug overlay; `DECISIONS.md`, 2026-11-17, "Track A step 2"): a slope tile's outline in world units, its bottom left corner, its top at the left side, its top at the right side and its bottom right corner (a 45° tile repeats a corner); none for other tiles or outside the map. Test: `tests/slopes.rs`, a 45° and a 1-in-2 tile's outlines.
 
+## Runtime solid boxes (track B1a)
+
+Decided Nov 17 (`DECISIONS.md`, "Track B beside lanternfold's ECS port" and "Track B and lanternfold's ECS port: the plans"): folds, doors and lifts change the level, so boxes change without rebuilding `Solids`.
+
+- **Handles:** `Solids::add_box(SolidBox) -> SolidHandle` places a box, enabled, in the lowest free slot or a new one. A `SolidHandle` is the box's slot (`id()`, the `SolidId` queries name it by) and the slot's generation. `remove_box`, `set_enabled` and `move_box` take a handle; once a box is removed its handle is **stale**, and using it is an error: a panic in debug builds (`debug_assert!`), nothing done in release. `is_live`, `is_enabled`, `box_of(handle)` and `handle(SolidId)` (the live box in a slot; boxes given to `new` have handles too, generation 0).
+- **Slots and ids:** `SolidId` stays the box's slot index, so queries, moves, casts and the replays that hash `SolidRef::Box(id).0` are unchanged. A removed box's slot is reused by the next add, lowest first, with its generation raised. `boxes()` lists every slot's box, removed and disabled ones too; `live_boxes()` gives the boxes that block (live and enabled) by slot, and the debug overlay's `engine_glue::debug_shapes` uses it.
+- **Disabled boxes** keep their handle and slot but block nothing: they leave the grid until enabled again.
+- **Moving** places a box at its new box, as a teleport: nothing it meets is pushed or carried (that is B3's moving solids).
+- **The grid:** each cell lists its box ids in ascending order, as the grid built by `new` does, so results don't depend on the order of edits. A box put outside the grid's bounds (or into a `Solids` with no boxes) grows the grid, rebuilt over every box it holds, so every box listed lies within it and casts, which walk only the grid's cells, still find it.
+- **The builder's own (not asked):** the handle type beside `SolidId` rather than replacing it (the replays' goldens stay); lowest-slot reuse; disabled boxes left out of the overlay; moves as teleports.
+
+Tests: `tests/runtime_solids.rs` (an added box found and a removed one not; a disabled box keeping its handle; a moved box found only where it is; handles for `new`'s boxes; lowest-slot reuse with a new generation; a stale handle panicking in debug builds; a box far outside the grid and in empty solids; only live, enabled boxes listed; 2,000 seeded edits answering 20 probes' queries and actor moves as a full rebuild over the same boxes, every 25 edits; the same edits giving the same ids), and `engine/glue/tests/debug_view.rs` (removed and disabled boxes not drawn).
+
 ## M9: projectiles and hit tests
 
 Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception.md` (X-Q1, X-Q2, M9-Q1 to Q12).

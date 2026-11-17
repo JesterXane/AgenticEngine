@@ -79,3 +79,27 @@ fn empty_physics_shows_nothing() {
     let solids = Solids::new(Vec::new(), None, 64);
     assert!(debug_shapes(&solids, []).is_empty());
 }
+
+#[test]
+fn removed_and_disabled_boxes_are_not_drawn() {
+    // Track B1a: only the boxes that block are shown.
+    let solid = |x| SolidBox {
+        aabb: Aabb::new(v(x, 0), v(8, 8)),
+        layer: 1,
+        height: None,
+    };
+    let mut solids = Solids::new(vec![solid(0)], None, 64);
+    let gone = solids.add_box(solid(20));
+    let off = solids.add_box(solid(40));
+    solids.add_box(solid(60));
+    solids.remove_box(gone);
+    solids.set_enabled(off, false);
+    let drawn: Vec<f64> = debug_shapes(&solids, [])
+        .iter()
+        .map(|s| match s {
+            DebugShape::Box { rect, .. } => rect.x,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(drawn, [0.0, 60.0]);
+}

@@ -16,13 +16,13 @@ fn rect(aabb: &Aabb) -> Rect {
 }
 
 /// The overlay's shapes for `solids` and the boxes of `actors`, in world units, in this order:
-/// solid boxes, the tile map's solid tiles (row by row), its slope tiles' outlines, each ground
-/// line's segments, then the actors.
+/// live, enabled solid boxes (removed and disabled ones left out, track B1a), the tile map's
+/// solid tiles (row by row), its slope tiles' outlines, each ground line's segments, then the
+/// actors.
 pub fn debug_shapes(solids: &Solids, actors: impl IntoIterator<Item = Aabb>) -> Vec<DebugShape> {
     let mut shapes: Vec<DebugShape> = solids
-        .boxes()
-        .iter()
-        .map(|b| DebugShape::Box {
+        .live_boxes()
+        .map(|(_, b)| DebugShape::Box {
             kind: DebugKind::Solid,
             rect: rect(&b.aabb),
         })

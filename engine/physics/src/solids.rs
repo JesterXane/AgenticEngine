@@ -1,13 +1,40 @@
-//! Static solids: boxes and a solid-tile map, with a static grid over the boxes.
+//! Solids: boxes and a solid-tile map, with a grid over the boxes. Boxes may be added, removed,
+//! enabled or disabled and moved by handle at run time (track B1a).
 
 use engine_core::vec::IVec2;
 
 use crate::aabb::{Aabb, FAR, Span};
 use crate::slope::{GroundLine, Ramp, SlopeTile};
 
-/// A solid box, found by its index in the list given to [`Solids::new`].
+/// A solid box's slot: its index in the list given to [`Solids::new`], or the slot
+/// [`Solids::add_box`] gave it. A removed box's slot is reused, so queries name boxes by slot and
+/// edits take a [`SolidHandle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SolidId(pub u32);
+
+/// A box's handle for run-time edits (track B1a; `DECISIONS.md`, 2026-11-17, "Track B beside
+/// lanternfold's ECS port"): its slot and the slot's generation. Once the box is removed the
+/// handle is stale, and using it is an error: a panic in debug builds, ignored in release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SolidHandle {
+    id: SolidId,
+    generation: u32,
+}
+
+impl SolidHandle {
+    /// The box's slot, as queries name it.
+    pub fn id(self) -> SolidId {
+        self.id
+    }
+}
+
+/// A box slot's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Slot {
+    generation: u32,
+    live: bool,
+    enabled: bool,
+}
 
 /// Which solid a query or a move met. Results sort in this order: tiles by row, then column (a
 /// slope tile is a tile); then boxes by id; then ground lines by line, then segment; then the
@@ -255,8 +282,10 @@ fn ceil_div(a: i64, b: i64) -> i64 {
     -((-a).div_euclid(b))
 }
 
-/// A dense uniform grid over the boxes' bounds. Each box is listed in every cell its closed
-/// extent touches (so zero-size boxes are found too), in id order.
+/// A dense uniform grid over the live, enabled boxes' bounds. Each box is listed in every cell its
+/// closed extent touches (so zero-size boxes are found too), in id order. Boxes go in and out one
+/// at a time (track B1a); a box outside the grid's bounds grows the grid, rebuilt over every box
+/// it holds, so every box listed always lies within it (casts walk only its cells).
 #[derive(Clone, Debug)]
 pub(crate) struct StaticGrid {
     pub(crate) x0: i64,
@@ -264,58 +293,68 @@ pub(crate) struct StaticGrid {
     pub(crate) cell: i64,
     pub(crate) cols: i64,
     pub(crate) rows: i64,
-    /// Cell `i`'s boxes are `items[start[i]..start[i + 1]]`.
-    start: Vec<u32>,
-    items: Vec<u32>,
+    /// Each cell's box ids, ascending.
+    cells: Vec<Vec<u32>>,
+    /// The bounds it covers, if it holds anything.
+    bounds: Option<Span>,
 }
 
 impl StaticGrid {
-    fn new(boxes: &[SolidBox], cell: i32) -> Self {
+    fn new<'a>(boxes: impl Iterator<Item = (u32, &'a SolidBox)> + Clone, cell: i32) -> Self {
         let cell = cell as i64;
         let bounds = boxes
-            .iter()
-            .map(|b| Span::of(&b.aabb))
+            .clone()
+            .map(|(_, b)| Span::of(&b.aabb))
             .reduce(|a, b| a.union(&b));
-        let Some(bounds) = bounds else {
-            return StaticGrid {
-                x0: 0,
-                y0: 0,
-                cell,
-                cols: 0,
-                rows: 0,
-                start: vec![0],
-                items: Vec::new(),
-            };
-        };
         let mut grid = StaticGrid {
-            x0: bounds.x0,
-            y0: bounds.y0,
+            x0: 0,
+            y0: 0,
             cell,
-            cols: (bounds.x1 - bounds.x0).div_euclid(cell) + 1,
-            rows: (bounds.y1 - bounds.y0).div_euclid(cell) + 1,
-            start: Vec::new(),
-            items: Vec::new(),
+            cols: 0,
+            rows: 0,
+            cells: Vec::new(),
+            bounds,
         };
-        let cells = (grid.cols * grid.rows) as usize;
-        let mut count = vec![0u32; cells + 1];
-        for b in boxes {
-            grid.for_cells(&Span::of(&b.aabb), |i| count[i + 1] += 1);
+        let Some(bounds) = bounds else {
+            return grid;
+        };
+        grid.x0 = bounds.x0;
+        grid.y0 = bounds.y0;
+        grid.cols = (bounds.x1 - bounds.x0).div_euclid(cell) + 1;
+        grid.rows = (bounds.y1 - bounds.y0).div_euclid(cell) + 1;
+        grid.cells = vec![Vec::new(); (grid.cols * grid.rows) as usize];
+        for (id, b) in boxes {
+            grid.put(id, &Span::of(&b.aabb));
         }
-        for i in 0..cells {
-            count[i + 1] += count[i];
-        }
-        let mut fill = count.clone();
-        grid.items = vec![0; count[cells] as usize];
-        for (id, b) in boxes.iter().enumerate() {
-            let items = &mut grid.items;
-            let (x0, y0, cell, cols, rows) = (grid.x0, grid.y0, grid.cell, grid.cols, grid.rows);
-            for_cells_in(x0, y0, cell, cols, rows, &Span::of(&b.aabb), |i| {
-                items[fill[i] as usize] = id as u32;
-                fill[i] += 1;
-            });
-        }
-        grid.start = count;
         grid
+    }
+
+    /// Whether `s` lies within the grid's bounds.
+    fn covers(&self, s: &Span) -> bool {
+        self.bounds
+            .is_some_and(|b| b.x0 <= s.x0 && b.y0 <= s.y0 && s.x1 <= b.x1 && s.y1 <= b.y1)
+    }
+
+    /// Lists `id` in every cell `s` touches, keeping each cell ascending. `s` lies within the grid.
+    fn put(&mut self, id: u32, s: &Span) {
+        let (x0, y0, cell, cols, rows) = (self.x0, self.y0, self.cell, self.cols, self.rows);
+        let cells = &mut self.cells;
+        for_cells_in(x0, y0, cell, cols, rows, s, |i| {
+            if let Err(at) = cells[i].binary_search(&id) {
+                cells[i].insert(at, id);
+            }
+        });
+    }
+
+    /// Takes `id` out of every cell `s` touches.
+    fn take(&mut self, id: u32, s: &Span) {
+        let (x0, y0, cell, cols, rows) = (self.x0, self.y0, self.cell, self.cols, self.rows);
+        let cells = &mut self.cells;
+        for_cells_in(x0, y0, cell, cols, rows, s, |i| {
+            if let Ok(at) = cells[i].binary_search(&id) {
+                cells[i].remove(at);
+            }
+        });
     }
 
     fn for_cells(&self, s: &Span, f: impl FnMut(usize)) {
@@ -324,15 +363,12 @@ impl StaticGrid {
 
     /// The ids listed in one cell, which must be inside the grid.
     pub(crate) fn cell_items(&self, col: i64, row: i64) -> &[u32] {
-        let i = (row * self.cols + col) as usize;
-        &self.items[self.start[i] as usize..self.start[i + 1] as usize]
+        &self.cells[(row * self.cols + col) as usize]
     }
 
     /// The ids in every cell `s` touches, with repeats.
     fn candidates(&self, s: &Span, out: &mut Vec<u32>) {
-        self.for_cells(s, |i| {
-            out.extend_from_slice(&self.items[self.start[i] as usize..self.start[i + 1] as usize]);
-        });
+        self.for_cells(s, |i| out.extend_from_slice(&self.cells[i]));
     }
 }
 
@@ -361,24 +397,174 @@ fn for_cells_in(
 /// Every static solid in a level: the game keeps one as a resource.
 #[derive(Clone, Debug)]
 pub struct Solids {
+    /// Every box slot's box, removed and disabled ones too (see [`Solids::live_boxes`]).
     pub(crate) boxes: Vec<SolidBox>,
+    slots: Vec<Slot>,
     pub(crate) tiles: Option<TileMap>,
     pub(crate) grid: StaticGrid,
     pub(crate) lines: Vec<GroundLine>,
+    /// The grid's cell size.
+    cell: i32,
 }
 
 impl Solids {
-    /// Builds the static grid over `boxes` with cells `cell` units wide. The cell size changes
-    /// speed only, never results. Panics if `cell` is below 1.
+    /// Builds the grid over `boxes` with cells `cell` units wide. The cell size changes speed
+    /// only, never results. Panics if `cell` is below 1.
     pub fn new(boxes: Vec<SolidBox>, tiles: Option<TileMap>, cell: i32) -> Self {
         assert!(cell >= 1, "the grid cell must be at least 1 unit: {cell}");
-        let grid = StaticGrid::new(&boxes, cell);
+        let grid = StaticGrid::new(boxes.iter().enumerate().map(|(i, b)| (i as u32, b)), cell);
+        let slot = Slot {
+            generation: 0,
+            live: true,
+            enabled: true,
+        };
         Solids {
+            slots: vec![slot; boxes.len()],
             boxes,
             tiles,
             grid,
             lines: Vec::new(),
+            cell,
         }
+    }
+
+    /// The live boxes the grid holds: live and enabled, by slot.
+    fn gridded(&self) -> impl Iterator<Item = (u32, &SolidBox)> + Clone {
+        self.boxes
+            .iter()
+            .zip(&self.slots)
+            .enumerate()
+            .filter(|(_, (_, s))| s.live && s.enabled)
+            .map(|(i, (b, _))| (i as u32, b))
+    }
+
+    /// Lists slot `id` in the grid, growing the grid first if its box lies outside it.
+    fn grid_put(&mut self, id: u32) {
+        let span = Span::of(&self.boxes[id as usize].aabb);
+        if self.grid.covers(&span) {
+            self.grid.put(id, &span);
+        } else {
+            self.grid = StaticGrid::new(self.gridded(), self.cell);
+        }
+    }
+
+    fn grid_take(&mut self, id: u32) {
+        let span = Span::of(&self.boxes[id as usize].aabb);
+        self.grid.take(id, &span);
+    }
+
+    /// Whether `handle` names a live box; an error otherwise (a panic in debug builds).
+    fn check(&self, handle: SolidHandle) -> bool {
+        let ok = self.is_live(handle);
+        debug_assert!(ok, "a stale solid handle: {handle:?}");
+        ok
+    }
+
+    /// Adds `solid` in the lowest free slot (or a new one), enabled, and gives its handle.
+    pub fn add_box(&mut self, solid: SolidBox) -> SolidHandle {
+        let free = self.slots.iter().position(|s| !s.live);
+        let id = match free {
+            Some(i) => {
+                self.boxes[i] = solid;
+                let slot = &mut self.slots[i];
+                slot.generation = slot.generation.wrapping_add(1);
+                slot.live = true;
+                slot.enabled = true;
+                i as u32
+            }
+            None => {
+                self.boxes.push(solid);
+                self.slots.push(Slot {
+                    generation: 0,
+                    live: true,
+                    enabled: true,
+                });
+                self.boxes.len() as u32 - 1
+            }
+        };
+        self.grid_put(id);
+        SolidHandle {
+            id: SolidId(id),
+            generation: self.slots[id as usize].generation,
+        }
+    }
+
+    /// Removes a box; its handle is stale from here on and its slot free for the next add.
+    pub fn remove_box(&mut self, handle: SolidHandle) {
+        if !self.check(handle) {
+            return;
+        }
+        let i = handle.id.0 as usize;
+        if self.slots[i].enabled {
+            self.grid_take(handle.id.0);
+        }
+        self.slots[i].live = false;
+    }
+
+    /// Turns a box on or off: off, it keeps its handle and slot but blocks nothing.
+    pub fn set_enabled(&mut self, handle: SolidHandle, enabled: bool) {
+        if !self.check(handle) {
+            return;
+        }
+        let i = handle.id.0 as usize;
+        if self.slots[i].enabled == enabled {
+            return;
+        }
+        if enabled {
+            self.slots[i].enabled = true;
+            self.grid_put(handle.id.0);
+        } else {
+            self.grid_take(handle.id.0);
+            self.slots[i].enabled = false;
+        }
+    }
+
+    /// Places a box at `aabb`, as a teleport: nothing it meets on the way is pushed or carried.
+    pub fn move_box(&mut self, handle: SolidHandle, aabb: Aabb) {
+        if !self.check(handle) {
+            return;
+        }
+        let i = handle.id.0 as usize;
+        let gridded = self.slots[i].enabled;
+        if gridded {
+            self.grid_take(handle.id.0);
+        }
+        self.boxes[i].aabb = aabb;
+        if gridded {
+            self.grid_put(handle.id.0);
+        }
+    }
+
+    /// Whether `handle` names a box that hasn't been removed.
+    pub fn is_live(&self, handle: SolidHandle) -> bool {
+        self.slots
+            .get(handle.id.0 as usize)
+            .is_some_and(|s| s.live && s.generation == handle.generation)
+    }
+
+    /// Whether `handle` names a live, enabled box.
+    pub fn is_enabled(&self, handle: SolidHandle) -> bool {
+        self.is_live(handle) && self.slots[handle.id.0 as usize].enabled
+    }
+
+    /// The box `handle` names, if it is live.
+    pub fn box_of(&self, handle: SolidHandle) -> Option<&SolidBox> {
+        self.is_live(handle)
+            .then(|| &self.boxes[handle.id.0 as usize])
+    }
+
+    /// The handle of the live box in slot `id`, if there is one.
+    pub fn handle(&self, id: SolidId) -> Option<SolidHandle> {
+        let slot = self.slots.get(id.0 as usize)?;
+        slot.live.then_some(SolidHandle {
+            id,
+            generation: slot.generation,
+        })
+    }
+
+    /// The boxes that block: live and enabled, by slot, in slot order.
+    pub fn live_boxes(&self) -> impl Iterator<Item = (SolidId, &SolidBox)> {
+        self.gridded().map(|(i, b)| (SolidId(i), b))
     }
 
     /// These solids with `lines`, ground lines (see [`crate::GroundLine`]).
@@ -410,6 +596,8 @@ impl Solids {
         }
     }
 
+    /// Every box slot's box by slot, removed and disabled ones too; [`Solids::live_boxes`] gives
+    /// only those that block.
     pub fn boxes(&self) -> &[SolidBox] {
         &self.boxes
     }

@@ -41,7 +41,7 @@ pub use hurt::{
 };
 pub use projectile::{Projectile, ProjectileHit, ProjectileKind};
 pub use slope::{GroundLine, SlopeTile, walkable};
-pub use solids::{HeightSpan, SolidBox, SolidId, SolidRef, Solids, TileMap};
+pub use solids::{HeightSpan, SolidBox, SolidHandle, SolidId, SolidRef, Solids, TileMap};
 pub use spread::{Spread, aim_axes};
 pub use sweep::{Box3, sweep_box, sweep_sphere};
 pub use trajectory::Trajectory;
