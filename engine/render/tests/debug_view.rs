@@ -636,3 +636,26 @@ fn the_games_shapes_draw_over_the_frames_so_a_quad_never_hides_a_solid() {
         (r, g, b)
     );
 }
+
+#[test]
+fn a_trigger_is_a_violet_outline_never_filled() {
+    // Track B4c: a trigger is not solid, so its box gets no fill.
+    assert_eq!(
+        colour(DebugKind::Trigger),
+        Color::linear(0.7, 0.55, 1.0, 1.0)
+    );
+    let area = DebugShape::Box {
+        kind: DebugKind::Trigger,
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 8.0,
+        },
+    };
+    assert_eq!(
+        sprites(&[area], Affine::IDENTITY).len(),
+        4,
+        "four sides, no fill"
+    );
+}

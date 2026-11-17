@@ -103,3 +103,37 @@ fn removed_and_disabled_boxes_are_not_drawn() {
         .collect();
     assert_eq!(drawn, [0.0, 60.0]);
 }
+
+#[test]
+fn each_live_enabled_trigger_is_drawn_as_its_shape() {
+    // Track B4c: boxes, circles and polygons, in slot order; a disabled trigger is left out.
+    use engine_physics::{Circle, ConvexPolygon, Trigger, TriggerShape, Triggers};
+    let mut triggers = Triggers::new();
+    let area = |shape| Trigger { shape, mask: 1 };
+    triggers.add(area(TriggerShape::Box(Aabb::new(v(0, 0), v(20, 10)))));
+    let off = triggers.add(area(TriggerShape::Box(Aabb::new(v(50, 0), v(5, 5)))));
+    triggers.add(area(TriggerShape::Circle(Circle::new(v(5, 6), 7).unwrap())));
+    let corners = vec![v(0, 0), v(10, 0), v(0, 10)];
+    triggers.add(area(TriggerShape::Polygon(
+        ConvexPolygon::new(corners).unwrap(),
+    )));
+    triggers.set_enabled(off, false);
+    assert_eq!(
+        engine_glue::trigger_shapes(&triggers),
+        [
+            DebugShape::Box {
+                kind: DebugKind::Trigger,
+                rect: rect(0.0, 0.0, 20.0, 10.0),
+            },
+            DebugShape::Circle {
+                kind: DebugKind::Trigger,
+                centre: (5.0, 6.0),
+                radius: 7.0,
+            },
+            DebugShape::Polygon {
+                kind: DebugKind::Trigger,
+                points: vec![(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)],
+            },
+        ]
+    );
+}

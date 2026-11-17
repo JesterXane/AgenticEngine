@@ -121,3 +121,18 @@ fn a_frame_without_debug_shapes_describes_as_before() {
     let frame = Scene::new().frame(1.0, (320.0, 180.0));
     assert!(describe(&frame).is_empty());
 }
+
+#[test]
+fn describe_names_a_trigger() {
+    // Track B4c.
+    let mut scene = Scene::new();
+    scene.set_debug(vec![DebugShape::Circle {
+        kind: DebugKind::Trigger,
+        centre: (1.0, 2.0),
+        radius: 3.0,
+    }]);
+    assert_eq!(
+        describe(&scene.frame(1.0, (320.0, 180.0))),
+        ["debug trigger: circle at (1.00, 2.00) radius 3.00"]
+    );
+}

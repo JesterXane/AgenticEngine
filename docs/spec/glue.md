@@ -438,6 +438,17 @@ Tests (written before the code, except the swerve's, written with it): `tests/ji
 
 Decided Nov 17 (`DECISIONS.md`, "Track A step 2"): `debug_shapes(solids, actors)` turns a game's `Solids` and its actors' boxes into `engine_render::debug::DebugShape`s for `Scene::set_debug`, in this order: solid boxes, the tile map's solid tiles row by row, its slope tiles' outlines (`TileMap::slope_outline`), each ground line's segments, then the actors. It takes plain `Aabb`s for actors, so a game without the ECS uses it too. Tests: `tests/debug_view.rs` (every kind in order; nothing for empty physics).
 
+## Runtime solids and triggers (track B4c, `src/areas.rs`)
+
+Decided Nov 17 (`DECISIONS.md`, "Track B4c, triggers in the overlay and the ECS glue"): the physics' runtime solids (B1a) and triggers (B4a, B4b) as components.
+
+- **`SolidBody { aabb, layer, enabled }`:** a solid box an entity owns. **`sync_solids`** (for the start of `Phase::PrePhysics`) keeps the `Scenery`'s boxes as the `SolidBody` entities say, by entity order so slots come out the same each run: a box removed for each entity gone, added for each new one, moved or enabled and disabled as its component changed, and added again when its layers change (`Solids` has no layer setter). **`SolidLinks`** holds each entity's `SolidHandle`.
+- **`TriggerArea { shape, mask }`:** a trigger an entity owns. **`TriggerSet`** holds the `Triggers` and, privately, each entity's handle and who each slot and actor key named at the last step. **`step_triggers`** (for `Phase::PostPhysics`, after the bodies moved) keeps the triggers as the areas say (removed, added, reshaped, and added again when the mask changes, which `Triggers` has no setter for), steps them with every entity that has a `Key` and a `Body` (the key as `u64`, its box and layers) and writes the step's events into **`TriggerEvents`**, cleared each step: `AreaEvent { area, actor, phase }`, naming entities. An exit names the area and actor as they were at the last step, so a despawned one is still named.
+- **The overlay:** `trigger_shapes(&Triggers)` (feature `debug-view`, in `src/debug.rs`) gives each live, enabled trigger as its shape, of the `Trigger` kind (pale violet outlines, never filled).
+- **The builder's own (not asked):** the links resources rather than handles stored on the entities; entity order for determinism; remove and add for a layer or mask change; the event's actor named from the last step's key map for exits; neither component saved yet (no save format was asked for).
+
+Tests: `tests/areas.rs` (a solid body added, moved, disabled, enabled and removed with its entity; a layer change kept; the same spawns giving the same slots; an actor entering, staying and leaving an area, named; a despawned area and a despawned actor exiting named as they were; a shape and a mask change kept; events cleared each step) and `tests/debug_view.rs` (each live, enabled trigger drawn as its shape).
+
 ## Not built yet
 
 - Design step 15 (`docs/design/g-ecs-glue.md`, section 11): the `DECISIONS.md` row, the `ROADMAP.md` line and the demo document (Q9), which are the coordinating session's. Later, when the game first needs each: M6 rigs, M3 voices, engine-fx wrappers, and the rest of Q6 (draw order, sort root, the opaque mark, flash, rig nodes).

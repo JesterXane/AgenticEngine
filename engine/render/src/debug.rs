@@ -65,6 +65,8 @@ pub enum DebugKind {
     SpriteBounds,
     /// A sprite's anchor, its node's origin.
     SpriteAnchor,
+    /// A trigger's area (track B4c): an outline, never filled (a trigger is not solid).
+    Trigger,
 }
 
 /// One shape of the overlay, in world units.
@@ -107,6 +109,7 @@ pub fn colour(kind: DebugKind) -> Color {
         DebugKind::LightRadius => Color::linear(0.9, 0.6, 0.15, 1.0),
         DebugKind::LightCore => Color::linear(1.0, 0.8, 0.35, 1.0),
         DebugKind::SpriteBounds | DebugKind::SpriteAnchor => Color::linear(0.9, 0.1, 0.9, 1.0),
+        DebugKind::Trigger => Color::linear(0.7, 0.55, 1.0, 1.0),
     }
 }
 

@@ -122,6 +122,7 @@ fn describe_debug(shapes: &[engine_render::debug::DebugShape], lines: &mut Vec<S
         DebugKind::LightCore => "light core",
         DebugKind::SpriteBounds => "sprite bounds",
         DebugKind::SpriteAnchor => "sprite anchor",
+        DebugKind::Trigger => "trigger",
     };
     let point = |(x, y): (f64, f64)| format!("({x:.2}, {y:.2})");
     for shape in shapes {

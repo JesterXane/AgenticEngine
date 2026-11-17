@@ -2,7 +2,7 @@
 //! "Track A step 2"): `engine-render` stays free of `engine-physics`, and this turns a game's
 //! [`Solids`] and actors' boxes into [`DebugShape`]s for [`engine_render::scene::Scene::set_debug`].
 
-use engine_physics::{Aabb, Solids};
+use engine_physics::{Aabb, Solids, TriggerShape, Triggers};
 use engine_render::debug::{DebugKind, DebugShape};
 use engine_render::scene::Rect;
 
@@ -61,4 +61,32 @@ pub fn debug_shapes(solids: &Solids, actors: impl IntoIterator<Item = Aabb>) -> 
         rect: rect(&aabb),
     }));
     shapes
+}
+
+/// The overlay's shapes for every live, enabled trigger in `triggers` (track B4c), in slot order,
+/// each as its shape: a box, a circle or a closed polygon, of the trigger kind.
+pub fn trigger_shapes(triggers: &Triggers) -> Vec<DebugShape> {
+    let kind = DebugKind::Trigger;
+    triggers
+        .live()
+        .map(|(_, trigger)| match &trigger.shape {
+            TriggerShape::Box(b) => DebugShape::Box {
+                kind,
+                rect: rect(b),
+            },
+            TriggerShape::Circle(c) => DebugShape::Circle {
+                kind,
+                centre: (c.centre().x as f64, c.centre().y as f64),
+                radius: c.radius() as f64,
+            },
+            TriggerShape::Polygon(p) => DebugShape::Polygon {
+                kind,
+                points: p
+                    .corners()
+                    .iter()
+                    .map(|c| (c.x as f64, c.y as f64))
+                    .collect(),
+            },
+        })
+        .collect()
 }

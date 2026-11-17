@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod aim;
+mod areas;
 mod awareness;
 mod bodies;
 mod brains;
@@ -30,6 +31,10 @@ pub use aim::{
     AimHeight, AimMark, AimNow, AimSettings, Assist, LookInput, aim, aim_from_bodies, bend_at_fire,
     look,
 };
+pub use areas::{
+    AreaEvent, SolidBody, SolidLinks, TriggerArea, TriggerEvents, TriggerSet, step_triggers,
+    sync_solids,
+};
 pub use awareness::{
     AlertBefore, Aware, Calls, Heard, SenseKind, SenseKinds, Showing, Shown, Staggers, WindNow,
     WindPlace, flip, send_calls, settle, wind,
@@ -38,7 +43,7 @@ pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
 pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
 #[cfg(feature = "debug-view")]
-pub use debug::debug_shapes;
+pub use debug::{debug_shapes, trigger_shapes};
 pub use eye::{
     Eye, EyeHeight, Facing, ShownView, ViewMargin, Viewer, direction_views,
     direction_views_with_margin, eye_follows_body, view, viewer_forward,
