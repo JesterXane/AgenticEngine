@@ -11,100 +11,64 @@
 //! eye opens and the head lifts; awake it breathes, and [`follow`] turns its neck and head toward a
 //! point (the wanderer) after the clip has posed it.
 
-use crate::cutout::{self, Part, Rig};
+use crate::cutout::{self, Rig, RigFile, part_art, rig_file};
 use engine_core::animation::{Clip, ClipFrame, ClipId, Mode};
 use engine_core::bone_clip::BoneClip;
 use engine_core::ik::{self, Aim, Constraint};
 use engine_core::math;
 use engine_core::skeleton::{Pose, Skeleton};
 use engine_core::transform::Affine;
+use std::sync::LazyLock;
 
 /// The ground point under the giant's body in the master's pixels: the rig's root.
 pub const ROOT: (f64, f64) = (700.0, 950.0);
 /// The first texture id the giant's parts use.
 pub const TEXTURES: u32 = 7_200;
 
-macro_rules! art {
-    ($path:literal) => {
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/art/", $path))
-    };
-}
-
-macro_rules! part {
-    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal, $key:literal) => {
-        Part {
-            id: $id,
-            parent: $parent,
-            pivot: $pivot,
-            crop: $crop,
-            scale: $scale,
-            picture: art!($picture),
-            mask: include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/art/rigs/forest-giant-",
-                $id,
-                ".mask.png"
-            )),
-            key_ground: $key,
-        }
-    };
-}
-
-/// The parts, parent before child (the skeleton's order). Pivots and parents are the rig file's;
-/// crops and scales the cut events' (`tests/forest_giant.rs` checks both). The neck keys out the
-/// grey its fill left in the corner under the back of the head, so its top ends where the fill
-/// painted a nape and no straight-cut sliver pokes out as the head bows.
-pub const PARTS: [Part; 4] = [
-    part!(
-        "body",
-        None,
-        (700.0, 700.0),
-        (57, 424, 1352, 539),
-        1,
-        "masters/character/bt-forest-giant-body-fill-3.png",
-        false
-    ),
-    part!(
-        "neck",
-        Some("body"),
-        (1070.0, 770.0),
-        (922, 344, 344, 487),
-        2,
-        "masters/character/bt-forest-giant-neck-fill-3.png",
-        true
-    ),
-    part!(
-        "head",
-        Some("neck"),
-        (1090.0, 480.0),
-        (511, 19, 865, 520),
-        1,
-        "masters/character/bt-forest-giant-head-fill-2.png",
-        false
-    ),
-    part!(
-        "eye",
-        Some("head"),
-        (1110.0, 366.0),
-        (1064, 329, 90, 73),
-        8,
-        "masters/character/forest-giant-eye-2.png",
-        false
-    ),
-];
-
 /// Draw order, back to front: the rig file's front-to-back order reversed.
 pub const DRAW: [&str; 4] = ["body", "neck", "head", "eye"];
 
 /// The forest giant's rig.
-pub const RIG: Rig = Rig {
-    name: "forest-giant",
-    root: ROOT,
-    textures: TEXTURES,
-    parts: &PARTS,
-    joints: &[],
-    draw: &DRAW,
-};
+///
+/// Read from its rig file and its parts' logs at first use (`engine-cutout`): each part's
+/// parent and pivot, and its latest cut's crop and scale. The parts are in the order given
+/// here, parent before child (the skeleton's order and their textures' offsets), each with the
+/// picture it uses.
+pub static RIG: LazyLock<Rig> = LazyLock::new(|| {
+    Rig::read(
+        "forest-giant",
+        ROOT,
+        TEXTURES,
+        vec![RigFile::new(
+            rig_file!("forest-giant"),
+            vec![
+                part_art!(
+                    "forest-giant",
+                    "body",
+                    "masters/character/bt-forest-giant-body-fill-3.png"
+                ),
+                part_art!(
+                    "forest-giant",
+                    "neck",
+                    "masters/character/bt-forest-giant-neck-fill-3.png"
+                )
+                .keying_ground(),
+                part_art!(
+                    "forest-giant",
+                    "head",
+                    "masters/character/bt-forest-giant-head-fill-2.png"
+                ),
+                part_art!(
+                    "forest-giant",
+                    "eye",
+                    "masters/character/forest-giant-eye-2.png"
+                ),
+            ],
+        )],
+    )
+    .and_then(|rig| rig.with_draw(&DRAW))
+    .unwrap_or_else(|e| panic!("the forest-giant's rig: {e}"))
+});
 
 // ---- Clips ----
 

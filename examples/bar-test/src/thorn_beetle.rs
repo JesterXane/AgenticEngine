@@ -11,10 +11,11 @@
 //! facing right to facing left, and when it ends the game flips the root (scale x times −1) and
 //! plays the patrol again, so the patrol clip serves both directions.
 
-use crate::cutout::{self, Part, Rig};
+use crate::cutout::{self, Rig, RigFile, part_art, rig_file};
 use engine_core::animation::{Clip, ClipFrame, ClipId, Mode};
 use engine_core::bone_clip::BoneClip;
 use engine_core::skeleton::{Pose, Skeleton};
+use std::sync::LazyLock;
 
 /// The ground point under the beetle's body in the master's pixels: the rig's root. Its x is the
 /// body's pivot's, so the turn flips the beetle in place.
@@ -24,149 +25,6 @@ pub const TEXTURES: u32 = 7_100;
 /// How fast the patrol carries the beetle, in master pixels a second: its stance legs sweep about
 /// 54 pixels at the foot each half cycle of 0.9 s.
 pub const PATROL_SPEED: f64 = 120.0;
-
-macro_rules! art {
-    ($path:literal) => {
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/art/", $path))
-    };
-}
-
-macro_rules! part {
-    ($id:literal, $parent:expr, $pivot:expr, $crop:expr, $scale:literal, $picture:literal) => {
-        Part {
-            id: $id,
-            parent: $parent,
-            pivot: $pivot,
-            crop: $crop,
-            scale: $scale,
-            picture: art!($picture),
-            mask: include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/art/rigs/thorn-beetle-",
-                $id,
-                ".mask.png"
-            )),
-            key_ground: false,
-        }
-    };
-}
-
-/// The parts, parent before child (the skeleton's order). Pivots and parents are the rig file's;
-/// crops and scales the cut events' (`tests/thorn_beetle.rs` checks both).
-pub const PARTS: [Part; 14] = [
-    part!(
-        "body",
-        None,
-        (450.0, 520.0),
-        (47, 225, 764, 487),
-        1,
-        "masters/character/bt-thorn-beetle-body-fill-2.png"
-    ),
-    part!(
-        "head",
-        Some("body"),
-        (790.0, 480.0),
-        (729, 301, 264, 334),
-        3,
-        "masters/character/bt-thorn-beetle-head-fill-3.png"
-    ),
-    part!(
-        "near-front-upper",
-        Some("body"),
-        (584.0, 638.0),
-        (544, 599, 103, 131),
-        7,
-        "masters/character/thorn-beetle-near-front-upper-2.png"
-    ),
-    part!(
-        "near-front-lower",
-        Some("near-front-upper"),
-        (612.0, 705.0),
-        (574, 665, 138, 153),
-        6,
-        "masters/character/bt-thorn-beetle-near-front-lower-fill-3.png"
-    ),
-    part!(
-        "near-middle-upper",
-        Some("body"),
-        (425.0, 638.0),
-        (356, 595, 108, 151),
-        6,
-        "masters/character/thorn-beetle-near-middle-upper-2.png"
-    ),
-    part!(
-        "near-middle-lower",
-        Some("near-middle-upper"),
-        (390.0, 725.0),
-        (308, 687, 115, 138),
-        7,
-        "masters/character/bt-thorn-beetle-near-middle-lower-fill-2.png"
-    ),
-    part!(
-        "near-rear-upper",
-        Some("body"),
-        (270.0, 640.0),
-        (174, 602, 144, 140),
-        7,
-        "masters/character/thorn-beetle-near-rear-upper-2.png"
-    ),
-    part!(
-        "near-rear-lower",
-        Some("near-rear-upper"),
-        (205.0, 712.0),
-        (85, 673, 163, 138),
-        6,
-        "masters/character/bt-thorn-beetle-near-rear-lower-fill-2.png"
-    ),
-    part!(
-        "far-middle-upper",
-        Some("body"),
-        (690.0, 605.0),
-        (632, 569, 117, 106),
-        8,
-        "masters/character/bt-thorn-beetle-far-middle-upper-fill-2.png"
-    ),
-    part!(
-        "far-middle-lower",
-        Some("far-middle-upper"),
-        (708.0, 655.0),
-        (680, 625, 96, 93),
-        8,
-        "masters/character/bt-thorn-beetle-far-middle-lower-fill-3.png"
-    ),
-    part!(
-        "far-front-upper",
-        Some("body"),
-        (755.0, 605.0),
-        (710, 569, 108, 136),
-        7,
-        "masters/character/bt-thorn-beetle-far-front-upper-fill-3.png"
-    ),
-    part!(
-        "far-front-lower",
-        Some("far-front-upper"),
-        (792.0, 668.0),
-        (752, 636, 132, 120),
-        7,
-        "masters/character/bt-thorn-beetle-far-front-lower-fill-3.png"
-    ),
-    part!(
-        "far-rear-upper",
-        Some("body"),
-        (122.0, 640.0),
-        (80, 609, 76, 83),
-        8,
-        "masters/character/bt-thorn-beetle-far-rear-upper-fill-2.png"
-    ),
-    part!(
-        "far-rear-lower",
-        Some("far-rear-upper"),
-        (112.0, 676.0),
-        (25, 644, 119, 91),
-        8,
-        "masters/character/bt-thorn-beetle-far-rear-lower-fill-3.png"
-    ),
-];
 
 /// Draw order, back to front: the rig file's front-to-back order reversed. The far legs and the
 /// head are behind the body (its belly and neck plate cover their painted hips and neck), each
@@ -189,14 +47,95 @@ pub const DRAW: [&str; 14] = [
 ];
 
 /// The thorn-beetle's rig.
-pub const RIG: Rig = Rig {
-    name: "thorn-beetle",
-    root: ROOT,
-    textures: TEXTURES,
-    parts: &PARTS,
-    joints: &[],
-    draw: &DRAW,
-};
+///
+/// Read from its rig file and its parts' logs at first use (`engine-cutout`): each part's
+/// parent and pivot, and its latest cut's crop and scale. The parts are in the order given
+/// here, parent before child (the skeleton's order and their textures' offsets), each with the
+/// picture it uses.
+pub static RIG: LazyLock<Rig> = LazyLock::new(|| {
+    Rig::read(
+        "thorn-beetle",
+        ROOT,
+        TEXTURES,
+        vec![RigFile::new(
+            rig_file!("thorn-beetle"),
+            vec![
+                part_art!(
+                    "thorn-beetle",
+                    "body",
+                    "masters/character/bt-thorn-beetle-body-fill-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "head",
+                    "masters/character/bt-thorn-beetle-head-fill-3.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "near-front-upper",
+                    "masters/character/thorn-beetle-near-front-upper-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "near-front-lower",
+                    "masters/character/bt-thorn-beetle-near-front-lower-fill-3.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "near-middle-upper",
+                    "masters/character/thorn-beetle-near-middle-upper-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "near-middle-lower",
+                    "masters/character/bt-thorn-beetle-near-middle-lower-fill-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "near-rear-upper",
+                    "masters/character/thorn-beetle-near-rear-upper-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "near-rear-lower",
+                    "masters/character/bt-thorn-beetle-near-rear-lower-fill-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "far-middle-upper",
+                    "masters/character/bt-thorn-beetle-far-middle-upper-fill-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "far-middle-lower",
+                    "masters/character/bt-thorn-beetle-far-middle-lower-fill-3.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "far-front-upper",
+                    "masters/character/bt-thorn-beetle-far-front-upper-fill-3.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "far-front-lower",
+                    "masters/character/bt-thorn-beetle-far-front-lower-fill-3.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "far-rear-upper",
+                    "masters/character/bt-thorn-beetle-far-rear-upper-fill-2.png"
+                ),
+                part_art!(
+                    "thorn-beetle",
+                    "far-rear-lower",
+                    "masters/character/bt-thorn-beetle-far-rear-lower-fill-3.png"
+                ),
+            ],
+        )],
+    )
+    .and_then(|rig| rig.with_draw(&DRAW))
+    .unwrap_or_else(|e| panic!("the thorn-beetle's rig: {e}"))
+});
 
 // ---- Clips ----
 

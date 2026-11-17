@@ -487,10 +487,10 @@ dependencies = [
 name = "bar-test"
 version = "0.1.0"
 dependencies = [
- "engine-agent",
  "engine-audio",
  "engine-audio-decode",
  "engine-core",
+ "engine-cutout",
  "engine-host",
  "engine-platform",
  "engine-render",
