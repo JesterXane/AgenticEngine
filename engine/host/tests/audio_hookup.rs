@@ -625,3 +625,30 @@ fn a_big_sound_load_leaves_room_for_the_commands_after_it() {
     );
     assert_eq!(sender_dropped(&mut runner), 0);
 }
+
+/// Track A step 4 (`DECISIONS.md`, 2026-11-17): F4's pause pauses the game's audio as losing
+/// focus does, and keeps it paused through a focus change; F4 again resumes it.
+#[cfg(feature = "debug-view")]
+#[test]
+fn f4s_pause_pauses_the_audio_and_holds_it_through_focus() {
+    use engine_platform::input::{InputEvent, Key};
+    let f4 = |runner: &mut Runner<Listener, FakeClock>| {
+        runner.handle(InputEvent::KeyDown {
+            key: Key::F4,
+            repeat: false,
+        });
+        runner.handle(InputEvent::KeyUp { key: Key::F4 });
+    };
+    let fake = Fake::new();
+    let mut runner = runner(with_audio());
+    runner.start_audio_with(fake.clone());
+    f4(&mut runner);
+    fake.pull(512); // the fade to silence
+    runner.frame();
+    assert_eq!(fake.0.borrow().pauses, 1, "paused after the fade");
+    runner.set_focused(false);
+    runner.set_focused(true);
+    assert_eq!(fake.0.borrow().plays, 1, "focus back, still paused by F4");
+    f4(&mut runner);
+    assert_eq!(fake.0.borrow().plays, 2, "the start, then F4's resume");
+}

@@ -7,6 +7,8 @@ pub mod audio_load;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod audio_native;
 mod clock;
+#[cfg(feature = "debug-view")]
+mod debug_keys;
 mod display;
 mod game;
 mod gi_store;

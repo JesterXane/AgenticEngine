@@ -33,9 +33,9 @@ pub struct Runner<G: Game, C: Clock> {
     /// The report back from the audio thread, kept so reading it each frame doesn't allocate.
     #[cfg(not(target_arch = "wasm32"))]
     audio_report: Report,
-    /// Whether F3 has the debug overlay shown (track A); hidden at the start.
+    /// The debug keys (track A): F3's overlay, F4's pause, F5's steps and F6's speed.
     #[cfg(feature = "debug-view")]
-    debug_shown: bool,
+    debug: crate::debug_keys::DebugKeys,
 }
 
 impl<G: Game, C: Clock> Runner<G, C> {
@@ -68,7 +68,7 @@ impl<G: Game, C: Clock> Runner<G, C> {
             #[cfg(not(target_arch = "wasm32"))]
             audio_report: Report::default(),
             #[cfg(feature = "debug-view")]
-            debug_shown: false,
+            debug: crate::debug_keys::DebugKeys::new(),
         }
     }
 
@@ -76,7 +76,19 @@ impl<G: Game, C: Clock> Runner<G, C> {
     /// the host catches F3"), and the window host hands it to the renderer each frame.
     #[cfg(feature = "debug-view")]
     pub fn debug_shown(&self) -> bool {
-        self.debug_shown
+        self.debug.shown
+    }
+
+    /// Whether F4 has the simulation paused (track A step 4).
+    #[cfg(feature = "debug-view")]
+    pub fn debug_paused(&self) -> bool {
+        self.debug.paused
+    }
+
+    /// What F6 divides real time by: 1, 2, 4 or 8 (track A step 4).
+    #[cfg(feature = "debug-view")]
+    pub fn debug_speed(&self) -> u32 {
+        self.debug.speed
     }
 
     pub fn game(&self) -> &G {
@@ -141,24 +153,29 @@ impl<G: Game, C: Clock> Runner<G, C> {
 
     /// One input event: the game passes it to the action map, through its on-screen controls
     /// if it has any ([`Game::input`]).
-    /// With `debug-view`, F3 is the host's: a press (not a repeat) flips the debug overlay, and
-    /// the game hears none of F3's presses, repeats or releases.
+    /// With `debug-view`, F3 to F6 are the host's ([`crate::debug_keys`]): a press (not a
+    /// repeat) acts, and the game hears none of their presses, repeats or releases.
     pub fn handle(&mut self, event: InputEvent) {
         #[cfg(feature = "debug-view")]
-        match event {
-            InputEvent::KeyDown {
-                key: engine_platform::input::Key::F3,
-                repeat,
-            } => {
-                self.debug_shown ^= !repeat;
+        match self.debug.handle(&event) {
+            crate::debug_keys::Used::No => {}
+            crate::debug_keys::Used::Yes => return,
+            crate::debug_keys::Used::PauseChanged => {
+                self.audio_follow();
                 return;
             }
-            InputEvent::KeyUp {
-                key: engine_platform::input::Key::F3,
-            } => return,
-            _ => {}
         }
         self.game.input(event, &mut self.map);
+    }
+
+    /// The game's audio plays while focused and, with `debug-view`, not paused by F4.
+    #[cfg(feature = "debug-view")]
+    fn audio_follow(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(audio) = &mut self.audio {
+            audio.set_focused(self.focused && !self.debug.paused);
+        }
+        self.report_audio();
     }
 
     pub fn is_focused(&self) -> bool {
@@ -179,6 +196,9 @@ impl<G: Game, C: Clock> Runner<G, C> {
             self.game.input(InputEvent::FocusLost, &mut self.map);
         }
         self.game.focus_changed(focused);
+        // F4's pause keeps the audio paused through a focus change.
+        #[cfg(all(feature = "debug-view", not(target_arch = "wasm32")))]
+        let focused = focused && !self.debug.paused;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(audio) = &mut self.audio {
             audio.set_focused(focused);
@@ -192,6 +212,16 @@ impl<G: Game, C: Clock> Runner<G, C> {
 
     /// Runs the steps due since the last frame, then draws.
     pub fn frame(&mut self) -> Frame {
+        // With `debug-view`, the pacer reads F6's slowed clock (standing still while F4 has it
+        // paused) and F5's steps are added.
+        #[cfg(feature = "debug-view")]
+        let frame = {
+            let now = self.debug.time(self.clock.now_ns());
+            let mut frame = self.pacer.frame(now);
+            frame.steps += self.debug.take_steps();
+            frame
+        };
+        #[cfg(not(feature = "debug-view"))]
         let frame = self.pacer.frame(self.clock.now_ns());
         for _ in 0..frame.steps {
             // Whatever the game's on-screen controls released since the last event.
