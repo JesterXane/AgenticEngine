@@ -685,6 +685,8 @@ A cell is one sprite, or two where lower ground shows under it. Sprites are tint
 
 **Tests** (`tests/tiles.rs`, 9, through the recording backend): the piece picked for grass, a lane, a lone cell, the map's edge and an empty neighbour; what shows under an edge; each cell at its place with its piece, the lower ground drawn first; nothing for an empty cell; a one-piece kind; only the chunks in view, as the view moves, leaves the map, and after `clear`; a changed cell and its neighbours; frames stepping in time with the count of sprites unchanged; and the five ways a layer is refused. They did not build before the code existed.
 
+**Variants** (Nov 17, `DECISIONS.md`, "map build 7: the grounds' repeat": "Variants scattered"): a kind may hold several sets of sixteen pieces (32, 48, ...; set `v`'s piece `p` at `16 v + p`), and each cell is drawn from the set **`variant(x, y, count)`** picks: a fixed hash of the cell's place, so a grid always looks the same and the sets are spread over it (0 for a count below 2). A kind of 1 piece, or of sixteen a set, is accepted; any other count is refused. The hash is mine. **Tests** (`tests/tiles.rs`, 1 more, 10): a field of grass in two sets drawn cell by cell from the set its place picks, both sets used, the same again from a new layer, four sets all picked over an 8 by 8 field, and 17 and 24 pieces refused (it did not build before the code).
+
 ## Open
 
 - **Dynamic text:** the renderer reaches a game only in `Game::load`, so a game registers every string it shows up front, as the sample game does. A per-frame graphics hook is left for later. The same holds for layer groups and their blur: a game sets them in `load`, so focus pulls wait for that hook. Fog lives in the scene and can change every step.

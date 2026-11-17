@@ -354,3 +354,60 @@ fn a_layer_whose_parts_do_not_fit_is_refused() {
     assert!(make(grid(&["g"]), kinds(), 0.0).is_err());
     assert!(make(grid(&["g"]), kinds(), TILE).is_ok());
 }
+
+// --- variants (the walkable village, map build 7; DECISIONS.md, Nov 17, "Variants scattered") ---
+
+/// A kind may hold several sets of sixteen pieces, its variants: each cell is drawn from the set
+/// `variant(x, y, count)` picks, a fixed hash of where it is, so the same grid always looks the
+/// same and the sets are spread over it. 17 or 24 pieces are refused.
+#[test]
+fn a_kind_with_variants_draws_each_cell_from_the_set_its_place_picks() {
+    use engine_render::tiles::variant;
+    // Grass in two sets: set v's piece p is texture 500 v + p.
+    let grass = TileKind {
+        rank: 0,
+        pieces: (0..32)
+            .map(|piece| still(500 * (piece / 16) + piece % 16))
+            .collect(),
+    };
+    let rows = ["gggggggg"; 8];
+    let mut layer =
+        TileLayer::new(grid(&rows), vec![grass.clone()], TILE, (0.0, 0.0), LAYER).unwrap();
+    let mut scene = scene();
+    layer.sync(&mut scene, over(0, 0, 8, 8), 0.0);
+    let cells = drawn(&scene);
+    assert_eq!(cells.len(), 64);
+    let mut sets = [0; 2];
+    for (texture, (x, y)) in &cells {
+        let (cx, cy) = ((x / TILE) as u32, (y / TILE) as u32);
+        let set = variant(cx, cy, 2);
+        assert_eq!(*texture / 500, set, "cell {cx},{cy}");
+        // Every side continues inside a field of grass but at the map's edge too.
+        assert_eq!(*texture % 500, 15, "cell {cx},{cy}");
+        sets[set as usize] += 1;
+    }
+    assert!(sets[0] > 10 && sets[1] > 10, "both sets are used: {sets:?}");
+    // The same grid draws the same again.
+    let mut again = TileLayer::new(grid(&rows), vec![grass], TILE, (0.0, 0.0), LAYER).unwrap();
+    let mut other = scene_again();
+    again.sync(&mut other, over(0, 0, 8, 8), 0.0);
+    assert_eq!(drawn(&other), cells);
+    // Four sets are spread too, and a variant is below the count.
+    let picked: std::collections::BTreeSet<u32> = (0..8)
+        .flat_map(|x| (0..8).map(move |y| variant(x, y, 4)))
+        .collect();
+    assert_eq!(picked.len(), 4);
+    assert_eq!(variant(3, 5, 1), 0);
+    // A kind's pieces are one, or sixteen a set.
+    for count in [17, 24] {
+        let odd = TileKind {
+            rank: 0,
+            pieces: (0..count).map(still).collect(),
+        };
+        assert!(TileLayer::new(grid(&["g"]), vec![odd], TILE, (0.0, 0.0), LAYER).is_err());
+    }
+}
+
+fn scene_again() -> Scene {
+    scene()
+}

@@ -48,11 +48,29 @@ pub struct TileArt {
 
 /// A ground kind: where it ranks among the others, and its pieces. Sixteen pieces are indexed
 /// by which sides continue ([`NORTH`] | [`EAST`] | [`SOUTH`] | [`WEST`]); a kind with one piece
-/// uses it whatever its neighbours.
+/// uses it whatever its neighbours. A kind may hold several sets of sixteen, its variants (32,
+/// 48, ... pieces, set `v`'s piece `p` at `16 v + p`): each cell is drawn from the set
+/// [`variant`] picks for its place (the walkable village, map build 7; `DECISIONS.md`, Nov 17,
+/// "Variants scattered").
 #[derive(Clone, Debug, PartialEq)]
 pub struct TileKind {
     pub rank: u8,
     pub pieces: Vec<TileArt>,
+}
+
+/// Which of `count` variants the cell at `x`, `y` is drawn from: a fixed hash of its place, so a
+/// grid always looks the same, the sets spread over it. 0 for a count of 0 or 1.
+pub fn variant(x: u32, y: u32, count: u32) -> u32 {
+    if count < 2 {
+        return 0;
+    }
+    let mut h = x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca77).rotate_left(13);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    h % count
 }
 
 /// What each cell is: a kind's index, or [`EMPTY`].
@@ -153,7 +171,7 @@ pub fn under(grid: &TileGrid, ranks: &[u8], x: u32, y: u32) -> Option<u8> {
 struct Moving {
     node: NodeId,
     kind: u8,
-    piece: u8,
+    piece: usize,
     frame: usize,
 }
 
@@ -202,9 +220,9 @@ impl TileLayer {
             ));
         }
         for (index, kind) in kinds.iter().enumerate() {
-            if kind.pieces.len() != 1 && kind.pieces.len() != 16 {
+            if kind.pieces.len() != 1 && (kind.pieces.is_empty() || kind.pieces.len() % 16 != 0) {
                 return Err(format!(
-                    "kind {index} has {} pieces, and a kind has 1 or 16",
+                    "kind {index} has {} pieces, and a kind has 1, or 16 a set of variants",
                     kind.pieces.len()
                 ));
             }
@@ -312,8 +330,13 @@ impl TileLayer {
                     .chain([own])
                 {
                     let pieces = &self.kinds[usize::from(kind)].pieces;
-                    let piece = if pieces.len() == 1 { 0 } else { continues };
-                    let art = &pieces[usize::from(piece)];
+                    let piece = if pieces.len() == 1 {
+                        0
+                    } else {
+                        let set = variant(x, y, (pieces.len() / 16) as u32) as usize;
+                        set * 16 + usize::from(continues)
+                    };
+                    let art = &pieces[piece];
                     let frame = Self::frame_at(art, seconds);
                     let node = scene.add(
                         Pass::World,
@@ -383,7 +406,7 @@ impl TileLayer {
         // Step what moves, in the chunks that stay.
         for shown in self.shown.values_mut() {
             for moving in &mut shown.moving {
-                let art = &self.kinds[usize::from(moving.kind)].pieces[usize::from(moving.piece)];
+                let art = &self.kinds[usize::from(moving.kind)].pieces[moving.piece];
                 let frame = Self::frame_at(art, seconds);
                 if frame != moving.frame {
                     moving.frame = frame;
