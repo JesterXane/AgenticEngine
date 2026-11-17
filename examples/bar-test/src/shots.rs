@@ -620,7 +620,7 @@ mod native {
     fn stills(gpu: &Gpu, folder: &str) -> Result<(), String> {
         use bar_test::vignette::{self, Action, VIEW, Vignette};
         use engine_platform::input::ActionMap;
-        const AT: [u32; 8] = [120, 330, 420, 820, 900, 990, 1030, 1070];
+        const AT: [u32; 9] = [120, 330, 385, 420, 820, 900, 990, 1100, 1240];
         let mut renderer = Renderer::with_samples(gpu, 1)?;
         renderer.set_hdr(gpu, true)?;
         vignette::load(gpu, &mut renderer)?;

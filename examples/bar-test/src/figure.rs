@@ -61,6 +61,53 @@ pub const DRAW: [&str; 21] = [
     "near-hand",
 ];
 
+/// A far limb drawn with its near twin's picture, mask and log (and so its crop and scale), and,
+/// by [`body_rig`], its pivot: the far leg's own fills came back a thin dark stocking and a jumble,
+/// and a far limb in shadow behind the body reads as the near one darkened (the vignette tints
+/// it). Its id and parent stay its own.
+macro_rules! twin_art {
+    ($id:literal, $twin:literal, $picture:literal) => {
+        crate::cutout::PartArt {
+            id: $id.to_string(),
+            ..part_art!("wanderer-body", $twin, $picture)
+        }
+    };
+}
+
+/// Each far limb and the near twin it is drawn with ([`twin_art!`]).
+const TWINS: [(&str, &str); 3] = [
+    ("far-thigh", "near-thigh"),
+    ("far-shin", "near-shin"),
+    ("far-foot", "near-foot"),
+];
+
+/// The body's rig file with each far limb's pivot its near twin's ([`TWINS`]).
+fn body_rig() -> String {
+    let source = rig_file!("wanderer-body");
+    let blocks: Vec<&str> = source.split("[[part]]").collect();
+    let is = |block: &str, id: &str| {
+        block
+            .lines()
+            .any(|l| l.trim_end() == format!("id = \"{id}\""))
+    };
+    let pivot = |id: &str| -> &str {
+        blocks
+            .iter()
+            .find(|b| is(b, id))
+            .and_then(|b| b.lines().find(|l| l.starts_with("pivot = ")))
+            .map(str::trim_end)
+            .unwrap_or_else(|| panic!("the body's rig file has a pivot for `{id}`"))
+    };
+    blocks
+        .iter()
+        .map(|block| match TWINS.iter().find(|(far, _)| is(block, far)) {
+            Some((far, near)) => block.replacen(pivot(far), pivot(near), 1),
+            None => (*block).to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("[[part]]")
+}
+
 /// The figure's rig.
 ///
 /// Read from its rig files and its parts' logs at first use (`engine-cutout`): each part's
@@ -74,7 +121,7 @@ pub static RIG: LazyLock<Rig> = LazyLock::new(|| {
         TEXTURES,
         vec![
             RigFile::new(
-                rig_file!("wanderer-body"),
+                body_rig(),
                 vec![
                     part_art!(
                         "wanderer-body",
@@ -104,24 +151,23 @@ pub static RIG: LazyLock<Rig> = LazyLock::new(|| {
                         "near-foot",
                         "masters/character/wanderer-body-near-foot-2.png"
                     ),
-                    part_art!(
-                        "wanderer-body",
+                    twin_art!(
                         "far-thigh",
-                        "masters/character/bt-wanderer-body-far-thigh-fill-3.png"
+                        "near-thigh",
+                        "masters/character/bt-wanderer-body-near-thigh-fill-2.png"
                     )
                     .keying_ground(),
-                    part_art!(
-                        "wanderer-body",
+                    twin_art!(
                         "far-shin",
-                        "masters/character/bt-wanderer-body-far-shin-fill-3.png"
+                        "near-shin",
+                        "masters/character/bt-wanderer-body-near-shin-fill-2.png"
                     )
                     .keying_ground(),
-                    part_art!(
-                        "wanderer-body",
+                    twin_art!(
                         "far-foot",
-                        "masters/character/bt-wanderer-body-far-foot-fill-3.png"
-                    )
-                    .keying_ground(),
+                        "near-foot",
+                        "masters/character/wanderer-body-near-foot-2.png"
+                    ),
                     part_art!(
                         "wanderer-body",
                         "near-upper-arm",

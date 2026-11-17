@@ -115,6 +115,7 @@ pub fn map_documents() -> Documents<'static> {
         personalities: include_str!("../data/map/personalities.json"),
         affordances: include_str!("../data/map/affordances.json"),
         events: include_str!("../data/map/events.json"),
+        decisions: include_str!("../data/map/decisions.json"),
         ..documents()
     }
 }

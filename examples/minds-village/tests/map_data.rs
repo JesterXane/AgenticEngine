@@ -219,3 +219,49 @@ fn warming_up_is_at_a_fireside_and_a_shut_door_warms_only_inside() {
     );
     assert!(!close.contains("\"drives\": { \"warmth\""), "{close}");
 }
+
+// --- breaking off, a walk's cost and holding, on the map (map build 8, part thirteen) ---
+
+/// On the map the village breaks off part-way with the numbers decided (Nov 15, "the pull to
+/// carry on": every 5 game seconds, a pull of 1.2 divided by the square root of restlessness;
+/// "the steadiest": kept to at most 1.1), and a trip costs the tiles of its walk as well as its
+/// links ("Both: links plus walk"). The plan village does as before.
+#[test]
+fn the_map_village_breaks_off_and_counts_a_walks_tiles() {
+    let decisions = map_loaded().decisions;
+    let breaking_off = decisions.breaking_off.expect("breaking off is on");
+    assert_eq!(breaking_off.every_seconds, 5.0);
+    assert_eq!(breaking_off.carry_on, 1.2);
+    assert_eq!(breaking_off.at_most, Some(1.1));
+    // The weight per tile: 0.005 (decided Nov 17, "0.005 a tile").
+    assert_eq!(decisions.travel_per_tile, 0.005);
+    let plan = Loaded::parse(&documents()).unwrap().decisions;
+    assert!(plan.breaking_off.is_none());
+    assert_eq!(plan.travel_per_tile, 0.0);
+}
+
+/// Every act begun on another villager holds them to hear it (Nov 15, "The other stays to hear
+/// it"); no other act holds anyone.
+#[test]
+fn every_act_on_another_villager_holds_them() {
+    let loaded = map_loaded();
+    let villager = loaded.world.kind_id("villager").expect("a villager kind");
+    let mut held = Vec::new();
+    for (_, affordance) in loaded.affordances.offered_by(villager) {
+        if affordance.reaches_other() {
+            assert!(affordance.holds, "{} holds", affordance.action);
+            held.push(affordance.action.as_str());
+        }
+    }
+    assert_eq!(
+        held,
+        ["comfort", "share_food", "quarrel", "make_up", "mediate"]
+    );
+    let holding = loaded
+        .affordances
+        .all()
+        .iter()
+        .filter(|affordance| affordance.holds)
+        .count();
+    assert_eq!(holding, held.len(), "only acts on a villager hold");
+}
