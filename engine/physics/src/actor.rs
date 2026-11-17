@@ -4,6 +4,7 @@ use engine_core::state_hash::{StateHash, StateHasher};
 use engine_core::vec::{IVec2, Vec2};
 
 use crate::aabb::{Aabb, Span};
+use crate::slope::walkable;
 use crate::solids::{SolidRef, Solids};
 
 /// What stopped a move.
@@ -28,6 +29,17 @@ pub enum Touch {
     /// hit. Touching and pressing in is then a hit on every side, every step.
     #[default]
     Hits,
+}
+
+/// What an actor stands on ([`Actor::ground`]): the solids one unit below it, and, when every one
+/// of them is a slope too steep to walk (over 30°), the way down it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ground {
+    /// Sorted, as [`Solids::query`] gives them.
+    pub solids: Vec<SolidRef>,
+    /// Down the steep slope it stands on only: `x` toward the low side, `y` positive (down). The
+    /// game slides the actor along it; `None` when anything under it can be stood on.
+    pub steep: Option<IVec2>,
 }
 
 /// A moving box, kept as a field of the game's own entity struct.
@@ -138,6 +150,108 @@ impl Actor {
         }
         hit
     }
+
+    /// Moves `amount` units along x as [`Actor::move_x`] does, keeping to walkable slopes
+    /// (`crate::walkable`, at most 30°): a unit blocked only by walkable slopes is climbed one
+    /// unit up, when that space is free; and on the ground, a unit that leaves nothing under the
+    /// box but a walkable slope one unit lower steps down onto it. The x moved is a flat move's
+    /// (a slope doesn't change the speed). Steeper slopes, boxes and tiles stop it as walls.
+    pub fn walk_x(&mut self, amount: f64, solids: &Solids) -> Option<Hit> {
+        debug_assert!(amount.is_finite(), "a move must be finite: {amount}");
+        self.remainder.x += amount;
+        let units = self.remainder.x.floor();
+        self.remainder.x -= units;
+        let sign = if amount > 0.0 { 1 } else { -1 };
+        // `as` saturates; a walk moves a unit at a time, so it is never near the i32 ends.
+        let n = units.abs() as i64;
+        let step = units.signum() as i32;
+        if n == 0 {
+            if amount == 0.0 {
+                return None;
+            }
+            return self
+                .blocked(IVec2::new(sign, 0), solids)
+                .map(|solid| Hit { solid });
+        }
+        for _ in 0..n {
+            let grounded = solids.collides(&self.aabb().shifted(IVec2::new(0, 1)), self.mask);
+            let ahead = IVec2::new(step, 0);
+            match self.blocked(ahead, solids) {
+                None => {
+                    self.pos.x += step;
+                    // Down a walkable slope: one unit lower, it stands again.
+                    let below = self.aabb().shifted(IVec2::new(0, 1));
+                    if grounded && !solids.collides(&below, self.mask) {
+                        let under = solids.query(&below.shifted(IVec2::new(0, 1)), self.mask);
+                        if !under.is_empty() && under.iter().all(|&s| is_walkable(solids, s)) {
+                            self.pos.y += 1;
+                        }
+                    }
+                }
+                Some(solid) => {
+                    // Up a walkable slope: one unit higher, the way is free.
+                    let walls = solids.query(&self.aabb().shifted(ahead), self.mask);
+                    let up = IVec2::new(step, -1);
+                    if walls.iter().all(|&s| is_walkable(solids, s))
+                        && !solids.collides(&self.aabb().shifted(up), self.mask)
+                    {
+                        self.pos.x += step;
+                        self.pos.y -= 1;
+                    } else {
+                        return Some(Hit { solid });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The smallest solid the box would overlap moved by `by`, if any.
+    fn blocked(&self, by: IVec2, solids: &Solids) -> Option<SolidRef> {
+        solids
+            .query(&self.aabb().shifted(by), self.mask)
+            .first()
+            .copied()
+    }
+
+    /// What the actor stands on: the solids one unit below its box, and the way down a slope too
+    /// steep to stand on (see [`Ground`]). `None` when nothing is under it.
+    pub fn ground(&self, solids: &Solids) -> Option<Ground> {
+        let under = solids.query(&self.aabb().shifted(IVec2::new(0, 1)), self.mask);
+        if under.is_empty() {
+            return None;
+        }
+        let mut steep = None;
+        for &solid in &under {
+            match solids.slope(solid) {
+                Some(dir) if !walkable(dir) => {
+                    // Down the slope: toward the side its top falls to.
+                    let down = if dir.y > 0 {
+                        dir
+                    } else {
+                        IVec2::new(-dir.x, -dir.y)
+                    };
+                    steep.get_or_insert(down);
+                }
+                _ => {
+                    return Some(Ground {
+                        solids: under,
+                        steep: None,
+                    });
+                }
+            }
+        }
+        Some(Ground {
+            solids: under,
+            steep,
+        })
+    }
+}
+
+/// Whether `solid` is a slope gentle enough to walk (a flat ground line counts; boxes, whole tiles
+/// and the outside don't, being walls from the side).
+fn is_walkable(solids: &Solids, solid: SolidRef) -> bool {
+    solids.slope(solid).is_some_and(walkable)
 }
 
 impl StateHash for Actor {

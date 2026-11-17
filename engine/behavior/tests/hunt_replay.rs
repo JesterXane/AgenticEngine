@@ -481,6 +481,7 @@ fn solid_code(solid: SolidRef) -> u32 {
         + match solid {
             SolidRef::Box(id) => id.0,
             SolidRef::Tile { row, col } => 10_000 + row as u32 * 100 + col as u32,
+            SolidRef::Line { line, segment } => 15_000 + line * 100 + segment,
             SolidRef::Outside => 20_000,
         }
 }

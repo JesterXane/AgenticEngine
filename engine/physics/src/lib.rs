@@ -13,13 +13,14 @@
 //! plane and z is height above it.
 
 mod aabb;
-mod aim_bend;
-mod aim_cover;
 mod actor;
 mod actor_grid;
+mod aim_bend;
+mod aim_cover;
 mod cast;
 mod hurt;
 mod projectile;
+mod slope;
 mod solids;
 mod spread;
 mod sweep;
@@ -27,18 +28,19 @@ mod trajectory;
 mod wind;
 
 pub use aabb::Aabb;
+pub use actor::{Actor, Ground, Hit, Touch};
+pub use actor_grid::ActorGrid;
 pub use aim_bend::{
     Bend, BendTarget, SOLVE_HALVINGS, SOLVE_REACH, SOLVE_SAMPLES, bend_shot, card_velocity,
 };
 pub use aim_cover::mark_hidden;
-pub use actor::{Actor, Hit, Touch};
-pub use actor_grid::ActorGrid;
 pub use cast::CastHit;
 pub use hurt::{
     Chord, Contact, Contacts, HurtCard, HurtShape, HurtTarget, Struck, Zone, ZoneHit, card_right,
     contacts,
 };
 pub use projectile::{Projectile, ProjectileHit, ProjectileKind};
+pub use slope::{GroundLine, SlopeTile, walkable};
 pub use solids::{HeightSpan, SolidBox, SolidId, SolidRef, Solids, TileMap};
 pub use spread::{Spread, aim_axes};
 pub use sweep::{Box3, sweep_box, sweep_sphere};

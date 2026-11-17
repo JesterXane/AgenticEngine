@@ -3,13 +3,15 @@
 use engine_core::vec::IVec2;
 
 use crate::aabb::{Aabb, FAR, Span};
+use crate::slope::{GroundLine, Ramp, SlopeTile};
 
 /// A solid box, found by its index in the list given to [`Solids::new`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SolidId(pub u32);
 
-/// Which solid a query or a move met. Results sort in this order: tiles by row, then column;
-/// then boxes by id; then the outside of the tile map.
+/// Which solid a query or a move met. Results sort in this order: tiles by row, then column (a
+/// slope tile is a tile); then boxes by id; then ground lines by line, then segment; then the
+/// outside of the tile map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SolidRef {
     Tile {
@@ -17,6 +19,11 @@ pub enum SolidRef {
         col: i32,
     },
     Box(SolidId),
+    /// A segment of a ground line ([`Solids::with_lines`]), by the line's index and the segment's.
+    Line {
+        line: u32,
+        segment: u32,
+    },
     /// Outside the tile map's bounds, when [`TileMap::outside_solid`] is set.
     Outside,
 }
@@ -55,6 +62,8 @@ pub struct TileMap {
     cols: u32,
     rows: u32,
     solid: Vec<bool>,
+    /// Each tile's slope, if it has one (a slope tile is not solid whole).
+    slopes: Vec<Option<SlopeTile>>,
     /// The layers every tile (and the outside) is on.
     pub layer: u32,
     /// Whether everything outside the map's bounds counts as solid.
@@ -76,6 +85,7 @@ impl TileMap {
             cols,
             rows,
             solid: vec![false; cols as usize * rows as usize],
+            slopes: vec![None; cols as usize * rows as usize],
             layer,
             outside_solid: false,
             height: None,
@@ -123,6 +133,27 @@ impl TileMap {
             .index(col, row)
             .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
         self.solid[i] = solid;
+        self.slopes[i] = None;
+    }
+
+    /// Makes one tile a slope tile (not solid whole). Panics outside the map.
+    pub fn set_slope(&mut self, col: i32, row: i32, slope: SlopeTile) {
+        let i = self
+            .index(col, row)
+            .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
+        self.solid[i] = false;
+        self.slopes[i] = Some(slope);
+    }
+
+    /// A tile's slope, if it is a slope tile.
+    pub fn slope(&self, col: i32, row: i32) -> Option<SlopeTile> {
+        self.index(col, row).and_then(|i| self.slopes[i])
+    }
+
+    /// The ramp a slope tile makes.
+    pub(crate) fn ramp(&self, col: i64, row: i64) -> Option<Ramp> {
+        self.slope(col as i32, row as i32)
+            .map(|slope| slope.ramp(&self.tile_span(col, row)))
     }
 
     /// Whether a tile in the map is solid; tiles outside the map read as empty here (see
@@ -322,6 +353,7 @@ pub struct Solids {
     pub(crate) boxes: Vec<SolidBox>,
     pub(crate) tiles: Option<TileMap>,
     pub(crate) grid: StaticGrid,
+    pub(crate) lines: Vec<GroundLine>,
 }
 
 impl Solids {
@@ -330,7 +362,41 @@ impl Solids {
     pub fn new(boxes: Vec<SolidBox>, tiles: Option<TileMap>, cell: i32) -> Self {
         assert!(cell >= 1, "the grid cell must be at least 1 unit: {cell}");
         let grid = StaticGrid::new(&boxes, cell);
-        Solids { boxes, tiles, grid }
+        Solids {
+            boxes,
+            tiles,
+            grid,
+            lines: Vec::new(),
+        }
+    }
+
+    /// These solids with `lines`, ground lines (see [`crate::GroundLine`]).
+    pub fn with_lines(mut self, lines: Vec<GroundLine>) -> Self {
+        self.lines = lines;
+        self
+    }
+
+    pub fn lines(&self) -> &[GroundLine] {
+        &self.lines
+    }
+
+    /// A sloped solid's top direction, left to right (`x` positive), as a whole-number vector;
+    /// `None` for a solid that isn't a slope tile or a ground line's segment.
+    pub fn slope(&self, solid: SolidRef) -> Option<IVec2> {
+        self.ramp(solid).map(|r| r.direction())
+    }
+
+    pub(crate) fn ramp(&self, solid: SolidRef) -> Option<Ramp> {
+        match solid {
+            SolidRef::Tile { row, col } => self.tiles.as_ref()?.ramp(col as i64, row as i64),
+            SolidRef::Line { line, segment } => self
+                .lines
+                .get(line as usize)?
+                .ramps()
+                .nth(segment as usize)
+                .map(|(_, r)| r),
+            _ => None,
+        }
     }
 
     pub fn boxes(&self) -> &[SolidBox] {
@@ -350,7 +416,9 @@ impl Solids {
             let (c0, c1, r0, r1) = map.covered(&s);
             for row in r0..=r1 {
                 for col in c0..=c1 {
-                    if map.is_solid(col as i32, row as i32) {
+                    let hit = map.is_solid(col as i32, row as i32)
+                        || map.ramp(col, row).is_some_and(|r| r.overlaps(&s));
+                    if hit {
                         out.push(SolidRef::Tile {
                             row: row as i32,
                             col: col as i32,
@@ -367,6 +435,19 @@ impl Solids {
             let b = &self.boxes[id as usize];
             if b.layer & mask != 0 && Span::of(&b.aabb).overlaps(&s) {
                 out.push(SolidRef::Box(SolidId(id)));
+            }
+        }
+        for (line, ground) in self.lines.iter().enumerate() {
+            if ground.layer & mask == 0 {
+                continue;
+            }
+            for (segment, ramp) in ground.ramps() {
+                if ramp.overlaps(&s) {
+                    out.push(SolidRef::Line {
+                        line: line as u32,
+                        segment,
+                    });
+                }
             }
         }
         if let Some(map) = map
@@ -407,15 +488,15 @@ impl Solids {
             let (c0, c1, r0, r1) = map.covered(&swept);
             for row in r0..=r1 {
                 for col in c0..=c1 {
+                    let at = SolidRef::Tile {
+                        row: row as i32,
+                        col: col as i32,
+                    };
                     if map.is_solid(col as i32, row as i32) {
                         let tile = map.tile_span(col, row);
-                        offer(
-                            s.first_overlap(&tile, axis, sign, n),
-                            SolidRef::Tile {
-                                row: row as i32,
-                                col: col as i32,
-                            },
-                        );
+                        offer(s.first_overlap(&tile, axis, sign, n), at);
+                    } else if let Some(ramp) = map.ramp(col, row) {
+                        offer(ramp.first_overlap(s, axis, sign, n), at);
                     }
                 }
             }
@@ -433,6 +514,20 @@ impl Solids {
                 offer(
                     s.first_overlap(&Span::of(&b.aabb), axis, sign, n),
                     SolidRef::Box(SolidId(id)),
+                );
+            }
+        }
+        for (line, ground) in self.lines.iter().enumerate() {
+            if ground.layer & mask == 0 {
+                continue;
+            }
+            for (segment, ramp) in ground.ramps() {
+                offer(
+                    ramp.first_overlap(s, axis, sign, n),
+                    SolidRef::Line {
+                        line: line as u32,
+                        segment,
+                    },
                 );
             }
         }
