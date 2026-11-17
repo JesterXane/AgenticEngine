@@ -473,6 +473,9 @@ impl<G: Game> App<G> {
             self.loaded = true;
         }
         let viewport = *runner.viewport();
+        // F3's debug overlay flag, caught by the runner (track A).
+        #[cfg(feature = "debug-view")]
+        display.set_debug_shown(runner.debug_shown());
         let presented = display.frame(runner.game_mut(), frame.alpha, &viewport);
         if presented == Presented::SurfaceLost {
             drop(slot);

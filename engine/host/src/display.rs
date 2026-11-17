@@ -211,6 +211,12 @@ impl Display {
         self.renderer.set_frame_period_ms(period_ms);
     }
 
+    /// Whether the debug overlay is drawn, from the runner's F3 flag (track A).
+    #[cfg(feature = "debug-view")]
+    pub(crate) fn set_debug_shown(&mut self, shown: bool) {
+        self.renderer.set_debug_shown(shown);
+    }
+
     pub(crate) fn load<G: Game>(&mut self, game: &mut G) {
         let device = self.gpu.adapter.get_info().name;
         self.gi_level_stored = load_gi_level(&device);

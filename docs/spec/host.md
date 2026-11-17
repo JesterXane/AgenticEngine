@@ -40,6 +40,8 @@ Mine, not asked (M2 host wiring):
 
 Tests: `tests/runner.rs` (the cases from `a_game_is_given_each_event_on_its_way_to_the_map` on are M2's: the input hook, the flush and the scale factor; written first; first run 2026-11-12, natively and as Wasm in Node: all seven pass). The whole file, M1's safe-area cases included, ran natively on 2026-11-13: 15 pass.
 
+**F3 and the debug overlay** (track A; `DECISIONS.md`, 2026-11-17, "Track A: the host catches F3"; feature `debug-view`, off by default, which turns on `engine-render`'s): `Runner::handle` catches F3 before the game's input. A press that isn't a repeat flips `Runner::debug_shown`, and the game hears none of F3's presses, repeats or releases. Each frame the window host hands the flag to the renderer (`Renderer::set_debug_shown`) before drawing. The host's first built-in key. **The builder's own (not asked):** the overlay starts hidden; F3 is swallowed, not also passed on. Tests: `tests/debug_toggle.rs` (starts hidden, each press flips it, releases and repeats don't, the game hears every other key and no F3).
+
 ## Translation (`translate`)
 
 - **Keys:** by physical code. winit 0.31's `KeyCode` is the keyboard-types crate's `Code`, named by the W3C values, so `Key::from_code(code.to_string())` maps all 154 engine keys (tested).

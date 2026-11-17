@@ -33,6 +33,9 @@ pub struct Runner<G: Game, C: Clock> {
     /// The report back from the audio thread, kept so reading it each frame doesn't allocate.
     #[cfg(not(target_arch = "wasm32"))]
     audio_report: Report,
+    /// Whether F3 has the debug overlay shown (track A); hidden at the start.
+    #[cfg(feature = "debug-view")]
+    debug_shown: bool,
 }
 
 impl<G: Game, C: Clock> Runner<G, C> {
@@ -64,7 +67,16 @@ impl<G: Game, C: Clock> Runner<G, C> {
             audio_state: None,
             #[cfg(not(target_arch = "wasm32"))]
             audio_report: Report::default(),
+            #[cfg(feature = "debug-view")]
+            debug_shown: false,
         }
+    }
+
+    /// Whether the debug overlay is shown: F3 flips it (`DECISIONS.md`, 2026-11-17, "Track A:
+    /// the host catches F3"), and the window host hands it to the renderer each frame.
+    #[cfg(feature = "debug-view")]
+    pub fn debug_shown(&self) -> bool {
+        self.debug_shown
     }
 
     pub fn game(&self) -> &G {
@@ -129,7 +141,23 @@ impl<G: Game, C: Clock> Runner<G, C> {
 
     /// One input event: the game passes it to the action map, through its on-screen controls
     /// if it has any ([`Game::input`]).
+    /// With `debug-view`, F3 is the host's: a press (not a repeat) flips the debug overlay, and
+    /// the game hears none of F3's presses, repeats or releases.
     pub fn handle(&mut self, event: InputEvent) {
+        #[cfg(feature = "debug-view")]
+        match event {
+            InputEvent::KeyDown {
+                key: engine_platform::input::Key::F3,
+                repeat,
+            } => {
+                self.debug_shown ^= !repeat;
+                return;
+            }
+            InputEvent::KeyUp {
+                key: engine_platform::input::Key::F3,
+            } => return,
+            _ => {}
+        }
         self.game.input(event, &mut self.map);
     }
 

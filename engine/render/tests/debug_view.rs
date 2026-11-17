@@ -278,3 +278,30 @@ fn a_frame_with_no_debug_shapes_draws_no_overlay() {
     assert!(after != shown, "the overlay went away");
     assert!(after == never, "as if it had never been set");
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn hidden_the_overlay_draws_nothing_and_shown_again_it_returns() {
+    use engine_render::gpu::{Target, read_rgba};
+    use engine_render::renderer::Renderer;
+    use engine_testkit::pixels::{Rasterizer, block_on, gpu};
+
+    let gpu = gpu(Rasterizer::Warp).unwrap();
+    let mut renderer = Renderer::with_samples(&gpu, 1).unwrap();
+    renderer.set_hdr(&gpu, false).unwrap();
+    let clear = Color::srgb8(30, 30, 40, 255);
+    let render = |renderer: &mut Renderer, scene: &Scene| {
+        let target = Target::new(&gpu, (96, 64));
+        renderer.render(&gpu, &scene.frame(1.0, VIEWPORT), VIEWPORT, &target, clear);
+        block_on(read_rgba(&gpu, &target)).unwrap()
+    };
+    let never = render(&mut renderer, &Scene::default());
+    let mut scene = Scene::default();
+    scene.set_debug(vec![solid(-20.0, -10.0, 40.0, 20.0)]);
+    let shown = render(&mut renderer, &scene);
+    assert!(shown != never, "shown by default");
+    renderer.set_debug_shown(false);
+    assert!(render(&mut renderer, &scene) == never, "hidden");
+    renderer.set_debug_shown(true);
+    assert!(render(&mut renderer, &scene) == shown, "shown again");
+}

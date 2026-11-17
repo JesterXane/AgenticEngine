@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# F3 shows and hides the debug overlay (track A; `DECISIONS.md`, 2026-11-17, "Track A: the host
+# catches F3"); off by default, so release builds never carry it.
+debug-view = ["engine-render/debug-view"]
+
 [dependencies]
 engine-core = { path = "../core" }
 # Threaded web builds start the ECS's workers from script (`DECISIONS.md`, "ECS on the web, step 8").

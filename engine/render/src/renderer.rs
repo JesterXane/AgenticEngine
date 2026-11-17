@@ -6821,6 +6821,9 @@ pub struct Renderer {
     /// Whether a frame is being drawn, and how many pipelines frames have had to make.
     in_frame: bool,
     frame_pipelines: usize,
+    /// Whether frames' debug overlay shapes are drawn (track A); shown until set otherwise.
+    #[cfg(feature = "debug-view")]
+    debug_shown: bool,
 }
 
 /// How many frames the overlay averages.
@@ -7430,6 +7433,8 @@ impl Renderer {
             compile_pending: false,
             in_frame: false,
             frame_pipelines: 0,
+            #[cfg(feature = "debug-view")]
+            debug_shown: true,
         };
         for kind in ITEM_KINDS {
             renderer.pipeline(gpu, kind, TARGET_FORMAT, samples);
@@ -10048,6 +10053,14 @@ impl Renderer {
         self.overlay_margin = margin;
     }
 
+    /// Whether frames' debug overlay shapes are drawn (track A; [`crate::debug`]): shown until
+    /// set otherwise; the window host sets it from F3 every frame. Hidden, frames draw as if
+    /// they had no shapes.
+    #[cfg(feature = "debug-view")]
+    pub fn set_debug_shown(&mut self, shown: bool) {
+        self.debug_shown = shown;
+    }
+
     /// Shows or hides the timing overlay. Its font must be a baked MSDF font.
     pub fn set_overlay(&mut self, overlay: Option<Overlay>) -> Result<(), String> {
         if let Some(o) = &overlay
@@ -10330,7 +10343,10 @@ impl Renderer {
         }
         // The debug overlay's white texel, loaded the first time a frame needs it.
         #[cfg(feature = "debug-view")]
-        if !frame.debug.is_empty() && !self.regions.contains_key(&crate::debug::DEBUG_TEXTURE) {
+        if self.debug_shown
+            && !frame.debug.is_empty()
+            && !self.regions.contains_key(&crate::debug::DEBUG_TEXTURE)
+        {
             let mut white = AtlasBuilder::new(0);
             let image = crate::image::Image::new((3, 3), vec![255; 36]).expect("a 3×3 image");
             white.add(crate::debug::DEBUG_TEXTURE, image);
@@ -10569,7 +10585,10 @@ impl Renderer {
             };
             // The debug overlay (track A, `crate::debug`) draws before the screen pass, in its run.
             #[cfg(feature = "debug-view")]
-            let debug = crate::debug::screen_pass(&frame.debug, frame.world.view, viewport);
+            let shapes: &[crate::debug::DebugShape] =
+                if self.debug_shown { &frame.debug } else { &[] };
+            #[cfg(feature = "debug-view")]
+            let debug = crate::debug::screen_pass(shapes, frame.world.view, viewport);
             let mut screen: Vec<&PassFrame> = Vec::with_capacity(2);
             #[cfg(feature = "debug-view")]
             screen.push(&debug);
