@@ -102,7 +102,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "03-seen-through-a-doorway",
-        caption: "Eighteen game seconds later Simon, in the hat, has come in from the green through the inn's open doorway, the gap in the wall, and stands just inside it, behind the traveller. He has come to warm up at the hearth, out of view at the top of the room.",
+        caption: "Eighteen game seconds later Simon, in the hat, has come in from the green through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller, still facing the way he came. He has come to warm up at the hearth, out of view at the top of the room.",
         parts: &[Part {
             acts: &[],
             steps: 138,
