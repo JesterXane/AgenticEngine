@@ -43,8 +43,11 @@ pub use hurt::{
 pub use projectile::{Projectile, ProjectileHit, ProjectileKind};
 pub use slope::{GroundLine, SlopeTile, walkable};
 pub use solids::{HeightSpan, SolidBox, SolidHandle, SolidId, SolidRef, Solids, TileMap};
-pub use trigger::{Circle, ConvexPolygon, TriggerShape};
 pub use spread::{Spread, aim_axes};
 pub use sweep::{Box3, sweep_box, sweep_sphere};
 pub use trajectory::Trajectory;
+pub use trigger::{
+    Circle, ConvexPolygon, Trigger, TriggerActor, TriggerEvent, TriggerHandle, TriggerId,
+    TriggerPhase, TriggerShape, Triggers,
+};
 pub use wind::{Wind, WindSettings};

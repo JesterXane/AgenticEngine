@@ -91,6 +91,17 @@ Decided Nov 17 (`DECISIONS.md`, "Track B4a, trigger shapes"; boxes, circles and 
 
 Tests: `tests/trigger_shapes.rs` (a box sharing area, touching and a point inside and on its edge; a circle reached by a box's nearest point, touching its rim, corners at 98 and 128 squared, a box around it, points inside and on the rim; a radius of 0 and a negative one; a triangle in both windings against boxes inside, across, touching at a corner and along a side, far off and around it, and points inside and on a side; too few corners, corners in a line, a chevron and a one-stroke star rejected, corners in a line along a side allowed; each shape's bounds; coordinates near `i32::MAX` without overflow).
 
+## The trigger set (track B4b, `trigger`)
+
+Decided Nov 17 (`DECISIONS.md`, "Track B4b, the trigger set"): room exits, lost pages, tutorial spots and the boss's start report who comes and goes.
+
+- **`Triggers`:** `add(Trigger { shape, mask }) -> TriggerHandle` in the lowest free slot (or a new one); `remove`, `set_enabled` and `set_shape` (moving it) take the handle. Handles are generational like `SolidHandle`: a removed trigger's handle is stale, an error (a panic in debug builds, nothing done in release). `is_live`, `is_enabled`, `get(handle)` and `live()` (the live, enabled triggers by slot). `TriggerId` is the slot, as events name it.
+- **`step(&[TriggerActor])`:** the game gives this step's actors, each a `u64` key, a box and its layers. An actor is inside a live, enabled trigger when its layer meets the trigger's `mask` and its box shares area with the shape (`TriggerShape::overlaps`). The events: **enter** on the first step inside, **stay** on each step after, **exit** on the first step outside; also an exit for everyone inside a trigger that was removed or disabled since the last step, and for an actor no longer given. Every enter is matched by an exit.
+- **Order:** sorted by trigger, then actor key, then exit before enter before stay, so a reused slot's old trigger exits before its new one enters, and the actors' order doesn't matter.
+- **The builder's own (not asked):** generational handles and lowest-slot reuse as for solid boxes; exits owed by a removed or disabled trigger kept until the next step; a key given twice in one step a panic; every trigger tested against every actor (no grid: a room holds a handful of each; one can be added when measured).
+
+Tests: `tests/triggers.rs` (enter, stay and exit, touching the far edge outside; masks against layers; the sorted order whatever the actors' order; exits on removing, disabling and moving, once; a reused slot's exit before its enter; an actor no longer given exiting; a disabled trigger seeing no one; a stale handle and a key given twice as errors; 3,000 random steps of adds, removes, toggles and actors, every enter matched by an exit and every stay entered).
+
 ## M9: projectiles and hit tests
 
 Track G, M9. Design questions and sources: `docs/design/g-projectiles-perception.md` (X-Q1, X-Q2, M9-Q1 to Q12).

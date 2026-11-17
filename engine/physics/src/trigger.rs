@@ -1,7 +1,9 @@
-//! Trigger shapes (track B4a; `DECISIONS.md`, 2026-11-17, "Track B4a, trigger shapes"): boxes,
-//! circles and convex polygons in whole world units, tested exactly (in i128) against actors'
-//! boxes. A box is inside a shape only where they share area, as solids' boxes overlap: touching an
-//! edge or a circle's rim doesn't count, and a box of no size counts only strictly inside.
+//! Triggers. Their shapes (track B4a; `DECISIONS.md`, 2026-11-17, "Track B4a, trigger shapes"):
+//! boxes, circles and convex polygons in whole world units, tested exactly (in i128) against
+//! actors' boxes. A box is inside a shape only where they share area, as solids' boxes overlap:
+//! touching an edge or a circle's rim doesn't count, and a box of no size counts only strictly
+//! inside. The set of them (track B4b, "Track B4b, the trigger set"): [`Triggers`], reporting
+//! actors entering, staying in and leaving each trigger.
 
 use engine_core::vec::IVec2;
 
@@ -175,5 +177,233 @@ impl TriggerShape {
                 clamped_box((x0, y0), (x1, y1))
             }
         }
+    }
+}
+
+/// A trigger's slot: its index in the set, reused once it is removed (see [`TriggerHandle`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TriggerId(pub u32);
+
+/// A trigger's handle (track B4b): its slot and the slot's generation. Once the trigger is
+/// removed the handle is stale, and using it is an error: a panic in debug builds, ignored in
+/// release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TriggerHandle {
+    id: TriggerId,
+    generation: u32,
+}
+
+impl TriggerHandle {
+    /// The trigger's slot, as events name it.
+    pub fn id(self) -> TriggerId {
+        self.id
+    }
+}
+
+/// A trigger: its area, and the actor layers it reports (an actor is seen when its layer meets
+/// `mask`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trigger {
+    pub shape: TriggerShape,
+    pub mask: u32,
+}
+
+/// An actor as a step gives it: the game's key for it, its box and its layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriggerActor {
+    pub key: u64,
+    pub aabb: Aabb,
+    pub layer: u32,
+}
+
+/// What happened between a trigger and an actor this step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TriggerPhase {
+    /// It was inside and is no longer (or the trigger was removed, disabled or moved away, or
+    /// the actor was not given).
+    Exit,
+    /// It came inside this step.
+    Enter,
+    /// It was inside and still is.
+    Stay,
+}
+
+/// One trigger's news about one actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriggerEvent {
+    pub trigger: TriggerId,
+    pub actor: u64,
+    pub phase: TriggerPhase,
+}
+
+#[derive(Clone, Debug)]
+struct TriggerSlot {
+    trigger: Trigger,
+    generation: u32,
+    live: bool,
+    enabled: bool,
+}
+
+/// The triggers of a level (track B4b; `DECISIONS.md`, 2026-11-17, "Track B4b, the trigger set"):
+/// each step, [`Triggers::step`] takes the game's actors and reports who entered, stayed in and
+/// left each trigger, every enter matched by an exit.
+#[derive(Clone, Debug, Default)]
+pub struct Triggers {
+    slots: Vec<TriggerSlot>,
+    /// Who was inside which trigger after the last step.
+    inside: std::collections::BTreeSet<(TriggerId, u64)>,
+    /// Exits owed by triggers removed or disabled since the last step.
+    owed: Vec<(TriggerId, u64)>,
+}
+
+impl Triggers {
+    pub fn new() -> Self {
+        Triggers::default()
+    }
+
+    /// Whether `handle` names a live trigger; an error otherwise (a panic in debug builds).
+    fn check(&self, handle: TriggerHandle) -> bool {
+        let ok = self.is_live(handle);
+        debug_assert!(ok, "a stale trigger handle: {handle:?}");
+        ok
+    }
+
+    /// Moves everyone inside trigger `id` to the exits owed at the next step.
+    fn owe_exits(&mut self, id: TriggerId) {
+        let gone: Vec<(TriggerId, u64)> = self
+            .inside
+            .range((id, 0)..=(id, u64::MAX))
+            .copied()
+            .collect();
+        for pair in gone {
+            self.inside.remove(&pair);
+            self.owed.push(pair);
+        }
+    }
+
+    /// Adds `trigger`, enabled, in the lowest free slot (or a new one), and gives its handle.
+    pub fn add(&mut self, trigger: Trigger) -> TriggerHandle {
+        let i = match self.slots.iter().position(|s| !s.live) {
+            Some(i) => {
+                let slot = &mut self.slots[i];
+                slot.trigger = trigger;
+                slot.generation = slot.generation.wrapping_add(1);
+                slot.live = true;
+                slot.enabled = true;
+                i
+            }
+            None => {
+                self.slots.push(TriggerSlot {
+                    trigger,
+                    generation: 0,
+                    live: true,
+                    enabled: true,
+                });
+                self.slots.len() - 1
+            }
+        };
+        TriggerHandle {
+            id: TriggerId(i as u32),
+            generation: self.slots[i].generation,
+        }
+    }
+
+    /// Removes a trigger: everyone inside it exits at the next step, and its slot is free.
+    pub fn remove(&mut self, handle: TriggerHandle) {
+        if !self.check(handle) {
+            return;
+        }
+        self.owe_exits(handle.id);
+        self.slots[handle.id.0 as usize].live = false;
+    }
+
+    /// Turns a trigger on or off: off, everyone inside exits at the next step and no one enters.
+    pub fn set_enabled(&mut self, handle: TriggerHandle, enabled: bool) {
+        if !self.check(handle) {
+            return;
+        }
+        if !enabled {
+            self.owe_exits(handle.id);
+        }
+        self.slots[handle.id.0 as usize].enabled = enabled;
+    }
+
+    /// Gives a trigger a new area (moving it); who is inside is found again at the next step.
+    pub fn set_shape(&mut self, handle: TriggerHandle, shape: TriggerShape) {
+        if self.check(handle) {
+            self.slots[handle.id.0 as usize].trigger.shape = shape;
+        }
+    }
+
+    /// Whether `handle` names a trigger that hasn't been removed.
+    pub fn is_live(&self, handle: TriggerHandle) -> bool {
+        self.slots
+            .get(handle.id.0 as usize)
+            .is_some_and(|s| s.live && s.generation == handle.generation)
+    }
+
+    /// Whether `handle` names a live, enabled trigger.
+    pub fn is_enabled(&self, handle: TriggerHandle) -> bool {
+        self.is_live(handle) && self.slots[handle.id.0 as usize].enabled
+    }
+
+    /// The trigger `handle` names, if it is live.
+    pub fn get(&self, handle: TriggerHandle) -> Option<&Trigger> {
+        self.is_live(handle)
+            .then(|| &self.slots[handle.id.0 as usize].trigger)
+    }
+
+    /// The live, enabled triggers, by slot.
+    pub fn live(&self) -> impl Iterator<Item = (TriggerId, &Trigger)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.live && s.enabled)
+            .map(|(i, s)| (TriggerId(i as u32), &s.trigger))
+    }
+
+    /// One step: who of `actors` is inside each live, enabled trigger (its mask meeting the
+    /// actor's layer, the actor's box sharing area with its shape), as events sorted by trigger,
+    /// then actor key, then exit before enter before stay. Panics if a key is given twice.
+    pub fn step(&mut self, actors: &[TriggerActor]) -> Vec<TriggerEvent> {
+        let mut keys: Vec<u64> = actors.iter().map(|a| a.key).collect();
+        keys.sort_unstable();
+        if let Some(w) = keys.windows(2).find(|w| w[0] == w[1]) {
+            panic!("actor key {} was given twice in one step", w[0]);
+        }
+        let mut now = std::collections::BTreeSet::new();
+        for (id, trigger) in self.live() {
+            for actor in actors {
+                if actor.layer & trigger.mask != 0 && trigger.shape.overlaps(&actor.aabb) {
+                    now.insert((id, actor.key));
+                }
+            }
+        }
+        let event = |(trigger, actor): (TriggerId, u64), phase| TriggerEvent {
+            trigger,
+            actor,
+            phase,
+        };
+        let mut events: Vec<TriggerEvent> = self
+            .owed
+            .drain(..)
+            .map(|pair| event(pair, TriggerPhase::Exit))
+            .collect();
+        events.extend(
+            self.inside
+                .difference(&now)
+                .map(|&pair| event(pair, TriggerPhase::Exit)),
+        );
+        events.extend(now.iter().map(|&pair| {
+            let phase = if self.inside.contains(&pair) {
+                TriggerPhase::Stay
+            } else {
+                TriggerPhase::Enter
+            };
+            event(pair, phase)
+        }));
+        events.sort_by_key(|e| (e.trigger, e.actor, e.phase));
+        self.inside = now;
+        events
     }
 }
