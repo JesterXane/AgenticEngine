@@ -156,16 +156,28 @@ fn oklab([r, g, b]: [u8; 3]) -> Oklab {
 /// squares of `CROP_CELL` pixels from `corner`: each square's most common nearest colour (the
 /// first of equals).
 pub fn reduce(master: &Image, corner: (u32, u32), palette: &Palette) -> Vec<usize> {
+    reduce_squares(master, corner, CROP_CELL, TILE, palette)
+}
+
+/// `side` pixels square row by row, each a palette colour: the most common nearest colour (the
+/// first of equals) of each of the master's squares of `cell` pixels from `corner`.
+fn reduce_squares(
+    master: &Image,
+    corner: (u32, u32),
+    cell: u32,
+    side: u32,
+    palette: &Palette,
+) -> Vec<usize> {
     let (width, _) = master.size();
     let rgba = master.rgba();
-    let mut tile = Vec::with_capacity((TILE * TILE) as usize);
+    let mut tile = Vec::with_capacity((side * side) as usize);
     let mut counts = vec![0u32; palette.len()];
-    for cy in 0..TILE {
-        for cx in 0..TILE {
+    for cy in 0..side {
+        for cx in 0..side {
             counts.iter_mut().for_each(|count| *count = 0);
-            for y in 0..CROP_CELL {
-                for x in 0..CROP_CELL {
-                    let (px, py) = (corner.0 + cx * CROP_CELL + x, corner.1 + cy * CROP_CELL + y);
+            for y in 0..cell {
+                for x in 0..cell {
+                    let (px, py) = (corner.0 + cx * cell + x, corner.1 + cy * cell + y);
                     let at = ((py * width + px) * 4) as usize;
                     counts[palette.nearest([rgba[at], rgba[at + 1], rgba[at + 2]])] += 1;
                 }
@@ -267,26 +279,43 @@ pub const ROOF_RIM: u32 = 2;
 /// roof as wide as it is tall (the width and the square's way mine).
 pub const ROOF_RIDGE: u32 = 2;
 
-/// A roof material's sheet: its keep's [`VARIANTS`] tiles side by side, cut where a ground's are.
+/// Master pixels a roof's pixel: twice the grounds' detail, so a 1,024-pixel keep makes a square
+/// a house's or stall's roof is cut from whole (decided Nov 17, "Cut each roof whole").
+pub const ROOF_CROP_CELL: u32 = 8;
+
+/// A roof sheet's side, in pixels: the whole keep reduced.
+pub const ROOF_SIDE: u32 = 128;
+
+/// A roof material's sheet: its whole keep reduced to a [`ROOF_SIDE`] square, each
+/// [`ROOF_CROP_CELL`] square of the keep its most common nearest colour.
 pub fn roof_sheet(master: &Image, palette: &Palette) -> Image {
-    let width = TILE * VARIANTS;
-    let mut rgba = vec![0u8; (width * TILE * 4) as usize];
-    for (variant, corner) in VARIANT_CORNERS.iter().enumerate() {
-        let tile = reduce(master, *corner, palette);
-        for y in 0..TILE {
-            for x in 0..TILE {
-                let [r, g, b] = palette.rgb(tile[(y * TILE + x) as usize]);
-                let at = ((y * width + variant as u32 * TILE + x) * 4) as usize;
-                rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
-            }
-        }
-    }
-    Image::new((width, TILE), rgba).expect("the sheet's size matches its pixels")
+    let square = reduce_squares(master, (0, 0), ROOF_CROP_CELL, ROOF_SIDE, palette);
+    let rgba = square
+        .iter()
+        .flat_map(|colour| {
+            let [r, g, b] = palette.rgb(*colour);
+            [r, g, b, 255]
+        })
+        .collect();
+    Image::new((ROOF_SIDE, ROOF_SIDE), rgba).expect("the sheet's size matches its pixels")
 }
 
-/// A building's roof picture, `size` cells from `at`: each cell its material's tile of the variant
-/// its place picks ([`engine_render::tiles::variant`]), a [`ROOF_RIM`] round it a shade darker
-/// and a [`ROOF_RIDGE`] through its middle along its length two shades darker.
+/// Where along a sheet a roof's pixel `i` comes from: the sheet repeated mirrored, which joins
+/// without a seam.
+fn mirrored(i: u32) -> u32 {
+    let p = i % (2 * ROOF_SIDE);
+    if p < ROOF_SIDE {
+        p
+    } else {
+        2 * ROOF_SIDE - 1 - p
+    }
+}
+
+/// A building's roof picture, `size` cells from `at`: cut whole from its material's sheet, the
+/// sheet repeated mirrored, starting in the mirroring the building's place picks
+/// ([`engine_render::tiles::variant`] of four: across, down, both or neither), so a house's or
+/// stall's has no seam and no mirror line. Over that, a [`ROOF_RIM`] round it a shade darker and
+/// a [`ROOF_RIDGE`] through its middle along its length two shades darker.
 pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32, u32)) -> Image {
     let (sheet_width, _) = sheet.size();
     let colours: Vec<usize> = sheet
@@ -294,6 +323,8 @@ pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32
         .chunks(4)
         .map(|pixel| palette.nearest([pixel[0], pixel[1], pixel[2]]))
         .collect();
+    let start = engine_render::tiles::variant(at.0, at.1, 4);
+    let (from_x, from_y) = ((start & 1) * ROOF_SIDE, (start >> 1) * ROOF_SIDE);
     let (width, height) = (size.0 * TILE, size.1 * TILE);
     let across = size.0 >= size.1;
     let in_ridge = |along: u32, length: u32| {
@@ -302,8 +333,8 @@ pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {
-            let variant = engine_render::tiles::variant(at.0 + x / TILE, at.1 + y / TILE, VARIANTS);
-            let colour = colours[(y % TILE * sheet_width + variant * TILE + x % TILE) as usize];
+            let colour =
+                colours[(mirrored(from_y + y) * sheet_width + mirrored(from_x + x)) as usize];
             let rim =
                 x < ROOF_RIM || y < ROOF_RIM || x >= width - ROOF_RIM || y >= height - ROOF_RIM;
             let ridge = if across {

@@ -2784,6 +2784,8 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/tile_art.rs` 2 more: a roof is its tiles with a darker rim and ridge (across a wide roof, down a tall one; every pixel a palette colour), and the committed roof sheets are made from the keeps. `tests/map_view.rs` 1 more: each building's roof is its own picture, its footprint's size, in its material (four shingle roofs, two canvas, the rest thatch).
 
+**Changed** Nov 17 (`DECISIONS.md`, "the roofs' seams": "Cut each roof whole"). The cell-by-cell variants left a seam at each cell edge, so a roof is now cut whole: a material's sheet is its whole keep reduced to a 128-pixel square, 8 master pixels to one (`tile_art::ROOF_CROP_CELL`, `ROOF_SIDE`), and a building's picture is that square repeated mirrored, starting in the one of its four mirrorings the building's place picks. A house's or stall's roof (128 by 96 pixels) has no seam and no mirror line; a big building's crosses a mirror line, which joins without a seam. The rim and ridge are as before. **Tests:** `tests/tile_art.rs`'s roof test now checks every pixel of eight houses' roofs, a big building's and a tall one against the mirrored sheet, the rim and the ridge, and that all four mirrorings are picked (it failed to build before the code).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
