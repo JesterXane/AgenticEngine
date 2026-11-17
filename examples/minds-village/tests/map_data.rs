@@ -235,9 +235,12 @@ fn the_map_village_breaks_off_and_counts_a_walks_tiles() {
     assert_eq!(breaking_off.at_most, Some(1.1));
     // The weight per tile: 0.005 (decided Nov 17, "0.005 a tile").
     assert_eq!(decisions.travel_per_tile, 0.005);
+    // A journey keeps to where it is going (decided Nov 17, "A setting, on for the map").
+    assert!(decisions.keep_to_destination);
     let plan = Loaded::parse(&documents()).unwrap().decisions;
     assert!(plan.breaking_off.is_none());
     assert_eq!(plan.travel_per_tile, 0.0);
+    assert!(!plan.keep_to_destination);
 }
 
 /// Every act begun on another villager holds them to hear it (Nov 15, "The other stays to hear

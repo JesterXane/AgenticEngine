@@ -107,6 +107,7 @@ fn settings() -> DecisionSettings {
         joining_leaving: None,
         breaking_off: None,
         travel_per_tile: 0.0,
+        keep_to_destination: false,
     }
 }
 
@@ -475,6 +476,7 @@ fn on_a_map_a_trip_costs_its_links_and_its_walk() {
     let mind = Mind::new().knowing(&[1, 2, 3]);
     let walking = DecisionSettings {
         travel_per_tile: 0.01,
+        keep_to_destination: false,
         ..settings()
     };
     // Twenty tiles to the lane, forty to the market, sixty to the field.

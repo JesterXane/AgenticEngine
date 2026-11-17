@@ -2704,6 +2704,16 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Tests:** `tests/doors.rs` 1 more (8), seen failing first: with the door spawned, a walker gets into the cottage through it and one inside gets out to the yard. All engine-minds (852), engine-minds-harness and minds-village tests pass; no golden moved.
 
+## A journey keeps to where it is going (`decisions`, `intent`; a setting)
+
+**Decided** Nov 17 (`DECISIONS.md`: "Keep to the destination"; "A setting, on for the map"). It lifts, where a game says so, the known limit above that "an NPC walking a route decides afresh at each region".
+
+- **`keep_to_destination`** in the decisions document, true or false, false if left out (`DecisionSettings::keep_to_destination`). The map village's document says true; the plan village's says nothing, and plays as before.
+- **How:** `act`, ending a stage of a journey done short of its destination, notes where it is still bound for on the `Intent` (always; `act` needs nothing more). `decide`, with the setting on, starts the next stage of the cheapest way there for a mind that is bound somewhere, isn't weighing what it does and isn't held, choosing nothing. With no way there, or with the setting off, it chooses afresh. Anything begun clears the note. Breaking off still weighs each stage.
+- **Measured** in the map village (Nov 17, a game hour at speed 8, release, seeds 1 to 3, with doors no longer blocking): talk 376 to 438, work 75 to 87, quarrels 5 to 9, warmth 0.38 to 0.42, indoors 4%.
+
+**Tests:** `tests/journeys.rs` (new, 5): a stage done short of the destination going on to it from now, for its link's time, though going home is what it would choose afresh; at the destination choosing afresh; a failed stage ending the journey; without the setting choosing afresh at each place; and the key read, left out and refused when not true or false. The first failed before the code (it chose home on the lane). Sixteen test files' hand-built settings say `keep_to_destination: false`. `minds-village` `tests/map_data.rs`: the map village keeps to its destination and the plan village doesn't (seen failing before the data).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

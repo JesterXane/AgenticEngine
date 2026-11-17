@@ -97,6 +97,7 @@ fn settings(breaking_off: Option<BreakingOff>) -> DecisionSettings {
         joining_leaving: None,
         breaking_off,
         travel_per_tile: 0.0,
+        keep_to_destination: false,
     }
 }
 

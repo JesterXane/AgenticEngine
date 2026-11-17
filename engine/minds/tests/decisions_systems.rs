@@ -111,6 +111,7 @@ fn settings() -> DecisionSettings {
         joining_leaving: None,
         breaking_off: None,
         travel_per_tile: 0.0,
+        keep_to_destination: false,
     }
 }
 
@@ -678,6 +679,7 @@ fn an_npcs_settings_are_the_documents_times_its_traits_multipliers() {
         joining_leaving: None,
         breaking_off: None,
         travel_per_tile: 0.0,
+        keep_to_destination: false,
     };
     assert_eq!(document.tempered(None), document);
     let own = document.tempered(Some(&temperament(&[

@@ -83,6 +83,7 @@ fn settings() -> DecisionSettings {
         joining_leaving: None,
         breaking_off: None,
         travel_per_tile: 0.0,
+        keep_to_destination: false,
     }
 }
 

@@ -461,6 +461,7 @@ fn acting_settles_drives_at_the_npcs_pace() {
         joining_leaving: None,
         breaking_off: None,
         travel_per_tile: 0.0,
+        keep_to_destination: false,
     });
     world.insert_resource(Entropy::new(FixedEntropy::new(3), EntropySettings::default()).unwrap());
     let mut schedule = Schedule::new();

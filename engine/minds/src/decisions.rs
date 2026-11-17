@@ -80,6 +80,11 @@ pub struct DecisionSettings {
     /// 15, `DECISIONS.md`, "what a trip costs on a map"). 0 or more; 0 if the document leaves it
     /// out.
     pub travel_per_tile: f32,
+    /// Whether a journey keeps to where it is going: a stage done short of the destination starts
+    /// the next toward it, choosing nothing; without it a mind chooses afresh at each place it
+    /// reaches (decided Nov 17, "Keep to the destination" and "A setting, on for the map").
+    /// False if the document leaves it out.
+    pub keep_to_destination: bool,
 }
 
 impl DecisionSettings {
@@ -138,11 +143,13 @@ impl DecisionSettings {
         let mut joining_leaving = None;
         let mut breaking_off = None;
         let mut travel_per_tile = 0.0;
+        let mut keep_to_destination = false;
         if let Some(Json::Object(members)) = report.document(text) {
             let mut known = KEYS.to_vec();
             known.push("joining_leaving");
             known.push("breaking_off");
             known.push("travel_per_tile");
+            known.push("keep_to_destination");
             report.keys("", &members, &known);
             if member(&members, "travel_per_tile").is_some() {
                 travel_per_tile = read_number(
@@ -153,6 +160,14 @@ impl DecisionSettings {
                     "a number, 0 or more",
                 )
                 .unwrap_or(0.0) as f32;
+            }
+            match member(&members, "keep_to_destination") {
+                Some(Json::Bool(keep)) => keep_to_destination = *keep,
+                Some(value) => report.error(
+                    "keep_to_destination".to_owned(),
+                    format!("has to be true or false, and is {}", value.to_text()),
+                ),
+                None => {}
             }
             if let Some(value) = member(&members, "breaking_off") {
                 breaking_off = read_breaking_off(&mut report, value);
@@ -209,6 +224,7 @@ impl DecisionSettings {
             joining_leaving,
             breaking_off,
             travel_per_tile,
+            keep_to_destination,
         })
     }
 }

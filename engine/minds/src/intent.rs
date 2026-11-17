@@ -117,6 +117,9 @@ pub struct Intent {
     /// How many times it has weighed what it was doing, and how many of those it broke off.
     weighings: u32,
     broken_off: u32,
+    /// Where a journey whose stage is done is still bound for: [`decide`] starts the next stage
+    /// toward it, choosing nothing (decided Nov 17, "Keep to the destination").
+    bound_for: Option<RegionId>,
 }
 
 impl Component for Intent {}
@@ -131,6 +134,7 @@ impl Default for Intent {
             weighed_at: f64::NEG_INFINITY,
             weighings: 0,
             broken_off: 0,
+            bound_for: None,
         }
     }
 }
@@ -145,6 +149,7 @@ impl Intent {
             weighed_at: f64::NEG_INFINITY,
             weighings: 0,
             broken_off: 0,
+            bound_for: None,
         }
     }
 
@@ -185,6 +190,7 @@ impl Intent {
     fn start(&mut self, doing: Doing) {
         self.doing = doing;
         self.outcome = None;
+        self.bound_for = None;
     }
 
     /// Puts off the start of what it is doing by `seconds`, so that time doesn't count toward
@@ -297,6 +303,31 @@ pub fn decide(
             };
             let (drives, mut moods, traits, temperament) = feelings;
             let (relationships, places, known, episodes, beliefs) = others;
+            // On its way somewhere, a stage done short of it: it goes on by the next stage of
+            // the cheapest way there, choosing nothing (decided Nov 17, "Keep to the
+            // destination"), where the decisions document says so. Not while held; with no way
+            // there, it chooses afresh.
+            if let Some(to) = intent.bound_for.take()
+                && settings.keep_to_destination
+                && !weighing
+                && !intent.held
+            {
+                let here = whereabouts.0;
+                if to != here
+                    && let Some(way) = crate::routes::route(
+                        &geography,
+                        places,
+                        surroundings.time,
+                        settings.fear_detour,
+                        here,
+                        to,
+                    )
+                {
+                    let choice = Choice::Go { to, next: way.next };
+                    intent.start(begun(choice, now, here, &geography, &settings));
+                    return;
+                }
+            }
             // How it takes someone in sight to be: as it believes, if it holds beliefs and has
             // one of them, and otherwise as they show. First impressions linger.
             let seen_as = |percept: &Percept| -> Option<Shown> {
@@ -693,9 +724,13 @@ pub fn act(
                     }
                 }
             }
-            Doing::Going { .. } => {
-                if intent.outcome.is_some() {
+            Doing::Going { to, next, .. } => {
+                if let Some(outcome) = intent.outcome {
                     intent.start(Doing::Undecided);
+                    // A stage done short of the destination: still bound there.
+                    if outcome == Outcome::Done && next != to {
+                        intent.bound_for = Some(to);
+                    }
                 }
             }
         },
