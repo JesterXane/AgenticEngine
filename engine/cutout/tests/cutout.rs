@@ -29,7 +29,7 @@ fn art(id: &str, crop: (u32, u32, u32, u32, u32)) -> PartArt {
     PartArt::new(
         id,
         png(32, 32, [90, 120, 60, 255]),
-        png(16, 16, [255; 4]),
+        png(64, 64, [255; 4]),
         log(&[(0, 0, 1, 1, 1), crop]),
     )
 }
@@ -316,4 +316,130 @@ fn a_smaller_picture_averages_colour_by_alpha() {
     .unwrap();
     assert_eq!(half.size(), (1, 1));
     assert_eq!(half.rgba(), [200, 0, 0, 128]);
+}
+
+const RAISED: &str = r#"format = 1
+id = "beast-head-raised"
+master = "masters/c/beast-head-raised-1.png"
+master_sha256 = "x"
+class = "c"
+
+[[part]]
+id = "head-raised"
+pivot = [20, 30]
+outline = [[0, 0], [1, 0], [1, 1]]
+"#;
+
+/// The beast with its raised head as another attachment of the head's slot.
+fn raised() -> Result<Rig, String> {
+    beast()?.with_alternate(
+        "head",
+        "raised",
+        RigFile::new(RAISED, vec![art("head-raised", (16, 20, 8, 12, 1))]),
+    )
+}
+
+#[test]
+fn a_swapped_part_from_another_rig_is_another_attachment_of_its_slot() {
+    // `DECISIONS.md`, 2026-11-16, "Track G, the engine's cut-out rig: the details", 3.
+    let rig = raised().unwrap();
+    let head = rig.slots().iter().position(|s| s.name == "head").unwrap();
+    assert_eq!(rig.slot("head"), head);
+    let skin = rig.skin();
+    let entry = skin
+        .entries
+        .iter()
+        .find(|e| e.name == "raised")
+        .expect("the raised head is in the skin");
+    assert_eq!(entry.slot, head);
+    let engine_render::scene::Visual::Sprite(s) = entry.visual else {
+        panic!("a sprite");
+    };
+    // Its texture follows the parts'; its own pivot sits on the head's bone.
+    assert_eq!(s.texture.0, 100 + 3);
+    assert_eq!(s.size, (8.0, 12.0));
+    assert_eq!(s.anchor, (0.5, 10.0 / 12.0));
+    assert_eq!(entry.local, engine_render::transform::Transform::IDENTITY);
+    // Its picture is built with the parts'.
+    let mut atlas = engine_render::atlas::AtlasBuilder::default();
+    rig.add_to(&mut atlas).unwrap();
+}
+
+#[test]
+fn a_swap_is_shown_at_once_by_a_call_or_a_slot_clip() {
+    use engine_core::slots::{SlotClip, SlotTrack, setup_slots};
+    let rig = raised().unwrap();
+    let slots = rig.slots();
+    let head = rig.slot("head");
+    let mut pose = setup_slots(&slots);
+    assert_eq!(pose.slots[head].attachment.as_deref(), Some("head"));
+    rig.show(&mut pose, "head", "raised").unwrap();
+    assert_eq!(pose.slots[head].attachment.as_deref(), Some("raised"));
+    rig.show(&mut pose, "head", "head").unwrap();
+    assert_eq!(pose.slots[head].attachment.as_deref(), Some("head"));
+    assert!(rig.show(&mut pose, "head", "lowered").is_err());
+    assert!(rig.show(&mut pose, "tail", "raised").is_err());
+    // A slot clip keys it like any attachment.
+    let clip = SlotClip {
+        tracks: vec![SlotTrack {
+            slot: head,
+            attachment: vec![(0.0, Some("head".into())), (0.5, Some("raised".into()))],
+            color: None,
+            alpha: None,
+        }],
+    };
+    clip.check(&slots).unwrap();
+    assert_eq!(
+        clip.pose_at(&slots, 0.4).slots[head].attachment.as_deref(),
+        Some("head")
+    );
+    assert_eq!(
+        clip.pose_at(&slots, 0.6).slots[head].attachment.as_deref(),
+        Some("raised")
+    );
+}
+
+#[test]
+fn a_swap_is_refused_where_it_cannot_be_drawn() {
+    let file = || RigFile::new(RAISED, vec![art("head-raised", (16, 20, 8, 12, 1))]);
+    // No such slot (a joint draws nothing).
+    assert!(
+        beast()
+            .unwrap()
+            .with_alternate("hip", "raised", file())
+            .is_err()
+    );
+    // A name the slot already has.
+    assert!(
+        beast()
+            .unwrap()
+            .with_alternate("head", "head", file())
+            .is_err()
+    );
+    assert!(
+        raised()
+            .unwrap()
+            .with_alternate("head", "raised", file())
+            .is_err()
+    );
+    // One part's art, from the file given.
+    assert!(
+        beast()
+            .unwrap()
+            .with_alternate("head", "raised", RigFile::new(RAISED, vec![]))
+            .is_err()
+    );
+    let two = RigFile::new(
+        RAISED,
+        vec![
+            art("head-raised", (16, 20, 8, 12, 1)),
+            art("head-raised", (16, 20, 8, 12, 1)),
+        ],
+    );
+    assert!(
+        beast()
+            .unwrap()
+            .with_alternate("head", "raised", two)
+            .is_err()
+    );
 }

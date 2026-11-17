@@ -23,7 +23,7 @@ use engine_agent::doc::{self, Item, Table};
 use engine_core::bone_clip::BoneTrack;
 use engine_core::ease::Ease;
 use engine_core::skeleton::{Bone, Skeleton};
-use engine_core::slots::Slot;
+use engine_core::slots::{Slot, SlotPose};
 use engine_core::timeline::{Key, Lerp, Track};
 use engine_render::atlas::AtlasBuilder;
 use engine_render::color::Color;
@@ -112,6 +112,15 @@ pub struct Part {
     pub key_ground: bool,
 }
 
+/// A part from another rig file drawn in a slot's place when the slot shows `name` (`DECISIONS.md`,
+/// 2026-11-16, "Track G, the engine's cut-out rig: the details", 3): a deer's raised tail for its
+/// resting one. Its own pivot sits on the slot's bone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alternate {
+    pub slot: String,
+    pub name: String,
+    pub part: Part,
+}
 /// A bone with no picture of its own: a joint between parts (a rig file's `[[joint]]`). Its id,
 /// its parent's, and its pivot (master pixels).
 #[derive(Clone, Debug, PartialEq)]
@@ -137,6 +146,8 @@ pub struct Rig {
     /// The scale its pictures are built at, of the master's (1 unless the game gives another,
     /// [`Rig::with_scale`]).
     pub scale: f64,
+    /// Parts from other rig files shown in place of a drawn part ([`Rig::with_alternate`]).
+    pub alternates: Vec<Alternate>,
     /// The bones in skeleton order: (id, parent, pivot).
     bones: Vec<BoneEntry>,
 }
@@ -174,24 +185,7 @@ impl Rig {
                 ids.push(part);
             }
             for art in &file.parts {
-                let Some(t) = listed
-                    .iter()
-                    .find(|t| text(t, "id").as_deref() == Some(art.id.as_str()))
-                else {
-                    return Err(format!("{id} has no part `{}` for its art", art.id));
-                };
-                let (crop, scale) =
-                    latest_cut(&art.log).map_err(|e| format!("{id}: part `{}`: {e}", art.id))?;
-                parts.push(Part {
-                    id: art.id.clone(),
-                    parent: text(t, "parent"),
-                    pivot: pivot(t).map_err(|e| format!("{id}: part `{}`: {e}", art.id))?,
-                    crop,
-                    scale,
-                    picture: art.picture.clone(),
-                    mask: art.mask.clone(),
-                    key_ground: art.key_ground,
-                });
+                parts.push(cut_part(&id, &listed, art)?);
             }
             for t in tables(&table, "joint") {
                 let joint = text(t, "id").ok_or_else(|| format!("{id}: a joint needs an `id`"))?;
@@ -211,6 +205,7 @@ impl Rig {
             joints,
             draw,
             scale: 1.0,
+            alternates: Vec::new(),
             bones: Vec::new(),
         };
         rig.bones = rig.order()?;
@@ -228,6 +223,68 @@ impl Rig {
             ));
         }
         Ok(Rig { scale, ..self })
+    }
+
+    /// The same rig with `file`'s one part (the one its art is given for) as attachment `name` of
+    /// drawn part `slot`'s slot, its texture after the parts' (and any alternates before it).
+    pub fn with_alternate(mut self, slot: &str, name: &str, file: RigFile) -> Result<Rig, String> {
+        if !self.draw.iter().any(|d| d == slot) {
+            return Err(format!("{} has no slot `{slot}` to swap", self.name));
+        }
+        if self.names(slot).any(|n| n == name) {
+            return Err(format!("{}: slot `{slot}` already has `{name}`", self.name));
+        }
+        let [art] = &file.parts[..] else {
+            return Err(format!(
+                "{}: the swap for slot `{slot}` needs one part's art, not {}",
+                self.name,
+                file.parts.len()
+            ));
+        };
+        let table = doc::parse(&file.source).map_err(|e| format!("{name}'s rig file: {e}"))?;
+        let id = text(&table, "id").unwrap_or_else(|| name.to_string());
+        let part = cut_part(&id, &tables(&table, "part"), art)?;
+        self.alternates.push(Alternate {
+            slot: slot.to_string(),
+            name: name.to_string(),
+            part,
+        });
+        Ok(self)
+    }
+
+    /// The attachment names slot `slot` has: its own part's id, then its alternates'.
+    fn names<'a>(&'a self, slot: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        std::iter::once(slot).chain(
+            self.alternates
+                .iter()
+                .filter(move |a| a.slot == slot)
+                .map(|a| a.name.as_str()),
+        )
+    }
+
+    /// The index of drawn part `id`'s slot.
+    pub fn slot(&self, id: &str) -> usize {
+        self.draw
+            .iter()
+            .position(|d| d == id)
+            .unwrap_or_else(|| panic!("{} has no slot `{id}`", self.name))
+    }
+
+    /// Shows attachment `name` in slot `slot` of `pose` at once: the slot's own part (its id) or
+    /// one of its alternates.
+    pub fn show(&self, pose: &mut SlotPose, slot: &str, name: &str) -> Result<(), String> {
+        let Some(i) = self.draw.iter().position(|d| d == slot) else {
+            return Err(format!("{} has no slot `{slot}`", self.name));
+        };
+        if !self.names(slot).any(|n| n == name) {
+            return Err(format!("{}: slot `{slot}` has no `{name}`", self.name));
+        }
+        let state = pose
+            .slots
+            .get_mut(i)
+            .ok_or_else(|| format!("{}: the pose has no slot {i}", self.name))?;
+        state.attachment = Some(name.to_string());
+        Ok(())
     }
 
     /// The same rig drawn in `draw` order, back to front: each part once (joints draw nothing).
@@ -356,35 +413,41 @@ impl Rig {
             .collect()
     }
 
-    /// Each drawn part's sprite, placed so its pivot is its bone's origin.
+    /// Each drawn part's sprite, placed so its pivot is its bone's origin, then each alternate's
+    /// in its slot, its own pivot on the slot's bone.
     pub fn skin(&self) -> Skin {
-        let entries = self
-            .draw
-            .iter()
-            .enumerate()
-            .map(|(slot, id)| {
-                let (i, p) = self.part(id);
-                SkinEntry {
-                    slot,
-                    name: id.clone(),
-                    visual: Visual::Sprite(sprite(
-                        p,
-                        TextureId(self.textures + i as u32),
-                        self.scale,
-                    )),
-                    local: Transform::IDENTITY,
-                }
-            })
-            .collect();
+        let parts = self.draw.iter().enumerate().map(|(slot, id)| {
+            let (i, p) = self.part(id);
+            SkinEntry {
+                slot,
+                name: id.clone(),
+                visual: Visual::Sprite(sprite(p, TextureId(self.textures + i as u32), self.scale)),
+                local: Transform::IDENTITY,
+            }
+        });
+        let alternates = self.alternates.iter().enumerate().map(|(i, a)| SkinEntry {
+            slot: self.slot(&a.slot),
+            name: a.name.clone(),
+            visual: Visual::Sprite(sprite(
+                &a.part,
+                TextureId(self.textures + (self.parts.len() + i) as u32),
+                self.scale,
+            )),
+            local: Transform::IDENTITY,
+        });
         Skin {
             name: self.name.clone(),
-            entries,
+            entries: parts.chain(alternates).collect(),
         }
     }
 
-    /// Adds the parts' pictures to `atlas`.
+    /// Adds the parts' pictures to `atlas`, then the alternates'.
     pub fn add_to(&self, atlas: &mut AtlasBuilder) -> Result<(), String> {
-        for (i, part) in self.parts.iter().enumerate() {
+        let all = self
+            .parts
+            .iter()
+            .chain(self.alternates.iter().map(|a| &a.part));
+        for (i, part) in all.enumerate() {
             atlas.add(
                 TextureId(self.textures + i as u32),
                 picture_at(part, self.scale)?,
@@ -460,6 +523,28 @@ pub fn track<T: Clone + Lerp>(keys: Vec<(f64, T)>) -> Option<Track<T>> {
     ))
 }
 
+/// Part `art.id` of rig file `file` (its `[[part]]` tables `listed`): its parent and pivot there,
+/// its latest cut's crop and scale, and its art.
+fn cut_part(file: &str, listed: &[&Table], art: &PartArt) -> Result<Part, String> {
+    let Some(t) = listed
+        .iter()
+        .find(|t| text(t, "id").as_deref() == Some(art.id.as_str()))
+    else {
+        return Err(format!("{file} has no part `{}` for its art", art.id));
+    };
+    let (crop, scale) =
+        latest_cut(&art.log).map_err(|e| format!("{file}: part `{}`: {e}", art.id))?;
+    Ok(Part {
+        id: art.id.clone(),
+        parent: text(t, "parent"),
+        pivot: pivot(t).map_err(|e| format!("{file}: part `{}`: {e}", art.id))?,
+        crop,
+        scale,
+        picture: art.picture.clone(),
+        mask: art.mask.clone(),
+        key_ground: art.key_ground,
+    })
+}
 /// A part's crop (x, y, width, height) and scale from the latest `cut` event in its log.
 fn latest_cut(log: &str) -> Result<(Crop, u32), String> {
     let table = doc::parse(log).map_err(|e| format!("its log: {e}"))?;
