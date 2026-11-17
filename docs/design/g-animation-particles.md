@@ -12,6 +12,8 @@ Labels: a fact about another engine, API or paper cites the page opened for it (
 
 ## M6 Animation, the rest (3c-A steps 2, 3, 4, 7; step 5b; step 6)
 
+**Cut-out rigs** built from M15's cut parts are in `engine-cutout` (Nov 16, `DECISIONS.md`, "Track G, the engine's cut-out rig: the details"): a rig read from its rig file and its parts' logs into an M6 skeleton, slots and skin; swapped parts as slot attachments; and a figure seen from several rigged views, with a clip blend and a view cross-fade. The spec is `docs/spec/agent.md`, "The cut-out rig".
+
 ### M6.6 What exists today
 
 | Area | What the code does | Where |
