@@ -4769,6 +4769,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "light-demo"
+version = "0.1.0"
+dependencies = [
+ "engine-ecs",
+ "engine-extract",
+ "engine-glue",
+ "engine-host",
+ "engine-render",
+ "engine-testkit",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
