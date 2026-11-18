@@ -363,7 +363,9 @@ impl Panel {
         }
         pts.push(path.goal);
         if halo {
-            self.line(&pts, 12.0, Color::linear(1.0, 1.0, 1.0, 0.4), 1);
+            // Raised by half its width, so it sits above the floor line, not over the ground.
+            let raised: Vec<(f64, f64)> = pts.iter().map(|&(x, y)| (x, y - 6.0)).collect();
+            self.line(&raised, 12.0, Color::linear(1.0, 1.0, 1.0, 0.4), 1);
         } else {
             let lifted: Vec<(f64, f64)> = pts.iter().map(|&(x, y)| (x, y - 3.0)).collect();
             self.line(&lifted, 3.0, Color::linear(1.0, 1.0, 1.0, 0.55), 4);
