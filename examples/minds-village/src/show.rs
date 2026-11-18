@@ -80,7 +80,7 @@ const NOTES_BAND: Rect = Rect {
     width: MAP.width + 20.0,
     height: VIEWPORT.1 - 994.0,
 };
-const NOTES_BAND_ALPHA: f32 = 0.7;
+const NOTES_BAND_ALPHA: f32 = 0.85;
 /// How far a top band reaches past its text, across and down (mine).
 const BAND_MARGIN: (f64, f64) = (10.0, 6.0);
 

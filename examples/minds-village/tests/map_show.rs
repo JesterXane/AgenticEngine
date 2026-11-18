@@ -152,8 +152,8 @@ fn the_notes_sit_on_a_dark_band() {
             "{view}: dark: {tint:?}"
         );
         assert!(
-            (0.5..1.0).contains(&tint.a),
-            "{view}: see-through: {}",
+            (0.85..1.0).contains(&tint.a),
+            "{view}: see-through, but dark enough for the notes over the inn's pale wall: {}",
             tint.a
         );
         if view == "map" {
