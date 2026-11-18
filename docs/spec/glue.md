@@ -464,6 +464,18 @@ Decided Nov 18 (`DECISIONS.md`, "Track O step 4, emissive props" and "how the gl
 
 Tests: `tests/glow.rs` (unlit art and its light on it; a still prop costing nothing and a moved one taking its light along; the glow level blending the art from self-lit to lit with its tint as painted, out at 0 lit like any sprite rather than black, brighter above 1, and scaling the light's colour, reach and alpha kept, below 0 as 0; the light query reading a prop's light and its glow; a hidden prop drawing and lighting nothing, and a gone one leaving the scene).
 
+## The combat kit (track H step 2, `src/combat.rs`)
+
+Decided Nov 18 (`DECISIONS.md`, "Track H step 2, the glue"): `engine-combat`'s rules (`docs/spec/combat.md`) as components and systems.
+
+- **`Combatant { at, shapes }`:** where a fighter stands this step and its posed shapes (`engine_combat::Posed`), filled by the game every step: from `CombatShapes::pose`, or its own code for code-posed figures. **`Health { vitals, moved }`:** a target's `Vitals`, and how far its push moved it along x this step. Neither is saved.
+- **`resolve_hits`** (after the game fills the `Combatant`s): clears `CombatEvents`, then tries every hitter-target pair once, hitters then targets by `Key`, never an entity on itself. A hitter's first hit shape, in its shapes' order, that meets a target's hurt shape (`meets`) lands through the target's `Vitals` (from the hitter's `at` x to the target's), and a target's safe time after damage stops later hits that step. Each landed hit is a **`CombatEvent { hitter, target, hit, outcome }`** in **`CombatEvents`**.
+- **`hit_stops`** (after `resolve_hits`): each landed hit's hit-stop, queued on the game's `ScaledClock`. **`step_health`**: by `ScaledDt`, every target's safe time and stun count down and `Health::moved` takes its push's move.
+- **The game** sets its own velocity from an event's `outcome.impulse` and moves by `Health::moved`.
+- **The builder's own (not asked):** `Health` wraps `Vitals` (a foreign type can't be a component); neither component is saved; each landed hit queues its own hit-stop, back to back; `hit_stops` is its own system so a game without a clock needn't add it.
+
+Tests: `tests/combat.rs` (a hit landing once with its first shape and its hit-stop queued; the safe time stopping the next hits, and events cleared each step; pairs in `Key` order, a target's safe time stopping a later hitter; a mask meeting only its layers, and no one hitting themselves; a stun's push recorded each step).
+
 ## Not built yet
 
 - Design step 15 (`docs/design/g-ecs-glue.md`, section 11): the `DECISIONS.md` row, the `ROADMAP.md` line and the demo document (Q9), which are the coordinating session's. Later, when the game first needs each: M6 rigs, M3 voices, engine-fx wrappers, and the rest of Q6 (draw order, sort root, the opaque mark, flash, rig nodes).

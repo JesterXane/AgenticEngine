@@ -14,6 +14,8 @@ debug-view = ["engine-render/debug-view"]
 [dependencies]
 engine-core = { path = "../core" }
 engine-behavior = { path = "../behavior" }
+# The combat kit's components and systems (track H step 2; `DECISIONS.md`, 2026-11-18).
+engine-combat = { path = "../combat" }
 engine-ecs = { path = "../ecs" }
 # Flipbook frames are shown through extraction's `Drawn` (Q1).
 engine-extract = { path = "../extract" }

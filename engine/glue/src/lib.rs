@@ -15,6 +15,7 @@ mod awareness;
 mod bodies;
 mod brains;
 mod clock;
+mod combat;
 #[cfg(feature = "debug-view")]
 mod debug;
 mod eye;
@@ -43,6 +44,9 @@ pub use awareness::{
 pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
 pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
+pub use combat::{
+    CombatEvent, CombatEvents, Combatant, Health, hit_stops, resolve_hits, step_health,
+};
 #[cfg(feature = "debug-view")]
 pub use debug::{debug_shapes, trigger_shapes};
 pub use eye::{

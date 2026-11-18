@@ -2964,6 +2964,7 @@ name = "engine-glue"
 version = "0.1.0"
 dependencies = [
  "engine-behavior",
+ "engine-combat",
  "engine-core",
  "engine-ecs",
  "engine-extract",
