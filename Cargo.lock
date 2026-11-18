@@ -2897,6 +2897,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-assets"
+version = "0.1.0"
+dependencies = [
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-audio"
 version = "0.1.0"
 dependencies = [
