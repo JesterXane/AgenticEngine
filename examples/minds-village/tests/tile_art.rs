@@ -175,11 +175,7 @@ fn the_committed_grass_sheet_is_made_from_the_keep() {
 #[test]
 fn the_water_sheet_holds_no_bank() {
     use minds_village::tile_art::{VARIANT_CORNERS, variant_corners};
-    let greens: [[u8; 3]; 3] = [
-        [0x6b, 0x78, 0x3d],
-        [0x9e, 0xa9, 0x5a],
-        [0xcd, 0xd7, 0x8c],
-    ];
+    let greens: [[u8; 3]; 3] = [[0x6b, 0x78, 0x3d], [0x9e, 0xa9, 0x5a], [0xcd, 0xd7, 0x8c]];
     let water = Image::decode_png(include_bytes!("../assets/tiles/water.png")).unwrap();
     let banked = water
         .rgba()
