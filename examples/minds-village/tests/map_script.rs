@@ -95,38 +95,41 @@ fn the_map_script_reaches_each_still_its_caption_describes() {
     let village = showcase.village();
     assert!((village.seconds() - 76.0).abs() < 0.01);
     assert_eq!(player(village).map(), 0);
-    assert_eq!(player(village).facing(), (0.0, -1.0));
+    // Seen from behind: the facing the still shows is north (a diagonal shows north).
+    assert_eq!(
+        minds_village::figures::facing_of(player(village).facing()),
+        minds_village::figures::Facing::North
+    );
 
-    // 2: in the inn, on its own map, in the taproom, at 2:23, with John just in behind.
+    // 2: in the inn, on its own map, in the taproom, at 2:20.
     play_to(&mut showcase, &mut keys, 1);
     let village = showcase.village();
-    assert!(near(village.seconds(), 143.6), "{}", village.seconds());
+    assert!(near(village.seconds(), 140.5), "{}", village.seconds());
     assert_eq!(player(village).map(), inn);
     assert_eq!(
         village.place(village.player()).region,
         village.region("taproom")
     );
-    assert_eq!(standing_of(village, "john").map(), inn);
 
-    // 3: Hester just inside the doorway, below the player, drawn, at 2:46.
+    // 3: Matthew just inside the doorway, below the player, drawn, at 2:22.
     play_to(&mut showcase, &mut keys, 2);
     let village = showcase.village();
-    assert!(near(village.seconds(), 166.5), "{}", village.seconds());
-    let hester = standing_of(village, "hester");
-    assert_eq!((hester.map(), hester.at()), (inn, (11.5, 12.5)));
-    assert!(hester.at().1 > player(village).at().1, "below the player");
-    assert!(drawn(&showcase, "hester"));
+    assert!(near(village.seconds(), 142.8), "{}", village.seconds());
+    let matthew = standing_of(village, "matthew");
+    assert_eq!((matthew.map(), matthew.at()), (inn, (11.5, 12.5)));
+    assert!(matthew.at().1 > player(village).at().1, "below the player");
+    assert!(drawn(&showcase, "matthew"));
 
-    // 4: Hester opened at 2:48, warming up at the hearth, her warmth 0.61 of full.
+    // 4: Matthew opened at 2:24, warming up at the hearth, his warmth 0.60 of full.
     play_to(&mut showcase, &mut keys, 3);
-    assert_eq!(showcase.opened(), Some("hester"));
+    assert_eq!(showcase.opened(), Some("matthew"));
     let village = showcase.village();
-    assert!(near(village.seconds(), 168.1), "{}", village.seconds());
-    assert_eq!(acting(village, "hester").as_deref(), Some("warm_up"));
-    let hester = village
+    assert!(near(village.seconds(), 144.4), "{}", village.seconds());
+    assert_eq!(acting(village, "matthew").as_deref(), Some("warm_up"));
+    let matthew = village
         .villagers()
         .iter()
-        .find(|villager| villager.name == "hester")
+        .find(|villager| villager.name == "matthew")
         .unwrap()
         .entity;
     let warmth = village
@@ -139,15 +142,15 @@ fn the_map_script_reaches_each_still_its_caption_describes() {
         .unwrap();
     let felt = village
         .world()
-        .get::<engine_minds::feelings::Drives>(hester)
+        .get::<engine_minds::feelings::Drives>(matthew)
         .unwrap()
         .get(warmth);
-    assert!((felt - 0.61).abs() < 0.005, "{felt}");
+    assert!((felt - 0.60).abs() < 0.005, "{felt}");
 
-    // 5: outside, in front of the inn's door, which is shut, at 2:53.
+    // 5: outside, in front of the inn's door, which is shut, at 2:29.
     play_to(&mut showcase, &mut keys, 4);
     let village = showcase.village();
-    assert!(near(village.seconds(), 173.5), "{}", village.seconds());
+    assert!(near(village.seconds(), 149.7), "{}", village.seconds());
     let at = player(village).at();
     assert_eq!(
         (player(village).map(), (at.0 as u32, at.1 as u32)),
@@ -155,17 +158,17 @@ fn the_map_script_reaches_each_still_its_caption_describes() {
     );
     assert_eq!(inn_door_open(village), Some(false));
 
-    // 6: north of the market at 13:56: eight talking, Bridget and Francis passing, all drawn.
+    // 6: north of the market at 11:48: nine talking, Bridget and Isabel passing, all drawn.
     play_to(&mut showcase, &mut keys, 5);
     let village = showcase.village();
-    assert!(near(village.seconds(), 836.1), "{}", village.seconds());
+    assert!(near(village.seconds(), 708.4), "{}", village.seconds());
     for name in [
-        "dorothy", "faith", "isaac", "john", "kit", "lettice", "luke", "oliver",
+        "joan", "john", "lettice", "margery", "oliver", "patience", "ralph", "sarah", "simon",
     ] {
         assert_eq!(acting(village, name).as_deref(), Some("talk"), "{name}");
         assert!(drawn(&showcase, name), "{name}");
     }
-    for name in ["bridget", "francis"] {
+    for name in ["bridget", "isabel"] {
         assert!(drawn(&showcase, name), "{name}");
         assert_eq!(acting(village, name), None, "{name} is on the move");
     }

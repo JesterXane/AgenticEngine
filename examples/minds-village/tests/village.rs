@@ -85,7 +85,10 @@ fn every_villager_is_awake() {
 /// them is through the mill.
 #[test]
 fn villagers_go_about_their_day_through_the_mill() {
-    let village = settled();
+    let mut village = settled();
+    // Housemates talk at home a good deal since routines build 3 (Nov 18), so wait, at most a
+    // game minute, for the first to set off.
+    until_someone_walks(&mut village);
     let summary = village.summary();
     assert!(summary.acting > 0 && summary.going > 0, "{summary:?}");
     assert!(
@@ -101,10 +104,27 @@ fn villagers_go_about_their_day_through_the_mill() {
     );
 }
 
+/// Steps until someone is on its way and walking a link, at most a game minute (seed 1: 6 game
+/// seconds after the village has settled).
+fn until_someone_walks(village: &mut Village) {
+    for _ in 0..60 * STEP_HZ {
+        let walking = village
+            .villagers()
+            .iter()
+            .any(|villager| village.place(villager.entity).toward.is_some());
+        if village.summary().going > 0 && walking {
+            return;
+        }
+        village.step();
+    }
+    panic!("nobody set off in a game minute");
+}
+
 /// A walker is shown part of the way along its link.
 #[test]
 fn a_walker_is_part_of_the_way_along() {
-    let village = settled();
+    let mut village = settled();
+    until_someone_walks(&mut village);
     let walking: Vec<Place> = village
         .villagers()
         .iter()
@@ -182,7 +202,9 @@ fn fear_of_the_mill_spreads_by_gossip() {
     village.wolf_attack();
     village.step();
     let witnesses = afraid_of_the_mill(&village);
-    run(&mut village, 300.0);
+    // Ten game minutes: villagers talk mostly with their housemates since routines build 3
+    // (Nov 18), so the news goes round slower than in the five this first allowed.
+    run(&mut village, 600.0);
     let afraid = afraid_of_the_mill(&village);
     assert!(
         afraid >= witnesses + 8,
@@ -229,7 +251,7 @@ fn paths_bend_round_the_mill() {
     );
 }
 
-/// Fast-forward a few game hours and the fear has faded.
+/// Fast-forward eight game hours and the fear has faded.
 #[test]
 fn the_fear_fades_under_fast_forward() {
     let mut village = settled();
@@ -242,16 +264,17 @@ fn the_fear_fades_under_fast_forward() {
     village.set_speed(120);
     assert_eq!(village.speed(), 120);
     let steps_before = village.steps();
-    run(&mut village, 4.0 * 3600.0);
-    // Four game hours in two real minutes of steps.
+    run(&mut village, 8.0 * 3600.0);
+    // Eight game hours in four real minutes of steps.
     assert_eq!(
         village.steps() - steps_before,
-        4 * 3600 * u64::from(STEP_HZ) / 120
+        8 * 3600 * u64::from(STEP_HZ) / 120
     );
     // The wolf's fear is gone: nobody fears the mill. The village's mean feeling about it is
     // not at nothing, as it was before villagers did things to each other: they quarrel there,
-    // and a quarrel seen sours a place a little. Measured: 0.07 four hours on, against 0.29 at the
-    // wolf's height, so under a third of it.
+    // and a quarrel seen sours a place a little. Measured since routines build 3 (Nov 18):
+    // 0.03 eight hours on, against 0.27 at the wolf's height, so under a third of it; four hours
+    // on a quarrel there had it at 0.15.
     let faded = village.village_feeling(mill).map_or(0.0, f32::abs);
     assert!(
         faded < at_its_height.abs() / 3.0,
@@ -566,6 +589,59 @@ fn the_needs_are_slower_and_the_acts_longer() {
             assert!(
                 found.iter().all(|&s| s == seconds),
                 "{action} on maps {on_maps}: {found:?}, wanted {seconds}"
+            );
+        }
+    }
+}
+
+/// Routines build 3 (`DECISIONS.md`, Nov 18, "Families, a few homeless"): in the plan's village
+/// and on the maps alike, fifteen houses stand in their regions, 46 villagers live in them, two
+/// to four to a house, and four have no home; housemates begin fond of each other.
+#[test]
+fn the_village_lives_in_its_fifteen_houses() {
+    use engine_minds::homes::Home;
+    use engine_minds::relationships::Relationships;
+    for village in [Village::new(1), Village::on_maps(1)] {
+        let world = village.world();
+        let mut households: std::collections::BTreeMap<u32, Vec<String>> = Default::default();
+        let mut homeless = Vec::new();
+        for villager in village.villagers() {
+            match world.get::<Home>(villager.entity) {
+                Some(Home(Some(house))) => households
+                    .entry(house.index())
+                    .or_default()
+                    .push(villager.name.clone()),
+                Some(Home(None)) => homeless.push(villager.name.clone()),
+                None => panic!("{} has no start state saying where it lives", villager.name),
+            }
+        }
+        assert_eq!(households.len(), 15, "{households:?}");
+        assert!(
+            households
+                .values()
+                .all(|names| (2..=4).contains(&names.len())),
+            "{households:?}"
+        );
+        homeless.sort();
+        assert_eq!(homeless, ["giles", "grace", "ralph", "walter"]);
+        // Housemates are fond of each other.
+        let entity = |name: &str| {
+            village
+                .villagers()
+                .iter()
+                .find(|v| v.name == name)
+                .unwrap()
+                .entity
+        };
+        for (of, toward) in [("hugh", "agnes"), ("daniel", "edith"), ("peter", "rose")] {
+            let regard = world
+                .get::<Relationships>(entity(of))
+                .unwrap()
+                .toward(entity(toward))
+                .unwrap_or_else(|| panic!("{of} toward {toward}"));
+            assert!(
+                regard.trust >= 0.5 && regard.affection >= 0.5,
+                "{of} toward {toward}: {regard:?}"
             );
         }
     }

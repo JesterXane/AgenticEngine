@@ -7,7 +7,8 @@
     { "name": "forge", "max": 2 },
     { "name": "beast", "max": 2 },
     { "name": "door", "max": 21 },
-    { "name": "fireside", "max": 4 }
+    { "name": "fireside", "max": 4 },
+    { "name": "house", "max": 16 }
   ],
   "day": { "seconds": 3600, "year_days": 365,
            "light": { "midsummer": 0.6667, "midwinter": 0.3333 } }

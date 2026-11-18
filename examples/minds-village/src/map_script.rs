@@ -76,13 +76,13 @@ pub const MAP_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "02-into-the-inn",
-        caption: "Into the inn, at 2:23: the player walked to the inn's door and in through it, onto the inn's own map, the taproom, with a plank floor and its tables and stools drawn from the owner's keeps. The gap in the pale wall along the bottom, below the traveller, is the entrance. John came in just behind. The view shows only the map the player stands on.",
+        caption: "Into the inn, at 2:20: the player walked to the inn's door and in through it, onto the inn's own map, the taproom, with a plank floor and its tables and stools drawn from the owner's keeps. The gap in the pale wall along the bottom, below the traveller, is the entrance. The view shows only the map the player stands on.",
         parts: &[
             // On to the step in front of the inn's door, then in through it with the up key and a
             // little way into the room.
             Part {
                 acts: &[MapAct::WalkTo(INN_STEP)],
-                steps: 495,
+                steps: 472,
             },
             Part {
                 acts: &[MapAct::Hold(Key::ArrowUp)],
@@ -96,22 +96,22 @@ pub const MAP_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "03-seen-through-a-doorway",
-        caption: "Twenty-three game seconds later Hester has come in through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller. She has come to warm up at the taproom's hearth.",
+        caption: "Two game seconds later Matthew has come in through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller. He has come to warm up at the taproom's hearth.",
         parts: &[Part {
             acts: &[],
-            steps: 172,
+            steps: 17,
         }],
     },
     MapStage {
         name: "04-a-mind-opened",
-        caption: "Two seconds on, Hester's mind, opened as a click on her opens it; the pale ring marks her. Her panel says she is warming up at the taproom's hearth and that her warmth is 0.61 of full; the choice had a chance of 53% among the 16 things open to her.",
+        caption: "Two seconds on, Matthew's mind, opened as a click on him opens it; the pale ring marks him. His panel says he is warming up at the taproom's hearth and that his warmth is 0.60 of full; the choice had a chance of 78% among the 12 things open to him.",
         parts: &[
             Part {
                 acts: &[],
                 steps: 10,
             },
             Part {
-                acts: &[MapAct::Open("hester")],
+                acts: &[MapAct::Open("matthew")],
                 steps: 2,
             },
         ],
@@ -137,12 +137,12 @@ pub const MAP_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "06-the-village",
-        caption: "Eleven game minutes later, at 13:56, north of the market, among villagers: Dorothy, Faith, Isaac, John, Kit, Lettice, Luke and Oliver are talking (a talk draws no line), and Bridget and Francis are passing.",
+        caption: "Nine game minutes later, at 11:48, north of the market, among villagers: Joan, John, Lettice, Margery, Oliver, Patience, Ralph, Sarah and Simon are talking (a talk draws no line), and Bridget and Isabel are passing.",
         parts: &[
             // Up the way north of the market, and a while there, where several gather.
             Part {
                 acts: &[MapAct::WalkTo(NORTH_OF_THE_MARKET)],
-                steps: 4_970,
+                steps: 4_190,
             },
         ],
     },

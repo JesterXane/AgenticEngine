@@ -2844,6 +2844,37 @@ Known limits: the shingles' mirrored repeat and dark arches; Simon's grey hat ne
 
 **Tests** (`tests/village.rs` `the_needs_are_slower_and_the_acts_longer`, new; restated on the new pace with their checks kept: `show.rs`'s line, casing, panel and attack tests, `village.rs`'s paths round the mill, `map_data.rs`'s warmth, `map_script.rs`'s seven stills; `engine-minds`'s warmth test finds the new company line).
 
+## Routines, build 3: a start state for each NPC, and houses (`homes`, `start`, `setup`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "routines build 3: start states, an NPC editor, built regions, households and housemates") and Nov 18 ("routines build 3: what a house is, who lives where, housemates' fondness, and what a start state sets").
+
+**A house is a thing in the world:** an entity of the kind `house` (`start::HOUSE_KIND`) named in the start document, standing in the region `homes` gives it; on a map it stands at the map's house of the same name. The world document gains the kind (`{ "name": "house", "max": 16 }`).
+
+**The start document** gains two optional sections:
+
+```json
+"housemates": { "trust": [0.5, 0.7], "affection": [0.5, 0.7] },
+"people": {
+  "alice": { "house": "house_1" },
+  "grace": { "house": null },
+  "clement": { "house": "house_3", "drives": { "fed": 0.95 }, "moods": { "afraid": 0.4 },
+               "traits": { "bold": 0.8 }, "places": { "mill": -0.5 } }
+}
+```
+
+- `people`: each key a named entity; `house` a house named in the document, or `null` for none; `drives`, `moods` and `traits` by name, 0 to 1, and `places` by region, −1 to 1, each a starting value in place of a drawn one. Every problem is named at its path (`people.alice.house`, `people.alice.drives.hunger`); the names of drives, moods and traits are checked when the world loads.
+- `housemates`: the ranges housemates' starting trust and affection toward each other are drawn from, each a low and a high from 0 to 1.
+
+**Setup** gives each NPC with a start state a `Home` (`homes::Home`, its house or none), sets its listed starting values, and draws housemates' trust and affection toward each other, both ways, fear 0, from a stream of its own taken only when there are housemates, so no existing world's draws move. A relationship the document gives wins. Nothing in a start state steers an NPC once the game runs; the NPC editor will edit this data.
+
+**The village's households** (the builder's draft, for the owner to change; the same in the plan's village and on the maps): fifteen houses in the farm (4), the green (4), the market (3), by the chapel (2), the smithy (1) and the mill (1); 46 villagers in them, two to four to a house, mostly a man, a woman and their children, some with an elder, with Phase 0's close pairs kept together and its cool pairs apart; Grace, Giles, Ralph and Walter have no home.
+
+**What it changed, measured** (seed 1): villagers talk a good deal with their housemates (in the plan's village 44 to 49 of 50 are in an act at any moment, still about 140 trips through the mill an hour); the first act done to another is Giles comforting Daniel at step 1,446, and the first two at once come at step 119,286; the news of the wolf still reaches everyone within ten game minutes; the map's stills moved again (Matthew comes in to warm up at 2:22; the village at 11:48).
+
+**Mine, not asked (say if any should be otherwise):** the section names and shapes; the kind's name `house` fixed in the engine; the housemates' stream; drafting the households from where each villager is usually found.
+
+**Tests:** engine-minds `tests/homes.rs` (4); minds-village `tests/village.rs` `the_village_lives_in_its_fifteen_houses`; tests pinned to seed 1's timeline restated on the measured new one with their checks kept.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
