@@ -890,15 +890,24 @@ const MINDS_VILLAGE_SECOND_PASS: usize = 10;
 /// The walkable village's map stills: each stage of the map's script, by name, and the steps
 /// all its parts play (`examples/minds-village/src/map_script.rs`, map build 8; a test checks
 /// they match). One pass: the page plays it from the beginning each time.
-const MINDS_VILLAGE_MAP_STAGES: [(&str, u64); 8] = [
+/// Since Nov 18 the script keeps stills 1, 2 and 7 ("Keep 1, 2 and 7 only").
+const MINDS_VILLAGE_MAP_STAGES: [(&str, u64); 3] = [
     ("01-walking", 570),
-    ("02-into-the-inn", 460),
-    ("03-seen-through-a-doorway", 138),
-    ("04-a-mind-opened", 12),
-    ("05-a-door-shut", 40),
-    ("06-a-quarrel-heard-out-of-sight", 28_984),
-    ("07-the-village", 1_252),
-    ("08-the-plan", 2),
+    ("02-into-the-inn", 484),
+    ("07-the-plan", 2),
+];
+
+/// The routines demo's stills (`DECISIONS.md`, Nov 18, "A demo script of its own"): each stage
+/// of `examples/minds-village/src/routines_script.rs`, by name, and the steps all its parts play
+/// (a test checks they match). One pass, at `?routines_stage=<n>`.
+const MINDS_VILLAGE_ROUTINES_STAGES: [(&str, u64); 7] = [
+    ("01-the-plan-by-day", 600),
+    ("02-the-plan-at-night", 900),
+    ("03-a-sleepers-mind", 92),
+    ("04-sleeping-out", 90),
+    ("05-the-mill-asleep", 1),
+    ("06-the-wolf-wakes-the-mill", 8),
+    ("07-breakfast", 182),
 ];
 
 /// Builds the Living Minds showcase for the web and draws each still of its script: the page
@@ -911,6 +920,7 @@ pub fn run_minds_village(
     toolchain: &str,
     folder: &Path,
     map: bool,
+    routines: bool,
 ) -> Result<(), String> {
     let out = build(cargo, root, toolchain, "minds-village")?;
     let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
@@ -925,6 +935,17 @@ pub fn run_minds_village(
     )?;
     std::thread::sleep(Duration::from_secs(2));
     driver.fit_viewport(CROWD_VIEWPORT)?;
+    if routines {
+        let mut steps = 0;
+        for (index, (name, stage_steps)) in MINDS_VILLAGE_ROUTINES_STAGES.iter().enumerate() {
+            steps += stage_steps;
+            let url = format!("http://127.0.0.1:{plain}/?routines_stage={}", index + 1);
+            let path = folder.join(format!("{name}.png"));
+            let (reached, text) = driver.screenshot_after_steps(&url, steps, &path)?;
+            eprintln!("{name}: drew step {reached}: {text}");
+        }
+        return Ok(());
+    }
     if map {
         let mut steps = 0;
         for (index, (name, stage_steps)) in MINDS_VILLAGE_MAP_STAGES.iter().enumerate() {
@@ -1406,6 +1427,39 @@ mod tests {
     }
 
     #[test]
+    fn the_minds_village_routines_stills_are_its_routines_scripts_stages() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../examples/minds-village/src/routines_script.rs"),
+        )
+        .unwrap();
+        let compact: String = source
+            .split_whitespace()
+            .collect::<String>()
+            .replace('_', "");
+        assert!(compact.contains("pubconstROUTINESSTAGES:[MapStage;7]"));
+        let named: Vec<usize> = MINDS_VILLAGE_ROUTINES_STAGES
+            .iter()
+            .map(|(name, _)| {
+                compact
+                    .find(&format!("name:\"{name}\","))
+                    .unwrap_or_else(|| panic!("{name} is a stage of the routines script"))
+            })
+            .collect();
+        assert!(named.windows(2).all(|pair| pair[0] < pair[1]), "in order");
+        let end = compact.find("pubfnplayto").expect("the stages end");
+        for (at, (name, steps)) in MINDS_VILLAGE_ROUTINES_STAGES.iter().enumerate() {
+            let stop = named.get(at + 1).copied().unwrap_or(end);
+            let total: u64 = compact[named[at]..stop]
+                .split("steps:")
+                .skip(1)
+                .map(|rest| rest[..rest.find(',').unwrap()].parse::<u64>().unwrap())
+                .sum();
+            assert_eq!(total, *steps, "{name}");
+        }
+    }
+
+    #[test]
     fn the_minds_village_map_stills_are_its_map_scripts_stages() {
         let source = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1416,7 +1470,7 @@ mod tests {
             .split_whitespace()
             .collect::<String>()
             .replace('_', "");
-        assert!(compact.contains("pubconstMAPSTAGES:[MapStage;8]"));
+        assert!(compact.contains("pubconstMAPSTAGES:[MapStage;3]"));
         let named: Vec<usize> = MINDS_VILLAGE_MAP_STAGES
             .iter()
             .map(|(name, _)| {

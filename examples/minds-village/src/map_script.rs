@@ -134,7 +134,13 @@ pub fn perform(showcase: &mut Showcase, keys: &mut ActionMap<Action>, act: MapAc
 /// Plays the showcase from the stage before to stage `index`: each part's acts, then its steps.
 /// Called for each stage in turn, starting from a new showcase on the maps and [`keys`].
 pub fn play_to(showcase: &mut Showcase, keys: &mut ActionMap<Action>, index: usize) {
-    for part in MAP_STAGES[index].parts {
+    play_stage(showcase, keys, &MAP_STAGES[index]);
+}
+
+/// Plays one stage of a script on the maps, this one's or another's: each part's acts, then its
+/// steps.
+pub fn play_stage(showcase: &mut Showcase, keys: &mut ActionMap<Action>, stage: &MapStage) {
+    for part in stage.parts {
         for &act in part.acts {
             perform(showcase, keys, act);
         }

@@ -186,3 +186,39 @@ fn a_game_scripted_on_the_map_plays_its_script_and_holds() {
         Some(MAP_STAGES.len())
     );
 }
+
+/// The routines demo's script (`DECISIONS.md`, Nov 18, "A demo script of its own") plays the
+/// same way: a game scripted to a stage reaches what playing the script reaches, and holds.
+#[test]
+fn a_game_scripted_on_the_routines_script_plays_it_and_holds() {
+    use engine_minds::standing::Standing;
+    use minds_village::routines_script::{self, ROUTINES_STAGES};
+    for stage in [3, 7] {
+        let mut game = VillageGame::scripted_routines(SEED, stage);
+        assert_eq!(game.stage(), Some(stage));
+        run_until_held(&mut game);
+        let mut played = Showcase::on_maps(SEED);
+        let mut keys = minds_village::map_script::keys();
+        for index in 0..stage {
+            routines_script::play_to(&mut played, &mut keys, index);
+        }
+        assert_eq!(game.steps_run(), played.village().steps(), "stage {stage}");
+        let standing = |showcase: &Showcase| {
+            *showcase
+                .village()
+                .world()
+                .get::<Standing>(showcase.village().player())
+                .unwrap()
+        };
+        assert_eq!(
+            standing(game.showcase()),
+            standing(&played),
+            "stage {stage}"
+        );
+        assert_eq!(game.showcase().opened(), played.opened(), "stage {stage}");
+    }
+    assert_eq!(
+        VillageGame::scripted_routines(SEED, 99).stage(),
+        Some(ROUTINES_STAGES.len())
+    );
+}

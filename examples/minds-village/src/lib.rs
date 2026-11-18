@@ -7,6 +7,7 @@ pub mod map_script;
 pub mod map_view;
 pub mod plan;
 pub mod region_art;
+pub mod routines_script;
 
 pub mod show;
 pub mod sim;

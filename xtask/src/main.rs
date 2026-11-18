@@ -127,6 +127,9 @@ enum Task {
         folder: String,
         /// The map's script's stills, not the plan's (`--map`; map build 8).
         map: bool,
+        /// The routines demo's script's stills (`--routines`; `DECISIONS.md`, Nov 18, "A demo
+        /// script of its own").
+        routines: bool,
     },
     /// The Every target, every tier showcase's two web builds, drawing each scene at each size.
     WebScale {
@@ -207,7 +210,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-minds-village <folder> [--map] | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask package-game <game folder> [--release] | cargo xtask upload-itch <zip> | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder> | cargo xtask asset-cut <art folder> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>] | cargo xtask asset-parts <art folder> <rig id> | cargo xtask asset-pick <art folder> <recipe id> <variant> --why <text>";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-minds-village <folder> [--map | --routines] | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask package-game <game folder> [--release] | cargo xtask upload-itch <zip> | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder> | cargo xtask asset-cut <art folder> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>] | cargo xtask asset-parts <art folder> <rig id> | cargo xtask asset-pick <art folder> <recipe id> <variant> --why <text>";
 
 /// The cargo arguments that run Living Minds' benchmarks: the `minds-bench` crate in release,
 /// with its `gpu` feature if asked, then the benchmark's own arguments.
@@ -260,11 +263,15 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task, folder] if task == "web-minds-village" => Ok(Task::WebMindsVillage {
             folder: folder.clone(),
             map: false,
+            routines: false,
         }),
-        [task, folder, flag] if task == "web-minds-village" && flag == "--map" => {
+        [task, folder, flag]
+            if task == "web-minds-village" && (flag == "--map" || flag == "--routines") =>
+        {
             Ok(Task::WebMindsVillage {
                 folder: folder.clone(),
-                map: true,
+                map: flag == "--map",
+                routines: flag == "--routines",
             })
         }
         [task, folder, rest @ ..] if task == "web-scale" => {
@@ -836,7 +843,11 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Ok(Task::WebMindsVillage { folder, map }) => {
+        Ok(Task::WebMindsVillage {
+            folder,
+            map,
+            routines,
+        }) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             match web_threads::run_minds_village(
                 &cargo,
@@ -844,6 +855,7 @@ fn main() -> ExitCode {
                 MIRI_TOOLCHAIN,
                 std::path::Path::new(&folder),
                 map,
+                routines,
             ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
@@ -1625,14 +1637,29 @@ mod tests {
             parse_task(&["web-minds-village".into(), "out".into()]),
             Ok(Task::WebMindsVillage {
                 folder: "out".into(),
-                map: false
+                map: false,
+                routines: false
             })
         );
         assert_eq!(
             parse_task(&["web-minds-village".into(), "out".into(), "--map".into()]),
             Ok(Task::WebMindsVillage {
                 folder: "out".into(),
-                map: true
+                map: true,
+                routines: false
+            })
+        );
+        // The routines demo's script (DECISIONS.md, Nov 18, "A demo script of its own").
+        assert_eq!(
+            parse_task(&[
+                "web-minds-village".into(),
+                "out".into(),
+                "--routines".into()
+            ]),
+            Ok(Task::WebMindsVillage {
+                folder: "out".into(),
+                map: false,
+                routines: true
             })
         );
         assert!(parse_task(&["web-minds-village".into()]).is_err());

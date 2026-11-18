@@ -14,8 +14,9 @@ use engine_render::color::Color;
 use engine_render::gpu::Target;
 use engine_render::scene::Scene;
 
-use crate::map_script::{self, MAP_STAGES};
+use crate::map_script::{self, MAP_STAGES, MapStage};
 use crate::plan::VIEWPORT;
+use crate::routines_script::ROUTINES_STAGES;
 use crate::show::{Action, CLEAR, Showcase, Texts, bind_map_keys, load};
 use crate::sim::STEP_HZ;
 
@@ -27,6 +28,8 @@ const BURST: u64 = 240;
 
 /// Where a scripted game is in the script.
 struct Script {
+    /// The script's stages: the map's, or the routines demo's.
+    list: &'static [MapStage],
     /// How many stages it plays before it holds.
     stages: usize,
     /// The stage it is in, counting from 0.
@@ -68,9 +71,22 @@ impl VillageGame {
     /// `stages` on the village's maps and then holds: `scripted_on_map(seed, 3)` ends where the
     /// map's third still is taken. More stages than the script has is its last.
     pub fn scripted_on_map(seed: u64, stages: usize) -> VillageGame {
+        VillageGame::scripted(seed, &MAP_STAGES, stages)
+    }
+
+    /// A game that plays the routines demo's script (`DECISIONS.md`, Nov 18, "A demo script of
+    /// its own") to its stage `stages` and then holds, as [`scripted_on_map`] does the map's.
+    ///
+    /// [`scripted_on_map`]: VillageGame::scripted_on_map
+    pub fn scripted_routines(seed: u64, stages: usize) -> VillageGame {
+        VillageGame::scripted(seed, &ROUTINES_STAGES, stages)
+    }
+
+    fn scripted(seed: u64, list: &'static [MapStage], stages: usize) -> VillageGame {
         VillageGame {
             script: Some(Script {
-                stages: stages.min(MAP_STAGES.len()),
+                list,
+                stages: stages.min(list.len()),
                 stage: 0,
                 begun: false,
                 left: 0,
@@ -110,7 +126,7 @@ impl VillageGame {
         {
             let (part, keys) = &mut script.on_map;
             while budget > 0 && script.stage < script.stages {
-                let parts = MAP_STAGES[script.stage].parts;
+                let parts = script.list[script.stage].parts;
                 let Some(now) = parts.get(*part) else {
                     script.stage += 1;
                     *part = 0;
@@ -257,10 +273,12 @@ pub fn start() {
             .find_map(|pair| pair.strip_prefix(key))
             .and_then(|number| number.parse::<usize>().ok())
     };
-    // The map's script with `?map_stage=<n>` (map build 8).
-    let game = match number("map_stage=") {
-        Some(stages) => VillageGame::scripted_on_map(SEED, stages),
-        None => VillageGame::default(),
+    // The map's script with `?map_stage=<n>` (map build 8), and the routines demo's with
+    // `?routines_stage=<n>`.
+    let game = match (number("map_stage="), number("routines_stage=")) {
+        (Some(stages), _) => VillageGame::scripted_on_map(SEED, stages),
+        (None, Some(stages)) => VillageGame::scripted_routines(SEED, stages),
+        (None, None) => VillageGame::default(),
     };
     if let Err(error) = engine_host::run(game) {
         web_sys::console::error_1(&error.into());
