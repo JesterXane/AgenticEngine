@@ -11008,9 +11008,9 @@ impl Renderer {
             })
             .collect();
         // "3b-GI's cost": levels from GI_KEEP_FROM up march every other frame. Between, a flat
-        // domain reuses them where it marched the frame before, kept its size and texel, moved no
-        // further than its margin and isn't showing a cascade: level GI_KEEP_FROM - 1 then reads
-        // the kept grid where it lies now (its offset and probes across and down).
+        // domain reuses them where it marched the frame before, kept its size and texel, didn't
+        // move and isn't showing a cascade: level GI_KEEP_FROM - 1 then reads
+        // the kept grid at its offset (and probes across and down).
         let keep_from = crate::gi::internal::GI_KEEP_FROM;
         let gi_reuse: Vec<Option<[f32; 4]>> = gi_domains
             .iter()
@@ -11041,20 +11041,15 @@ impl Renderer {
                 {
                     return None;
                 }
-                let margin =
-                    gi_qualities[i].margin as f64 / (1.0 + 2.0 * gi_qualities[i].margin as f64);
-                let moved = (
-                    (domain.origin.0 - kept.origin.0) / domain.texel,
-                    (domain.origin.1 - kept.origin.1) / domain.texel,
-                );
-                if moved.0.abs() > domain.size.0 as f64 * margin
-                    || moved.1.abs() > domain.size.1 as f64 * margin
-                {
+                // Any move marches every level (`DECISIONS.md`, 2026-11-18, "GI's alternate-frame
+                // cascades while panning"): reused levels read a frame late at a shifted offset,
+                // which moved a few texels by a half-float step while panning, against Q3.
+                if domain.origin != kept.origin {
                     return None;
                 }
                 Some([
-                    (kept.offset.0 as f64 + moved.0) as f32,
-                    (kept.offset.1 as f64 + moved.1) as f32,
+                    kept.offset.0 as f32,
+                    kept.offset.1 as f32,
                     kept.probes.0 as f32,
                     kept.probes.1 as f32,
                 ])
