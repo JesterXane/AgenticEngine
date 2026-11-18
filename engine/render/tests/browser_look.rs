@@ -29,6 +29,22 @@ async fn the_browsers_device_renders_hdr_and_renderers_start_with_it_on() {
     assert!(Renderer::new(&gpu).hdr());
 }
 
+/// Track O step 5: lit paper warms as the CPU reference says (natively in
+/// `tests/light_response_gpu.rs`).
+#[wasm_bindgen_test]
+async fn lit_paper_warms_as_the_reference_says() {
+    for hdr in [true, false] {
+        let (gpu, r) = browser_gpu().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::LIT_SIZE);
+        let stats = common::draw_response_scene(&gpu, &mut renderer, &target);
+        assert_eq!(stats.skipped, 0, "{stats:?}");
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_response_scene(&rgba).unwrap_or_else(|e| panic!("{r:?} hdr {hdr}: {e}"));
+    }
+}
+
 /// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
 const GROUP_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
     (Rasterizer::SwiftShader, 0xf810240a1c53bcff),

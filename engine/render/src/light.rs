@@ -407,6 +407,55 @@ impl Gloss {
     }
 }
 
+/// A light-reactive material (track O step 5; `DECISIONS.md`, 2026-11-18, "Track O step 5,
+/// light-reactive materials"), set on a node with `Scene::set_light_response`: where light falls
+/// on its art, the art's colour shifts toward `color` by `strength` × the light's brightness
+/// there, as paper warms where the lantern lights it. A colour shift only: the art keeps its
+/// brightness, so nothing new feeds bloom or lights other things. Sprites react; other visuals
+/// draw as before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightResponse {
+    /// The colour lit art turns toward (linear; only its hue and saturation count).
+    pub color: Color,
+    /// How fast it turns: the mix is strength × the light's luminance, clamped to 1.
+    pub strength: f32,
+}
+
+impl LightResponse {
+    /// Strength finite and at least 0; the colour finite and at least 0.
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.strength.is_finite() && self.strength >= 0.0) {
+            return Err(format!(
+                "a light response's strength must be at least 0, not {}",
+                self.strength
+            ));
+        }
+        let c = self.color;
+        if ![c.r, c.g, c.b].iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(format!(
+                "a light response's colour must be finite and at least 0, not {c:?}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The CPU reference the sprite shader follows: the art's colour `c` (linear, premultiplied as
+/// drawn) under `light` (the light on the pixel, ambient left out), shifted by `response`. It
+/// mixes toward the response's colour scaled to `c`'s luminance (Rec. 709) by strength × the
+/// light's luminance, clamped to 1. No light, no strength or a black colour leaves `c`.
+pub fn respond(c: [f32; 3], light: [f32; 3], response: &LightResponse) -> [f32; 3] {
+    let luma = |v: [f32; 3]| 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    let r = [response.color.r, response.color.g, response.color.b];
+    let t = (response.strength * luma(light)).clamp(0.0, 1.0);
+    let lr = luma(r);
+    if t <= 0.0 || lr <= 0.0 {
+        return c;
+    }
+    let k = luma(c) / lr;
+    [0, 1, 2].map(|i| c[i] + (r[i] * k - c[i]) * t)
+}
+
 /// The highlight a texel facing `n` shows of light from `l`, seen straight on (side view):
 /// max(n · h, 0)^sharpness, h the half-vector between `l` and the view (0, 0, 1). Both unit
 /// vectors, x right, y up, z toward the viewer. Light from straight behind gives none.

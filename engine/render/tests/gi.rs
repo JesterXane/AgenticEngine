@@ -157,6 +157,7 @@ fn a_domains_light_changes_when_switched_not_when_moved() {
         motion: [0.0; 6],
         gloss: [0.0; 2],
         flash: [0.0; 4],
+        response: [0.0; 4],
     };
     let one = |source: Source, instance: Instance| Batches {
         instances: vec![instance],

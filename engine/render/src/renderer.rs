@@ -223,6 +223,7 @@ struct Instance {
     @location(8) motion_linear: vec4<f32>,
     @location(9) motion_offset: vec2<f32>,
     @location(10) gloss: vec2<f32>,
+    @location(12) response: vec4<f32>,
     @location(11) flash: vec4<f32>,
 };
 struct Out {
@@ -236,6 +237,7 @@ struct Out {
     @location(6) velocity: vec2<f32>,
     @location(7) @interpolate(flat) gloss: vec2<f32>,
     @location(8) @interpolate(flat) flash: vec4<f32>,
+    @location(9) @interpolate(flat) response: vec4<f32>,
 };
 
 @vertex fn vs(@builtin(vertex_index) v: u32, i: Instance) -> Out {
@@ -268,6 +270,7 @@ struct Out {
     out.velocity = i.motion_linear.xy * corner.x + i.motion_linear.zw * corner.y
         + i.motion_offset;
     out.gloss = i.gloss;
+    out.response = i.response;
     out.flash = i.flash;
     return out;
 }
@@ -277,7 +280,7 @@ fn shade(in: Out) -> vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let color = page_color(in.uv) * in.tint;
-    let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy, in.gloss);
+    let lit = lit_mapped(color, in.light, in.position, in.uv, dx, dy, in.gloss, in.response);
     return flashed(fogged(lit, in.fog, in.fog_ramp, in.y, in.light, in.position), in.flash);
 }
 
@@ -342,6 +345,7 @@ fn lit_mapped(
     dx: vec2<f32>,
     dy: vec2<f32>,
     gloss: vec2<f32>,
+    response: vec4<f32>,
 ) -> vec4<f32> {
     if light.w == 0.0 {
         return c;
@@ -376,7 +380,24 @@ fn lit_mapped(
     let amount = lit_amount * (1.0 - b.a * a.a);
     // Glints (`docs/spec/glints.md`): the highlight over the lit colour, by coverage.
     let glint = point_glint(l, ns, gloss, a, b) * lit_amount * c.a;
-    return vec4(c.rgb * mix(vec3(1.0), sum, amount) + glint, c.a);
+    let art = responded(c.rgb, l.u.rgb + l.c.rgb, response);
+    return vec4(art * mix(vec3(1.0), sum, amount) + glint, c.a);
+}
+
+// A light-reactive material (crate::light::respond, track O step 5): the art's colour mixed toward
+// the response's colour, scaled to the art's luminance, by strength × the luminance of the light
+// on the pixel (ambient left out), clamped to 1. Without a response the colour is untouched.
+fn responded(c: vec3<f32>, light: vec3<f32>, response: vec4<f32>) -> vec3<f32> {
+    if response.w <= 0.0 {
+        return c;
+    }
+    let weights = vec3(0.2126, 0.7152, 0.0722);
+    let t = clamp(response.w * dot(light, weights), 0.0, 1.0);
+    let lr = dot(response.rgb, weights);
+    if t <= 0.0 || lr <= 0.0 {
+        return c;
+    }
+    return mix(c, response.rgb * (dot(c, weights) / lr), t);
 }
 
 // A shape light: its color added into the light buffer.
@@ -7560,7 +7581,7 @@ impl Renderer {
         let sprite_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
             5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2,
-            10 => Float32x2, 11 => Float32x4
+            10 => Float32x2, 11 => Float32x4, 12 => Float32x4
         ];
         let distortion_attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4

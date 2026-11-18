@@ -1444,6 +1444,8 @@ fn wall(light: f64) -> u8 {
 /// The light query's scene (track O step 2): the lit scene's wall under its ambient, lit by a
 /// point light and a spot under a rig scaled 0.25 and turned a quarter (so world units and the
 /// node's turn both show), and the probe of the frame drawn. Returns the probe with the stats.
+// Used by `tests/light_probe_gpu.rs` and `tests/browser_look.rs` only.
+#[allow(dead_code)]
 pub fn draw_probe_scene(
     gpu: &Gpu,
     renderer: &mut Renderer,
@@ -1513,6 +1515,7 @@ pub fn draw_probe_scene(
 
 /// Each test pixel of the light query's scene drawn as the probe says, within 3 levels (the lit
 /// scene's bound), and the probe lit where the lights reach and dark where none does.
+#[allow(dead_code)]
 pub fn check_probe_scene(
     probe: &engine_render::probe::LightProbe,
     rgba: &[u8],
@@ -1548,6 +1551,131 @@ pub fn check_probe_scene(
     }
     if read(150, 80) != 0.0 {
         failures.push("the probe reads light where none reaches".into());
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+/// The light response's scene (track O step 5): a grey wall under the lit scene's ambient, its
+/// left half warming where lit (`RESPONSE`), its right half plain, and one point light on the
+/// seam.
+#[allow(dead_code)]
+pub const RESPONSE_LIGHT_AT: (f64, f64) = (80.0, 45.0);
+#[allow(dead_code)]
+const RESPONSE_GREY: f32 = 0.5;
+
+#[allow(dead_code)]
+pub fn response_light() -> engine_render::light::PointLight {
+    engine_render::light::PointLight::new(Color::linear(0.7, 0.7, 0.7, 1.0), 70.0, 12.0)
+}
+
+#[allow(dead_code)]
+pub fn response() -> engine_render::light::LightResponse {
+    engine_render::light::LightResponse {
+        color: Color::linear(1.0, 0.5, 0.1, 1.0),
+        strength: 2.0,
+    }
+}
+
+// Used by `tests/light_response_gpu.rs` and `tests/browser_look.rs` only.
+#[allow(dead_code)]
+pub fn draw_response_scene(gpu: &Gpu, renderer: &mut Renderer, target: &Target) -> Stats {
+    use engine_render::light::LightRange;
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.teleport_view(View::new((80.0, 45.0), 1.0));
+    let ambient = Color::linear(AMBIENT, AMBIENT, AMBIENT, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=0, ambient)])
+        .unwrap();
+    let g = RESPONSE_GREY;
+    let grey = Color::linear(g, g, g, 1.0);
+    let warm = scene.add(
+        Pass::World,
+        None,
+        0,
+        white_sprite(80.0, 90.0, grey),
+        Transform::at(0.0, 0.0),
+    );
+    scene.set_light_response(warm, Some(response())).unwrap();
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        white_sprite(80.0, 90.0, grey),
+        Transform::at(80.0, 0.0),
+    );
+    let light = Visual::Light(engine_render::light::Light::Point(response_light()));
+    scene.add(
+        Pass::World,
+        None,
+        0,
+        light,
+        Transform::at(RESPONSE_LIGHT_AT.0, RESPONSE_LIGHT_AT.1),
+    );
+    let frame = scene.frame(1.0, LIT_VIEWPORT);
+    renderer.render(gpu, &frame, LIT_VIEWPORT, target, background())
+}
+
+/// Each test pixel drawn as the CPU reference (`light::respond`) gives within 3 levels a
+/// channel: the grey shifted by the response (left) or not (right), times the ambient and the
+/// light; and the lit left warmer than the lit right, the unlit corner the same on both sides.
+#[allow(dead_code)]
+pub fn check_response_scene(rgba: &[u8]) -> Result<(), String> {
+    use engine_render::light::{point_light_sample, respond};
+    let light_at = |x: u32, y: u32| {
+        let p = (x as f64 + 0.5, y as f64 + 0.5);
+        point_light_sample(&response_light(), RESPONSE_LIGHT_AT, 0.0, p).color
+    };
+    let want = |x: u32, y: u32| {
+        let light = light_at(x, y);
+        let g = RESPONSE_GREY;
+        let art = if x < 80 {
+            respond([g; 3], light, &response())
+        } else {
+            [g; 3]
+        };
+        let c = [0, 1, 2].map(|i| art[i] * (AMBIENT + light[i]));
+        Color::linear(c[0], c[1], c[2], 1.0).to_srgb8()
+    };
+    let mut failures = Vec::new();
+    for (x, y) in [
+        (70, 45),
+        (60, 45),
+        (50, 55),
+        (30, 30),
+        (90, 45),
+        (100, 45),
+        (2, 2),
+        (157, 2),
+    ] {
+        let got = pixel(rgba, LIT_SIZE.0, x, y);
+        let w = want(x, y);
+        if (0..3).any(|i| got[i].abs_diff(w[i]) > 3) || got[3] != 255 {
+            failures.push(format!("({x}, {y}): drawn {got:?}, the reference {w:?}"));
+        }
+    }
+    let (left, right) = (
+        pixel(rgba, LIT_SIZE.0, 70, 45),
+        pixel(rgba, LIT_SIZE.0, 90, 45),
+    );
+    if !(left[0] > left[2] + 20 && right[0].abs_diff(right[2]) <= 1) {
+        failures.push(format!("lit: warm {left:?}, plain {right:?}"));
+    }
+    let (a, b) = (
+        pixel(rgba, LIT_SIZE.0, 2, 2),
+        pixel(rgba, LIT_SIZE.0, 157, 2),
+    );
+    if a != b {
+        failures.push(format!("unlit corners differ: {a:?} and {b:?}"));
     }
     if failures.is_empty() {
         Ok(())

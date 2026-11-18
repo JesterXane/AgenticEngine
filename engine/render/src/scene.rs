@@ -365,6 +365,9 @@ pub struct DrawItem {
     pub glow: Option<crate::halo::Glow>,
     /// Its gloss, for highlights on its normal-mapped texels ([`crate::light::Gloss`]).
     pub gloss: Option<crate::light::Gloss>,
+    /// Its light response ([`crate::light::LightResponse`], track O step 5): how its art warms
+    /// where lit.
+    pub response: Option<crate::light::LightResponse>,
     /// Its Z down the tree ([`Scene::set_z`]; none where nothing above it set one), interpolated,
     /// and at the previous and current steps.
     pub z: Option<f64>,
@@ -585,6 +588,7 @@ struct Node {
     outline: Option<crate::halo::Outline>,
     glow: Option<crate::halo::Glow>,
     gloss: Option<crate::light::Gloss>,
+    response: Option<crate::light::LightResponse>,
     previous: Transform,
     current: Transform,
     /// Z toward the far side (none unless set), at the previous and current steps.
@@ -752,6 +756,7 @@ impl Scene {
             outline: None,
             glow: None,
             gloss: None,
+            response: None,
             previous: transform,
             current: transform,
             z_previous: None,
@@ -934,6 +939,20 @@ impl Scene {
             gloss.check()?;
         }
         Ok(self.update(handle, |n| n.gloss = gloss))
+    }
+
+    /// Sets or clears a node's light response (track O step 5; checked by
+    /// [`crate::light::LightResponse::check`]): where light falls on its art, a sprite's colour
+    /// shifts toward the response's. None reacts to nothing. Ok(false) for a stale handle.
+    pub fn set_light_response(
+        &mut self,
+        handle: NodeId,
+        response: Option<crate::light::LightResponse>,
+    ) -> Result<bool, String> {
+        if let Some(response) = response {
+            response.check()?;
+        }
+        Ok(self.update(handle, |n| n.response = response))
     }
 
     /// Sets or clears a node's outline (checked by [`crate::halo::Outline::check`]); sprites and
@@ -1497,6 +1516,7 @@ impl Scene {
                     outline: node.outline,
                     glow: node.glow,
                     gloss: node.gloss,
+                    response: node.response,
                     z,
                     z_previous: zs.1,
                     z_current: zs.2,

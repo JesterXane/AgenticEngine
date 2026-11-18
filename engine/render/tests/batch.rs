@@ -75,9 +75,10 @@ fn screen_scene(textures: &[u32]) -> Scene {
 }
 
 #[test]
-fn instances_are_168_bytes() {
-    assert_eq!(INSTANCE_BYTES, 168);
-    assert_eq!(Instance::default().to_bytes().len(), 168);
+fn instances_are_184_bytes() {
+    // 168 until track O step 5 added the light response (`DECISIONS.md`, 2026-11-18).
+    assert_eq!(INSTANCE_BYTES, 184);
+    assert_eq!(Instance::default().to_bytes().len(), 184);
 }
 
 #[test]
@@ -314,9 +315,10 @@ fn instance_bytes_are_the_fields_in_order_little_endian() {
         motion: [31.0, 32.0, 33.0, 34.0, 35.0, 36.0],
         gloss: [37.0, 38.0],
         flash: [39.0, 40.0, 41.0, 42.0],
+        response: [43.0, 44.0, 45.0, 46.0],
     };
     let bytes = i.to_bytes();
-    assert_eq!(bytes.len(), 168);
+    assert_eq!(bytes.len(), 184);
     for (k, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(f32::from_le_bytes(*chunk), (k + 1) as f32);
     }

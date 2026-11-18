@@ -42,7 +42,7 @@ use std::ops::Range;
 pub use crate::ground::{GROUND_INSTANCE_BYTES, GroundInstance};
 
 /// The size of one instance in the vertex buffer (WebGL2 allows strides up to 255).
-pub const INSTANCE_BYTES: u64 = 168;
+pub const INSTANCE_BYTES: u64 = 184;
 
 /// One sprite or mesh as the GPU draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -71,6 +71,9 @@ pub struct Instance {
     /// The node's flash ([`crate::scene::Flash`]): its colour (linear, straight) and amount; all 0
     /// without.
     pub flash: [f32; 4],
+    /// The node's light response ([`crate::light::LightResponse`], track O step 5): its colour
+    /// (linear) and strength; all 0 without.
+    pub response: [f32; 4],
 }
 
 impl Instance {
@@ -93,6 +96,7 @@ impl Instance {
             &self.motion[4..],
             &self.gloss[..],
             &self.flash[..],
+            &self.response[..],
         ];
         write_floats(
             bytes,
@@ -988,6 +992,7 @@ fn sprite_instance(
         motion: [0.0; 6],
         gloss: [0.0; 2],
         flash: [0.0; 4],
+        response: [0.0; 4],
     };
     Some((Source::Page(r.page), instance))
 }
@@ -1012,6 +1017,7 @@ fn mesh_instance(
         motion: [0.0; 6],
         gloss: [0.0; 2],
         flash: [0.0; 4],
+        response: [0.0; 4],
     };
     Some((Source::Mesh { mesh, bucket }, instance))
 }
@@ -1367,6 +1373,9 @@ fn batch_items<'a>(
             instance.flash = flash_field(item.flash);
             if let Some(gloss) = item.gloss {
                 instance.gloss = [gloss.strength, gloss.sharpness];
+            }
+            if let Some(r) = item.response {
+                instance.response = [r.color.r, r.color.g, r.color.b, r.strength];
             }
             if moving {
                 instance.motion = item_motion(pass, item);
