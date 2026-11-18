@@ -1300,3 +1300,61 @@ fn each_piece_of_furniture_is_its_kinds_sprite() {
     }
     assert!(things > 5);
 }
+
+/// Furniture has the figures' hard shadow (Nov 18, "Furniture shadows"): a flat ellipse of the
+/// shadow's texture under each piece's foot, on the things' layer, drawn just before the piece so
+/// it lies beneath, 90% of the piece's width.
+#[test]
+fn each_piece_of_furniture_has_a_shadow_at_its_foot() {
+    use minds_village::map_view::{FIGURE_SHADOW_TEXTURE, THINGS_LAYER, thing_texture};
+    let (mut village, mut scene, mut view) = drawn();
+    let (inn_map, entrance) = {
+        let census = village.world().resource::<Census>().unwrap();
+        census
+            .links()
+            .iter()
+            .find(|link| link.building == "inn")
+            .expect("the inn's door")
+            .inside
+    };
+    let player = village.player();
+    village
+        .world_mut()
+        .get_mut::<Standing>(player)
+        .unwrap()
+        .cross(inn_map, (entrance.0 as f32 + 0.5, entrance.1 as f32 + 0.5));
+    view.sync(&village, &mut scene, 0.1, &Marks::default());
+    let inn = village.maps()[usize::from(inn_map)].1.clone();
+    let tile = f64::from(inn.tile());
+    let drawn = on_layer(&scene, THINGS_LAYER);
+    for thing in inn.things() {
+        let texture = thing_texture(&thing.kind, thing.size).unwrap();
+        let at = (f64::from(thing.at.0) * tile, f64::from(thing.at.1) * tile);
+        let piece = drawn
+            .iter()
+            .position(|item| {
+                matches!(&item.visual, Visual::Sprite(s) if s.texture == texture)
+                    && origin(item) == at
+            })
+            .unwrap_or_else(|| panic!("{} is drawn", thing.name));
+        let shadow = &drawn[piece - 1];
+        let Visual::Sprite(sprite) = &shadow.visual else {
+            panic!("{}: a shadow sprite before it", thing.name);
+        };
+        assert_eq!(sprite.texture.0, FIGURE_SHADOW_TEXTURE, "{}", thing.name);
+        let width = f64::from(thing.size.0) * tile;
+        assert!(
+            (sprite.size.0 - 0.9 * width).abs() < 1.0e-6,
+            "{}",
+            thing.name
+        );
+        assert_eq!(sprite.anchor, (0.5, 0.5));
+        let foot = (at.0 + width / 2.0, at.1 + f64::from(thing.size.1) * tile);
+        let (x, y) = origin(shadow);
+        assert!(
+            (x - foot.0).abs() < 1.0e-6 && (y - foot.1).abs() <= 4.0,
+            "{}: shadow at {x}, {y}, foot at {foot:?}",
+            thing.name
+        );
+    }
+}

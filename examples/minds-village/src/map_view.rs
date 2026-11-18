@@ -1333,6 +1333,26 @@ fn draw_map(
             (None, _) if thing_texture(&thing.kind, thing.size).is_some() => {
                 let texture = thing_texture(&thing.kind, thing.size).expect("a sprite");
                 let texels = crate::tile_art::TILE;
+                // Its shadow first, so it lies beneath: the figures' hard ellipse at its foot,
+                // 90% of its width and 8 units tall (Nov 18, "Furniture shadows"; mine).
+                let (width, height) = shadow_ellipse().size();
+                add(
+                    scene,
+                    THINGS_LAYER,
+                    Visual::Sprite(Sprite {
+                        texture: TextureId(FIGURE_SHADOW_TEXTURE),
+                        source: Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: f64::from(width),
+                            height: f64::from(height),
+                        },
+                        size: (0.9 * size.0, 8.0),
+                        anchor: (0.5, 0.5),
+                        tint: Color::WHITE,
+                    }),
+                    (at.0 + size.0 / 2.0, at.1 + size.1 - 2.0),
+                );
                 add(
                     scene,
                     THINGS_LAYER,
