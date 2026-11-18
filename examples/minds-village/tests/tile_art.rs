@@ -322,13 +322,15 @@ fn rgb_at(image: &Image, x: u32, y: u32) -> [u8; 3] {
 /// house's or stall's roof (4 by 3 cells, 128 by 96 pixels) is cut from it whole, with no seams
 /// (decided Nov 17, "Cut each roof whole"). The square repeats mirrored, which joins without a
 /// seam; a building's place picks which of its four mirrorings the roof starts in. Over that, a
-/// rim round the roof a shade darker and a ridge through its middle along its length two shades
-/// darker; every pixel a palette colour.
+// rim round the roof a shade darker and a ridge through its middle along its length two shades
+/// darker; and (Nov 18, "Roof eaves") a dark bark outline round it and an eave of [`ROOF_EAVE`]
+/// rows along its bottom two shades darker; every pixel a palette colour.
 #[test]
 fn a_roof_is_cut_whole_with_a_darker_rim_and_ridge() {
     use engine_render::tiles::variant;
     use minds_village::tile_art::{
-        ROOF_CROP_CELL, ROOF_RIDGE, ROOF_RIM, ROOF_SIDE, palette_for, roof_picture, roof_sheet,
+        ROOF_CROP_CELL, ROOF_EAVE, ROOF_RIDGE, ROOF_RIM, ROOF_SIDE, palette_for, roof_picture,
+        roof_sheet,
     };
     let palette = palette_for(include_str!("../art/bible.toml"), "roof").unwrap();
     let master =
@@ -336,7 +338,8 @@ fn a_roof_is_cut_whole_with_a_darker_rim_and_ridge() {
     let sheet = roof_sheet(&master, &palette);
     assert_eq!((ROOF_SIDE, ROOF_CROP_CELL), (128, 8));
     assert_eq!(sheet.size(), (ROOF_SIDE, ROOF_SIDE));
-    assert_eq!((ROOF_RIM, ROOF_RIDGE), (2, 2));
+    assert_eq!((ROOF_RIM, ROOF_RIDGE, ROOF_EAVE), (2, 2, 3));
+    let ink = palette.rgb(palette.nearest([0x3f, 0x2b, 0x22]));
     // The sheet is the keep reduced: its first pixel the colour most of the keep's first 8 by 8
     // square is nearest.
     let mut counts = vec![0; palette.len()];
@@ -391,7 +394,13 @@ fn a_roof_is_cut_whole_with_a_darker_rim_and_ridge() {
                 let rim = x < 2 || y < 2 || x >= width - 2 || y >= height - 2;
                 let along = if across { (y, height) } else { (x, width) };
                 let ridge = along.0 + 1 >= along.1 / 2 && along.0 < along.1 / 2 + 1;
-                let want = if rim {
+                let outline = x == 0 || y == 0 || x == width - 1 || y == height - 1;
+                let eave = y >= height - 1 - 3;
+                let want = if outline {
+                    ink
+                } else if eave {
+                    darkest(source(at, x, y))
+                } else if rim {
                     darker(source(at, x, y))
                 } else if ridge {
                     darkest(source(at, x, y))

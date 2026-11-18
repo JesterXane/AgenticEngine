@@ -411,11 +411,18 @@ fn mirrored(i: u32) -> u32 {
     }
 }
 
+/// How many rows of eave run along a roof's bottom inside its outline (Nov 18, "Roof eaves"; mine).
+pub const ROOF_EAVE: u32 = 3;
+/// The roof's outline: the bible's dark bark, the walls' and figures' ink.
+const ROOF_OUTLINE: [u8; 3] = [0x3f, 0x2b, 0x22];
+
 /// A building's roof picture, `size` cells from `at`: cut whole from its material's sheet, the
 /// sheet repeated mirrored, starting in the mirroring the building's place picks
 /// ([`engine_render::tiles::variant`] of four: across, down, both or neither), so a house's or
 /// stall's has no seam and no mirror line. Over that, a [`ROOF_RIM`] round it a shade darker and
-/// a [`ROOF_RIDGE`] through its middle along its length two shades darker.
+/// a [`ROOF_RIDGE`] through its middle along its length two shades darker; and round it all a dark
+/// bark outline, with an eave of [`ROOF_EAVE`] rows along its bottom two shades darker (Nov 18,
+/// "Roof eaves"), so it reads as a roof, not a cut swatch.
 pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32, u32)) -> Image {
     let (sheet_width, _) = sheet.size();
     let colours: Vec<usize> = sheet
@@ -442,7 +449,13 @@ pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32
             } else {
                 in_ridge(x, width)
             };
-            let colour = if rim {
+            let outline = x == 0 || y == 0 || x == width - 1 || y == height - 1;
+            let eave = y >= height - 1 - ROOF_EAVE;
+            let colour = if outline {
+                palette.nearest(ROOF_OUTLINE)
+            } else if eave {
+                palette.darker(palette.darker(colour))
+            } else if rim {
                 palette.darker(colour)
             } else if ridge {
                 palette.darker(palette.darker(colour))
