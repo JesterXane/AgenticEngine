@@ -156,7 +156,9 @@ fn a_game_scripted_on_the_map_plays_its_script_and_holds() {
             .get::<Standing>(showcase.village().player())
             .unwrap()
     };
-    for stage in [2, 4] {
+    // Since Nov 18 the script has three stills ("Keep 1, 2 and 7 only"): the first two, short of
+    // the plan.
+    for stage in [1, 2] {
         let mut game = VillageGame::scripted_on_map(SEED, stage);
         assert_eq!(game.stage(), Some(stage));
         run_until_held(&mut game);

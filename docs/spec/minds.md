@@ -2913,6 +2913,20 @@ Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that build
 
 **Tests:** engine-minds `tests/sleep.rs` (8); `tests/setup.rs` restated for the 30th system; minds-village `tests/sleepers.rs` (3); `tests/village.rs` `the_village_sleeps_at_home_on_its_first_night` and `nobody_is_stuck_short_of_its_bed`; `tests/show.rs` `under_fast_forward_the_red_fades_from_the_map` restated (Nov 18, "Wolf's fear gone").
 
+## On a map, things out of sight (`decide`)
+
+**Decided** Nov 18 (`DECISIONS.md`, "nobody eats or rests on the maps, and how a villager reaches a thing out of sight": "It knows where things are"; "where the resting hearths and the forge stand on the maps": "In their insides").
+
+**Found:** on the maps nobody ate or rested. A villager considered only what it saw, walls block sight, the stalls stand on the bakery's and grocer's floors, and a trip is only to another region; so a hungry villager in the market never saw a stall.
+
+**The rule:** on a map, a thing a mind knows of whose place (from the start document; things don't move) is the region the mind is in is a choice even out of sight, weighed as if seen, and the mind walks up to it, opening doors on the way. A thing is an entity with a number and no chat clock: minds, the player and doors are not things. Sight still decides which people a mind notices. Off a map nothing changes.
+
+**The village's maps:** the three resting hearths and the forge stood at their buildings' spots on the village map, inside buildings that are solid there, out of reach. They now stand in their insides, renamed on the maps because a thing stands at the map thing of its own name: `farmhouse_hearth` in the kitchen, `inn_hearth` in the taproom, `almshouse_hearth` in the hall, `smithy_forge` in the workshop (names mine). The map's stills script keeps stills 1, 2 and 7 until build 13 ("Keep 1, 2 and 7 only").
+
+**Measured** (seed 1, 3 game days, one run): on the maps villagers eat 0.89 times a day (none before), rest 1.97, work 1.31 and warm up 1.47; 24.3% of the time asleep, and 29 times one fell asleep where it stood.
+
+**Tests:** minds-village `tests/village.rs` `on_the_maps_villagers_eat_rest_and_work_at_the_forge`; `tests/map_script.rs`, `tests/host.rs` and `tests/sleepers.rs` restated.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

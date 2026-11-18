@@ -1,71 +1,16 @@
 //! The walkable village, map build 8: the map's stills script (`DECISIONS.md`, Nov 16, "A new
 //! script on the map"; Nov 17, the doorway still at the inn and "Any quarrel heard out of
 //! sight"). Plays seed 1's village on its maps through the script and checks each still is what
-//! its caption says. Native only: it plays well over thirty thousand steps.
+//! its caption says (since Nov 18 three stills: "Keep 1, 2 and 7 only"). Native only.
 #![cfg(not(target_arch = "wasm32"))]
 
-use engine_minds::decisions::{Doing, Intent};
-use engine_minds::senses::Census;
 use engine_minds::standing::Standing;
-use minds_village::map_script::{INN_STEP, MAP_STAGES, keys, play_to};
+use minds_village::map_script::{MAP_STAGES, keys, play_to};
 use minds_village::show::Showcase;
 use minds_village::sim::Village;
 
-/// Where a named villager stands: its map and its place on it.
-fn standing_of(village: &Village, name: &str) -> Standing {
-    let villager = village
-        .villagers()
-        .iter()
-        .find(|villager| villager.name == name)
-        .unwrap_or_else(|| panic!("{name}"));
-    *village.world().get::<Standing>(villager.entity).unwrap()
-}
-
-/// The action a named villager is doing, if it is acting.
-fn acting(village: &Village, name: &str) -> Option<String> {
-    let villager = village
-        .villagers()
-        .iter()
-        .find(|villager| villager.name == name)
-        .unwrap();
-    let affordances = village
-        .world()
-        .resource::<engine_minds::affordances::Affordances>()
-        .unwrap();
-    match village.world().get::<Intent>(villager.entity)?.doing() {
-        Doing::Acting { affordance, .. } => affordances.get(affordance).map(|a| a.action.clone()),
-        _ => None,
-    }
-}
-
-/// Whether a named villager's figure is drawn.
-fn drawn(showcase: &Showcase, name: &str) -> bool {
-    let at = showcase
-        .village()
-        .villagers()
-        .iter()
-        .position(|villager| villager.name == name)
-        .unwrap();
-    showcase
-        .map_view()
-        .unwrap()
-        .figures_shown()
-        .iter()
-        .any(|(index, _)| *index == at)
-}
-
 fn player(village: &Village) -> Standing {
     *village.world().get::<Standing>(village.player()).unwrap()
-}
-
-fn inn_door_open(village: &Village) -> Option<bool> {
-    village
-        .world()
-        .resource::<Census>()
-        .unwrap()
-        .ground_of(0)
-        .unwrap()
-        .door_open("inn")
 }
 
 /// The map of the inn's inside, by its place among the village's maps.
@@ -77,11 +22,12 @@ fn inn_map(village: &Village) -> u8 {
         .unwrap() as u8
 }
 
-/// Seven stills on the slower needs of routines build 2 (Nov 18; the quarrel heard out of sight
-/// is dropped until homes put villagers indoors, "Drop it until homes").
+/// Three stills since villagers eat and rest on the maps (Nov 18, "Keep 1, 2 and 7 only"): the
+/// walk, entering the inn and the plan. Stills 3 to 6 are dropped until build 13 redoes the
+/// stills.
 #[test]
 fn the_map_script_reaches_each_still_its_caption_describes() {
-    assert_eq!(MAP_STAGES.len(), 7);
+    assert_eq!(MAP_STAGES.len(), 3);
     for stage in &MAP_STAGES {
         assert!(!stage.caption.is_empty(), "{} has a caption", stage.name);
     }
@@ -111,69 +57,7 @@ fn the_map_script_reaches_each_still_its_caption_describes() {
         village.region("taproom")
     );
 
-    // 3: Matthew just inside the doorway, below the player, drawn, at 2:22.
+    // 7: the plan, the third still.
     play_to(&mut showcase, &mut keys, 2);
-    let village = showcase.village();
-    assert!(near(village.seconds(), 142.8), "{}", village.seconds());
-    let matthew = standing_of(village, "matthew");
-    assert_eq!((matthew.map(), matthew.at()), (inn, (11.5, 12.5)));
-    assert!(matthew.at().1 > player(village).at().1, "below the player");
-    assert!(drawn(&showcase, "matthew"));
-
-    // 4: Matthew opened at 2:24, warming up at the hearth, his warmth 0.60 of full.
-    play_to(&mut showcase, &mut keys, 3);
-    assert_eq!(showcase.opened(), Some("matthew"));
-    let village = showcase.village();
-    assert!(near(village.seconds(), 144.4), "{}", village.seconds());
-    assert_eq!(acting(village, "matthew").as_deref(), Some("warm_up"));
-    let matthew = village
-        .villagers()
-        .iter()
-        .find(|villager| villager.name == "matthew")
-        .unwrap()
-        .entity;
-    let warmth = village
-        .world()
-        .resource::<engine_minds::data::FeelingsSchema>()
-        .unwrap()
-        .drives()
-        .iter()
-        .position(|drive| drive.name == "warmth")
-        .unwrap();
-    let felt = village
-        .world()
-        .get::<engine_minds::feelings::Drives>(matthew)
-        .unwrap()
-        .get(warmth);
-    assert!((felt - 0.60).abs() < 0.005, "{felt}");
-
-    // 5: outside, in front of the inn's door, which is shut, at 2:29.
-    play_to(&mut showcase, &mut keys, 4);
-    let village = showcase.village();
-    assert!(near(village.seconds(), 149.7), "{}", village.seconds());
-    let at = player(village).at();
-    assert_eq!(
-        (player(village).map(), (at.0 as u32, at.1 as u32)),
-        (0, INN_STEP)
-    );
-    assert_eq!(inn_door_open(village), Some(false));
-
-    // 6: north of the market at 11:48: nine talking, Bridget and Isabel passing, all drawn.
-    play_to(&mut showcase, &mut keys, 5);
-    let village = showcase.village();
-    assert!(near(village.seconds(), 708.4), "{}", village.seconds());
-    for name in [
-        "joan", "john", "lettice", "margery", "oliver", "patience", "ralph", "sarah", "simon",
-    ] {
-        assert_eq!(acting(village, name).as_deref(), Some("talk"), "{name}");
-        assert!(drawn(&showcase, name), "{name}");
-    }
-    for name in ["bridget", "isabel"] {
-        assert!(drawn(&showcase, name), "{name}");
-        assert_eq!(acting(village, name), None, "{name} is on the move");
-    }
-
-    // 7: the plan.
-    play_to(&mut showcase, &mut keys, 6);
     assert!(!showcase.showing_map());
 }

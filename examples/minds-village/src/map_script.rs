@@ -57,8 +57,10 @@ pub const INN_STEP: (u32, u32) = (155, 32);
 /// North of the market, below the way to the chapel.
 pub const NORTH_OF_THE_MARKET: (u32, u32) = (192, 52);
 
-/// The stages, in order. The village runs at eight times speed: a game second is 7.5 steps.
-pub const MAP_STAGES: [MapStage; 7] = [
+/// The stages, in order. The village runs at eight times speed: a game second is 7.5 steps. Since Nov 18
+/// only the walk, entering the inn and the plan: stills 3 to 6 are dropped until build 13 redoes
+/// the stills ("Keep 1, 2 and 7 only"), and the kept ones keep their names.
+pub const MAP_STAGES: [MapStage; 3] = [
     MapStage {
         name: "01-walking",
         caption: "A minute and sixteen game seconds in, at eight times speed: the traveller, the player's figure, seen from behind as it walks north beside the river (the teal) on its way from the mill to the inn. The grass, the river and the figure are pixel art from the owner's keeps (map build 7). The notes along the bottom, on their dark band, give the keys.",
@@ -91,58 +93,6 @@ pub const MAP_STAGES: [MapStage; 7] = [
             Part {
                 acts: &[MapAct::Let(Key::ArrowUp)],
                 steps: 2,
-            },
-        ],
-    },
-    MapStage {
-        name: "03-seen-through-a-doorway",
-        caption: "Two game seconds later Matthew has come in through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller. He has come to warm up at the taproom's hearth.",
-        parts: &[Part {
-            acts: &[],
-            steps: 17,
-        }],
-    },
-    MapStage {
-        name: "04-a-mind-opened",
-        caption: "Two seconds on, Matthew's mind, opened as a click on him opens it; the pale ring marks him. His panel says he is warming up at the taproom's hearth and that his warmth is 0.60 of full; the choice had a chance of 78% among the 12 things open to him.",
-        parts: &[
-            Part {
-                acts: &[],
-                steps: 10,
-            },
-            Part {
-                acts: &[MapAct::Open("matthew")],
-                steps: 2,
-            },
-        ],
-    },
-    MapStage {
-        name: "05-a-door-shut",
-        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, its left end showing beside the traveller, at the foot of the inn's shingled roof.",
-        parts: &[
-            // Out of the inn by its door, back to the cell in front of it, and E.
-            Part {
-                acts: &[MapAct::Press(Control::Close), MapAct::Hold(Key::ArrowDown)],
-                steps: 12,
-            },
-            Part {
-                acts: &[MapAct::Let(Key::ArrowDown), MapAct::WalkTo(INN_STEP)],
-                steps: 20,
-            },
-            Part {
-                acts: &[MapAct::Door],
-                steps: 8,
-            },
-        ],
-    },
-    MapStage {
-        name: "06-the-village",
-        caption: "Nine game minutes later, at 11:48, north of the market, among villagers: Joan, John, Lettice, Margery, Oliver, Patience, Ralph, Sarah and Simon are talking (a talk draws no line), and Bridget and Isabel are passing.",
-        parts: &[
-            // Up the way north of the market, and a while there, where several gather.
-            Part {
-                acts: &[MapAct::WalkTo(NORTH_OF_THE_MARKET)],
-                steps: 4_190,
             },
         ],
     },

@@ -84,8 +84,9 @@ fn on_the_map_sleepers_are_hidden_in_their_houses_or_lie_in_the_open() {
             }
         }
     }
-    // The four with no home sleep out.
-    assert!(in_the_open >= 4, "{in_the_open}");
+    // Of the four with no home, Grace and Walter sleep out by now; Giles and Ralph stay up past
+    // dawn (measured Nov 18, once villagers could eat and rest on the maps).
+    assert!(in_the_open >= 2, "{in_the_open}");
     for at in lying {
         assert!(
             asleep.iter().any(|&(sleeper, _)| sleeper == at),

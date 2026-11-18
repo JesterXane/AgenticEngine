@@ -8,9 +8,9 @@
       "roger", "sarah", "simon", "susan", "thomas", "tabitha", "walter", "wat", "will", "winifred"
     ],
     "stall": ["bakery", "grocer"],
-    "hearth": ["farmhouse", "inn", "almshouse"],
+    "hearth": ["farmhouse_hearth", "inn_hearth", "almshouse_hearth"],
     "field": ["barley_field", "orchard_rows", "millstones"],
-    "forge": ["forge"],
+    "forge": ["smithy_forge"],
     "fireside": ["taproom_hearth", "kitchen_hearth", "hall_hearth", "workshop_hearth"],
     "beast": ["wolf"],
     "house": [
@@ -84,9 +84,9 @@
     "will": "orchard",
     "winifred": "orchard",
     "bakery": "market", "grocer": "market",
-    "farmhouse": "farm", "inn": "green", "almshouse": "chapel",
+    "farmhouse_hearth": "kitchen", "inn_hearth": "taproom", "almshouse_hearth": "hall",
     "barley_field": "farm", "orchard_rows": "orchard", "millstones": "mill",
-    "forge": "smithy",
+    "smithy_forge": "workshop",
     "taproom_hearth": "taproom", "kitchen_hearth": "kitchen", "hall_hearth": "hall",
     "workshop_hearth": "workshop",
     "wolf": "wood"
@@ -94,8 +94,8 @@
   "knows": {
     "villager": [
       "market", "mill", "farm", "green", "smithy", "chapel", "orchard", "taproom", "kitchen", "hall", "workshop",
-      "bakery", "grocer", "farmhouse", "inn", "almshouse", "barley_field", "orchard_rows", "millstones",
-      "forge", "taproom_hearth", "kitchen_hearth", "hall_hearth", "workshop_hearth"
+      "bakery", "grocer", "farmhouse_hearth", "inn_hearth", "almshouse_hearth", "barley_field", "orchard_rows", "millstones",
+      "smithy_forge", "taproom_hearth", "kitchen_hearth", "hall_hearth", "workshop_hearth"
     ]
   },
   "relationships": [

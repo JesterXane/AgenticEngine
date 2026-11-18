@@ -734,3 +734,62 @@ fn nobody_is_stuck_short_of_its_bed() {
         }
     }
 }
+
+/// A bug found Nov 18: on the maps nobody ate or rested. The stalls stand inside the bakery and
+/// the grocer, out of sight, and a villager chose only among what it saw; since then it knows
+/// where the things it knows of stand in its own region ("It knows where things are"). And the
+/// resting hearths and the forge stood inside buildings that are solid on the village map; since
+/// then they stand in their insides ("In their insides"). So over the first game hour on the
+/// maps villagers eat, rest, and work at the forge: acts carried through to their end, a walk
+/// that fails counting for nothing.
+#[test]
+fn on_the_maps_villagers_eat_rest_and_work_at_the_forge() {
+    use engine_ecs::entity::Entity;
+    use engine_minds::affordances::{AffordanceId, Affordances};
+    use engine_minds::decisions::{Doing, Intent};
+    use engine_minds::known::{EntityNumbers, WorldNumber};
+    let mut village = Village::on_maps(1);
+    village.set_speed(8);
+    // What each villager is doing: the act, with what, and when it began, as last seen.
+    let mut was: Vec<Option<(AffordanceId, Entity, f64)>> = vec![None; village.villagers().len()];
+    let (mut meals, mut rests, mut at_the_forge) = (0, 0, 0);
+    for _ in 0..(3600.0 * f64::from(STEP_HZ) / 8.0) as u32 {
+        village.step();
+        let now = village.seconds();
+        let world = village.world();
+        let affordances = world.resource::<Affordances>().unwrap();
+        let numbers = world.resource::<EntityNumbers>().unwrap();
+        for (index, villager) in village.villagers().iter().enumerate() {
+            let doing = match world.get::<Intent>(villager.entity).unwrap().doing() {
+                Doing::Acting {
+                    affordance,
+                    target,
+                    since,
+                } => Some((affordance, target, since)),
+                _ => None,
+            };
+            // An act given up for another, or ended, after its whole time: done.
+            if let Some((act, target, since)) = was[index]
+                && doing.map(|(next, _, _)| next) != Some(act)
+            {
+                let done = affordances.get(act).unwrap();
+                if now - since >= done.seconds - 0.5 {
+                    let with = world
+                        .get::<WorldNumber>(target)
+                        .and_then(|number| numbers.name(number.0));
+                    match (done.action.as_str(), with) {
+                        ("eat", _) => meals += 1,
+                        ("rest", _) => rests += 1,
+                        ("work", Some("smithy_forge")) => at_the_forge += 1,
+                        _ => {}
+                    }
+                }
+            }
+            was[index] = doing;
+        }
+    }
+    assert!(
+        meals >= 20 && rests >= 20 && at_the_forge >= 1,
+        "in the first game hour: {meals} meals, {rests} rests, {at_the_forge} spells at the forge"
+    );
+}

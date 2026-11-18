@@ -22,7 +22,9 @@ use engine_ecs::signal::Asleep;
 
 use crate::affordances::{Affordance, AffordanceId, Affordances};
 use crate::beliefs::Beliefs;
-use crate::choice::{Candidate, Choice, Doer, Knowledge, chances, choose, idle, nearby_knowing};
+use crate::choice::{
+    Candidate, Choice, Doer, Knowledge, chances, choose, idle, nearby_knowing, score_knowing,
+};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
@@ -294,6 +296,26 @@ pub fn decide(
             .ok()
             .map(|at| showing[at].1)
     };
+    // On a map, every thing with a number, by its number: what a mind knows of in its own region
+    // is a choice even out of sight ("It knows where things are", decided Nov 18). A mind, which
+    // has a chat clock, is no thing. Left empty in a world with no map.
+    let mut things: Vec<(EntityNumber, Entity)> = if census.grounds().is_empty() {
+        Vec::new()
+    } else {
+        census
+            .all()
+            .iter()
+            .filter(|present| !present.gossips && !present.player)
+            .filter_map(|present| present.number.map(|number| (number, present.entity)))
+            .collect()
+    };
+    things.sort_unstable_by_key(|(number, _)| *number);
+    let thing_of = |number: EntityNumber| {
+        things
+            .binary_search_by_key(&number, |(held, _)| *held)
+            .ok()
+            .map(|at| things[at].1)
+    };
     // Sleep: the act, the sun, and where each thing stands, for the houses.
     let sleep_act = affordances.sleep_act();
     let rules = *affordances.sleep_rules();
@@ -446,6 +468,49 @@ pub fn decide(
                 &settings,
                 &know,
             ));
+            // On a map, the things it knows of in the place it is in, out of sight too: it walks
+            // up to them, opening doors on the way (decided Nov 18, "It knows where things
+            // are"). A thing doesn't move, so it stands in the place its start gives it.
+            if let (Some(known), false) = (known, things.is_empty()) {
+                for number in known.iter() {
+                    if numbers.home(number) != Some(here) {
+                        continue;
+                    }
+                    let (Some(thing), Some(kind)) = (thing_of(number), numbers.kind_id(number))
+                    else {
+                        continue;
+                    };
+                    if percepts.iter().any(|percept| percept.entity == thing) {
+                        continue;
+                    }
+                    let percept = Percept {
+                        entity: thing,
+                        number: Some(number),
+                        kind: Some(kind),
+                        player: false,
+                    };
+                    let mut knowing = None;
+                    for (id, affordance) in affordances.offered_by(kind) {
+                        let knowing = knowing.get_or_insert_with(|| know(&percept));
+                        if !affordance.possible(knowing) {
+                            continue;
+                        }
+                        candidates.push(Candidate {
+                            choice: Choice::Do {
+                                affordance: id,
+                                target: thing,
+                            },
+                            score: score_knowing(
+                                affordance,
+                                &doer,
+                                Some(thing),
+                                knowing,
+                                &settings,
+                            ),
+                        });
+                    }
+                }
+            }
             // Sleep, past its mark: at its bed, or the way there.
             if let (Some(act), Some(rules), Some(sleep)) = (sleep_act, rules.settings, sleep) {
                 let sleepiness = rules.sleepiness(sleep.pressure_at(now, &rules), sun);
