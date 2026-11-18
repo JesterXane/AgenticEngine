@@ -1444,6 +1444,16 @@ impl Showcase {
     /// depend on the point between two steps a frame falls at.
     pub fn settle_picture(&mut self) {
         self.place(true);
+        // On the map, the view too, so a held game's camera isn't drawn part of the way along
+        // its last step's move (found when the held game's tests moved to the map's script,
+        // Nov 18).
+        if self.on_map {
+            // And every figure and shadow where it is now.
+            self.scene.begin_step();
+            if let Some(map) = &self.map {
+                self.scene.teleport_view(map.view());
+            }
+        }
     }
 
     /// Makes what the scene holds now what a frame draws, at any point between two steps. A

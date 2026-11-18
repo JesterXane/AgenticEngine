@@ -1,7 +1,9 @@
 //! Real renders of the showcase, on this machine's GPU: `cargo run -p minds-village --bin
-//! minds-village-shots --release [<folder>]` plays the showcase's script and writes a still at
-//! each stage, at 1920x1080, into `target/minds-village` by default. With each still it prints
-//! the status line and the village's counts, which are what the demo document quotes.
+//! minds-village-shots --release [map] [<folder>]` plays the map's script and writes a still at
+//! each stage, at 1920x1080, into `target/minds-village-map` by default. With each still it
+//! prints the status line and the village's counts, which are what the demo document quotes.
+//! (The plan's script was retired on Nov 18, `DECISIONS.md`, "routines build 2"; `map` is
+//! still taken, for the commands written before.)
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -21,7 +23,6 @@ mod native {
     use minds_village::host::SEED;
     use minds_village::map_script::{self, MAP_STAGES};
     use minds_village::plan::VIEWPORT;
-    use minds_village::script::{SECOND_PASS, STAGES, play_to};
     use minds_village::show::{CLEAR, Showcase, load};
     use std::future::Future;
 
@@ -99,52 +100,11 @@ mod native {
     }
 
     fn run() -> Result<(), String> {
-        if std::env::args().nth(1).as_deref() == Some("map") {
-            let folder = std::env::args()
-                .nth(2)
-                .unwrap_or_else(|| "target/minds-village-map".into());
-            return run_map(&folder);
-        }
-        let folder = std::env::args()
-            .nth(1)
-            .unwrap_or_else(|| "target/minds-village".into());
-        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        let gpu = device()?;
-        println!("rendering on {}", gpu.adapter.get_info().name);
-        let target = Target::new(&gpu, SIZE);
-        let mut renderer = Renderer::with_samples(&gpu, 1)?;
-        renderer.set_clock(Box::new(HostClock::new()));
-        load(&gpu, &mut renderer)?;
-
-        let mut showcase = Showcase::new(SEED);
-        for (index, stage) in STAGES.iter().enumerate() {
-            // The second pass is the same village from the beginning again.
-            if index == SECOND_PASS {
-                showcase = Showcase::new(SEED);
-            }
-            play_to(&mut showcase, index);
-            showcase.sync().apply(&mut renderer)?;
-            let frame = showcase.scene().frame(1.0, VIEWPORT);
-            renderer.render(&gpu, &frame, VIEWPORT, &target, CLEAR);
-            let rgba = block_on(read_rgba(&gpu, &target))?;
-            let path = format!("{folder}/{}.png", stage.name);
-            let png = Image::new(SIZE, rgba)?.encode_png()?;
-            std::fs::write(&path, png).map_err(|e| e.to_string())?;
-            let village = showcase.village();
-            let (mill, ford) = (village.region("mill"), village.region("ford"));
-            println!(
-                "\n=== {path}\n{}\nstep {}; {}\narrivals since the village began: {} at the mill, {} at the ford\nvillage's mean feeling about the mill: {:?}\nopen: {:?}\n{:?}",
-                stage.caption,
-                village.steps(),
-                showcase.status(),
-                village.arrivals(mill),
-                village.arrivals(ford),
-                village.village_feeling(mill),
-                showcase.opened(),
-                village.summary()
-            );
-        }
-        Ok(())
+        let mut args = std::env::args().skip(1).filter(|arg| arg != "map");
+        let folder = args
+            .next()
+            .unwrap_or_else(|| "target/minds-village-map".into());
+        run_map(&folder)
     }
 
     pub fn main() -> std::process::ExitCode {
