@@ -19,6 +19,8 @@ use engine_physics::{Actor, Solids};
 
 mod moves;
 pub use moves::{Move, MoveStep, MoveZone, Moves};
+mod preview;
+pub use preview::{Arc, ArcKind, preview};
 #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
 mod reload;
 #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]

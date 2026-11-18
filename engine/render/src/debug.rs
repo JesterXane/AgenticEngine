@@ -67,6 +67,8 @@ pub enum DebugKind {
     SpriteAnchor,
     /// A trigger's area (track B4c): an outline, never filled (a trigger is not solid).
     Trigger,
+    /// A previewed jump's path (track C step 5, F7).
+    Arc,
 }
 
 /// One shape of the overlay, in world units.
@@ -110,6 +112,7 @@ pub fn colour(kind: DebugKind) -> Color {
         DebugKind::LightCore => Color::linear(1.0, 0.8, 0.35, 1.0),
         DebugKind::SpriteBounds | DebugKind::SpriteAnchor => Color::linear(0.9, 0.1, 0.9, 1.0),
         DebugKind::Trigger => Color::linear(0.7, 0.55, 1.0, 1.0),
+        DebugKind::Arc => Color::linear(1.0, 0.55, 0.8, 1.0),
     }
 }
 

@@ -79,6 +79,13 @@ impl<G: Game, C: Clock> Runner<G, C> {
         self.debug.shown
     }
 
+    /// Whether F7 has the arc preview shown (track C step 5): the game draws its controllers' arcs
+    /// with the overlay while it is.
+    #[cfg(feature = "debug-view")]
+    pub fn debug_arcs(&self) -> bool {
+        self.debug.arcs
+    }
+
     /// Whether F4 has the simulation paused (track A step 4).
     #[cfg(feature = "debug-view")]
     pub fn debug_paused(&self) -> bool {
@@ -153,7 +160,7 @@ impl<G: Game, C: Clock> Runner<G, C> {
 
     /// One input event: the game passes it to the action map, through its on-screen controls
     /// if it has any ([`Game::input`]).
-    /// With `debug-view`, F3 to F6 are the host's ([`crate::debug_keys`]): a press (not a
+    /// With `debug-view`, F3 to F7 are the host's ([`crate::debug_keys`]): a press (not a
     /// repeat) acts, and the game hears none of their presses, repeats or releases.
     pub fn handle(&mut self, event: InputEvent) {
         #[cfg(feature = "debug-view")]

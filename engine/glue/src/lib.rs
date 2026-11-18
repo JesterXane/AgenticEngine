@@ -57,7 +57,7 @@ pub use controllers::{
     profile_promises, step_controllers,
 };
 #[cfg(feature = "debug-view")]
-pub use debug::{debug_shapes, trigger_shapes};
+pub use debug::{arc_shapes, debug_shapes, trigger_shapes};
 pub use eye::{
     Eye, EyeHeight, Facing, ShownView, ViewMargin, Viewer, direction_views,
     direction_views_with_margin, eye_follows_body, view, viewer_forward,

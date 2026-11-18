@@ -95,7 +95,34 @@ Tests: `tests/reload.rs` (3, feature `dev-reload`) and the glue's `tests/tuning_
 
 The tests set the file's modified time themselves, so a change is seen however coarse the file system's clock is.
 
+## Step 5: the arc preview
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track C step 5, the arc preview"):
+- **`preview(motion, actor, powers, tuning, solids)`** returns the `Arc`s from a standing body, facing its way at full run:
+    - the held jump;
+    - a tap;
+    - with the power, a double jump, pressed again at the held jump's peak.
+- **How each is traced:** by stepping a copy of the controller (its state and actor, with scripted controls) until it lands or hits a solid, so it is exactly what play does. The body itself is left alone.
+- **Each `Arc`** has its kind, the feet's path step by step, and whether it landed.
+- **Nothing is previewed** while the body is in the air.
+- **F7** (the host, with `debug-view`) toggles `Runner::debug_arcs()`. The game draws the arcs with `engine_glue::arc_shapes` as the overlay's `DebugKind::Arc` lines.
+
+**My own judgments, as built:**
+- **Where a trace stops:** at a landing, at a wall (its speed across zeroed), at a ceiling (its rise zeroed), or after ten seconds.
+- **The arc's colour** is pink, `(1.0, 0.55, 0.8)` linear, chosen to stand apart from the overlay's other kinds.
+- **Host test change:** the test that used F7 as a key the host doesn't take now uses F8.
+
+Tests:
+- `tests/preview.rs` (4), run natively and on WebAssembly in Node on 2026-11-18, all passing:
+    - the held jump rises 257.6, as play does, and lands;
+    - a tap rises less;
+    - a double jump shows only with the power;
+    - a wall ends the arc where it is hit;
+    - nothing is previewed in the air, and the body is left alone.
+- The host's `tests/debug_toggle.rs` (11, one new: F7 flips the preview and the game never hears it).
+- The render's `tests/debug_view.rs` (22, one new: the arc's colour, never filled).
+- The glue's `tests/controllers.rs` (5 with `debug-view`, one new: a standing controller's arcs as overlay lines from its feet).
+
 ## Still to build (track C's steps)
 
-- **C5:** the arc preview in the debug view.
 - Then the demo.

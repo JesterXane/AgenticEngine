@@ -5,7 +5,7 @@
 #![cfg(feature = "debug-view")]
 
 use engine_render::color::Color;
-use engine_render::debug::{DebugKind, DebugShape, colour, screen_pass};
+use engine_render::debug::{DebugKind, DebugShape, colour, filled, screen_pass};
 use engine_render::scene::{Rect, Scene, Sprite, View, Visual};
 use engine_render::transform::Affine;
 #[cfg(target_arch = "wasm32")]
@@ -660,4 +660,11 @@ fn a_trigger_is_a_violet_outline_never_filled() {
         4,
         "four sides, no fill"
     );
+}
+
+#[test]
+fn an_arc_preview_is_a_pink_line_never_filled() {
+    // Track C step 5 (`DECISIONS.md`, 2026-11-18, "Track C step 5, the arc preview").
+    assert_eq!(colour(DebugKind::Arc), Color::linear(1.0, 0.55, 0.8, 1.0));
+    assert!(!filled(DebugKind::Arc));
 }

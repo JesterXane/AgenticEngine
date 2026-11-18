@@ -90,3 +90,18 @@ pub fn trigger_shapes(triggers: &Triggers) -> Vec<DebugShape> {
         })
         .collect()
 }
+
+/// The arc preview's shapes (track C step 5; `DECISIONS.md`, 2026-11-18, "Track C step 5, the arc
+/// preview"): each previewed arc as lines from step to step, for the overlay while F7 has it
+/// shown.
+pub fn arc_shapes(arcs: &[engine_platformer::Arc]) -> Vec<DebugShape> {
+    arcs.iter()
+        .flat_map(|arc| {
+            arc.points.windows(2).map(|pair| DebugShape::Line {
+                kind: DebugKind::Arc,
+                from: pair[0],
+                to: pair[1],
+            })
+        })
+        .collect()
+}

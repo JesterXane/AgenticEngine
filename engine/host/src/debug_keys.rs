@@ -1,9 +1,10 @@
 //! The host's debug keys, with the `debug-view` feature (track A; `DECISIONS.md`, 2026-11-17,
 //! "Track A: the host catches F3" and "Track A step 4"): F3 shows and hides the debug overlay,
 //! F4 pauses and resumes the simulation, F5 runs one fixed step while paused, and F6 cycles the
-//! speed through 1, 1/2, 1/4 and 1/8. Slow motion runs fewer of the game's fixed steps, each
-//! unchanged, by feeding the pacer a clock that runs slower than real time; paused, that clock
-//! stands still. The game hears none of these keys.
+//! speed through 1, 1/2, 1/4 and 1/8. F7 (track C step 5; `DECISIONS.md`, 2026-11-18, "Track C
+//! step 5, the arc preview") shows and hides the platformer controller's arc preview. Slow
+//! motion runs fewer of the game's fixed steps, each unchanged, by feeding the pacer a clock that
+//! runs slower than real time; paused, that clock stands still. The game hears none of these keys.
 
 use engine_platform::input::{InputEvent, Key};
 
@@ -14,6 +15,8 @@ const SLOWEST: u32 = 8;
 #[derive(Clone, Debug)]
 pub(crate) struct DebugKeys {
     pub shown: bool,
+    /// F7: the arc preview shown.
+    pub arcs: bool,
     pub paused: bool,
     /// Real time is divided by this: 1, 2, 4 or 8.
     pub speed: u32,
@@ -42,6 +45,7 @@ impl DebugKeys {
     pub fn new() -> Self {
         DebugKeys {
             shown: false,
+            arcs: false,
             paused: false,
             speed: 1,
             steps: 0,
@@ -59,7 +63,7 @@ impl DebugKeys {
             InputEvent::KeyUp { key } => (key, false),
             _ => return Used::No,
         };
-        if !matches!(key, Key::F3 | Key::F4 | Key::F5 | Key::F6) {
+        if !matches!(key, Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7) {
             return Used::No;
         }
         if !press {
@@ -67,6 +71,7 @@ impl DebugKeys {
         }
         match key {
             Key::F3 => self.shown = !self.shown,
+            Key::F7 => self.arcs = !self.arcs,
             Key::F4 => {
                 self.paused = !self.paused;
                 return Used::PauseChanged;

@@ -277,3 +277,44 @@ fn a_takeover_move_steps_the_body_through_the_glue() {
         "released, it fell to the floor"
     );
 }
+
+/// Track C step 5 (`DECISIONS.md`, 2026-11-18, "Track C step 5, the arc preview"): a standing
+/// controller's previewed arcs as the overlay's lines, one per step of each arc.
+#[cfg(feature = "debug-view")]
+#[test]
+fn a_standing_controllers_arcs_become_overlay_lines() {
+    use engine_render::debug::{DebugKind, DebugShape};
+    let mut world = base_world();
+    let mut phases = Phases::new();
+    phases.add(Phase::Physics, step_controllers);
+    phases.build(&mut world).expect("build");
+    let e = controlled(&mut world, 1, 100);
+    for _ in 0..5 {
+        phases.run_step(&mut world);
+    }
+    let (body, controller) = (
+        world.get::<Body>(e).unwrap().0,
+        world.get::<Controller>(e).unwrap().clone(),
+    );
+    let arcs = engine_platformer::preview(
+        &controller.motion,
+        &body,
+        controller.powers,
+        &tuning(),
+        &room(),
+    );
+    let shapes = engine_glue::arc_shapes(&arcs);
+    let steps: usize = arcs.iter().map(|a| a.points.len() - 1).sum();
+    assert_eq!(shapes.len(), steps);
+    assert!(shapes.iter().all(|s| matches!(
+        s,
+        DebugShape::Line {
+            kind: DebugKind::Arc,
+            ..
+        }
+    )));
+    let DebugShape::Line { from, .. } = &shapes[0] else {
+        unreachable!()
+    };
+    assert_eq!(*from, feet(&Body(body)), "from the feet");
+}

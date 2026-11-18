@@ -88,11 +88,12 @@ fn the_game_never_hears_f3_but_hears_a_key_that_is_not_the_hosts() {
     r.handle(down(Key::F3, false));
     r.handle(down(Key::F3, true));
     r.handle(InputEvent::KeyUp { key: Key::F3 });
-    r.handle(down(Key::F7, false));
-    r.handle(InputEvent::KeyUp { key: Key::F7 });
+    // F8 is not the host's (F7 became the arc preview's, track C step 5).
+    r.handle(down(Key::F8, false));
+    r.handle(InputEvent::KeyUp { key: Key::F8 });
     assert_eq!(
         r.game().events,
-        [down(Key::F7, false), InputEvent::KeyUp { key: Key::F7 }]
+        [down(Key::F8, false), InputEvent::KeyUp { key: Key::F8 }]
     );
 }
 
@@ -223,4 +224,22 @@ fn held_keys_repeats_do_nothing() {
     r.handle(down(Key::F6, false));
     r.handle(down(Key::F6, true));
     assert_eq!(r.debug_speed(), 2);
+}
+
+// Track C step 5 (`DECISIONS.md`, 2026-11-18, "Track C step 5, the arc preview"): F7 toggles the
+// controller's arc preview, which the game draws with the overlay.
+
+#[test]
+fn f7_flips_the_arc_preview_and_the_game_never_hears_it() {
+    let mut r = runner();
+    assert!(!r.debug_arcs());
+    r.handle(down(Key::F7, false));
+    assert!(r.debug_arcs());
+    r.handle(down(Key::F7, true));
+    r.handle(InputEvent::KeyUp { key: Key::F7 });
+    assert!(r.debug_arcs(), "a repeat or a release changes nothing");
+    r.handle(down(Key::F7, false));
+    assert!(!r.debug_arcs());
+    assert!(r.game().events.is_empty(), "{:?}", r.game().events);
+    assert!(!r.debug_shown(), "F7 leaves the overlay as it was");
 }
