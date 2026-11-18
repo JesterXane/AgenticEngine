@@ -16,11 +16,16 @@
 use engine_render::image::Image;
 
 use crate::sim::Figure;
+use crate::tile_art::Palette;
 
 /// A figure's picture, in texels. The showcase draws it at half this size.
 pub const FIGURE_SIZE: (u32, u32) = (64, 96);
 /// The row a figure's feet stand on.
 pub const FOOT_LINE: u32 = 92;
+
+/// A frame once reduced to the map's pixels: half its drawn size, an art pixel a texel as the
+/// ground's tiles are (`DECISIONS.md`, Nov 17, map build 7, "32×48, as the ground").
+pub const PIXEL_SIZE: (u32, u32) = (FIGURE_SIZE.0 / 2, FIGURE_SIZE.1 / 2);
 
 /// The ink line's width, in texels.
 const INK_WIDTH: f64 = 1.6;
@@ -566,6 +571,424 @@ fn traveller_parts(facing: Facing, step: usize, build: &Build) -> Vec<(Shape, [u
     shapes
 }
 
+/// A shape moved up by `by` texels.
+fn lifted(shape: Shape, by: f64) -> Shape {
+    match shape {
+        Shape::Ellipse { middle, radius } => Shape::Ellipse {
+            middle: (middle.0, middle.1 + by),
+            radius,
+        },
+        Shape::Quad(corners) => Shape::Quad(corners.map(|(x, y)| (x, y + by))),
+    }
+}
+
+/// A shape turned over, its left for its right.
+fn turned(shape: Shape) -> Shape {
+    match shape {
+        Shape::Ellipse { middle, radius } => Shape::Ellipse {
+            middle: (-middle.0, middle.1),
+            radius,
+        },
+        Shape::Quad(corners) => Shape::Quad(corners.map(|(x, y)| (-x, y))),
+    }
+}
+
+/// A villager's shapes facing south, north or west (east is west turned over), at frame `step`
+/// of the walk, the ones behind first (map build 7, "Four facings and a walk"). The front is the
+/// plan's picture with its legs walking; the back has no face; the side walks left with its
+/// feet apart in the strides, as the traveller does. Every shape is the builder's.
+fn villager_parts(
+    figure: Figure,
+    facing: Facing,
+    step: usize,
+    build: &Build,
+) -> Vec<(Shape, [u8; 3])> {
+    let (more, stance) = (build.more, build.stance);
+    // The passing frames lift the body over the leg; a stride raises one foot from the front.
+    let lift = if step % 2 == 1 { 2.0 } else { 0.0 };
+    let raise = |left: bool| {
+        if (left && step == 0) || (!left && step == 2) {
+            2.5
+        } else {
+            0.0
+        }
+    };
+    // From the side: the near and the far foot, across from the hips, `reach` apart in a stride.
+    let stride = |reach: f64| match step {
+        0 => (-reach, reach),
+        1 => (-0.2 * reach, 0.1 * reach),
+        2 => (reach, -reach),
+        _ => (0.1 * reach, -0.2 * reach),
+    };
+    // From the side, the near arm swings against the near leg.
+    let swing = match step {
+        0 => 4.0,
+        2 => -4.0,
+        _ => 0.0,
+    };
+    let front = facing == Facing::South;
+    let side = matches!(facing, Facing::West | Facing::East);
+    let mut shapes: Vec<(Shape, [u8; 3])> = Vec::new();
+    let body = |shapes: &mut Vec<(Shape, [u8; 3])>, shape: Shape, colour: [u8; 3]| {
+        shapes.push((lifted(shape, lift), colour));
+    };
+    match figure {
+        Figure::Man => {
+            let crown = 82.0 + 1.5 * more;
+            if side {
+                let (near, far) = stride(10.0);
+                for (foot, colour) in [(far, TAUPE), (near, FAWN)] {
+                    shapes.push((
+                        quad(
+                            (foot - 3.0, 1.0),
+                            (foot + 3.0, 1.0),
+                            (3.0, 34.0 + lift),
+                            (-3.0, 34.0 + lift),
+                        ),
+                        colour,
+                    ));
+                    shapes.push((ellipse((foot - 1.0, 1.8), (4.0, 1.8)), colour));
+                }
+                body(
+                    &mut shapes,
+                    quad((-7.0, 28.0), (7.0, 28.0), (6.5, 60.0), (-6.5, 60.0)),
+                    PALE_BUFF,
+                );
+                body(
+                    &mut shapes,
+                    quad(
+                        (-2.0, 58.0),
+                        (2.0, 58.0),
+                        (swing + 2.0, 37.0),
+                        (swing - 2.0, 37.0),
+                    ),
+                    CREAM,
+                );
+                body(&mut shapes, ellipse((-1.0, 67.0), (5.5, 7.0)), PALE_BUFF);
+                body(&mut shapes, ellipse((2.5, 67.5), (3.5, 5.5)), TAUPE);
+                body(
+                    &mut shapes,
+                    quad((-5.0, 73.0), (5.0, 73.0), (4.0, crown), (-4.0, crown)),
+                    TAUPE,
+                );
+                body(&mut shapes, ellipse((-1.0, 73.5), (10.0, 2.2)), TAUPE);
+            } else {
+                let apart = 1.0 + 0.8 * stance;
+                for (left, s) in [(true, -1.0), (false, 1.0)] {
+                    let foot = raise(left);
+                    shapes.push((
+                        quad(
+                            (s * (8.0 + apart), foot),
+                            (s * (2.0 + apart), foot),
+                            (s * 1.0, 34.0 + lift),
+                            (s * 9.0, 34.0 + lift),
+                        ),
+                        FAWN,
+                    ));
+                }
+                body(
+                    &mut shapes,
+                    quad((-14.0, 36.0), (-10.5, 36.0), (-9.0, 59.0), (-13.0, 57.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad((10.5, 36.0), (14.0, 36.0), (13.0, 57.0), (9.0, 59.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad((-11.0, 28.0), (11.0, 28.0), (10.0, 60.0), (-10.0, 60.0)),
+                    PALE_BUFF,
+                );
+                // The face, or the hair from behind.
+                body(
+                    &mut shapes,
+                    ellipse((0.0, 67.0), (6.5, 7.0)),
+                    if front { PALE_BUFF } else { TAUPE },
+                );
+                body(
+                    &mut shapes,
+                    quad((-6.0, 73.0), (6.0, 73.0), (4.5, crown), (-4.5, crown)),
+                    TAUPE,
+                );
+                body(&mut shapes, ellipse((0.0, 73.5), (11.0, 2.2)), TAUPE);
+            }
+        }
+        Figure::Woman => {
+            let hem = 15.0 + 1.5 * more;
+            if side {
+                let (near, far) = stride(6.0);
+                for (foot, colour) in [(far, GREY_BARK), (near, TAUPE)] {
+                    shapes.push((ellipse((foot - 1.0, 1.5), (3.5, 1.8)), colour));
+                }
+                let hem = 0.75 * hem;
+                body(
+                    &mut shapes,
+                    quad((-hem, 2.0), (hem, 2.0), (6.0, 44.0), (-6.0, 44.0)),
+                    FAWN,
+                );
+                body(
+                    &mut shapes,
+                    quad(
+                        (-hem + 0.5, 6.0),
+                        (-hem + 4.0, 6.0),
+                        (-4.5, 43.0),
+                        (-6.0, 43.0),
+                    ),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad((-6.0, 44.0), (6.0, 44.0), (6.5, 59.0), (-6.5, 59.0)),
+                    PALE_BUFF,
+                );
+                body(
+                    &mut shapes,
+                    quad(
+                        (-2.0, 57.0),
+                        (2.0, 57.0),
+                        (swing + 2.0, 40.0),
+                        (swing - 2.0, 40.0),
+                    ),
+                    CREAM,
+                );
+                body(&mut shapes, ellipse((1.5, 68.5), (7.5, 8.5)), CREAM);
+                body(&mut shapes, ellipse((-2.5, 66.0), (4.0, 6.0)), PALE_BUFF);
+            } else {
+                for (left, s) in [(true, -1.0), (false, 1.0)] {
+                    shapes.push((
+                        ellipse((s * (4.0 + stance), 1.5 + raise(left)), (3.5, 1.8)),
+                        TAUPE,
+                    ));
+                }
+                body(
+                    &mut shapes,
+                    quad((-hem, 2.0), (hem, 2.0), (8.0, 44.0), (-8.0, 44.0)),
+                    FAWN,
+                );
+                if front {
+                    // The apron.
+                    body(
+                        &mut shapes,
+                        quad((-8.0, 6.0), (8.0, 6.0), (5.0, 43.0), (-5.0, 43.0)),
+                        CREAM,
+                    );
+                }
+                body(
+                    &mut shapes,
+                    quad((-13.0, 38.0), (-9.5, 38.0), (-8.0, 58.0), (-12.0, 56.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad((9.5, 38.0), (13.0, 38.0), (12.0, 56.0), (8.0, 58.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad((-8.0, 44.0), (8.0, 44.0), (9.0, 59.0), (-9.0, 59.0)),
+                    PALE_BUFF,
+                );
+                if front {
+                    body(&mut shapes, ellipse((0.0, 68.5), (8.5, 8.5)), CREAM);
+                    body(&mut shapes, ellipse((0.0, 66.0), (6.0, 6.5)), PALE_BUFF);
+                } else {
+                    // The coif from behind covers the head.
+                    body(&mut shapes, ellipse((0.0, 68.0), (8.5, 9.0)), CREAM);
+                }
+            }
+        }
+        Figure::Child => {
+            let cap = 3.5 + 0.6 * more;
+            if side {
+                let (near, far) = stride(6.0);
+                for (foot, colour) in [(far, TAUPE), (near, FAWN)] {
+                    shapes.push((
+                        quad(
+                            (foot - 2.5, 1.0),
+                            (foot + 2.5, 1.0),
+                            (2.5, 20.0 + lift),
+                            (-2.5, 20.0 + lift),
+                        ),
+                        colour,
+                    ));
+                }
+                body(
+                    &mut shapes,
+                    quad((-8.0, 15.0), (8.0, 15.0), (6.0, 45.0), (-6.0, 45.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad(
+                        (-2.0, 43.0),
+                        (2.0, 43.0),
+                        (0.7 * swing + 2.0, 29.0),
+                        (0.7 * swing - 2.0, 29.0),
+                    ),
+                    CREAM,
+                );
+                body(&mut shapes, ellipse((-1.0, 53.0), (6.0, 7.5)), PALE_BUFF);
+                body(&mut shapes, ellipse((2.5, 53.5), (3.5, 5.5)), FAWN);
+                body(&mut shapes, ellipse((0.5, 58.5), (7.0, cap)), FAWN);
+            } else {
+                let apart = 0.5 + 0.6 * stance;
+                for (left, s) in [(true, -1.0), (false, 1.0)] {
+                    let foot = raise(left);
+                    shapes.push((
+                        quad(
+                            (s * (6.0 + apart), foot),
+                            (s * (1.5 + apart), foot),
+                            (s * 1.0, 20.0 + lift),
+                            (s * 6.5, 20.0 + lift),
+                        ),
+                        FAWN,
+                    ));
+                }
+                body(
+                    &mut shapes,
+                    quad((-12.0, 28.0), (-9.0, 28.0), (-7.5, 44.0), (-11.0, 42.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad((9.0, 28.0), (12.0, 28.0), (11.0, 42.0), (7.5, 44.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    quad((-10.5, 15.0), (10.5, 15.0), (8.0, 45.0), (-8.0, 45.0)),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    ellipse((0.0, 53.0), (7.0, 7.5)),
+                    if front { PALE_BUFF } else { FAWN },
+                );
+                body(&mut shapes, ellipse((0.0, 58.5), (7.5, cap)), FAWN);
+            }
+        }
+        Figure::Elder => {
+            let stoop = 5.0 + 1.0 * more;
+            if side {
+                // Stooped forward, to the left, the staff out in front.
+                let (near, far) = stride(6.0);
+                for (foot, colour) in [(far, GREY_BARK), (near, TAUPE)] {
+                    shapes.push((ellipse((foot - 1.0, 1.5), (3.5, 1.8)), colour));
+                }
+                body(
+                    &mut shapes,
+                    quad(
+                        (-9.0, 3.0),
+                        (8.0, 3.0),
+                        (6.0 - stoop, 55.0),
+                        (-7.0 - stoop, 52.0),
+                    ),
+                    FAWN,
+                );
+                shapes.push((
+                    quad((-19.0, 0.0), (-16.0, 0.0), (-16.5, 60.0), (-19.5, 60.0)),
+                    FAWN,
+                ));
+                body(
+                    &mut shapes,
+                    quad(
+                        (1.0 - stoop, 50.0),
+                        (-2.0 - stoop, 53.0),
+                        (-18.5, 42.0),
+                        (-16.5, 38.5),
+                    ),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    ellipse((-2.0 - stoop, 60.0), (5.5, 7.0)),
+                    PALE_BUFF,
+                );
+                body(&mut shapes, ellipse((1.5 - stoop, 61.0), (3.5, 5.0)), TAUPE);
+                body(
+                    &mut shapes,
+                    quad(
+                        (-5.5 - stoop, 66.0),
+                        (3.5 - stoop, 66.0),
+                        (2.5 - stoop, 72.0),
+                        (-4.5 - stoop, 72.0),
+                    ),
+                    TAUPE,
+                );
+                body(
+                    &mut shapes,
+                    ellipse((-1.0 - stoop, 66.3), (9.0, 2.0)),
+                    TAUPE,
+                );
+            } else {
+                // The plan's picture from the front; from behind, the same turned over, the
+                // staff in the same hand and no face.
+                shapes.push((
+                    quad((14.5, 0.0), (17.5, 0.0), (18.0, 60.0), (15.0, 60.0)),
+                    FAWN,
+                ));
+                shapes.push((
+                    ellipse((-4.0 - stance, 1.5 + raise(true)), (3.5, 1.8)),
+                    TAUPE,
+                ));
+                shapes.push((
+                    ellipse((3.0 + stance, 1.5 + raise(false)), (3.5, 1.8)),
+                    TAUPE,
+                ));
+                body(
+                    &mut shapes,
+                    quad(
+                        (-11.0, 3.0),
+                        (10.0, 3.0),
+                        (stoop + 5.0, 55.0),
+                        (stoop - 10.0, 52.0),
+                    ),
+                    FAWN,
+                );
+                body(
+                    &mut shapes,
+                    quad(
+                        (stoop + 2.0, 49.0),
+                        (stoop + 5.0, 52.0),
+                        (17.5, 42.0),
+                        (15.5, 38.5),
+                    ),
+                    CREAM,
+                );
+                body(
+                    &mut shapes,
+                    ellipse((stoop + 2.0, 60.0), (6.5, 7.0)),
+                    if front { PALE_BUFF } else { TAUPE },
+                );
+                body(
+                    &mut shapes,
+                    quad(
+                        (stoop - 3.5, 66.0),
+                        (stoop + 7.5, 66.0),
+                        (stoop + 6.0, 72.0),
+                        (stoop - 2.0, 72.0),
+                    ),
+                    TAUPE,
+                );
+                body(
+                    &mut shapes,
+                    ellipse((stoop + 2.0, 66.3), (10.0, 2.0)),
+                    TAUPE,
+                );
+                if !front {
+                    shapes = shapes
+                        .into_iter()
+                        .map(|(shape, colour)| (turned(shape), colour))
+                        .collect();
+                }
+            }
+        }
+    }
+    shapes
+}
+
 /// Draws the player's figure with a recipe's seed: a sheet of every facing's walk, a row a facing
 /// (in [`Facing::ALL`]'s order) and a column a frame, each frame [`FIGURE_SIZE`]. The same seed,
 /// the same sheet.
@@ -575,6 +998,22 @@ pub fn draw_traveller(seed: u64) -> Image {
         lean: 0.0,
         ..Build::of(seed)
     };
+    walk_sheet(&build, |facing, step| traveller_parts(facing, step, &build))
+}
+
+/// Draws a villager on the map with its recipe's seed (map build 7, "Four facings and a walk"):
+/// a sheet laid out as the traveller's. The same seed, the same sheet; the plan keeps the
+/// front-facing picture [`draw`] makes.
+pub fn draw_villager(figure: Figure, seed: u64) -> Image {
+    let build = Build::of(seed);
+    walk_sheet(&build, |facing, step| {
+        villager_parts(figure, facing, step, &build)
+    })
+}
+
+/// A sheet of every facing's walk, a row a facing and a column a frame, each frame painted from
+/// `parts` facing south, north or west; east is west turned over.
+fn walk_sheet(build: &Build, parts: impl Fn(Facing, usize) -> Vec<(Shape, [u8; 3])>) -> Image {
     let (width, height) = FIGURE_SIZE;
     let columns = WALK_FRAMES as u32;
     let sheet_width = width * columns;
@@ -586,7 +1025,7 @@ pub fn draw_traveller(seed: u64) -> Image {
             } else {
                 facing
             };
-            let frame = paint(&traveller_parts(drawn, step, &build), &build);
+            let frame = paint(&parts(drawn, step), build);
             for y in 0..height {
                 for x in 0..width {
                     let from_x = if facing == Facing::East {
@@ -606,9 +1045,18 @@ pub fn draw_traveller(seed: u64) -> Image {
     Image::new((sheet_width, height * 4), rgba).expect("a sheet has its frames' pixels")
 }
 
-/// One frame of the traveller's sheet: `facing`, at frame `step` of the walk.
+/// One frame of a walk sheet as drawn (the traveller's or a villager's): `facing`, at frame
+/// `step` of the walk.
 pub fn traveller_frame(sheet: &Image, facing: Facing, step: usize) -> Image {
-    let (width, height) = FIGURE_SIZE;
+    cut_frame(sheet, FIGURE_SIZE, facing, step)
+}
+
+/// One frame of a walk sheet reduced to pixels by [`to_pixels`].
+pub fn pixel_frame(sheet: &Image, facing: Facing, step: usize) -> Image {
+    cut_frame(sheet, PIXEL_SIZE, facing, step)
+}
+
+fn cut_frame(sheet: &Image, (width, height): (u32, u32), facing: Facing, step: usize) -> Image {
     let sheet_width = sheet.size().0;
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
@@ -616,7 +1064,103 @@ pub fn traveller_frame(sheet: &Image, facing: Facing, step: usize) -> Image {
         let from = ((row * sheet_width + (step % WALK_FRAMES) as u32 * width) * 4) as usize;
         rgba.extend_from_slice(&sheet.rgba()[from..from + (width * 4) as usize]);
     }
-    Image::new(FIGURE_SIZE, rgba).expect("a frame has its size's pixels")
+    Image::new((width, height), rgba).expect("a frame has its size's pixels")
+}
+
+/// The palette figures are reduced to: the bible's, without the water colours, as the
+/// furniture's (map build 7).
+pub fn figure_palette() -> Result<Palette, String> {
+    crate::tile_art::palette_for(include_str!("../art/bible.toml"), "thing")
+}
+
+/// A picture drawn at [`FIGURE_SIZE`] reduced to the map's pixels ("Reduce them to pixels",
+/// "32×48, as the ground"): each square of two texels each way becomes one pixel, clear unless
+/// at least two of its texels are solid; ink if two or more are ink, so a thin line survives,
+/// and otherwise the most common palette colour among its solid texels (the first of equals).
+/// Then every solid pixel beside a clear one is ink, so each figure has a one-pixel ink edge.
+/// Every pixel is fully clear or fully solid. The rule is the builder's.
+pub fn to_pixels(picture: &Image, palette: &Palette) -> Image {
+    let (width, height) = (picture.size().0 / 2, picture.size().1 / 2);
+    let ink = palette.nearest(INK);
+    let mut nearest = std::collections::HashMap::new();
+    let mut cells: Vec<Option<usize>> = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let mut found: Vec<usize> = Vec::with_capacity(4);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let at = (((2 * y + dy) * picture.size().0 + 2 * x + dx) * 4) as usize;
+                let p = &picture.rgba()[at..at + 4];
+                if p[3] >= 128 {
+                    let rgb = [p[0], p[1], p[2]];
+                    found.push(*nearest.entry(rgb).or_insert_with(|| palette.nearest(rgb)));
+                }
+            }
+            let cell = if found.len() < 2 {
+                None
+            } else if found.iter().filter(|&&index| index == ink).count() >= 2 {
+                Some(ink)
+            } else {
+                found.iter().copied().max_by_key(|&index| {
+                    let first = found.iter().position(|&other| other == index).unwrap_or(0);
+                    (
+                        found.iter().filter(|&&other| other == index).count(),
+                        usize::MAX - first,
+                    )
+                })
+            };
+            cells.push(cell);
+        }
+    }
+    let solid = |x: i64, y: i64| {
+        x >= 0
+            && y >= 0
+            && x < i64::from(width)
+            && y < i64::from(height)
+            && cells[(y as u32 * width + x as u32) as usize].is_some()
+    };
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            match cells[(y * width + x) as usize] {
+                None => rgba.extend_from_slice(&[0, 0, 0, 0]),
+                Some(index) => {
+                    let (sx, sy) = (i64::from(x), i64::from(y));
+                    let edge = !(solid(sx - 1, sy)
+                        && solid(sx + 1, sy)
+                        && solid(sx, sy - 1)
+                        && solid(sx, sy + 1));
+                    let [r, g, b] = palette.rgb(if edge { ink } else { index });
+                    rgba.extend_from_slice(&[r, g, b, 255]);
+                }
+            }
+        }
+    }
+    Image::new((width, height), rgba).expect("a reduced picture has its pixels")
+}
+
+/// How wide and tall a figure's shadow is, in art pixels, and how solid (mine).
+const SHADOW_SIZE: (u32, u32) = (20, 6);
+const SHADOW_ALPHA: u8 = 128;
+
+/// A figure's shadow on the map ("Hard ellipse at the feet"): a flat ellipse in iron shadow, the
+/// palette's darkest brown, half see-through, every pixel inside it or out.
+pub fn shadow_ellipse() -> Image {
+    let (width, height) = SHADOW_SIZE;
+    let (rx, ry) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let dx = (f64::from(x) + 0.5 - rx) / rx;
+            let dy = (f64::from(y) + 0.5 - ry) / ry;
+            if dx * dx + dy * dy <= 1.0 {
+                let [r, g, b] = IRON_SHADOW;
+                rgba.extend_from_slice(&[r, g, b, SHADOW_ALPHA]);
+            } else {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    Image::new((width, height), rgba).expect("a shadow has its pixels")
 }
 
 /// Paints shapes, the ones behind first, each with its ink line, into a figure-sized picture.

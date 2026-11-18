@@ -11,7 +11,7 @@ use minds_village::map_view::{
     DOORS_LAYER, GROUND_LAYER, MapView, Marks, ROOFS_LAYER, VIEW_TILES, WALLS_LAYER, ZOOM,
     ground_color,
 };
-use minds_village::sim::Village;
+use minds_village::sim::{Figure, Village};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -307,10 +307,13 @@ fn inside_a_big_building_the_view_shows_its_own_map() {
 // --- the figures (the walkable village, map build 8, fifth part) ---
 
 use engine_render::scene::Rect;
-use minds_village::figures::{FIGURE_SIZE, Facing, facing_of, walk_frame};
-use minds_village::map_view::{FIGURES_LAYER, SHADOWS_LAYER, TRAVELLER_TEXTURE, traveller_cell};
+use minds_village::figures::{Facing, PIXEL_SIZE, facing_of, walk_frame};
+use minds_village::map_view::{
+    FIGURE_SHADOW_TEXTURE, FIGURES_LAYER, SHADOWS_LAYER, TRAVELLER_TEXTURE, VILLAGERS_TEXTURE,
+    traveller_cell, villager_cell,
+};
 use minds_village::plan::FIGURE;
-use minds_village::show::{FIGURES_TEXTURE, SHADOWS_TEXTURE, dot_color, figure_cell};
+use minds_village::show::dot_color;
 
 /// Where a figure's feet are drawn, in world units: its standing's place, a tile a cell.
 fn feet(village: &Village, standing: Standing) -> (f64, f64) {
@@ -333,8 +336,9 @@ fn origin(item: &DrawItem) -> (f64, f64) {
 }
 
 /// Every villager on the player's map, and the player, stands as its figure with its feet at its
-/// place, a villager tinted by its fear of the mill as on the plan, each with a shadow under it.
-/// Those on another map are not drawn.
+/// place, a villager in its pixel figure's frame for the way it faces (map build 7) tinted by its
+/// fear of the mill as on the plan, each with a hard ellipse of shadow at its feet. Those on
+/// another map are not drawn.
 #[test]
 fn the_villagers_and_the_player_stand_as_their_figures_where_they_are() {
     let (village, scene, _) = drawn();
@@ -351,7 +355,7 @@ fn the_villagers_and_the_player_stand_as_their_figures_where_they_are() {
                 let (x, y) = origin(item);
                 (x - at.0).abs() < 1.0e-6 && (y - at.1).abs() < 1.0e-6
             })
-            .filter(|item| sprite_of(item).texture.0 == FIGURES_TEXTURE)
+            .filter(|item| sprite_of(item).texture.0 == VILLAGERS_TEXTURE)
             .collect();
         // One who starts in a house (isabel, in house_5) is under its roof, and not drawn.
         let map = village_map(&village);
@@ -374,7 +378,11 @@ fn the_villagers_and_the_player_stand_as_their_figures_where_they_are() {
         let sprite = sprite_of(drawn[0]);
         assert_eq!(
             sprite.source,
-            figure_cell(villager.figure),
+            villager_cell(
+                villager.figure,
+                facing_of(standing.facing()),
+                walk_frame(None)
+            ),
             "{}",
             villager.name
         );
@@ -398,7 +406,12 @@ fn the_villagers_and_the_player_stand_as_their_figures_where_they_are() {
     let shadows = on_layer(&scene, SHADOWS_LAYER);
     assert_eq!(shadows.len(), figures.len());
     for shadow in &shadows {
-        assert_eq!(sprite_of(shadow).texture.0, SHADOWS_TEXTURE);
+        assert_eq!(sprite_of(shadow).texture.0, FIGURE_SHADOW_TEXTURE);
+        assert_eq!(
+            sprite_of(shadow).anchor,
+            (0.5, 0.5),
+            "its middle at the feet"
+        );
         let (x, y) = origin(shadow);
         assert!(
             figures.iter().any(|item| origin(item) == (x, y)),
@@ -497,19 +510,91 @@ fn the_player_faces_its_way_and_walks_in_frames() {
     assert_eq!(source(&scene).source, traveller_cell(Facing::West, 1));
 }
 
-/// Where a frame of the traveller is in its texture: a figure's size, a row a facing and a
-/// column a frame.
+/// Where a frame of the traveller is in its texture: a pixel figure's size (map build 7), a row
+/// a facing and a column a frame.
 #[test]
 fn a_traveller_frame_is_its_cell_of_the_sheet() {
     let cell = traveller_cell(Facing::West, 3);
     assert_eq!(
         cell,
         Rect {
-            x: f64::from(FIGURE_SIZE.0) * 3.0,
-            y: f64::from(FIGURE_SIZE.1) * 2.0,
-            width: f64::from(FIGURE_SIZE.0),
-            height: f64::from(FIGURE_SIZE.1),
+            x: f64::from(PIXEL_SIZE.0) * 3.0,
+            y: f64::from(PIXEL_SIZE.1) * 2.0,
+            width: f64::from(PIXEL_SIZE.0),
+            height: f64::from(PIXEL_SIZE.1),
         }
+    );
+}
+
+/// Where a villager's frame is in the villagers' texture: each villager's sheet in turn down it,
+/// in the figures' order, laid out as the traveller's.
+#[test]
+fn a_villager_frame_is_its_cell_of_the_villagers_sheet() {
+    let (width, height) = (f64::from(PIXEL_SIZE.0), f64::from(PIXEL_SIZE.1));
+    assert_eq!(
+        villager_cell(Figure::Child, Facing::North, 2),
+        Rect {
+            x: width * 2.0,
+            y: height * (4.0 * 2.0 + 1.0),
+            width,
+            height,
+        }
+    );
+    assert_eq!(villager_cell(Figure::Man, Facing::South, 0).y, 0.0);
+}
+
+/// A villager who moves is drawn walking: its facing's frames while it moves, an eighth of a
+/// second each, and the passing frame once it stands still, still facing its way.
+#[test]
+fn a_villager_faces_its_way_and_walks_in_frames() {
+    let (mut village, mut scene, mut view) = drawn();
+    // The first villager drawn in the open.
+    let figures = on_layer(&scene, FIGURES_LAYER);
+    let (entity, figure, at) = village
+        .villagers()
+        .iter()
+        .find_map(|villager| {
+            let standing = *village.world().get::<Standing>(villager.entity).unwrap();
+            let at = feet(&village, standing);
+            figures.iter().any(|item| origin(item) == at).then_some((
+                villager.entity,
+                villager.figure,
+                at,
+            ))
+        })
+        .expect("a villager in the open");
+    let _ = at;
+    let source = |scene: &Scene, village: &Village| {
+        let standing = *village.world().get::<Standing>(entity).unwrap();
+        let at = feet(village, standing);
+        let figures = on_layer(scene, FIGURES_LAYER);
+        let item = figures
+            .iter()
+            .find(|item| {
+                let (x, y) = origin(item);
+                (x - at.0).abs() < 1.0e-6 && (y - at.1).abs() < 1.0e-6
+            })
+            .expect("the villager");
+        sprite_of(item).source
+    };
+    for (step, seconds) in [(0, 0.2), (1, 0.3), (2, 0.4)] {
+        {
+            let stands = village.world_mut().get_mut::<Standing>(entity).unwrap();
+            let (x, y) = stands.at();
+            stands.face((0.0, -1.0));
+            stands.stand((x, y - 0.2));
+        }
+        view.sync(&village, &mut scene, seconds, &Marks::default());
+        assert_eq!(
+            source(&scene, &village),
+            villager_cell(figure, Facing::North, walk_frame(Some(seconds - 0.2))),
+            "step {step}"
+        );
+    }
+    view.sync(&village, &mut scene, 0.5, &Marks::default());
+    assert_eq!(
+        source(&scene, &village),
+        villager_cell(figure, Facing::North, 1)
     );
 }
 

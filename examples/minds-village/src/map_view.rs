@@ -14,9 +14,10 @@
 //! - **Other things** (the furniture of the insides) are plain blocks in a colour a kind.
 //!
 //! - **Figures.** Each villager on the player's map stands as its figure, its feet at its place,
-//!   tinted by its fear of the mill as on the plan, with a shadow; one under a roof that is on is
-//!   hidden. The player is the traveller, facing its way, walking in frames while it moves. They
-//!   are drawn back to front down the map.
+//!   facing its way and walking in frames while it moves (map build 7), tinted by its fear of the
+//!   mill as on the plan, with a hard ellipse of shadow at its feet; one under a roof that is on
+//!   is hidden. The player is the traveller, drawn the same way. Every figure is reduced to the
+//!   map's pixels. They are drawn back to front down the map.
 //!
 //! - **Markings.** A line in its kind's colour for each act between two villagers it can show,
 //!   over a dark casing, as thick on the screen as the plan's; the plan's ring round the opened
@@ -39,11 +40,14 @@ use engine_render::sort::LayerSort;
 use engine_render::tiles::{TileArt, TileKind, TileLayer};
 use engine_render::transform::Transform;
 
-use crate::figures::{FIGURE_SIZE, Facing, WALK_FRAMES, facing_of, walk_frame};
+use crate::figures::{
+    Facing, PIXEL_SIZE, WALK_FRAMES, draw_traveller, draw_villager, facing_of, shadow_ellipse,
+    to_pixels, walk_frame,
+};
 use crate::plan::{FIGURE, VIEWPORT};
 use crate::show::{
-    ACT_CASING, ACT_LINE, ActLine, FIGURES_TEXTURE, MAX_ACT_LINES, SHADOWS_TEXTURE, SOLID,
-    act_color, casing_color, dot_color, figure_cell, ring_edge_sprite, ring_sprite, solid,
+    ACT_CASING, ACT_LINE, ActLine, MAX_ACT_LINES, SOLID, act_color, casing_color, dot_color,
+    ring_edge_sprite, ring_sprite, solid,
 };
 use crate::sim::{Figure, SOUND_SECONDS, Sound, Village};
 use engine_minds::geography::RegionId;
@@ -86,19 +90,85 @@ pub struct Marks<'a> {
     pub sounds: &'a [Sound],
 }
 
-/// The number of the texture that holds the traveller's sheet, the player's figure.
+/// The number of the texture that holds the traveller's sheet, the player's figure, reduced to
+/// pixels (map build 7).
 pub const TRAVELLER_TEXTURE: u32 = 7;
+/// The number of the texture that holds the villagers' sheets reduced to pixels, each in turn
+/// down it in [`Figure::ALL`]'s order (map build 7, "Four facings and a walk").
+pub const VILLAGERS_TEXTURE: u32 = 8;
+/// The number of the texture that holds a figure's shadow, a hard ellipse (map build 7).
+pub const FIGURE_SHADOW_TEXTURE: u32 = 9;
 
-/// Where a frame of the traveller is in its sheet: a figure's size, a row a facing and a column
-/// a frame of the walk.
+/// Where a frame of the traveller is in its sheet: a pixel figure's size, a row a facing and a
+/// column a frame of the walk.
 pub fn traveller_cell(facing: Facing, step: usize) -> Rect {
-    let (width, height) = (f64::from(FIGURE_SIZE.0), f64::from(FIGURE_SIZE.1));
+    let (width, height) = (f64::from(PIXEL_SIZE.0), f64::from(PIXEL_SIZE.1));
     Rect {
         x: width * (step % WALK_FRAMES) as f64,
         y: height * f64::from(facing.row()),
         width,
         height,
     }
+}
+
+/// Where a villager's frame is in the villagers' texture: its figure's sheet, then the frame as
+/// in the traveller's.
+pub fn villager_cell(figure: Figure, facing: Facing, step: usize) -> Rect {
+    let at = Figure::ALL
+        .iter()
+        .position(|&held| held == figure)
+        .expect("one of the four figures");
+    let cell = traveller_cell(facing, step);
+    Rect {
+        y: cell.y + f64::from(PIXEL_SIZE.1) * 4.0 * at as f64,
+        ..cell
+    }
+}
+
+/// The figures' textures on the map: the traveller's sheet and the villagers', each drawn with
+/// its recipe's seed and reduced to pixels, and the shadow.
+pub fn figure_images() -> Result<Vec<(TextureId, Image)>, String> {
+    let palette = crate::figures::figure_palette()?;
+    let traveller = to_pixels(&draw_traveller(crate::show::traveller_seed()), &palette);
+    let sheets: Vec<Image> = Figure::ALL
+        .iter()
+        .map(|&figure| {
+            to_pixels(
+                &draw_villager(figure, crate::show::figure_seed(figure)),
+                &palette,
+            )
+        })
+        .collect();
+    let (width, height) = sheets[0].size();
+    let mut rgba = Vec::with_capacity((width * height * 4 * 4) as usize);
+    for sheet in &sheets {
+        rgba.extend_from_slice(sheet.rgba());
+    }
+    Ok(vec![
+        (TextureId(TRAVELLER_TEXTURE), traveller),
+        (
+            TextureId(VILLAGERS_TEXTURE),
+            Image::new((width, height * sheets.len() as u32), rgba)?,
+        ),
+        (TextureId(FIGURE_SHADOW_TEXTURE), shadow_ellipse()),
+    ])
+}
+
+/// A figure's shadow: the ellipse, its middle at the feet.
+fn shadow_visual() -> Visual {
+    let (width, height) = shadow_ellipse().size();
+    Visual::Sprite(Sprite {
+        texture: TextureId(FIGURE_SHADOW_TEXTURE),
+        source: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: f64::from(width),
+            height: f64::from(height),
+        },
+        size: (f64::from(width), f64::from(height)),
+        anchor: (0.5, 0.5),
+        tint: Color::WHITE,
+    })
 }
 
 /// How many tiles the view shows, across and down: 480 by 270 art pixels of 32-pixel tiles
@@ -579,6 +649,9 @@ pub struct MapView {
     villagers: Vec<(NodeId, NodeId)>,
     /// The player's figure and shadow.
     player: (NodeId, NodeId),
+    /// Where each villager stood at the last sync, and since when it has been walking.
+    villagers_were: Vec<Option<(u8, (f32, f32))>>,
+    villagers_walking: Vec<Option<f64>>,
     /// Where the player stood at the last sync, and since when it has been walking.
     player_was: Option<(u8, (f32, f32))>,
     walking_since: Option<f64>,
@@ -645,8 +718,12 @@ impl MapView {
             .map(|villager| {
                 pair(
                     scene,
-                    figure_visual(FIGURES_TEXTURE, figure_cell(villager.figure), Color::WHITE),
-                    figure_visual(SHADOWS_TEXTURE, figure_cell(villager.figure), shadow_tint()),
+                    figure_visual(
+                        VILLAGERS_TEXTURE,
+                        villager_cell(villager.figure, Facing::South, walk_frame(None)),
+                        Color::WHITE,
+                    ),
+                    shadow_visual(),
                 )
             })
             .collect();
@@ -657,8 +734,7 @@ impl MapView {
                 traveller_cell(Facing::South, walk_frame(None)),
                 Color::WHITE,
             ),
-            // The man's shadow is near enough the traveller's shape, until the art.
-            figure_visual(SHADOWS_TEXTURE, figure_cell(Figure::Man), shadow_tint()),
+            shadow_visual(),
         );
         let mut under_figures = |layer: i32, visual: Visual| {
             let node = scene.add(
@@ -718,6 +794,8 @@ impl MapView {
             figures_root,
             villagers,
             player,
+            villagers_were: Vec::new(),
+            villagers_walking: Vec::new(),
             player_was: None,
             walking_since: None,
             lines,
@@ -887,17 +965,33 @@ impl MapView {
         };
         // Where each villager's figure is drawn, if it is.
         let mut seen_at: Vec<Option<(f64, f64)>> = vec![None; village.villagers().len()];
-        for ((villager, &(figure, shadow)), seen_slot) in village
+        self.villagers_were.resize(village.villagers().len(), None);
+        self.villagers_walking
+            .resize(village.villagers().len(), None);
+        for (index, ((villager, &(figure, shadow)), seen_slot)) in village
             .villagers()
             .iter()
             .zip(&self.villagers)
             .zip(seen_at.iter_mut())
+            .enumerate()
         {
             let Some(stands) = village.world().get::<Standing>(villager.entity).copied() else {
                 scene.set_visible(figure, false);
                 scene.set_visible(shadow, false);
+                self.villagers_were[index] = None;
+                self.villagers_walking[index] = None;
                 continue;
             };
+            // Walking while it moved since the last sync, as the player.
+            let here = (stands.map(), stands.at());
+            let walked = self.villagers_were[index].is_some_and(|was| was != here);
+            self.villagers_were[index] = Some(here);
+            if walked {
+                self.villagers_walking[index].get_or_insert(seconds);
+            } else {
+                self.villagers_walking[index] = None;
+            }
+            let frame = walk_frame(self.villagers_walking[index].map(|since| seconds - since));
             let seen = stands.map() == on
                 && !roofed
                     .iter()
@@ -911,8 +1005,8 @@ impl MapView {
             scene.set_visual(
                 figure,
                 figure_visual(
-                    FIGURES_TEXTURE,
-                    figure_cell(villager.figure),
+                    VILLAGERS_TEXTURE,
+                    villager_cell(villager.figure, facing_of(stands.facing()), frame),
                     dot_color(fear),
                 ),
             );
@@ -1078,11 +1172,6 @@ pub fn to_world(view: View, (x, y): (f64, f64)) -> (f64, f64) {
         (x - VIEWPORT.0 / 2.0) / view.zoom + view.center.0,
         (y - VIEWPORT.1 / 2.0) / view.zoom + view.center.1,
     )
-}
-
-/// A shadow's tint, as the plan's.
-fn shadow_tint() -> Color {
-    Color::linear(1.0, 1.0, 1.0, 0.95)
 }
 
 /// Adds one map's buildings and things to the scene under a hidden root, and makes its tile

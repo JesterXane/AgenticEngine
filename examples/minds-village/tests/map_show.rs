@@ -308,12 +308,15 @@ fn a_point_goes_to_the_screen_and_back() {
     );
 }
 
-/// The textures loaded for the showcase hold the traveller's sheet and every plain colour.
+/// The textures loaded for the showcase hold the traveller's and the villagers' pixel sheets, the
+/// shadow and every plain colour.
 #[test]
 fn the_textures_hold_the_traveller_and_the_plain_colours() {
     let textures = textures().unwrap();
     let ids: Vec<u32> = textures.iter().map(|(id, _)| id.0).collect();
     assert!(ids.contains(&minds_village::map_view::TRAVELLER_TEXTURE));
+    assert!(ids.contains(&minds_village::map_view::VILLAGERS_TEXTURE));
+    assert!(ids.contains(&minds_village::map_view::FIGURE_SHADOW_TEXTURE));
     for (id, _) in minds_village::map_view::swatch_images() {
         assert!(ids.contains(&id.0), "{id:?}");
     }
@@ -323,7 +326,12 @@ fn the_textures_hold_the_traveller_and_the_plain_colours() {
         .unwrap();
     assert_eq!(
         sheet.1.rgba(),
-        minds_village::figures::draw_traveller(minds_village::show::traveller_seed()).rgba()
+        minds_village::figures::to_pixels(
+            &minds_village::figures::draw_traveller(minds_village::show::traveller_seed()),
+            &minds_village::figures::figure_palette().unwrap()
+        )
+        .rgba(),
+        "the traveller reduced to pixels (map build 7)"
     );
 }
 

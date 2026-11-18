@@ -35,8 +35,8 @@ use engine_ui::{
     UiSettings, WidgetId,
 };
 
-use crate::figures::{FIGURE_SIZE, draw, draw_traveller, shadow};
-use crate::map_view::{MapView, Marks, TRAVELLER_TEXTURE, swatch_images, to_world};
+use crate::figures::{FIGURE_SIZE, draw, shadow};
+use crate::map_view::{MapView, Marks, swatch_images, to_world};
 use crate::plan::{FIGURE, MAP, NAME_STRIP, VIEWPORT, dot_position, link_segments, region_rect};
 use crate::region_art::{REGION_ART, pick};
 use crate::sim::{Figure, Village};
@@ -512,11 +512,10 @@ pub fn textures() -> Result<Vec<(TextureId, Image)>, String> {
         (SHEET, sheet_image()?),
         (FIGURES, figures_image(false)?),
         (SHADOWS, figures_image(true)?),
-        (
-            TextureId(TRAVELLER_TEXTURE),
-            draw_traveller(traveller_seed()),
-        ),
     ];
+    // The traveller's and the villagers' walk sheets reduced to pixels, and the shadow (map
+    // build 7).
+    textures.extend(crate::map_view::figure_images()?);
     textures.extend(swatch_images());
     // The grounds' pixel-art pieces (map build 7).
     textures.extend(crate::map_view::ground_tile_images());
