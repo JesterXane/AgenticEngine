@@ -8,6 +8,9 @@
 //!
 //! - **what each entity knows at the start** and **who regards whom**, added for the showcase village
 //!   (`DECISIONS.md`, "Living Minds showcase, step 17").
+//! - **each NPC's start state** (`people`): its house or none, and any starting value it begins
+//!   with in place of a drawn one; and **housemates' fondness** (`housemates`), the ranges their
+//!   trust and affection toward each other are drawn from (routines build 3, Nov 15 and 18).
 //!
 //! Details: `docs/spec/minds.md`.
 
@@ -54,6 +57,37 @@ pub struct StartState {
     knows: Vec<(String, KnownAtStart)>,
     /// Who regards whom, one way each, in the document's order.
     relationships: Vec<(String, String, Regard)>,
+    /// The ranges housemates' starting trust and affection toward each other are drawn from.
+    housemates: Option<Housemates>,
+    /// Each NPC's start state, by name, in the document's order.
+    people: Vec<(String, PersonStart)>,
+}
+
+/// The kind a house is (routines build 3, Nov 18, "A thing in the world").
+pub const HOUSE_KIND: &str = "house";
+
+/// The ranges housemates' starting trust and affection toward each other are drawn from, each
+/// from its low to its high, 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Housemates {
+    pub trust: (f32, f32),
+    pub affection: (f32, f32),
+}
+
+/// One NPC's start state: where it lives, and the starting values it begins with in place of
+/// drawn ones (routines build 3, Nov 18, "Home and any starting value"). Nothing in it steers
+/// the NPC once the game runs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PersonStart {
+    /// Its house by name: `None` if the start state doesn't say, `Some(None)` if it has none.
+    pub house: Option<Option<String>>,
+    /// Drives, moods and traits by name, each 0 to 1. The names are checked against the feelings
+    /// document when the world is loaded.
+    pub drives: Vec<(String, f32)>,
+    pub moods: Vec<(String, f32)>,
+    pub traits: Vec<(String, f32)>,
+    /// How it feels about places, each −1 to 1.
+    pub places: Vec<(RegionId, f32)>,
 }
 
 impl StartState {
@@ -69,11 +103,20 @@ impl StartState {
         let mut homes = Vec::new();
         let mut knows = Vec::new();
         let mut relationships = Vec::new();
+        let mut housemates = None;
+        let mut people = Vec::new();
         if let Some(Json::Object(members)) = report.document(text) {
             report.keys(
                 "",
                 &members,
-                &["entities", "homes", "knows", "relationships"],
+                &[
+                    "entities",
+                    "homes",
+                    "knows",
+                    "relationships",
+                    "housemates",
+                    "people",
+                ],
             );
             if let Some(value) = report.required("", &members, "entities")
                 && let Some(kinds) = report.object("entities", value)
@@ -93,13 +136,43 @@ impl StartState {
             if let Some(value) = member(&members, "relationships") {
                 relationships = read_relationships(&mut report, value, &entities);
             }
+            if let Some(value) = member(&members, "housemates")
+                && let Some(written) = report.object("housemates", value)
+            {
+                housemates = Some(read_housemates(&mut report, written));
+            }
+            if let Some(value) = member(&members, "people")
+                && let Some(written) = report.object("people", value)
+            {
+                people = read_people(&mut report, written, &entities, geography);
+            }
         }
         report.finish(StartState {
             entities,
             homes,
             knows,
             relationships,
+            housemates,
+            people,
         })
+    }
+
+    /// The ranges housemates' starting fondness is drawn from, if the document gives them.
+    pub fn housemates(&self) -> Option<Housemates> {
+        self.housemates
+    }
+
+    /// A named NPC's start state, if the document gives it one.
+    pub fn person(&self, name: &str) -> Option<&PersonStart> {
+        self.people
+            .iter()
+            .find(|(named, _)| named == name)
+            .map(|(_, person)| person)
+    }
+
+    /// Every NPC's start state, in the document's order.
+    pub fn people(&self) -> &[(String, PersonStart)] {
+        &self.people
     }
 
     /// A kind's named entities, in the document's order. A kind with none, or no such kind, gives
@@ -118,6 +191,133 @@ impl StartState {
             .find(|(entity, _)| entity == name)
             .map(|&(_, region)| region)
     }
+}
+
+/// The `housemates` section: a range for trust and one for affection.
+fn read_housemates(report: &mut Report, written: &[(String, Json)]) -> Housemates {
+    report.keys("housemates", written, &["trust", "affection"]);
+    let mut range = |key: &str| -> (f32, f32) {
+        let path = join("housemates", key);
+        let Some(value) = member(written, key) else {
+            report.error(path, "is missing");
+            return (0.0, 0.0);
+        };
+        let pair: Option<Vec<f64>> = value
+            .as_array()
+            .filter(|items| items.len() == 2)
+            .and_then(|items| items.iter().map(number).collect());
+        match pair {
+            Some(pair)
+                if (0.0..=1.0).contains(&pair[0])
+                    && (0.0..=1.0).contains(&pair[1])
+                    && pair[0] <= pair[1] =>
+            {
+                (pair[0] as f32, pair[1] as f32)
+            }
+            _ => {
+                report.error(
+                    path,
+                    format!(
+                        "has to be a low and a high from 0 to 1, the low first, and is {}",
+                        value.to_text()
+                    ),
+                );
+                (0.0, 0.0)
+            }
+        }
+    };
+    let trust = range("trust");
+    let affection = range("affection");
+    Housemates { trust, affection }
+}
+
+/// Reads an object of names to numbers from `low` to 1, naming each problem at its path.
+fn read_values(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+    key: &str,
+    low: f64,
+) -> Vec<(String, f32)> {
+    let Some(value) = member(entry, key) else {
+        return Vec::new();
+    };
+    let section = join(path, key);
+    let Some(items) = report.object(&section, value) else {
+        return Vec::new();
+    };
+    let mut read = Vec::new();
+    for (item, given) in items {
+        match number(given).filter(|given| (low..=1.0).contains(given)) {
+            Some(given) => read.push((item.clone(), given as f32)),
+            None => report.error(
+                join(&section, item),
+                format!("has to be from {low} to 1, and is {}", given.to_text()),
+            ),
+        }
+    }
+    read
+}
+
+/// The `people` section: each named NPC's start state.
+fn read_people(
+    report: &mut Report,
+    written: &[(String, Json)],
+    entities: &[(String, Vec<String>)],
+    geography: &Geography,
+) -> Vec<(String, PersonStart)> {
+    let kind_of = |name: &str| {
+        entities
+            .iter()
+            .find(|(_, names)| names.iter().any(|named| named == name))
+            .map(|(kind, _)| kind.as_str())
+    };
+    let mut people = Vec::new();
+    for (name, value) in written {
+        let path = join("people", name);
+        if kind_of(name).is_none() {
+            report.error(path, "isn't a named entity in the start document");
+            continue;
+        }
+        let Some(entry) = report.object(&path, value) else {
+            continue;
+        };
+        report.keys(
+            &path,
+            entry,
+            &["house", "drives", "moods", "traits", "places"],
+        );
+        let mut person = PersonStart::default();
+        if let Some(house) = member(entry, "house") {
+            match house {
+                Json::Null => person.house = Some(None),
+                Json::Str(house) if kind_of(house) == Some(HOUSE_KIND) => {
+                    person.house = Some(Some(house.clone()));
+                }
+                other => report.error(
+                    join(&path, "house"),
+                    format!(
+                        "has to be a {HOUSE_KIND} named in the start document, or null, and is {}",
+                        other.to_text()
+                    ),
+                ),
+            }
+        }
+        person.drives = read_values(report, &path, entry, "drives", 0.0);
+        person.moods = read_values(report, &path, entry, "moods", 0.0);
+        person.traits = read_values(report, &path, entry, "traits", 0.0);
+        for (region, feeling) in read_values(report, &path, entry, "places", -1.0) {
+            match geography.region(&region) {
+                Some(id) => person.places.push((id, feeling)),
+                None => report.error(
+                    join(&join(&path, "places"), &region),
+                    "isn't a region in the geography",
+                ),
+            }
+        }
+        people.push((name.clone(), person));
+    }
+    people
 }
 
 /// The `entities` section: each kind's list of names.

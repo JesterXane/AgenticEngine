@@ -32,14 +32,15 @@ use crate::decisions::{
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, hear, witness};
-use crate::feelings::{GameTime, newborn, settle_feelings, shelter};
+use crate::feelings::{Drives, GameTime, Moods, Traits, newborn, settle_feelings, shelter};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
+use crate::homes::Home;
 use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
 use crate::known::{EntityNumbers, WorldNumber};
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::player::move_player;
-use crate::relationships::forget_the_despawned;
+use crate::relationships::{Regard, Relationships, forget_the_despawned};
 use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, take_census};
 use crate::standing::{Eyes, Ground, Link, Standing, link_maps, spawn_doors};
 use crate::start::StartState;
@@ -229,6 +230,34 @@ impl Loaded {
             ),
             _ => None,
         };
+        // A start state's drives, moods and traits are named in the feelings document (routines
+        // build 3).
+        if let (Some(feelings), Some(start)) = (&feelings, &start) {
+            for (name, person) in start.people() {
+                let sections: [(&str, &[(String, f32)], &dyn Fn(&str) -> bool); 3] = [
+                    ("drives", &person.drives, &|item| {
+                        feelings.drive(item).is_some()
+                    }),
+                    ("moods", &person.moods, &|item| {
+                        feelings.mood(item).is_some()
+                    }),
+                    ("traits", &person.traits, &|item| {
+                        feelings.trait_index(item).is_some()
+                    }),
+                ];
+                for (section, values, known) in sections {
+                    for (item, _) in values {
+                        if !known(item) {
+                            errors.push(DataError {
+                                document: "start",
+                                path: format!("people.{name}.{section}.{item}"),
+                                message: format!("isn't one of the feelings document's {section}"),
+                            });
+                        }
+                    }
+                }
+            }
+        }
         // A mind is spawned at its home, so each needs one.
         if let (Some(world), Some(personalities), Some(start)) = (&world, &personalities, &start) {
             for kind in minded(world, personalities) {
@@ -478,6 +507,8 @@ impl Loaded {
         };
 
         let minded = self.minded_kinds();
+        // Each named thing's entity, for the houses NPCs live in.
+        let mut things: Vec<(String, Entity)> = Vec::new();
         // Everything named that has no mind, where its home is.
         for kind in self.world.kinds() {
             if minded.contains(&kind.name.as_str()) {
@@ -495,6 +526,7 @@ impl Loaded {
                     if let Some(standing) = standing(name) {
                         world.insert(entity, standing);
                     }
+                    things.push((name.clone(), entity));
                 }
             }
         }
@@ -560,6 +592,99 @@ impl Loaded {
                     .map(|other| other.entity)
             });
             world.insert(mind.entity, held);
+        }
+        // Each start state: its home, and the starting values it sets in place of drawn ones
+        // (routines build 3).
+        let at = self.geography.at(0.0);
+        let mut households: Vec<(Entity, Vec<Entity>)> = Vec::new();
+        for mind in &minds {
+            let Some(person) = self.start.person(&mind.name) else {
+                continue;
+            };
+            if let Some(house) = &person.house {
+                let house = house.as_ref().and_then(|house| {
+                    things
+                        .iter()
+                        .find(|(name, _)| name == house)
+                        .map(|&(_, entity)| entity)
+                });
+                world.insert(mind.entity, Home(house));
+                if let Some(house) = house {
+                    match households.iter_mut().find(|(held, _)| *held == house) {
+                        Some((_, residents)) => residents.push(mind.entity),
+                        None => households.push((house, vec![mind.entity])),
+                    }
+                }
+            }
+            if let Some(drives) = world.get_mut::<Drives>(mind.entity) {
+                for (name, value) in &person.drives {
+                    if let Some(index) = self.feelings.drive(name) {
+                        drives.set(index, *value);
+                    }
+                }
+            }
+            if let Some(moods) = world.get_mut::<Moods>(mind.entity) {
+                for (name, value) in &person.moods {
+                    if let Some(index) = self.feelings.mood(name) {
+                        moods.set(index, *value);
+                    }
+                }
+            }
+            if let Some(traits) = world.get_mut::<Traits>(mind.entity) {
+                for (name, value) in &person.traits {
+                    if let Some(index) = self.feelings.trait_index(name) {
+                        traits.set(index, *value);
+                    }
+                }
+            }
+            if let Some(places) = world.get_mut::<PlaceFeelings>(mind.entity) {
+                for &(region, feeling) in &person.places {
+                    places.set(region, feeling, at);
+                }
+            }
+        }
+        // Housemates begin fond of each other, both ways, from a stream of their own so no NPC's
+        // draws move; a relationship the start document gives wins (decided Nov 15, "option one
+        // but starting state can override this").
+        if let Some(fondness) = self.start.housemates()
+            && households.iter().any(|(_, residents)| residents.len() > 1)
+        {
+            let mut stream = world
+                .resource_mut::<Entropy>()
+                .expect("inserted above")
+                .new_stream();
+            for (_, residents) in &households {
+                for &of in residents {
+                    for &toward in residents {
+                        if of == toward {
+                            continue;
+                        }
+                        let given = world
+                            .get::<Relationships>(of)
+                            .is_some_and(|held| held.toward(toward).is_some());
+                        if given {
+                            continue;
+                        }
+                        let (trust, affection) = {
+                            let entropy = world.resource::<Entropy>().expect("inserted above");
+                            let mut rng = entropy.rng(&mut stream);
+                            let mut draw =
+                                |(low, high): (f32, f32)| low + (high - low) * rng.unit_f32();
+                            (draw(fondness.trust), draw(fondness.affection))
+                        };
+                        if let Some(held) = world.get_mut::<Relationships>(of) {
+                            held.set(
+                                toward,
+                                Regard {
+                                    trust,
+                                    affection,
+                                    fear: 0.0,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
         }
         // Each mind draws a personality trait from the catalogue, from its own stream. A
         // catalogue with nothing to draw leaves a mind without one.
