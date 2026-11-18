@@ -603,6 +603,49 @@ fn sprite_keyed(
             }
         }
     }
+    // Specks left about the picture are dropped: pieces under 2% of the thing's biggest piece
+    // (Nov 18, "Bigger stools"), so they neither widen its box nor show.
+    let mut piece = vec![u32::MAX; thing.len()];
+    let mut sizes: Vec<u32> = Vec::new();
+    for start in 0..thing.len() {
+        if !thing[start] || piece[start] != u32::MAX {
+            continue;
+        }
+        let label = sizes.len() as u32;
+        let mut size = 0;
+        let mut stack = vec![start];
+        piece[start] = label;
+        while let Some(at) = stack.pop() {
+            size += 1;
+            let (x, y) = (at as u32 % width, at as u32 / width);
+            let mut visit = |nx: u32, ny: u32| {
+                let next = (ny * width + nx) as usize;
+                if thing[next] && piece[next] == u32::MAX {
+                    piece[next] = label;
+                    stack.push(next);
+                }
+            };
+            if x > 0 {
+                visit(x - 1, y);
+            }
+            if x + 1 < width {
+                visit(x + 1, y);
+            }
+            if y > 0 {
+                visit(x, y - 1);
+            }
+            if y + 1 < height {
+                visit(x, y + 1);
+            }
+        }
+        sizes.push(size);
+    }
+    let biggest = sizes.iter().copied().max().unwrap_or(0);
+    for (at, label) in piece.iter().enumerate() {
+        if *label != u32::MAX && sizes[*label as usize] * 50 < biggest {
+            thing[at] = false;
+        }
+    }
     let colour_at = |x: u32, y: u32| -> Option<[u8; 3]> {
         thing[(y * width + x) as usize].then(|| rgb_at(x, y))
     };

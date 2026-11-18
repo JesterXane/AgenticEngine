@@ -679,3 +679,27 @@ fn the_floor_is_planks_that_run_on_across_tiles() {
     let committed = Image::decode_png(include_bytes!("../assets/tiles/floor.png")).unwrap();
     assert!(committed.rgba() == sheet.rgba(), "run minds-village-tiles");
 }
+
+/// A thing fills its cell even with specks left about its picture (Nov 18, "Bigger stools"):
+/// pieces far smaller than the thing (under 2% of its biggest piece) are dropped before its box
+/// is measured, so a speck in a corner neither widens the box nor shows.
+#[test]
+fn stray_specks_do_not_shrink_a_thing() {
+    use minds_village::tile_art::thing_sprite;
+    let palette = palette();
+    let brown = [0x80, 0x4a, 0x24];
+    // A brown square 96..160, and a 3-pixel speck near the top-left corner.
+    let master = on_backdrop(256, |x, y| {
+        let inside = |a: u32, b: u32| (a..b).contains(&x) && (a..b).contains(&y);
+        if inside(96, 160) || inside(8, 11) {
+            Some(brown)
+        } else {
+            None
+        }
+    });
+    let sprite = thing_sprite(&master, &palette, (1, 1)).unwrap();
+    let at = |x: u32, y: u32| sprite.rgba()[((y * TILE + x) * 4 + 3) as usize];
+    for (x, y) in [(1, 1), (TILE - 2, 1), (1, TILE - 2), (TILE - 2, TILE - 2)] {
+        assert_eq!(at(x, y), 255, "the square fills the cell at {x}, {y}");
+    }
+}
