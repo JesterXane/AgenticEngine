@@ -1,7 +1,8 @@
 //! Track A shown (`DECISIONS.md`, 2026-11-17, "Storybook-family engine tracks" through "Track A
 //! step 5"): a small side-on scene drawn in code, with the debug overlay off and on, the
-//! drawn-versus-solid lint on lanternfold's 80-unit step slip, the light-size bug of Nov 17 seen
-//! through the overlay, and F4 to F6's pause, frame-step and slow motion as strips of frames.
+//! drawn-versus-solid lint on lanternfold's 80-unit step slip, a scaled rig's lantern (the
+//! light-size bug of Nov 17, fixed by track O step 1) seen through the overlay, and F4 to F6's
+//! pause, frame-step and slow motion as strips of frames.
 //!
 //! Everything here needs the `debug-view` feature; without it the crate is empty.
 
@@ -219,7 +220,7 @@ fn paper(scene: &mut Scene, card: Visual, at: (f64, f64)) -> NodeId {
 }
 
 /// A lantern held by `figure` at `at` in its units, `size` big there: its art (emissive) and
-/// its point light, `reach` its radius and core in the figure's units.
+/// its point light, `reach` its radius and core in world units (track O step 1).
 fn hold_lantern(
     scene: &mut Scene,
     figure: NodeId,
@@ -342,11 +343,12 @@ fn slip(slipped: bool) -> (Scene, NodeId, Rect) {
     (scene, node, solid)
 }
 
-/// The light-size bug: the wanderer drawn as a rig at scale 0.2 on the flat meadow (its art 200
-/// by 320 rig units, so 40 by 64 on screen), its lantern meant to reach 150 with a core of 40.
-/// `bug`: the radius set in world units without dividing by the rig's scale, so it is drawn a
-/// fifth of that; otherwise divided back.
-fn lantern(bug: bool) -> Scene {
+/// A scaled rig's lantern: the wanderer drawn as a rig at scale 0.2 on the flat meadow (its art
+/// 200 by 320 rig units, so 40 by 64 on screen), its lantern reaching 150 world units with a core
+/// of 40. Until track O step 1 a light under the rig was drawn a fifth of that (the Nov 17
+/// light-size bug); a light's reach is now in world units whatever its node's scale
+/// (`DECISIONS.md`, 2026-11-17, "Track O step 1, debug-view's lantern scene").
+fn lantern() -> Scene {
     let mut scene = stage();
     let rig = scene.add(
         Pass::World,
@@ -361,9 +363,13 @@ fn lantern(bug: bool) -> Scene {
     );
     let figure = sprite(WANDERER, (14.0, 30.0), (200.0, 320.0), (0.5, 1.0));
     scene.add(Pass::World, Some(rig), 3, figure, Transform::IDENTITY);
-    let divide = if bug { 1.0 } else { 0.2 };
-    let reach = (150.0 / divide, 40.0 / divide);
-    hold_lantern(&mut scene, rig, (110.0, -150.0), (50.0, 60.0), reach);
+    hold_lantern(
+        &mut scene,
+        rig,
+        (110.0, -150.0),
+        (50.0, 60.0),
+        (150.0, 40.0),
+    );
     scene
 }
 
@@ -540,17 +546,15 @@ pub async fn shots(
         )?;
     }
 
-    for (bug, name) in [(true, "lantern-bug"), (false, "lantern-fixed")] {
-        let scene = lantern(bug);
-        each(
-            format!("{name}-off"),
-            draw(gpu, &mut hidden, &scene, SIZE).await?,
-        )?;
-        each(
-            format!("{name}-on"),
-            draw(gpu, &mut shown, &scene, SIZE).await?,
-        )?;
-    }
+    let scene = lantern();
+    each(
+        "lantern-off".to_string(),
+        draw(gpu, &mut hidden, &scene, SIZE).await?,
+    )?;
+    each(
+        "lantern-on".to_string(),
+        draw(gpu, &mut shown, &scene, SIZE).await?,
+    )?;
 
     for plan in &STRIPS {
         let clock = FakeClock::new(0);

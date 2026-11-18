@@ -153,9 +153,9 @@ pub fn camera_shapes(bounds: Option<Bounds>, regions: &[Region]) -> Vec<DebugSha
     shapes
 }
 
-/// What `items` draw, as shapes in their pass's units: each point light's radius and core,
-/// scaled by its node as the renderer draws them, and each sprite's quad and its anchor (the
-/// node's origin). Other items add nothing.
+/// What `items` draw, as shapes in their pass's units: each point light's radius and core
+/// (world units whatever its node's scale, track O step 1), and each sprite's quad and its
+/// anchor (the node's origin). Other items add nothing.
 pub fn frame_shapes(items: &[DrawItem]) -> Vec<DebugShape> {
     let mut shapes = Vec::new();
     for item in items {
@@ -163,7 +163,6 @@ pub fn frame_shapes(items: &[DrawItem]) -> Vec<DebugShape> {
         let origin = node.apply((0.0, 0.0));
         match &item.visual {
             Visual::Light(Light::Point(light)) => {
-                let s = crate::batch::scale(&node.m);
                 for (kind, radius) in [
                     (DebugKind::LightRadius, light.radius),
                     (DebugKind::LightCore, light.core),
@@ -171,7 +170,7 @@ pub fn frame_shapes(items: &[DrawItem]) -> Vec<DebugShape> {
                     shapes.push(DebugShape::Circle {
                         kind,
                         centre: origin,
-                        radius: radius * s,
+                        radius,
                     });
                 }
             }

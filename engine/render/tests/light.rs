@@ -421,6 +421,58 @@ fn point_lights_become_light_instances_in_viewport_pixels() {
 }
 
 #[test]
+fn a_lights_radius_core_and_height_are_world_units_under_a_scaled_node() {
+    // Track O step 1 (`DECISIONS.md`, 2026-11-17, "Track O, light as gameplay"): the Nov 17
+    // lantern bug. Only the view scales a light's reach; its node still places and turns it.
+    let mut scene = zoomed();
+    let rig = scene.add(
+        Pass::World,
+        None,
+        0,
+        Visual::Group,
+        Transform {
+            translation: (60.0, 40.0),
+            rotation: FRAC_PI_2,
+            scale: (0.2, 0.2),
+        },
+    );
+    let spot = PointLight {
+        cone: Some(Cone {
+            inner: 0.25,
+            outer: 0.5,
+        }),
+        height: 6.0,
+        ..PointLight::new(Color::WHITE, 30.0, 4.0)
+    };
+    scene.add(
+        Pass::World,
+        Some(rig),
+        0,
+        Visual::Light(Light::Point(spot)),
+        Transform::at(50.0, 0.0),
+    );
+    let b = batch(&scene.frame(1.0, VIEWPORT), region, |_| true, no_text);
+    let light = b.light_instances[0];
+    // 50 along the rig's x axis, turned a quarter (down the screen) and scaled 0.2: 10 world
+    // units below (60, 40); then the view (centred on (100, 50) at zoom 2).
+    assert!(
+        (light.center[0] - 20.0).abs() < 1e-4 && (light.center[1] - 50.0).abs() < 1e-4,
+        "the node still places it: {:?}",
+        light.center
+    );
+    assert_eq!(
+        (light.radius, light.core, light.color[3]),
+        (60.0, 8.0, 12.0),
+        "times the zoom only, not the node's 0.2"
+    );
+    let c = light.cone;
+    assert!(
+        c[0].abs() < 1e-6 && (c[1] - 1.0).abs() < 1e-6,
+        "the node still turns it: {c:?}"
+    );
+}
+
+#[test]
 fn shape_lights_draw_into_the_light_buffer_with_their_tint() {
     let mut scene = zoomed();
     scene

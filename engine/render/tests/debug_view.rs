@@ -451,7 +451,9 @@ fn camera_bounds_and_each_regions_area_and_edges_become_boxes() {
 
 #[test]
 fn a_lights_radius_and_core_are_drawn_in_world_units_under_a_scaled_node() {
-    // The Nov 17 lantern bug: a light under a node scaled 0.2 is drawn a fifth of its radius.
+    // The Nov 17 lantern bug: a light under a node scaled 0.2 was drawn a fifth of its radius.
+    // Track O step 1 (`DECISIONS.md`, 2026-11-17, "Track O, light as gameplay"): a light's radius
+    // and core are world units whatever its node's scale, so the overlay draws them as given.
     use engine_render::debug::frame_shapes;
     use engine_render::light::{Light, PointLight};
     use engine_render::scene::Pass;
@@ -490,13 +492,13 @@ fn a_lights_radius_and_core_are_drawn_in_world_units_under_a_scaled_node() {
     let (kind, centre, radius) = circle(&shapes[0]);
     assert_eq!(kind, DebugKind::LightRadius);
     assert!(
-        near(centre, (110.0, 50.0)) && (radius - 60.0).abs() < 1e-9,
+        near(centre, (110.0, 50.0)) && (radius - 300.0).abs() < 1e-9,
         "{shapes:?}"
     );
     let (kind, centre, radius) = circle(&shapes[1]);
     assert_eq!(kind, DebugKind::LightCore);
     assert!(
-        near(centre, (110.0, 50.0)) && (radius - 12.0).abs() < 1e-9,
+        near(centre, (110.0, 50.0)) && (radius - 60.0).abs() < 1e-9,
         "{shapes:?}"
     );
 }

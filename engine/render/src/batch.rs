@@ -928,6 +928,22 @@ pub(crate) fn scale(m: &[f64; 6]) -> f64 {
     (a * a + b * b).sqrt().max((c * c + d * d).sqrt())
 }
 
+/// A light's transform with its reach in world units (track O step 1; `DECISIONS.md`,
+/// 2026-11-17, "Track O, light as gameplay"): `node` (the view times the light's node) still
+/// places and turns it, but its axes are rescaled to the view's scale, so only the view, not the
+/// node, scales the light's radius, core and height.
+fn world_units(node: Affine, view: &Affine) -> Affine {
+    let drawn = scale(&node.m);
+    if !(drawn.is_finite() && drawn > 0.0) {
+        return node;
+    }
+    let k = scale(&view.m) / drawn;
+    let [a, b, c, d, e, f] = node.m;
+    Affine {
+        m: [a * k, b * k, c * k, d * k, e, f],
+    }
+}
+
 /// A sprite's instance through `node` (its transform into viewport pixels), or none if its
 /// texture isn't loaded.
 fn sprite_instance(
@@ -1204,6 +1220,12 @@ fn batch_items<'a>(
                 }
                 Visual::Light(light) => {
                     let height = item.gi.and_then(|g| g.height);
+                    // A point light's reach is in world units; shape lights and rays are drawn
+                    // shapes, scaled with their node like any other.
+                    let node = match light {
+                        Light::Point(_) => world_units(node, &view),
+                        _ => node,
+                    };
                     lights.push((light, node, item.layer, height, time, false));
                     continue;
                 }
@@ -1295,7 +1317,8 @@ fn batch_items<'a>(
                                 settings.radius * FIRE_LIGHT_CORE,
                             );
                             let light = Light::Point(point);
-                            lights.push((light, node.then_local(at), item.layer, None, time, true));
+                            let node = world_units(node.then_local(at), &view);
+                            lights.push((light, node, item.layer, None, time, true));
                         }
                     }
                     continue;

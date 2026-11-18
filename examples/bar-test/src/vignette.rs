@@ -776,7 +776,7 @@ impl Vignette {
         let lantern = light(
             &mut scene,
             lantern_bone,
-            (HERO_LAYER, HERO_SCALE * LANTERN_SIZE),
+            HERO_LAYER,
             LANTERN_GLASS,
             lantern_light(0.0),
         );
@@ -804,14 +804,14 @@ impl Vignette {
         light(
             &mut scene,
             g_rig.bones[forest_giant::RIG.index("body")],
-            (GIANT_LAYER, GIANT_SCALE),
+            GIANT_LAYER,
             FLOWERS,
             PointLight::new(Color::linear(0.25, 0.7, 1.0, 1.0), 420.0, 130.0),
         );
         light(
             &mut scene,
             b_rig.bones[thorn_beetle::RIG.index("body")],
-            (BEETLE_LAYER, BEETLE_SCALE),
+            BEETLE_LAYER,
             THORNS,
             PointLight::new(Color::linear(1.0, 0.5, 0.15, 1.0), 140.0, 50.0),
         );
@@ -1459,18 +1459,9 @@ fn lantern_light(rise: f64) -> PointLight {
     )
 }
 
-/// A point light under `bone` of a rig drawn at `scale`, on `layer`, at `at` in the bone's frame;
-/// its radius and core in world units (the renderer scales a light by its node, so they are
-/// divided by the rig's scale here).
-fn light(
-    scene: &mut Scene,
-    bone: NodeId,
-    (layer, scale): (i32, f64),
-    at: (f64, f64),
-    mut light: PointLight,
-) -> NodeId {
-    light.radius /= scale;
-    light.core /= scale;
+/// A point light under `bone` of a rig, on `layer`, at `at` in the bone's frame;
+/// its radius and core in world units (track O step 1: whatever the node's scale).
+fn light(scene: &mut Scene, bone: NodeId, layer: i32, at: (f64, f64), light: PointLight) -> NodeId {
     scene.add(
         Pass::World,
         Some(bone),
@@ -1504,7 +1495,7 @@ fn lantern_flame() -> Emitter {
     flame.lights = Some(FireLights {
         count: 1,
         strength: FLAME_LIGHT,
-        radius: FLAME_RADIUS * k,
+        radius: FLAME_RADIUS,
     });
     flame
 }
