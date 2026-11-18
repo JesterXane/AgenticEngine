@@ -712,3 +712,32 @@ fn stray_specks_do_not_shrink_a_thing() {
         assert_eq!(at(x, y), 255, "the square fills the cell at {x}, {y}");
     }
 }
+
+/// The shared edge is quiet (Nov 18, "A quiet shared edge"): one colour, the ground's most
+/// common, so the ring every variant shares holds no speck to be stamped on every tile.
+#[test]
+fn the_shared_edge_holds_no_specks() {
+    for (name, sheet, frames) in [
+        ("grass", &include_bytes!("../assets/tiles/grass.png")[..], 1),
+        ("water", &include_bytes!("../assets/tiles/water.png")[..], 4),
+    ] {
+        let sheet = Image::decode_png(sheet).unwrap();
+        let width = sheet.size().0;
+        for frame in 0..frames {
+            let mut colours = std::collections::BTreeSet::new();
+            for k in 0..TILE {
+                for (x, y) in [(k, 0), (k, TILE - 1), (0, k), (TILE - 1, k)] {
+                    let (px, py) = (15 * TILE + x, frame * TILE + y);
+                    let i = ((py * width + px) * 4) as usize;
+                    colours.insert(sheet.rgba()[i..i + 3].to_vec());
+                }
+            }
+            assert_eq!(
+                colours.len(),
+                1,
+                "{name} frame {frame}: {} colours",
+                colours.len()
+            );
+        }
+    }
+}

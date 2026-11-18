@@ -290,11 +290,11 @@ fn sheet_of(sources: [(&Image, (u32, u32)); 4], palette: &Palette, frames: u32) 
         // Its outer pixels blend toward the frame's shared edge (Nov 18, "Variants that share
         // their edges"), so any tile meets any neighbour without a break.
         let (first_master, first) = sources[0];
-        let edge = shared_edge(
+        let edge = quiet_edge(&shared_edge(
             first_master,
             (first.0 + frame * DRIFT * CROP_CELL, first.1),
             palette,
-        );
+        ));
         let tile = share_edges(&reduce(master, corner, palette), &edge);
         for sides in 0..16u8 {
             let piece = cut(&tile, sides, palette);
@@ -350,6 +350,21 @@ fn shared_edge(master: &Image, corner: (u32, u32), palette: &Palette) -> Vec<usi
         }
     }
     edge
+}
+
+/// The shared edge made quiet (Nov 18, "A quiet shared edge"): the one colour it has most of,
+/// everywhere, so it holds no speck to stamp on every tile and no pattern to draw a line. (A
+/// two-colour dither, tried first, drew a dotted line along every tile's side.)
+fn quiet_edge(edge: &[usize]) -> Vec<usize> {
+    let mut counts = std::collections::BTreeMap::new();
+    for &colour in edge {
+        *counts.entry(colour).or_insert(0_u32) += 1;
+    }
+    let most = counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+        .map_or(0, |(colour, _)| colour);
+    vec![most; edge.len()]
 }
 
 /// A variant's tile with its outer [`EDGE_BAND`] pixels blended toward `edge`, dithered: wholly
