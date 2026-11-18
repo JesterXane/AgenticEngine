@@ -349,7 +349,9 @@ impl Motion {
             if self.dashing <= 0.0 {
                 self.vel.0 = self.facing * t.run;
             }
-        } else if self.wall_lock <= 0.0 {
+        } else if self.wall_lock <= 0.0 && steep.is_none() {
+            // (On a slope too steep to stand on the slide owns the motion, below: the stick braking it
+            // each step held the slide to a crawl.)
             if c.run != 0.0 {
                 self.facing = side;
             }
@@ -414,14 +416,34 @@ impl Motion {
                 self.dashing = 0.0;
             }
         }
+        // A slide stays on its slope: moving across then down leaves the box above a steep slope by
+        // about the slope's drop over the step, so it follows the slope down that far, as
+        // `Actor::walk_x` steps down walkable ones. Without this the body was in the air every
+        // other step and the slide never gathered speed. Past the slope's end it stays in the air.
+        if let Some(dir) = self.sliding
+            && hit_x.is_none()
+            && actor.ground(solids).is_none()
+        {
+            let drop = (dx.abs() * dir.1 / dir.0.abs().max(1e-9)).ceil() + 1.0;
+            let mut onto = *actor;
+            if onto.move_y(drop, solids).is_some() {
+                onto.remainder.y = 0.0;
+                *actor = onto;
+            }
+        }
         let falling = self.vel.1;
         if actor.move_y(self.vel.1 * dt, solids).is_some() {
-            if falling > 0.0 {
-                events.push(Event::Landed(falling));
+            if self.sliding.is_some() {
+                // Meeting the slope it slides on: still sliding, its speed kept.
+                actor.remainder.y = 0.0;
+            } else {
+                if falling > 0.0 {
+                    events.push(Event::Landed(falling));
+                }
+                self.vel.1 = 0.0;
+                actor.remainder.y = 0.0;
+                self.rising = false;
             }
-            self.vel.1 = 0.0;
-            actor.remainder.y = 0.0;
-            self.rising = false;
         }
         self.on_ground = actor
             .ground(solids)

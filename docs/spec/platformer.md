@@ -123,6 +123,15 @@ Tests:
 - The render's `tests/debug_view.rs` (22, one new: the arc's colour, never filled).
 - The glue's `tests/controllers.rs` (5 with `debug-view`, one new: a standing controller's arcs as overlay lines from its feet).
 
+## The steep slide, fixed (2026-11-18)
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "The controller's steep slide, fixed"). Found while making track C's demo, and ported as-is from lanternfold: on a slope over 30° the slide never gathered speed, and crept at about 40 a second. Three changes fix it:
+- **A sliding body follows its slope down** after each move, by as far as that move dropped, as `Actor::walk_x` steps down walkable slopes. Past the slope's end it stays in the air.
+- **Meeting the slope it slides on** keeps the slide's speed; it isn't a landing.
+- **On a slope too steep to stand on,** the stick doesn't brake the body: the slide owns the motion.
+
+Tests: `tests/slide.rs` (1): with the stick released, the body stays on a 48° slope and passes 600 a second within 20 steps. It failed at 43 a second before the fix. lanternfold's try-out goldens were re-recorded.
+
 ## Still to build (track C's steps)
 
 - Then the demo.
