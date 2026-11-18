@@ -2965,6 +2965,23 @@ Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that build
 
 **Tests:** minds-village `tests/village.rs` `no_thing_stands_in_a_doorway`, `a_villager_in_a_doorway_blocks_nobody` and `on_the_maps_nobody_fails_the_same_walk_over_and_over` (each failed before its fix); engine-minds `tests/turning_away.rs`; `tests/show.rs`'s two act-line tests restated on the measured timeline (the first two at once now at step 9,011); `turn_away_seconds: 0.0` added to the tests' settings.
 
+## Routines, build 6: habits kept (`habits`)
+
+**Decided** Nov 18 (`DECISIONS.md`, "routines build 6, habits kept"; research in `docs/design/minds-routines.md`, [H1], [H7], [H8]).
+
+**The feelings document** gains an optional `habits` section, `{ "gain": 0.15, "fade": 0.1, "kept": 16 }`; each mind then has `Habits`.
+
+- **A habit** is an act (the affordance it is counted as) done with one thing (its target, a person included) in one part of the day, with a strength from 0 to 1.
+- **The day's parts** (`habits::day_part`): morning while the sun rises (between midnight and noon by the day's phase, sun above 0), afternoon while it falls, evening for the dark before midnight, night for the dark after.
+- **An occasion** is one pass of a part of the day. `act` notes each act done (`Habits::did`): its habit is marked done, or formed at strength 0. `keep_habits` (after `act`, every step, 31 systems now) closes each part as the light leaves it (`Habits::close`): a habit done grows by `gain` of what is left, one not done fades by `fade` of itself. Done several times in one occasion counts once.
+- **Kept:** at most `kept`; a new one past that replaces the weakest.
+
+Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as a habit's thing; a new habit starts at 0 and its first occasion makes it 0.15; habits are never dropped for being weak, only replaced; a mind asleep in its tier is moved on only when it wakes, closing just the part it was last in; the section in the feelings document.
+
+**Measured** (seed 1, 3 game-days, one run): every villager in both villages keeps all sixteen; on the maps the strongest habit of 20 of the 50 is sleeping in their house at night; in the plan's village the strongest are eating at one stall, resting at one hearth or talking with one person, morning or afternoon.
+
+**Tests:** engine-minds `tests/habits.rs` (5); `tests/setup.rs` restated for the 31st system; minds-village `tests/village.rs` `every_villager_keeps_habits`; `a_wolf_attack_frightens_those_at_the_mill` restated to read each witness's fear from before the wolf (a few now felt a little already); `tests/show.rs`'s two act-line tests on the measured timeline (two at once from step 140,044).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

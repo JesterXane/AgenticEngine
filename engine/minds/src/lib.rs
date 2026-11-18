@@ -29,6 +29,7 @@ pub mod events;
 pub mod feelings;
 pub mod geography;
 pub mod gossip;
+pub mod habits;
 pub mod homes;
 pub mod inspect;
 mod intent;

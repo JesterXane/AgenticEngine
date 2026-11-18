@@ -432,6 +432,8 @@ pub struct FeelingsSchema {
     belief_linger: Option<f64>,
     /// How sleep pressure builds and drains, and its marks, if minds sleep (routines build 4).
     sleep: Option<crate::sleep::SleepSettings>,
+    /// How habits form and fade, and how many are kept, if minds keep habits (routines build 6).
+    habits: Option<crate::habits::HabitSettings>,
 }
 
 /// How a crowd raises a mood (the walkable village, map build 8; decided Nov 16, "Five or more").
@@ -492,18 +494,22 @@ impl FeelingsSchema {
             traits: Vec::new(),
             belief_linger: None,
             sleep: None,
+            habits: None,
         };
         if let Some(Json::Object(members)) = report.document(text) {
             report.keys(
                 "",
                 &members,
-                &["drives", "moods", "traits", "beliefs", "sleep"],
+                &["drives", "moods", "traits", "beliefs", "sleep", "habits"],
             );
             if let Some(value) = member(&members, "beliefs") {
                 schema.belief_linger = read_beliefs(&mut report, value);
             }
             if let Some(value) = member(&members, "sleep") {
                 schema.sleep = crate::sleep::read_sleep(&mut report, value);
+            }
+            if let Some(value) = member(&members, "habits") {
+                schema.habits = crate::habits::read_habits(&mut report, value);
             }
             let mut taken = Vec::new();
             schema.drives = read_fading(
@@ -554,6 +560,11 @@ impl FeelingsSchema {
     /// The traits' names, in the document's order.
     pub fn traits(&self) -> &[String] {
         &self.traits
+    }
+
+    /// How habits form and fade, and how many are kept, if the document has a `habits` section.
+    pub fn habits(&self) -> Option<crate::habits::HabitSettings> {
+        self.habits
     }
 
     /// How sleep pressure builds and drains, if the document has a `sleep` section.

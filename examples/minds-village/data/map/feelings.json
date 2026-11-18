@@ -19,5 +19,6 @@
   "traits": ["bold", "sociable"],
   "beliefs": { "linger_half_seconds": 30 },
   "sleep": { "build_seconds": 2730, "drain_seconds": 630, "sleep_at": 0.6, "wake_at": 0.17,
-             "light_moves": 0.1, "too_tired": 0.8 }
+             "light_moves": 0.1, "too_tired": 0.8 },
+  "habits": { "gain": 0.15, "fade": 0.1, "kept": 16 }
 }

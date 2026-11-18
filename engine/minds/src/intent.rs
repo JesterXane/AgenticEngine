@@ -32,6 +32,7 @@ use crate::episodes::{Episodes, Lived};
 use crate::events::{EventKindId, Happened};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
 use crate::geography::{Geography, RegionId};
+use crate::habits::Habits;
 use crate::homes::Home;
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::pace::Pace;
@@ -847,6 +848,8 @@ type Actor<'a> = (
         Option<&'a Temperament>,
         Option<&'a Standing>,
         Option<&'a mut TurnedAway>,
+        // Its habits, which note each act done (routines build 6).
+        Option<&'a mut Habits>,
     ),
 );
 
@@ -873,8 +876,18 @@ pub fn act(
     if now.is_nan() {
         return;
     }
+    // Habits (routines build 6): the part of the day an act done now is noted in.
+    let habit_rules = schema.habits();
+    let part = crate::habits::part_at(&affordances, now);
     npcs.for_each(
-        |(entity, intent, settled, drives, moods, (pace, temperament, standing, mut turned))| {
+        |(
+            entity,
+            intent,
+            settled,
+            drives,
+            moods,
+            (pace, temperament, standing, mut turned, mut habits),
+        )| {
             match intent.doing {
                 Doing::Undecided => {}
                 Doing::Idle { until } => {
@@ -899,6 +912,15 @@ pub fn act(
                             intent.start(Doing::Undecided);
                         }
                         Some(Outcome::Done) => {
+                            // Done: a habit noted, the act as it is counted, with what, now.
+                            if let (Some(habits), Some(rules), Some(part), Some(done)) = (
+                                habits.as_deref_mut(),
+                                habit_rules.as_ref(),
+                                part,
+                                affordances.get(affordance),
+                            ) {
+                                habits.did(done.counted_as, target, part, rules);
+                            }
                             if affordances
                                 .get(affordance)
                                 .is_some_and(Affordance::reaches_other)

@@ -153,31 +153,41 @@ fn a_wolf_attack_frightens_those_at_the_mill() {
         .map(|villager| villager.entity)
         .collect();
     assert!(!there.is_empty(), "someone is at the mill");
+    // How afraid each was before the wolf: since Nov 18 a few of seed 1's witnesses already
+    // felt a little fear (Winifred the most, 0.01), and fear makes a fright land harder.
+    let afraid_before: Vec<f32> = there
+        .iter()
+        .map(|&witness| village.world().get::<Moods>(witness).unwrap().get(0))
+        .collect();
     village.wolf_attack();
     village.step();
 
     // The attack lowers the feeling about the mill by 0.9, times what each witness's own
     // personality trait does to fright (a fearless villager takes half of it, a fearful one all
-    // there is to take), times what its mood does (the owner's choice, Nov 13): nobody was
-    // afraid yet, and the cheerful take less. The wolf leaves cheer as it was, so it is read
-    // after the step.
+    // there is to take), times what its moods do (the owner's choice, Nov 13): the afraid take
+    // more, and the cheerful take less. The wolf leaves cheer as it was, so it is read after the
+    // step; fear is read from before it.
     let schema = village.world().resource::<FeelingsSchema>().unwrap();
     let cheerful = schema.mood("cheerful").unwrap();
     assert_eq!(schema.mood("afraid"), Some(0));
     assert_eq!(cheerful, 1);
     let mut dulled = 0;
-    for &witness in &there {
+    for (&witness, &afraid) in there.iter().zip(&afraid_before) {
         let fright = village
             .world()
             .get::<Temperament>(witness)
             .unwrap()
             .get(Rate::Fright);
         let cheer = village.world().get::<Moods>(witness).unwrap().get(cheerful);
-        let mood = schema.event_scale(&[0.0, cheer], true);
-        assert!((mood - (1.0 - 0.5 * cheer)).abs() < 1e-6, "{mood}");
-        if mood < 0.95 {
+        let cheer_alone = schema.event_scale(&[0.0, cheer], true);
+        assert!(
+            (cheer_alone - (1.0 - 0.5 * cheer)).abs() < 1e-6,
+            "{cheer_alone}"
+        );
+        if cheer_alone < 0.95 {
             dulled += 1;
         }
+        let mood = schema.event_scale(&[afraid, cheer], true);
         let expected = (-0.9 * fright * mood).max(-1.0);
         assert!(
             (village.feeling(witness, mill) - expected).abs() < 0.001,
@@ -1096,4 +1106,31 @@ fn on_the_maps_nobody_fails_the_same_walk_over_and_over() {
         failed <= 50 * 30,
         "{failed} walks failed in the first game hour"
     );
+}
+
+/// Routines build 6 (`DECISIONS.md`, Nov 18, "habits kept"): in both villages every villager
+/// keeps habits of what it does, sixteen at most, and after three game-days the strongest of each
+/// is a habit kept day after day.
+#[test]
+fn every_villager_keeps_habits() {
+    use engine_minds::habits::Habits;
+    for (label, mut village) in [("plan", Village::new(1)), ("map", Village::on_maps(1))] {
+        village.set_speed(8);
+        run(&mut village, 3.0 * 3600.0);
+        let world = village.world();
+        for villager in village.villagers() {
+            let habits = world.get::<Habits>(villager.entity).unwrap();
+            assert!(
+                (1..=16).contains(&habits.len()),
+                "{label}: {} keeps {}",
+                villager.name,
+                habits.len()
+            );
+            let strongest = habits
+                .iter()
+                .map(|habit| habit.strength)
+                .fold(0.0, f32::max);
+            assert!(strongest >= 0.15, "{label}: {}: {strongest}", villager.name);
+        }
+    }
 }

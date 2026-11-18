@@ -35,6 +35,7 @@ use crate::events::{EventKinds, hear, witness};
 use crate::feelings::{Drives, GameTime, Moods, Traits, newborn, settle_feelings, shelter};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
+use crate::habits::{Habits, keep_habits};
 use crate::homes::Home;
 use crate::inspect::{INSPECTOR_SET, VillageFeelings, survey_place_feelings};
 use crate::known::{EntityNumbers, WorldNumber};
@@ -593,6 +594,10 @@ impl Loaded {
                 if self.decisions.turn_away_seconds > 0.0 {
                     world.insert(entity, TurnedAway::default());
                 }
+                // Its habits, where the feelings document keeps them (routines build 6).
+                if self.feelings.habits().is_some() {
+                    world.insert(entity, Habits::default());
+                }
                 minds.push(Mind {
                     name: name.clone(),
                     kind: kind_id,
@@ -762,7 +767,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 30] = [
+pub const SYSTEMS: [&str; 31] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -786,6 +791,7 @@ pub const SYSTEMS: [&str; 30] = [
     "share_beliefs",
     "tell_news",
     "act",
+    "keep_habits",
     "land_acts",
     "onlook",
     "remember_acts",
@@ -882,8 +888,11 @@ pub fn add_systems(schedule: &mut Schedule) {
             .after("tell_news")
             .tick_rates(mind_rates()),
     );
+    // Each part of the day closes for every mind's habits as the day moves on (routines build
+    // 6), every step: no tick rates.
+    schedule.add(keep_habits.in_set(decisions).after("act"));
     // Acts done to another villager land on both, whatever band either is in.
-    schedule.add(land_acts.in_set(decisions).after("act"));
+    schedule.add(land_acts.in_set(decisions).after("keep_habits"));
     // And on those who were there to see them.
     schedule.add(onlook.in_set(decisions).after("land_acts"));
     // And are remembered by the two, before either chooses again.
