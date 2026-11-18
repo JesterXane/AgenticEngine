@@ -36,6 +36,18 @@ pub const VARIANTS: u32 = 4;
 /// Where in the master each variant's tile is cut from.
 pub const VARIANT_CORNERS: [(u32, u32); 4] = [CROP_CORNER, (96, 96), (416, 96), (96, 416)];
 
+/// Where in a ground's master each variant's tile is cut from: [`VARIANT_CORNERS`], but for the
+/// water, whose keep has bank painted in its corners, the third crop is from lower in the
+/// middle, (256, 416), so with its drift it stays in open water (mine; the first crop reached
+/// the bushes at the upper right).
+pub fn variant_corners(ground: &str) -> [(u32, u32); 4] {
+    if ground == "water" {
+        [CROP_CORNER, (96, 96), (256, 416), (96, 416)]
+    } else {
+        VARIANT_CORNERS
+    }
+}
+
 /// Frames of a moving ground (decided Nov 17, "A short loop").
 pub const FRAMES_MOVING: u32 = 4;
 
@@ -245,11 +257,21 @@ pub fn cut(tile: &[usize], continues: u8, palette: &Palette) -> Vec<Option<usize
 /// frame of each of its [`VARIANTS`], row `variant × frames + frame`; `frames` 1 for a still
 /// ground, [`FRAMES_MOVING`] for water.
 pub fn ground_sheet(master: &Image, palette: &Palette, frames: u32) -> Image {
+    ground_sheet_at(master, palette, frames, VARIANT_CORNERS)
+}
+
+/// A ground's sheet as [`ground_sheet`] makes it, each variant cut from its own corner.
+pub fn ground_sheet_at(
+    master: &Image,
+    palette: &Palette,
+    frames: u32,
+    corners: [(u32, u32); 4],
+) -> Image {
     let width = TILE * 16;
     let mut rgba = vec![0u8; (width * TILE * frames * VARIANTS * 4) as usize];
     for row in 0..frames * VARIANTS {
         let (variant, frame) = (row / frames, row % frames);
-        let start = VARIANT_CORNERS[variant as usize];
+        let start = corners[variant as usize];
         let corner = (start.0 + frame * DRIFT * CROP_CELL, start.1);
         let tile = reduce(master, corner, palette);
         for sides in 0..16u8 {

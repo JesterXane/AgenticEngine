@@ -167,6 +167,32 @@ fn the_committed_grass_sheet_is_made_from_the_keep() {
     );
 }
 
+/// The water's variants are open water: no crop reaches the bank painted in its keep's corners,
+/// so the sheet holds none of the bushes' three lighter greens (the darkest, dark moss, is a
+/// rim colour some water pieces have anywhere) (a bug in the first variants: the third
+/// crop, from (416, 96), took in the bushes at the keep's upper right). Each ground's crops are
+/// [`variant_corners`].
+#[test]
+fn the_water_sheet_holds_no_bank() {
+    use minds_village::tile_art::{VARIANT_CORNERS, variant_corners};
+    let greens: [[u8; 3]; 3] = [
+        [0x6b, 0x78, 0x3d],
+        [0x9e, 0xa9, 0x5a],
+        [0xcd, 0xd7, 0x8c],
+    ];
+    let water = Image::decode_png(include_bytes!("../assets/tiles/water.png")).unwrap();
+    let banked = water
+        .rgba()
+        .chunks(4)
+        .filter(|pixel| pixel[3] == 255 && greens.contains(&[pixel[0], pixel[1], pixel[2]]))
+        .count();
+    assert_eq!(banked, 0, "green pixels in the water's sheet");
+    // The other grounds keep the crops they had.
+    for ground in ["grass", "ford", "path", "trees", "floor"] {
+        assert_eq!(variant_corners(ground), VARIANT_CORNERS, "{ground}");
+    }
+}
+
 /// Only water and the ford are reduced with the four water blues; every other ground keeps to
 /// the bible's 18 (decided Nov 17, "Add a few blues": water and the ford reduce to blue, the rest
 /// unchanged).

@@ -2770,7 +2770,7 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 ## The walkable village, map build 7, third part: four variants a ground
 
-**Decided** Nov 17 (`DECISIONS.md`, "the grounds' repeat": "Variants scattered"). A ground's sheet holds four variants, each cut from its own part of the kept master (`tile_art::VARIANT_CORNERS`: the middle half, then crops from (96, 96), (416, 96) and (96, 416), clear of the edges a generated texture darkens; mine), row `variant × frames + frame`. The map view gives each ground its 64 pieces (256 texture numbers a ground), and the engine's tile layer picks a cell's set by its place (`docs/spec/render.md`, "Variants").
+**Decided** Nov 17 (`DECISIONS.md`, "the grounds' repeat": "Variants scattered"). A ground's sheet holds four variants, each cut from its own part of the kept master (`tile_art::VARIANT_CORNERS`: the middle half, then crops from (96, 96), (416, 96) and (96, 416), clear of the edges a generated texture darkens; mine), row `variant × frames + frame`. The water's keep has bank painted in its corners, and the (416, 96) crop took in the bushes at its upper right, so stray bank showed in open water; its third crop is from (256, 416) instead (`tile_art::variant_corners`; mine, Nov 17). The map view gives each ground its 64 pieces (256 texture numbers a ground), and the engine's tile layer picks a cell's set by its place (`docs/spec/render.md`, "Variants").
 
 **Seen:** the grass's regular pattern is broken up. The plank and board grounds vary, but each tile's edges still show where crops that aren't seamless meet.
 

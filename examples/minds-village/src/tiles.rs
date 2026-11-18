@@ -10,7 +10,7 @@ fn main() {}
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
     use minds_village::tile_art::{
-        FRAMES_MOVING, ground_sheet, palette_for, roof_sheet, thing_sprite,
+        FRAMES_MOVING, ground_sheet_at, palette_for, roof_sheet, thing_sprite, variant_corners,
     };
     use std::path::Path;
 
@@ -57,7 +57,12 @@ fn main() -> std::process::ExitCode {
                 1
             };
             let master = Image::decode_png(&std::fs::read(&path).map_err(|e| e.to_string())?)?;
-            let sheet = ground_sheet(&master, &palette_for(&bible, &ground)?, frames);
+            let sheet = ground_sheet_at(
+                &master,
+                &palette_for(&bible, &ground)?,
+                frames,
+                variant_corners(&ground),
+            );
             let to = out.join(format!("{ground}.png"));
             std::fs::write(&to, sheet.encode_png()?).map_err(|e| e.to_string())?;
             println!("{} from {name}, {frames} frame(s)", to.display());
