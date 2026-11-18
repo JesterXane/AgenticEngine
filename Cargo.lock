@@ -2897,6 +2897,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-combat"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-core",
+ "engine-physics",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-core"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,18 @@
+[package]
+name = "engine-combat"
+version = "0.1.0"
+description = "Combat kit: hit and hurt shapes, health, damage, stun and knock-back, headless (track H)"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# A new crate of the engine's own (DECISIONS.md, 2026-11-18, "Track H, the combat kit"): its rules
+# as plain types, testable without the ECS; engine-glue wraps them. engine-agent for its TOML
+# reader ("Track H step 1, hit and hurt shapes").
+[dependencies]
+engine-agent = { path = "../agent" }
+engine-core = { path = "../core" }
+engine-physics = { path = "../physics" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
