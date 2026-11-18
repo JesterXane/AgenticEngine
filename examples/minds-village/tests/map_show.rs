@@ -226,6 +226,19 @@ fn the_title_and_the_status_sit_on_dark_bands() {
             .find(|((x, _), _, _)| *x < 100.0)
             .expect("the title's band");
         title_widths.push(title.1.0);
+        // The map's one status line, the clock and speed, is about 280 pixels: its band fits it
+        // rather than the whole column (the review, Nov 18).
+        if view == "map" {
+            let status = bands
+                .iter()
+                .find(|((x, _), _, _)| *x > 1000.0)
+                .expect("the status's band");
+            assert!(
+                status.1.0 < 400.0,
+                "the clock's band fits it: {}",
+                status.1.0
+            );
+        }
         if view == "map" {
             let mut map = keys();
             press(&mut map, Key::Tab);

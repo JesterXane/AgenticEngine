@@ -102,7 +102,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "03-seen-through-a-doorway",
-        caption: "Eighteen game seconds later Simon, in the hat, has come in from the green through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller, still facing the way he came. He has come to warm up at the taproom's hearth.",
+        caption: "Eighteen game seconds later Simon, in the hat, has come in from the green through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller. He has come to warm up at the taproom's hearth.",
         parts: &[Part {
             acts: &[],
             steps: 138,
@@ -124,7 +124,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "05-a-door-shut",
-        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, mostly behind the traveller, at the foot of the inn's shingled roof.",
+        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, its ends showing either side of the traveller, at the foot of the inn's shingled roof.",
         parts: &[
             // Out of the inn by its door, back to the cell in front of it, and E.
             Part {
@@ -158,7 +158,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "07-the-village",
-        caption: "Nearly three game minutes later, north of the market, among villagers: Hester, Kit, Lettice and Thomas are talking (a talk draws no line), and Clement and Rose are passing. All six are in the open, with the player kept left of the buttons.",
+        caption: "Nearly three game minutes later, north of the market, among villagers: Hester, Kit, Lettice and Thomas are talking (a talk draws no line), and Clement and Rose are passing. Two of them, at the right, have their heads under the buttons.",
         parts: &[
             // A while by the inn, then up the way north of the market, where several are about.
             Part {

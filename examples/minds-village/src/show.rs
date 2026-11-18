@@ -1577,14 +1577,20 @@ impl Showcase {
         let mut status = (0.0_f64, 0.0_f64);
         for (string, top) in [(&first, 10.0), (&second, 36.0)] {
             if !string.is_empty() {
-                let mut line = TextSpec::new(FONT, string, 20.0);
-                line.max_width = Some(SIDE_WIDTH as f32);
-                let size = self.fonts.measure(&line);
-                status = (status.0.max(size.width), top - 10.0 + size.height);
+                // Measured unwrapped, so its band fits the words, at most the column's width.
+                let size = self.fonts.measure(&TextSpec::new(FONT, string, 20.0));
+                status = (
+                    status.0.max(size.ink_right.min(SIDE_WIDTH)),
+                    top - 10.0 + size.height,
+                );
             }
         }
         for (band, (x, y), (width, height)) in [
-            (self.title_band, (MAP.x, 14.0), (title.width, title.height)),
+            (
+                self.title_band,
+                (MAP.x, 14.0),
+                (title.ink_right, title.height),
+            ),
             (self.status_band, (SIDE_X, 10.0), status),
         ] {
             let (across, down) = BAND_MARGIN;
