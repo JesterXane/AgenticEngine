@@ -5222,7 +5222,9 @@ fn sharp_bilinear_keeps_texels_solid_at_a_non_integer_scale() {
             tint: Color::WHITE,
         });
         let at = Transform {
-            translation: (8.0, 8.0),
+            // On the art-pixel grid (2 × 4.5), so 3b-C step 2's snap leaves it in place; at 8 it
+            // snapped to 9 and the test read the wrong pixels (it came in untested).
+            translation: (9.0, 9.0),
             rotation: 0.0,
             scale: (4.5, 4.5),
         };
@@ -5236,11 +5238,11 @@ fn sharp_bilinear_keeps_texels_solid_at_a_non_integer_scale() {
             Color::BLACK,
         );
         let rgba = block_on(read_rgba(&gpu, &target)).unwrap();
-        // Texel edges inside the sprite at 8 + 4.5 i; a pixel's center is at its index + 0.5.
-        let near_edge = |c: f64| (1..4).any(|i| (c - (8.0 + 4.5 * i as f64)).abs() < 1.0);
+        // Texel edges inside the sprite at 9 + 4.5 i; a pixel's center is at its index + 0.5.
+        let near_edge = |c: f64| (1..4).any(|i| (c - (9.0 + 4.5 * i as f64)).abs() < 1.0);
         let mut solid = 0;
-        for y in 8..26 {
-            for x in 8..26 {
+        for y in 9..27 {
+            for x in 9..27 {
                 let i = (y * 32 + x) * 4;
                 let px = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
                 let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
