@@ -2822,6 +2822,18 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 The band width, the dither, the seed mixing, the bands' margins and the keep rule are mine. Left as known limits: the river bank's steps along the tile cells, the traveller's red-brown cloak beside the notes' "redder figures fear the mill", and a roof under the notes' band at the screen's foot.
 
+## The walkable village, map build 7, ninth part: the second review's findings fixed
+
+**Decided** Nov 18 (`DECISIONS.md`, "the second review's findings", "grass and water's three more keeps", "which furniture is trimmed").
+
+- **Grass and water from four keeps.** Each has four keeps (`ground-<name>-1.png` to `-4.png`); variant n is cut from keep n's middle, sharing the first keep's edge (`tile_art::ground_sheet_from`), so no two variants share content. Other grounds keep their one keep and its four crops.
+- **The floor in code.** `tile_art::floor_sheet` draws the inns' floor: planks 8 pixels wide (`PLANK`) at the same places in every tile, a dark bark gap between, each variant's joints, knots and flecks placed by a fixed hash and never on a tile's top or bottom row, so any tile meets any other without a break. Its keep is set aside.
+- **Furniture trimmed where it helps.** For the table, stool (`seat`), workbench and tub (`TRIMMED_KINDS`), shades of magenta joined to the backdrop (0.04 OKLab chroma or more, within 35 degrees of #ff00ff's hue) are keyed out with it, taking the frame their pictures' backdrop left (`thing_sprite_trimmed`, `furniture_sprite`). The anvil, bellows, hearths, bed, barrel and counter are keyed as before, since the trim took parts of them.
+- **The map stops at the buttons.** An opaque near-black column (`show::COLUMN_LAYER`) covers the screen from x 1,340 to the right; the open area is the 1,340 pixels left of it (`OPEN_TILES` 10.47) and `view_corner` keeps the player in its middle and it within the map.
+- **Fitted bands.** The title's and status's bands fit their words' ink, the status measured unwrapped.
+
+Known limits: the shingles' mirrored repeat and dark arches; Simon's grey hat near the planks' tone; the sound ring over the inn's roof edge; the plain bar of a shut door; the inn's pale wall reading as sand; houses' floors still a plain colour; the plan view unchanged but for its bands and column.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
