@@ -589,3 +589,621 @@ date = "2026-11-17"
 variant = 1
 master = "ground-grass-1.png"
 why = "The owner's keep, given in chat on Nov 17 from a preview of all eleven variants reduced to the bible's 18 colours on a 32-pixel tile (not from a contact sheet, which shows only the masters)."
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 11
+file = "v011.png"
+sha256 = "172c0ac3bcb62fc2ecea7acb1ae4005c0929175e25475f187ecd05b86e65e9c8"
+seed = "10583599716973008578"
+gpu_seconds = 20.752
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 12
+file = "v012.png"
+sha256 = "7eb751fdb2b4a27cf37432520f841ab9e065aeb271ba5c201998b511c115067f"
+seed = "6447029937916312134"
+gpu_seconds = 14.085
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 13
+file = "v013.png"
+sha256 = "0dabac6f3be160e913ce32f9b276be40759a2e437612f81987af3483e2a3f338"
+seed = "2564212507603644980"
+gpu_seconds = 13.921
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 14
+file = "v014.png"
+sha256 = "132cce6e04c3a568751c39801c33648945377ece35e1ce25244f1a79666c1d61"
+seed = "12570290713671321258"
+gpu_seconds = 14.045
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 15
+file = "v015.png"
+sha256 = "c503c62364d11ca68cf063bdc759676279d08026f63ec0224e2227cd24008621"
+seed = "11861090786510153635"
+gpu_seconds = 13.982
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 16
+file = "v016.png"
+sha256 = "2c5794aa31323a3de467f42039e503131cb54e220ed3bd8b479773e0c6c9df38"
+seed = "12475916046329833132"
+gpu_seconds = 13.985
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 17
+file = "v017.png"
+sha256 = "c78bf770f855aa77b47dc7ba57e6c6a5f79e633618d2607aef40e5379c912007"
+seed = "2907049161739831898"
+gpu_seconds = 13.941
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 18
+file = "v018.png"
+sha256 = "1ada6d050799f3062d040730cdb13d719f89c8a2f3066c6f12acca047db2d30d"
+seed = "10004661158384839010"
+gpu_seconds = 13.926
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 19
+file = "v019.png"
+sha256 = "1cfc6eba6acfc5cf4181f1c53ffc77a674b09bad5e1d9f15040a4e913af802c1"
+seed = "16312561188312360815"
+gpu_seconds = 13.896
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 20
+file = "v020.png"
+sha256 = "b39c567611027316dd247d725cf4378bb4062a059989d1970e1025394d654597"
+seed = "12495060873181703478"
+gpu_seconds = 13.939
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 21
+file = "v021.png"
+sha256 = "56a483f7f8fd9c4bdd9b36fb952b9085a02ef8d91ed449038a2743cab8bbf8ec"
+seed = "11903741764564910543"
+gpu_seconds = 14.026
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art seamless tileable texture of short meadow grass with a little clover and a few small white daisies, seen from directly above, 16-bit top-down game ground, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "photograph, 3d render, perspective, horizon, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 11
+file = "v011.png"
+sha256 = "172c0ac3bcb62fc2ecea7acb1ae4005c0929175e25475f187ecd05b86e65e9c8"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.3108193474686653
+lightness_high = 0.8726452286235187
+chroma_high = 0.25376996282830655
+pure_black = 0.0
+pure_white = 9.5367431640625e-7
+share_within = 0.019080162048339844
+findings = ["fail palette.share_within: 0.019 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.311 to 0.873", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.254", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 11
+file = "v011.png"
+sha256 = "172c0ac3bcb62fc2ecea7acb1ae4005c0929175e25475f187ecd05b86e65e9c8"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.17686244093852205
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 12
+file = "v012.png"
+sha256 = "7eb751fdb2b4a27cf37432520f841ab9e065aeb271ba5c201998b511c115067f"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.23568075994261525
+lightness_high = 0.8878712394030447
+chroma_high = 0.24499304324888124
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.033476829528808594
+findings = ["fail palette.share_within: 0.033 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.236 to 0.888", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.245", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 12
+file = "v012.png"
+sha256 = "7eb751fdb2b4a27cf37432520f841ab9e065aeb271ba5c201998b511c115067f"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.25694546785650724
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 13
+file = "v013.png"
+sha256 = "0dabac6f3be160e913ce32f9b276be40759a2e437612f81987af3483e2a3f338"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.33930544402752155
+lightness_high = 0.8819281477684362
+chroma_high = 0.24819938795573182
+pure_black = 0.0
+pure_white = 9.5367431640625e-7
+share_within = 0.005610466003417969
+findings = ["fail palette.share_within: 0.006 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.339 to 0.882", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.248", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 13
+file = "v013.png"
+sha256 = "0dabac6f3be160e913ce32f9b276be40759a2e437612f81987af3483e2a3f338"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.1095118697165374
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 14
+file = "v014.png"
+sha256 = "132cce6e04c3a568751c39801c33648945377ece35e1ce25244f1a79666c1d61"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.3457422582309607
+lightness_high = 0.8474034603240589
+chroma_high = 0.25618346108910306
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.010880470275878906
+findings = ["fail palette.share_within: 0.011 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.346 to 0.847", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.256", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 14
+file = "v014.png"
+sha256 = "132cce6e04c3a568751c39801c33648945377ece35e1ce25244f1a79666c1d61"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.1723505667397783
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 15
+file = "v015.png"
+sha256 = "c503c62364d11ca68cf063bdc759676279d08026f63ec0224e2227cd24008621"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.2998175047362741
+lightness_high = 0.901230657272175
+chroma_high = 0.26891530309075284
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.008892059326171875
+findings = ["fail palette.share_within: 0.009 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.300 to 0.901", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.269", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 15
+file = "v015.png"
+sha256 = "c503c62364d11ca68cf063bdc759676279d08026f63ec0224e2227cd24008621"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.19261431838712886
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 16
+file = "v016.png"
+sha256 = "2c5794aa31323a3de467f42039e503131cb54e220ed3bd8b479773e0c6c9df38"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.24723900765266896
+lightness_high = 0.8662556137125667
+chroma_high = 0.21994177006332766
+pure_black = 0.0
+pure_white = 9.5367431640625e-7
+share_within = 0.05020427703857422
+findings = ["fail palette.share_within: 0.050 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.247 to 0.866", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.220", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 16
+file = "v016.png"
+sha256 = "2c5794aa31323a3de467f42039e503131cb54e220ed3bd8b479773e0c6c9df38"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.3040832857848232
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 17
+file = "v017.png"
+sha256 = "c78bf770f855aa77b47dc7ba57e6c6a5f79e633618d2607aef40e5379c912007"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.22268187056405458
+lightness_high = 0.8647991231338885
+chroma_high = 0.22956522480714966
+pure_black = 0.0
+pure_white = 9.5367431640625e-7
+share_within = 0.07967472076416016
+findings = ["fail palette.share_within: 0.080 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.223 to 0.865", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.230", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 17
+file = "v017.png"
+sha256 = "c78bf770f855aa77b47dc7ba57e6c6a5f79e633618d2607aef40e5379c912007"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.3268850255918605
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 18
+file = "v018.png"
+sha256 = "1ada6d050799f3062d040730cdb13d719f89c8a2f3066c6f12acca047db2d30d"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.3082005758665703
+lightness_high = 0.8845793128555416
+chroma_high = 0.2619483475590876
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.0123138427734375
+findings = ["fail palette.share_within: 0.012 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.308 to 0.885", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.262", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 18
+file = "v018.png"
+sha256 = "1ada6d050799f3062d040730cdb13d719f89c8a2f3066c6f12acca047db2d30d"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.12546280051580444
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 19
+file = "v019.png"
+sha256 = "1cfc6eba6acfc5cf4181f1c53ffc77a674b09bad5e1d9f15040a4e913af802c1"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.20742963926627797
+lightness_high = 0.8621179353678033
+chroma_high = 0.2350409019981152
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.08622074127197266
+findings = ["fail palette.share_within: 0.086 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.207 to 0.862", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.235", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 19
+file = "v019.png"
+sha256 = "1cfc6eba6acfc5cf4181f1c53ffc77a674b09bad5e1d9f15040a4e913af802c1"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.16873091922829264
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 20
+file = "v020.png"
+sha256 = "b39c567611027316dd247d725cf4378bb4062a059989d1970e1025394d654597"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.20366664634861192
+lightness_high = 0.8587158875691943
+chroma_high = 0.23867930325032538
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.06801033020019531
+findings = ["fail palette.share_within: 0.068 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.204 to 0.859", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.239", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 20
+file = "v020.png"
+sha256 = "b39c567611027316dd247d725cf4378bb4062a059989d1970e1025394d654597"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.3173629183061863
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 21
+file = "v021.png"
+sha256 = "56a483f7f8fd9c4bdd9b36fb952b9085a02ef8d91ed449038a2743cab8bbf8ec"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.25075987938695915
+lightness_high = 0.8380210021175798
+chroma_high = 0.22436708083597626
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.08480358123779297
+findings = ["fail palette.share_within: 0.085 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.251 to 0.838", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.224", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 21
+file = "v021.png"
+sha256 = "56a483f7f8fd9c4bdd9b36fb952b9085a02ef8d91ed449038a2743cab8bbf8ec"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.22997794054517354
+masters_hash = "6cd67f8760b5ed9b"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-18"
+variant = 14
+master = "ground-grass-2.png"
+why = "The owner's pick on Nov 18 (\"More keeps for big grounds\"): pale olive beside the first keep, from a preview of every variant reduced and repeated 3 by 3; one of the variants' own pictures."
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-18"
+variant = 16
+master = "ground-grass-3.png"
+why = "The owner's pick on Nov 18 (\"More keeps for big grounds\"): pale olive beside the first keep, from a preview of every variant reduced and repeated 3 by 3; one of the variants' own pictures."
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-18"
+variant = 21
+master = "ground-grass-4.png"
+why = "The owner's pick on Nov 18 (\"More keeps for big grounds\"): pale olive beside the first keep, from a preview of every variant reduced and repeated 3 by 3; one of the variants' own pictures."

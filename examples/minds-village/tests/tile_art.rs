@@ -152,19 +152,70 @@ fn a_grounds_sheet_holds_its_sixteen_pieces_a_row_a_frame() {
     }
 }
 
-/// The grass sheet the map draws is what the code makes from the owner's keep, byte for byte.
+/// The grass and water sheets the map draws are what the code makes from their four keeps, a
+/// variant from each (Nov 18, "More keeps for big grounds"), byte for byte.
 #[test]
-fn the_committed_grass_sheet_is_made_from_the_keep() {
+fn the_committed_grass_and_water_sheets_are_made_from_their_four_keeps() {
+    use minds_village::tile_art::{ground_sheet_from, palette_for};
+    let bible = include_str!("../art/bible.toml");
+    let grass: [&[u8]; 4] = [
+        include_bytes!("../art/masters/tile/ground-grass-1.png"),
+        include_bytes!("../art/masters/tile/ground-grass-2.png"),
+        include_bytes!("../art/masters/tile/ground-grass-3.png"),
+        include_bytes!("../art/masters/tile/ground-grass-4.png"),
+    ];
+    let water: [&[u8]; 4] = [
+        include_bytes!("../art/masters/tile/ground-water-1.png"),
+        include_bytes!("../art/masters/tile/ground-water-2.png"),
+        include_bytes!("../art/masters/tile/ground-water-3.png"),
+        include_bytes!("../art/masters/tile/ground-water-4.png"),
+    ];
+    for (ground, keeps, committed, frames) in [
+        (
+            "grass",
+            grass,
+            &include_bytes!("../assets/tiles/grass.png")[..],
+            1,
+        ),
+        (
+            "water",
+            water,
+            &include_bytes!("../assets/tiles/water.png")[..],
+            FRAMES_MOVING,
+        ),
+    ] {
+        let masters: Vec<Image> = keeps
+            .iter()
+            .map(|k| Image::decode_png(k).unwrap())
+            .collect();
+        let made = ground_sheet_from(&masters, &palette_for(bible, ground).unwrap(), frames);
+        let committed = Image::decode_png(committed).unwrap();
+        assert_eq!(committed.size(), made.size(), "{ground}");
+        assert!(
+            committed.rgba() == made.rgba(),
+            "{ground}: run minds-village-tiles"
+        );
+    }
+}
+
+/// With four keeps, each variant comes from its own keep's middle: four keeps of four plain
+/// colours make four variants whose middles are those colours.
+#[test]
+fn four_keeps_make_a_variant_each() {
+    use minds_village::tile_art::ground_sheet_from;
     let palette = palette();
-    let master =
-        Image::decode_png(include_bytes!("../art/masters/tile/ground-grass-1.png")).unwrap();
-    let made = ground_sheet(&master, &palette, 1);
-    let committed = Image::decode_png(include_bytes!("../assets/tiles/grass.png")).unwrap();
-    assert_eq!(committed.size(), made.size());
-    assert!(
-        committed.rgba() == made.rgba(),
-        "run minds-village-tiles to make it again"
-    );
+    let colours: Vec<[u8; 3]> = [0, 5, 9, 14].iter().map(|&i| palette.rgb(i)).collect();
+    let masters: Vec<Image> = colours
+        .iter()
+        .map(|c| Image::new((1024, 1024), [c[0], c[1], c[2], 255].repeat(1024 * 1024)).unwrap())
+        .collect();
+    let sheet = ground_sheet_from(&masters, &palette, 1);
+    let width = sheet.size().0;
+    for (v, colour) in colours.iter().enumerate() {
+        let (x, y) = (15 * TILE + TILE / 2, v as u32 * TILE + TILE / 2);
+        let i = ((y * width + x) * 4) as usize;
+        assert_eq!(&sheet.rgba()[i..i + 3], &colour[..], "variant {v}");
+    }
 }
 
 /// The variants share their edges (Nov 18, "Variants that share their edges"): in every ground's

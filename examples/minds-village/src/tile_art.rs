@@ -267,17 +267,31 @@ pub fn ground_sheet_at(
     frames: u32,
     corners: [(u32, u32); 4],
 ) -> Image {
+    sheet_of(corners.map(|corner| (master, corner)), palette, frames)
+}
+
+/// A ground's sheet from four keeps, each variant cut from its own keep's middle (Nov 18, "More
+/// keeps for big grounds"), so no two variants share content; the shared edge is the first
+/// keep's.
+pub fn ground_sheet_from(masters: &[Image], palette: &Palette, frames: u32) -> Image {
+    let sources: [(&Image, (u32, u32)); 4] =
+        std::array::from_fn(|at| (&masters[at % masters.len()], CROP_CORNER));
+    sheet_of(sources, palette, frames)
+}
+
+/// A ground's sheet, each variant cut from its own picture at its own corner.
+fn sheet_of(sources: [(&Image, (u32, u32)); 4], palette: &Palette, frames: u32) -> Image {
     let width = TILE * 16;
     let mut rgba = vec![0u8; (width * TILE * frames * VARIANTS * 4) as usize];
     for row in 0..frames * VARIANTS {
         let (variant, frame) = (row / frames, row % frames);
-        let start = corners[variant as usize];
+        let (master, start) = sources[variant as usize];
         let corner = (start.0 + frame * DRIFT * CROP_CELL, start.1);
         // Its outer pixels blend toward the frame's shared edge (Nov 18, "Variants that share
         // their edges"), so any tile meets any neighbour without a break.
-        let first = corners[0];
+        let (first_master, first) = sources[0];
         let edge = shared_edge(
-            master,
+            first_master,
             (first.0 + frame * DRIFT * CROP_CELL, first.1),
             palette,
         );

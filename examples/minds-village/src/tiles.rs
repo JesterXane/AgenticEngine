@@ -11,8 +11,8 @@ fn main() {}
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
     use minds_village::tile_art::{
-        FRAMES_MOVING, ground_sheet_at, newest_keep, palette_for, roof_sheet, thing_sprite,
-        variant_corners,
+        FRAMES_MOVING, ground_sheet_at, ground_sheet_from, newest_keep, palette_for, roof_sheet,
+        thing_sprite, variant_corners,
     };
     use std::path::Path;
 
@@ -73,16 +73,34 @@ fn main() -> std::process::ExitCode {
             } else {
                 1
             };
-            let master = Image::decode_png(&std::fs::read(&path).map_err(|e| e.to_string())?)?;
-            let sheet = ground_sheet_at(
-                &master,
-                &palette_for(&bible, &ground)?,
-                frames,
-                variant_corners(&ground),
-            );
+            // A ground is made once, at its first keep. With four keeps each variant comes from
+            // its own (Nov 18, "More keeps for big grounds"); with one, from its own crops.
+            if !name.ends_with("-1.png") {
+                continue;
+            }
+            let mut keeps = Vec::new();
+            for n in 1..=4 {
+                let keep = masters.join(format!("ground-{ground}-{n}.png"));
+                if !keep.exists() {
+                    break;
+                }
+                keeps.push(Image::decode_png(
+                    &std::fs::read(&keep).map_err(|e| e.to_string())?,
+                )?);
+            }
+            let palette = palette_for(&bible, &ground)?;
+            let sheet = if keeps.len() == 4 {
+                ground_sheet_from(&keeps, &palette, frames)
+            } else {
+                ground_sheet_at(&keeps[0], &palette, frames, variant_corners(&ground))
+            };
             let to = out.join(format!("{ground}.png"));
             std::fs::write(&to, sheet.encode_png()?).map_err(|e| e.to_string())?;
-            println!("{} from {name}, {frames} frame(s)", to.display());
+            println!(
+                "{} from {} keep(s), {frames} frame(s)",
+                to.display(),
+                keeps.len()
+            );
             made += 1;
         }
         // Each piece of furniture's sprite, at every size its kind has on the maps, from its keep

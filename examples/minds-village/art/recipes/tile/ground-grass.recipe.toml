@@ -1,14 +1,15 @@
 # Living Minds showcase, the walkable village: the grass of the village's map (AgenticEngine
 # DECISIONS.md, 2026-11-17, "map build 7, the art": generated, then reduced in code to the bible's
 # 18 colours on a 32-pixel tile, its 16 edge pieces cut in code). The brief is the builder's,
-# approved by the owner on Nov 17 with the eleven other grounds'.
+# approved by the owner on Nov 17 with the eleven other grounds'. Run again on Nov 18 with a
+# new seed for three more keeps, a variant from each ("More keeps for big grounds").
 format = 1
 id = "ground-grass"
 kind = "image"
 class = "tile"
 route = "model"
 brief = "Short meadow grass with a little clover and a few daisies, as a seamless top-down ground texture for the village's map."
-seed = 7101
+seed = 7111
 gpu_seconds = 150
 
 [model]

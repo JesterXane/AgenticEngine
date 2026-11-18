@@ -1,14 +1,15 @@
 # Living Minds showcase, the walkable village: the water of the village's maps (AgenticEngine
 # DECISIONS.md, 2026-11-17, "map build 7, the art": generated, then reduced in code to the bible's
 # 18 colours on a 32-pixel tile, its 16 edge pieces cut in code). The brief is the builder's,
-# approved by the owner on Nov 17 with the eleven other grounds'.
+# approved by the owner on Nov 17 with the eleven other grounds'. Run again on Nov 18 with a
+# new seed for three more keeps, a variant from each ("More keeps for big grounds").
 format = 1
 id = "ground-water"
 kind = "image"
 class = "tile"
 route = "model"
 brief = "River water with gentle ripples, as a seamless top-down ground texture for the village's map."
-seed = 7701
+seed = 7711
 gpu_seconds = 150
 
 [model]
