@@ -67,7 +67,7 @@ pub const NORTH_OF_THE_MARKET: (u32, u32) = (192, 52);
 pub const MAP_STAGES: [MapStage; 8] = [
     MapStage {
         name: "01-walking",
-        caption: "A minute and sixteen game seconds in, at eight times speed: the traveller, the player's figure, seen from behind as it walks north beside the river (the blue) on its way from the mill to the inn. The grass, the river and the figure are pixel art from the owner's keeps (map build 7). The notes along the bottom, on their dark band, give the keys.",
+        caption: "A minute and sixteen game seconds in, at eight times speed: the traveller, the player's figure, seen from behind as it walks north beside the river (the teal) on its way from the mill to the inn. The grass, the river and the figure are pixel art from the owner's keeps (map build 7). The notes along the bottom, on their dark band, give the keys.",
         parts: &[
             // By the mill, and on toward the inn.
             Part {
@@ -102,7 +102,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "03-seen-through-a-doorway",
-        caption: "Eighteen game seconds later Simon, in the hat, has come in from the green through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller, still facing the way he came. He has come to warm up at the hearth, out of view at the top of the room.",
+        caption: "Eighteen game seconds later Simon, in the hat, has come in from the green through the inn's open doorway, the gap in the wall, and stands just inside it, below the traveller, still facing the way he came. He has come to warm up at the taproom's hearth.",
         parts: &[Part {
             acts: &[],
             steps: 138,
