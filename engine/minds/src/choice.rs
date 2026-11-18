@@ -288,8 +288,9 @@ pub fn nearby_seeing(
             continue;
         };
         for (id, affordance) in affordances.offered_by(kind) {
-            // Nothing is remembered here, so an act that requires a memory is no choice.
-            if !affordance.requires.is_empty() {
+            // Nothing is remembered here, so an act that requires a memory is no choice; nor is
+            // sleep, which `decide` alone offers (routines build 4).
+            if !affordance.requires.is_empty() || affordance.sleep.is_some() {
                 continue;
             }
             candidates.push(Candidate {

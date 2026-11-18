@@ -48,8 +48,13 @@ type Catcher<'a> = (
     ),
     Option<&'a Relationships>,
     Option<&'a Temperament>,
-    // On a map: that it stands somewhere, and whom it perceives.
-    (Option<&'a Standing>, Option<&'a Percepts>),
+    // On a map: that it stands somewhere, and whom it perceives; and its sleep (routines build
+    // 4).
+    (
+        Option<&'a Standing>,
+        Option<&'a Percepts>,
+        Option<&'a crate::sleep::Sleep>,
+    ),
 );
 
 /// Draws each awake mind's catching moods toward those of the minds awake in its region; on a
@@ -91,7 +96,7 @@ pub fn catch_moods(
     let mut present: Vec<(Entity, RegionId, [f32; MAX_MOODS])> = Vec::new();
     let mut regions: Vec<([f32; MAX_MOODS], u32)> = Vec::new();
     minds.for_each(
-        |(entity, whereabouts, moods, (settled, pace, mut drives), _, _, _)| {
+        |(entity, whereabouts, moods, (settled, pace, mut drives), _, _, (_, _, sleep))| {
             if let Some(settled) = settled {
                 settle_to(
                     now,
@@ -101,6 +106,10 @@ pub fn catch_moods(
                     drives.as_deref_mut(),
                     Some(&mut *moods),
                 );
+            }
+            // A sleeper catches nothing and passes nothing on (routines build 4).
+            if sleep.is_some_and(crate::sleep::Sleep::asleep) {
+                return;
             }
             let region = usize::from(whereabouts.0.0);
             if regions.len() <= region {
@@ -124,7 +133,18 @@ pub fn catch_moods(
     // Those a mind likes who are awake in its region: its affection for each, and their moods.
     let mut liked: Vec<(f32, [f32; MAX_MOODS])> = Vec::new();
     minds.for_each(
-        |(entity, whereabouts, moods, _, relationships, temperament, (standing, percepts))| {
+        |(
+            entity,
+            whereabouts,
+            moods,
+            _,
+            relationships,
+            temperament,
+            (standing, percepts, sleep),
+        )| {
+            if sleep.is_some_and(crate::sleep::Sleep::asleep) {
+                return;
+            }
             let swing = f64::from(temperament::of(temperament, Rate::MoodSwing));
             if swing <= 0.0 {
                 return;

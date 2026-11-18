@@ -430,6 +430,8 @@ pub struct FeelingsSchema {
     traits: Vec<String>,
     /// The rate a belief of someone in sight closes on what is seen, if minds hold beliefs.
     belief_linger: Option<f64>,
+    /// How sleep pressure builds and drains, and its marks, if minds sleep (routines build 4).
+    sleep: Option<crate::sleep::SleepSettings>,
 }
 
 /// How a crowd raises a mood (the walkable village, map build 8; decided Nov 16, "Five or more").
@@ -489,11 +491,19 @@ impl FeelingsSchema {
             mood_crowds: Vec::new(),
             traits: Vec::new(),
             belief_linger: None,
+            sleep: None,
         };
         if let Some(Json::Object(members)) = report.document(text) {
-            report.keys("", &members, &["drives", "moods", "traits", "beliefs"]);
+            report.keys(
+                "",
+                &members,
+                &["drives", "moods", "traits", "beliefs", "sleep"],
+            );
             if let Some(value) = member(&members, "beliefs") {
                 schema.belief_linger = read_beliefs(&mut report, value);
+            }
+            if let Some(value) = member(&members, "sleep") {
+                schema.sleep = crate::sleep::read_sleep(&mut report, value);
             }
             let mut taken = Vec::new();
             schema.drives = read_fading(
@@ -544,6 +554,11 @@ impl FeelingsSchema {
     /// The traits' names, in the document's order.
     pub fn traits(&self) -> &[String] {
         &self.traits
+    }
+
+    /// How sleep pressure builds and drains, if the document has a `sleep` section.
+    pub fn sleep(&self) -> Option<crate::sleep::SleepSettings> {
+        self.sleep
     }
 
     /// A drive's place in the mind block, by name.

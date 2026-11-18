@@ -22,7 +22,7 @@ use engine_ecs::signal::Asleep;
 
 use crate::affordances::{Affordance, AffordanceId, Affordances};
 use crate::beliefs::Beliefs;
-use crate::choice::{Choice, Doer, Knowledge, chances, choose, idle, nearby_knowing};
+use crate::choice::{Candidate, Choice, Doer, Knowledge, chances, choose, idle, nearby_knowing};
 use crate::data::FeelingsSchema;
 use crate::decisions::DecisionSettings;
 use crate::entropy::{Entropy, NpcStream};
@@ -30,12 +30,14 @@ use crate::episodes::{Episodes, Lived};
 use crate::events::{EventKindId, Happened};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
 use crate::geography::{Geography, RegionId};
+use crate::homes::Home;
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities, WorldNumber};
 use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::routes::{Surroundings, Traveller, journeys};
 use crate::senses::{Activity, Census, Doings, Percept, Percepts, Shown};
+use crate::sleep::Sleep;
 use crate::standing::Standing;
 use crate::temperament::{self, Rate, Temperament};
 use crate::trace::ChoiceTrace;
@@ -187,7 +189,7 @@ impl Intent {
         }
     }
 
-    fn start(&mut self, doing: Doing) {
+    pub(crate) fn start(&mut self, doing: Doing) {
         self.doing = doing;
         self.outcome = None;
         self.bound_for = None;
@@ -231,6 +233,8 @@ type Decider<'a> = (
         // What it believes of the others, which it acts on in place of what they show.
         Option<&'a Beliefs>,
     ),
+    // Where it sleeps, and its sleep (routines build 4).
+    (Entity, Option<&'a Home>, Option<&'a Sleep>),
 );
 
 /// Chooses what every awake NPC with nothing in hand does next: the reference mind.
@@ -242,6 +246,11 @@ type Decider<'a> = (
 /// [`Entropy`] and [`Census`] resources. An NPC needs [`Intent`], [`NpcStream`],
 /// [`Whereabouts`] and [`Percepts`]. The parts a score reads are each optional; without
 /// [`KnownEntities`] an NPC has nowhere to go.
+///
+/// Sleep (routines build 4) is offered here alone, by the affordances' [`SleepRules`](crate::sleep::SleepRules): to a mind
+/// with a [`Sleep`] past its mark, at its own house where its [`Home`] has one, or by itself at
+/// the place it sleeps out; where that is elsewhere, the way there. A mind asleep chooses
+/// nothing, and doesn't weigh its sleep.
 #[expect(
     clippy::too_many_arguments,
     reason = "a system's parameters say what it touches, and the ECS allows eight"
@@ -285,9 +294,33 @@ pub fn decide(
             .ok()
             .map(|at| showing[at].1)
     };
+    // Sleep: the act, the sun, and where each thing stands, for the houses.
+    let sleep_act = affordances.sleep_act();
+    let rules = *affordances.sleep_rules();
+    let sun = rules.sun(now);
+    let mut regions: Vec<(Entity, RegionId)> = match (sleep_act, rules.settings) {
+        (Some(_), Some(_)) => census
+            .all()
+            .iter()
+            .map(|present| (present.entity, present.region))
+            .collect(),
+        _ => Vec::new(),
+    };
+    regions.sort_unstable_by_key(|(entity, _)| *entity);
+    let region_of = |entity: Entity| {
+        regions
+            .binary_search_by_key(&entity, |(thing, _)| *thing)
+            .ok()
+            .map(|at| regions[at].1)
+    };
 
     npcs.for_each(
-        |((intent, stream, whereabouts, percepts, trace, standing), feelings, others)| {
+        |((intent, stream, whereabouts, percepts, trace, standing), feelings, others, bed)| {
+            let (me, home, sleep) = bed;
+            // Asleep, it chooses nothing until it wakes.
+            if sleep.is_some_and(Sleep::asleep) {
+                return;
+            }
             // Weighing what it is doing part-way: every so often after it began or was last
             // weighed, unless it is held or has an outcome to hear.
             let weighing = match (settings.breaking_off, intent.doing.since()) {
@@ -413,6 +446,62 @@ pub fn decide(
                 &settings,
                 &know,
             ));
+            // Sleep, past its mark: at its bed, or the way there.
+            if let (Some(act), Some(rules), Some(sleep)) = (sleep_act, rules.settings, sleep) {
+                let sleepiness = rules.sleepiness(sleep.pressure_at(now, &rules), sun);
+                let pull = affordances
+                    .get(act)
+                    .and_then(|act| act.sleep)
+                    .unwrap_or(0.0);
+                // Its house, where it has one; with none, itself at the place it sleeps out.
+                let bed = match home.and_then(|home| home.0) {
+                    Some(house) => region_of(house).map(|region| (house, region)),
+                    None => sleep.out_at().map(|region| (me, region)),
+                };
+                if sleepiness > 0.0
+                    && let Some((target, region)) = bed
+                {
+                    let score = pull * sleepiness;
+                    if region == here {
+                        candidates.push(Candidate {
+                            choice: Choice::Do {
+                                affordance: act,
+                                target,
+                            },
+                            score,
+                        });
+                    } else if !intent.held
+                        && let Some(way) = crate::routes::route(
+                            &geography,
+                            places,
+                            surroundings.time,
+                            settings.fear_detour,
+                            here,
+                            region,
+                        )
+                    {
+                        // On a map, a bed it can't walk to is no trip, and the walk adds to
+                        // the cost.
+                        let walked = match standing {
+                            Some(standing) if census.ground_of(standing.map()).is_some() => {
+                                census.walk_to(standing, region)
+                            }
+                            _ => Some(0.0),
+                        };
+                        if let Some(walked) = walked {
+                            candidates.push(Candidate {
+                                choice: Choice::Go {
+                                    to: region,
+                                    next: way.next,
+                                },
+                                score: score
+                                    - settings.travel * way.cost
+                                    - settings.travel_per_tile * walked,
+                            });
+                        }
+                    }
+                }
+            }
             // Someone held by an act being done to it does not set off.
             if let Some(known) = known.filter(|_| !intent.held) {
                 // What it believes of someone it would travel to, if it holds beliefs.
@@ -564,7 +653,12 @@ pub fn show_doings(
     if affordances.reads_doings() || settings.joining_leaving.is_some() {
         // Where each region's count is in `doings`, by the region's id.
         let mut places: Vec<Option<usize>> = Vec::new();
+        let sleeping = |entity: Entity| census.sleeping(entity);
         minds.for_each(|(entity, whereabouts, intent)| {
+            // A sleeper is not seen doing anything (routines build 4).
+            if sleeping(entity) {
+                return;
+            }
             activities.push((
                 entity,
                 match intent.doing {
@@ -990,7 +1084,12 @@ type Onlooker<'a> = (
     &'a Whereabouts,
     Option<&'a mut Relationships>,
     Has<Asleep>,
-    (Option<&'a Standing>, Option<&'a Percepts>),
+    (
+        Option<&'a Standing>,
+        Option<&'a Percepts>,
+        // Sleeping, it sees nothing (routines build 4).
+        Option<&'a Sleep>,
+    ),
 );
 
 /// Lands what [`land_acts`] sent on everyone awake in the place who was not one of the two
@@ -1039,10 +1138,13 @@ pub fn onlook(
         }
     }
     npcs.for_each(
-        |(entity, whereabouts, relationships, asleep, (standing, percepts))| {
+        |(entity, whereabouts, relationships, asleep, (standing, percepts, sleep))| {
             let Some(relationships) = relationships else {
                 return;
             };
+            if sleep.is_some_and(Sleep::asleep) {
+                return;
+            }
             for sight in &seen {
                 // Seen by it: on a map, it perceives either of the two; otherwise it is there.
                 let saw = match (standing, percepts) {
@@ -1156,9 +1258,12 @@ pub fn finish_on_time(
         Doing::Acting {
             affordance, since, ..
         } => {
-            let seconds = affordances
-                .get(affordance)
-                .map_or(0.0, |affordance| affordance.seconds);
+            // A sleep ends when the sleeper wakes (`sleep::sleep`), not by the clock.
+            let act = affordances.get(affordance);
+            if act.is_some_and(|act| act.sleep.is_some()) {
+                return;
+            }
+            let seconds = act.map_or(0.0, |act| act.seconds);
             if now >= since + seconds {
                 intent.report(Outcome::Done);
             }

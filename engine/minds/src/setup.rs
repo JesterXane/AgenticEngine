@@ -42,6 +42,7 @@ use crate::places::{PlaceFeelings, Whereabouts};
 use crate::player::move_player;
 use crate::relationships::{Regard, Relationships, forget_the_despawned};
 use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, take_census};
+use crate::sleep::{Sleep, sleep};
 use crate::standing::{Eyes, Ground, Link, Standing, link_maps, spawn_doors};
 use crate::start::StartState;
 use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
@@ -643,6 +644,20 @@ impl Loaded {
                 }
             }
         }
+        // Every mind's sleep, where the feelings document has a `sleep` section (routines build
+        // 4): rested, unless its start state says otherwise ("All rested, 0"), and one with no
+        // home sleeps out at the place it is found in at the start ("Their usual place").
+        if self.feelings.sleep().is_some() {
+            for mind in &minds {
+                let person = self.start.person(&mind.name);
+                let pressure = person.and_then(|person| person.sleep).unwrap_or(0.0);
+                let homeless = matches!(world.get::<Home>(mind.entity), Some(Home(None)));
+                let out_at = homeless
+                    .then(|| world.get::<Whereabouts>(mind.entity).map(|at| at.0))
+                    .flatten();
+                world.insert(mind.entity, Sleep::new(pressure, out_at));
+            }
+        }
         // Housemates begin fond of each other, both ways, from a stream of their own so no NPC's
         // draws move; a relationship the start document gives wins (decided Nov 15, "option one
         // but starting state can override this").
@@ -716,7 +731,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 29] = [
+pub const SYSTEMS: [&str; 30] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -724,6 +739,7 @@ pub const SYSTEMS: [&str; 29] = [
     "move_player",
     "shelter",
     "finish_on_time",
+    "sleep",
     "settle_feelings",
     "catch_moods",
     "take_census",
@@ -770,10 +786,17 @@ pub fn add_systems(schedule: &mut Schedule) {
             .after("shelter")
             .tick_rates(mind_rates()),
     );
+    // Sleep pressure, falling asleep at a bed and waking (routines build 4).
+    schedule.add(
+        sleep
+            .in_set(decisions)
+            .after("finish_on_time")
+            .tick_rates(mind_rates()),
+    );
     schedule.add(
         settle_feelings
             .in_set(Part::Feelings.set_name())
-            .after("finish_on_time")
+            .after("sleep")
             .tick_rates(mind_rates()),
     );
     // Moods catch between those awake together, once each has faded up to now.

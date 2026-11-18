@@ -178,6 +178,8 @@ type Sheltering<'a> = (
     &'a mut Drives,
     &'a SettledAt,
     Option<&'a Pace>,
+    // Asleep in its house, it is indoors (routines build 4, "Hidden in its house").
+    Option<&'a crate::sleep::Sleep>,
 );
 
 /// Marks each mind's standing indoors or not ([`Standing::indoors`]), and fades its out-of-doors
@@ -196,14 +198,17 @@ pub fn shelter(
     if now.is_nan() {
         return;
     }
-    minds.for_each(|(standing, drives, settled, pace)| {
-        let sheltered = standing.is_some_and(|standing| {
+    minds.for_each(|(standing, drives, settled, pace, sleep)| {
+        let at_home = sleep
+            .is_some_and(|sleep| sleep.asleep() && !sleep.dropped() && sleep.out_at().is_none());
+        let indoors = standing.is_some_and(|standing| {
             let indoors = census
                 .ground_of(standing.map())
                 .is_some_and(|ground| ground.indoors(standing.at()));
             standing.set_indoors(indoors);
             indoors
         });
+        let sheltered = indoors || at_home;
         let pace = pace.copied().unwrap_or_default();
         fade_outdoors(drives, &schema, pace, settled.0, now, sheltered);
     });

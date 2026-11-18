@@ -154,6 +154,8 @@ type Walker<'a> = (
     &'a mut Standing,
     &'a mut Walking,
     &'a mut Whereabouts,
+    // Where one with no home sleeps out (routines build 4).
+    Option<&'a crate::sleep::Sleep>,
 );
 
 /// Walks every walker along the leg it is on (see the module's notes).
@@ -207,7 +209,7 @@ pub fn walk(
                 .map(|stands| (present.entity, stands.map(), cell(stands.at())))
         })
         .collect();
-    minds.for_each(|(entity, _, standing, walking, _)| {
+    minds.for_each(|(entity, _, standing, walking, _, _)| {
         if let Some(&end) = walking.way.last() {
             taken.push((entity, standing.map(), cell(end)));
         }
@@ -219,7 +221,7 @@ pub fn walk(
             .map(|&(_, _, at)| at)
             .collect()
     };
-    minds.for_each(|(entity, intent, standing, walking, whereabouts)| {
+    minds.for_each(|(entity, intent, standing, walking, whereabouts, sleep)| {
         if intent.outcome().is_some() {
             return;
         }
@@ -233,20 +235,34 @@ pub fn walk(
         }
         // An act on someone, or at something, that stands somewhere: walk up to it first.
         if let Doing::Acting { target, since, .. } = intent.doing() {
-            // Someone on another map is not walked up to (yet).
-            let Some(theirs) = census_now
-                .standing_of(target)
-                .filter(|theirs| theirs.map() == map)
-            else {
+            // What it walks up to: the one it acts on, or, sleeping out with no home (routines
+            // build 4), the middle of its place's open ground. Anything else it does by itself
+            // it does where it stands, as does one that fell asleep where it stood.
+            let aim = if target == entity {
+                sleep
+                    .filter(|sleep| !sleep.dropped())
+                    .and_then(|sleep| sleep.out_at())
+                    .filter(|&place| whereabouts.0 == place)
+                    .and_then(|place| ground.middle_of(place))
+            } else {
+                // Someone on another map is not walked up to (yet).
+                census_now
+                    .standing_of(target)
+                    .filter(|theirs| theirs.map() == map)
+                    .map(|theirs| theirs.at())
+            };
+            let Some(aim) = aim else {
                 walking.clear();
                 return;
             };
-            let footprint = ground.footprint(theirs.at());
+            let footprint = ground.footprint(aim);
             let mine = standing.at();
             let on_its_way = walking.up_to == Some(target) && !walking.way.is_empty();
             // Beside them, and not part-way along a way to the middle of a cell: the act goes on.
             if !on_its_way && ground.within_reach(mine, footprint) {
-                standing.face((theirs.at().0 - mine.0, theirs.at().1 - mine.1));
+                if aim != mine {
+                    standing.face((aim.0 - mine.0, aim.1 - mine.1));
+                }
                 walking.clear();
                 return;
             }
@@ -283,7 +299,9 @@ pub fn walk(
             }
             // There: facing them, the way done with, and the act's time runs from here.
             if walking.travelled >= walking.length() {
-                standing.face((theirs.at().0 - point.0, theirs.at().1 - point.1));
+                if aim != point {
+                    standing.face((aim.0 - point.0, aim.1 - point.1));
+                }
                 walking.clear();
             }
             return;

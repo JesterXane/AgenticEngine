@@ -173,6 +173,9 @@ pub struct Present {
     pub asleep: bool,
     /// Whether it has the gossip part's chat clock, so it can be drawn as a chat partner.
     pub gossips: bool,
+    /// Whether it is sleeping (routines build 4): then it is neither seen nor spoken to. This
+    /// is a mind's own sleep, not the tiers' `Asleep`.
+    pub sleeping: bool,
 }
 
 impl Present {
@@ -191,6 +194,8 @@ impl Present {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Census {
     present: Vec<Present>,
+    /// Those sleeping (routines build 4), in entity order.
+    sleepers: Vec<Entity>,
     /// The doors counted, the map each is on, and whose each is (map build 5).
     doors: Vec<(Entity, u8, String)>,
     /// Where each of `present` stands, in a world on a map, in the same order.
@@ -497,6 +502,11 @@ impl Census {
         &self.present
     }
 
+    /// Whether a mind is sleeping (routines build 4), as the census last counted it.
+    pub fn sleeping(&self, entity: Entity) -> bool {
+        self.sleepers.binary_search(&entity).is_ok()
+    }
+
     /// What is in a region.
     pub fn in_region(&self, region: RegionId) -> impl Iterator<Item = &Present> {
         self.present
@@ -626,7 +636,11 @@ type Counted<'a> = (
     Has<Player>,
     Has<Asleep>,
     Has<ChattedAt>,
-    (Option<&'a Standing>, Option<&'a DoorOf>),
+    (
+        Option<&'a Standing>,
+        Option<&'a DoorOf>,
+        Option<&'a crate::sleep::Sleep>,
+    ),
 );
 
 /// Refills the [`Census`] with everything that has a [`Whereabouts`].
@@ -637,8 +651,13 @@ pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
     census.present.clear();
     census.stands.clear();
     census.doors.clear();
+    census.sleepers.clear();
     things.for_each(
-        |(entity, whereabouts, number, kind, player, asleep, gossips, (standing, door))| {
+        |(entity, whereabouts, number, kind, player, asleep, gossips, (standing, door, sleep))| {
+            let sleeping = sleep.is_some_and(crate::sleep::Sleep::asleep);
+            if sleeping {
+                census.sleepers.push(entity);
+            }
             census.stands.push(standing.copied());
             if let Some(door) = door {
                 let map = standing.map_or(0, Standing::map);
@@ -652,9 +671,11 @@ pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
                 player,
                 asleep,
                 gossips,
+                sleeping,
             });
         },
     );
+    census.sleepers.sort_unstable();
 }
 
 /// Everything placed in the world that has moods or drives. Naming `Asleep` reaches sleepers.
@@ -720,6 +741,11 @@ pub fn perceive(census: Res<Census>, numbers: Res<EntityNumbers>, mut npcs: Quer
         |(npc, whereabouts, percepts, relationships, known, standing)| {
             let region = whereabouts.0;
             ranked.clear();
+            // Asleep, it sees nothing (routines build 4).
+            if census.sleeping(npc) {
+                percepts.clear();
+                return;
+            }
             // By the eyes on its map, by the region otherwise. Nothing on another map is seen.
             let eyes =
                 standing.and_then(|standing| census.ground_of(standing.map()).zip(Some(standing)));
@@ -740,7 +766,10 @@ pub fn perceive(census: Res<Census>, numbers: Res<EntityNumbers>, mut npcs: Quer
                         None => present.region == region,
                     })
                     .map(|(present, _)| present)
-                    .filter(|present| present.entity != npc && present.perceivable())
+                    // A sleeper is not seen (routines build 4).
+                    .filter(|present| {
+                        present.entity != npc && present.perceivable() && !present.sleeping
+                    })
                     .map(|present| {
                         let regard = relationships
                             .and_then(|relationships| relationships.toward(present.entity))

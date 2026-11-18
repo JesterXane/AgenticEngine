@@ -474,7 +474,9 @@ type Gossiper<'a> = (
 /// needs an order between the two.
 ///
 /// A sleeping NPC starts no chat, and its own chat clock waits for it to wake. It can be drawn as
-/// a partner: the exchange is applied to it as it sleeps, and it stays asleep.
+/// a partner: the exchange is applied to it as it sleeps, and it stays asleep. That is the tiers'
+/// `Asleep`; a mind that is itself sleeping (routines build 4, the census's
+/// [`sleeping`](Census::sleeping)) neither starts a chat nor is drawn into one.
 #[expect(
     clippy::too_many_arguments,
     reason = "a system's parameters say what it touches, and the ECS allows eight"
@@ -506,6 +508,11 @@ pub fn socialize(
             }
             let seconds = now - chatted.0;
             chatted.0 = now;
+            // Sleeping, it starts no chat, and wakes with its clock where it was (routines
+            // build 4).
+            if census.sleeping(entity) {
+                return;
+            }
             // How often this NPC starts a chat, by its trait.
             let talkativeness = f64::from(temperament::of(temperament, Rate::Talkativeness));
             let rate_per_second = rate_per_second * talkativeness;
@@ -750,7 +757,8 @@ fn draw_partner(
         settings.stranger_affection * temperament::of(temperament, Rate::StrangerWarmth);
     let others: Vec<(Entity, f32)> = census
         .in_region(region)
-        .filter(|present| present.gossips && present.entity != starter)
+        // Nobody chats with a sleeper (routines build 4).
+        .filter(|present| present.gossips && present.entity != starter && !present.sleeping)
         .map(|present| {
             let affection = relationships
                 .as_deref()

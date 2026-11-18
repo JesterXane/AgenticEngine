@@ -653,6 +653,10 @@ pub fn witness(
             mut moods,
             (asleep, standing, percepts),
         )| {
+            // A sleeper witnesses nothing (routines build 4; waking comes with build 5).
+            if census.sleeping(entity) {
+                return;
+            }
             let mut roused = false;
             for (event, effects) in &events {
                 if !event.reaches(
@@ -804,6 +808,10 @@ pub fn hear(
             (mut settled, pace, mut drives),
             temperament,
         )| {
+            // A sleeper hears nothing (routines build 4; waking comes with build 5).
+            if census.sleeping(entity) {
+                return;
+            }
             let mut roused = false;
             for (event, carries, effects) in &loud {
                 let Some(spot) = event.spot else {

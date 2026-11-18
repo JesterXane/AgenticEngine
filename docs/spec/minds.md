@@ -2875,6 +2875,38 @@ Known limits: the shingles' mirrored repeat and dark arches; Simon's grey hat ne
 
 **Tests:** engine-minds `tests/homes.rs` (4); minds-village `tests/village.rs` `the_village_lives_in_its_fifteen_houses`; tests pinned to seed 1's timeline restated on the measured new one with their checks kept.
 
+## Routines, build 4: sleep pressure and the act of sleeping, at home (`sleep`)
+
+**Decided** Nov 15 (`DECISIONS.md`: "Pressure and light", "Both: rest stays, sleep is new", "The research's, scaled", "Build homes first after all") and Nov 18 ("routines build 4: how sleep competes, sleep away from home, and where the homeless sleep", and its second round).
+
+**The feelings document** gains an optional `sleep` section:
+
+```json
+"sleep": { "build_seconds": 2730, "drain_seconds": 630, "sleep_at": 0.6, "wake_at": 0.17,
+           "light_moves": 0.1, "too_tired": 0.8 }
+```
+
+Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that builds toward 1 while awake (time constant `build_seconds`) and drains toward 0 while asleep (`drain_seconds`), worked out in closed form from the last time it was settled, so tick rates don't change it. It wants sleep past `sleep_at` and wakes at `wake_at`, each moved by `light_moves` × the sun (1 at noon, −1 at midnight; 0 with no `day`). A mind still awake at `too_tired` falls asleep where it stands. Every mind starts at 0 ("All rested, 0"); a start state may set `"sleep": 0.45` in its `people` entry.
+
+**The act of sleeping** is an affordance with a `sleep` section and no `seconds`: `{ "action": "sleep", "offered_by": "house", "sleep": { "pull": 3 } }`. It needs the feelings document's `sleep` section. It lasts until the sleeper wakes. `decide` alone offers it (the generic gathering, journeys' hope and `possible` leave it out): past its mark, at the mind's own house when it is in the house's region; with no home, by itself, at the place it was found in at the start ("Their usual place"); where that is elsewhere, the way there, costed as a journey. Its score is `pull` × how far the pressure is from the mark toward `too_tired`. A mind asleep chooses nothing and doesn't weigh its sleep.
+
+**The `sleep` system** (after `finish_on_time`, before the census; 30 systems now) settles every pressure, marks a mind asleep once its sleep act has no way left to walk, reports it done at the waking mark, and starts a sleep where it stands at `too_tired`. `finish_on_time` leaves sleep acts alone.
+
+**Asleep, a mind takes part in nothing but time.** The census counts who is sleeping (`Census::sleeping`, `Present::sleeping`). A sleeper perceives nothing and is perceived by nobody; it starts no chat and is drawn into none; it catches no mood, witnesses and hears nothing, sees no act done, and is not counted among those doing things. Its drives and moods go on fading. Asleep at its own house it counts as indoors for drives that fade outdoors. On a map it walks up to its house; one sleeping out walks up beside the middle of its place's open ground. This is not the tiers' `Asleep`, which marks a mind far from any player.
+
+**Measured** (the test hamlet, seed 1, one run, an indication): the first night villagers fell asleep 38 to 39 game minutes in, Barnaby at 45 after walking home, and slept about 16 game minutes, waking a few minutes before dawn.
+
+**Mine, not asked (say if any should be otherwise):**
+- the sleep act's score, `pull` × sleepiness rising straight from the mark to `too_tired`, and `pull` 3, provisional until measured in the village and put to the owner;
+- the marks moving with the sun's height, as the research's sine does;
+- where each piece of data lives: the section in the feelings document, the act in the affordances document, and the rules kept with the affordances, so worlds built without setup need no new resource;
+- one falling asleep where it stands does so whatever it was doing;
+- a mind whose start state doesn't say where it lives has no bed, so it sleeps only when too tired;
+- a sleeper's chat clock starts again when it wakes, so it doesn't wake to a burst of chats;
+- the homeless walk up beside the middle cell, not onto it.
+
+**Tests:** engine-minds `tests/sleep.rs` (7); `tests/setup.rs` restated for the 30th system.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

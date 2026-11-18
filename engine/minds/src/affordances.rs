@@ -18,6 +18,7 @@ use crate::events::{EventKindId, EventKinds};
 use crate::feelings::{Drives, Moods, Traits};
 use crate::relationships::Regard;
 use crate::senses::Shown;
+use crate::sleep::SleepRules;
 
 /// An affordance's id: its place in the affordances document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -226,6 +227,10 @@ pub struct Affordance {
     pub seen: Option<Sight>,
     /// How seeing others do it draws a villager to do it too, if it does.
     pub joining: Option<Joining>,
+    /// For the act of sleeping (`"sleep": { "pull": 3 }`, routines build 4): its pull past the
+    /// mark. Such an act lasts until the sleeper wakes, and is chosen only as
+    /// [`sleep`](crate::sleep) says.
+    pub sleep: Option<f32>,
     /// What doing it is counted as, for joining: the first affordance in the document with
     /// this action, whichever kind offers it. So work at the field and work at the forge are
     /// one act.
@@ -391,6 +396,9 @@ fn change(
 pub struct Affordances {
     list: Vec<Affordance>,
     envy: Option<Envy>,
+    /// What the act of sleeping goes by: the feelings document's `sleep` section and the
+    /// world's day (routines build 4).
+    sleep_rules: SleepRules,
 }
 
 /// What seeing someone better off costs an NPC, each time it chooses what to do (decided Nov
@@ -440,6 +448,10 @@ impl Affordance {
     /// for an act that requires nothing, and otherwise only while it holds one of the memories
     /// the act requires, of that one, not faded to nothing.
     pub fn possible(&self, known: &Knowledge) -> bool {
+        // Sleep is offered by `decide` alone, at the sleeper's own bed (routines build 4).
+        if self.sleep.is_some() {
+            return false;
+        }
         // An act on a door only where it would change it: opening a closed one, closing an open
         // one.
         if let Some(opens) = self.door
@@ -519,7 +531,21 @@ impl Affordances {
                 }
             }
         }
-        report.finish(Affordances { list, envy })
+        let sleep_rules = SleepRules {
+            settings: feelings.sleep(),
+            day: world.day(),
+        };
+        report.finish(Affordances {
+            list,
+            envy,
+            sleep_rules,
+        })
+    }
+
+    /// What the act of sleeping goes by: how pressure builds and drains, and the day, for the
+    /// sun (routines build 4).
+    pub fn sleep_rules(&self) -> &SleepRules {
+        &self.sleep_rules
     }
 
     /// Every affordance, in the document's order.
@@ -620,6 +646,14 @@ impl Affordances {
         self.list.iter().any(|affordance| affordance.holds)
     }
 
+    /// The act of sleeping: the first affordance with a `sleep` section, if any has one.
+    pub fn sleep_act(&self) -> Option<AffordanceId> {
+        self.list
+            .iter()
+            .position(|affordance| affordance.sleep.is_some())
+            .map(|index| AffordanceId(index as u16))
+    }
+
     /// Whether any affordance can be joined, so that what others are doing has to be counted.
     pub fn reads_doings(&self) -> bool {
         self.list
@@ -688,6 +722,7 @@ fn read_affordance(
             "seen",
             "joining",
             "appeal",
+            "sleep",
         ],
     );
     let action = report.required(path, entry, "action").and_then(|value| {
@@ -714,16 +749,33 @@ fn read_affordance(
             }
             kind
         });
-    let seconds = report.required(path, entry, "seconds").and_then(|value| {
-        let seconds = number(value).filter(|&seconds| seconds >= 0.0);
-        if seconds.is_none() {
+    let sleep = match member(entry, "sleep") {
+        None => Some(None),
+        Some(value) => read_sleep_act(report, &join(path, "sleep"), value, feelings).map(Some),
+    };
+    // A sleep lasts until the sleeper wakes, so it says no seconds.
+    let seconds = if member(entry, "sleep").is_some() {
+        if member(entry, "seconds").is_some() {
             report.error(
                 join(path, "seconds"),
-                format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                "is not for an act of sleeping, which lasts until the sleeper wakes",
             );
+            None
+        } else {
+            Some(0.0)
         }
-        seconds
-    });
+    } else {
+        report.required(path, entry, "seconds").and_then(|value| {
+            let seconds = number(value).filter(|&seconds| seconds >= 0.0);
+            if seconds.is_none() {
+                report.error(
+                    join(path, "seconds"),
+                    format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                );
+            }
+            seconds
+        })
+    };
     let unit = Some((-1.0, 1.0));
     let drives = read_named(
         report,
@@ -841,6 +893,7 @@ fn read_affordance(
         door: door?,
         seen: seen?,
         joining: joining?,
+        sleep: sleep?,
         // `Affordances::parse` finds it, once it has the affordances before this one.
         counted_as: AffordanceId(0),
         appeal_memories: appeal_memories?,
@@ -855,6 +908,34 @@ fn read_affordance(
         return None;
     }
     Some(affordance)
+}
+
+/// An affordance's `sleep` section: `{ "pull": 3 }`, the pull of sleep past the mark. It needs
+/// the feelings document's `sleep` section.
+fn read_sleep_act(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<f32> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["pull"]);
+    if feelings.sleep().is_none() {
+        report.error(
+            path,
+            "needs the feelings document's sleep section, which says how sleep pressure builds",
+        );
+        return None;
+    }
+    let value = report.required(path, written, "pull")?;
+    let pull = number(value).filter(|pull| pull.is_finite() && *pull >= 0.0);
+    if pull.is_none() {
+        report.error(
+            join(path, "pull"),
+            format!("has to be a number, 0 or more, and is {}", value.to_text()),
+        );
+    }
+    pull.map(|pull| pull as f32)
 }
 
 /// The `memories` or `any_memories` part of an affordance's `appeal`: an event kind's name to

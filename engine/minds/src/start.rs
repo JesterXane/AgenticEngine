@@ -88,6 +88,8 @@ pub struct PersonStart {
     pub traits: Vec<(String, f32)>,
     /// How it feels about places, each −1 to 1.
     pub places: Vec<(RegionId, f32)>,
+    /// Its sleep pressure, 0 to 1 (routines build 4), if the start state sets it.
+    pub sleep: Option<f32>,
 }
 
 impl StartState {
@@ -285,7 +287,7 @@ fn read_people(
         report.keys(
             &path,
             entry,
-            &["house", "drives", "moods", "traits", "places"],
+            &["house", "drives", "moods", "traits", "places", "sleep"],
         );
         let mut person = PersonStart::default();
         if let Some(house) = member(entry, "house") {
@@ -300,6 +302,15 @@ fn read_people(
                         "has to be a {HOUSE_KIND} named in the start document, or null, and is {}",
                         other.to_text()
                     ),
+                ),
+            }
+        }
+        if let Some(value) = member(entry, "sleep") {
+            match number(value).filter(|pressure| (0.0..=1.0).contains(pressure)) {
+                Some(pressure) => person.sleep = Some(pressure as f32),
+                None => report.error(
+                    join(&path, "sleep"),
+                    format!("has to be a number from 0 to 1, and is {}", value.to_text()),
                 ),
             }
         }
