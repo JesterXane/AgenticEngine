@@ -18,6 +18,7 @@
 use super::Graph;
 use super::movement::{MoveKind, MoveProfile};
 use engine_core::math::sqrt;
+use engine_core::state_hash::StateHasher;
 use engine_core::vec::IVec2;
 use engine_physics::{Aabb, Solids, TriggerShape, walkable};
 
@@ -111,6 +112,8 @@ pub struct PlatformGraph {
     /// Per node, its links' indices, in link order.
     out: Vec<Vec<u32>>,
     top_speed: f64,
+    size: (f64, f64),
+    fingerprint: u64,
 }
 
 /// Ends closer than this meet.
@@ -459,12 +462,50 @@ impl PlatformGraph {
         for (n, l) in links.iter().enumerate() {
             out[l.from as usize].push(n as u32);
         }
+        let mut hasher = StateHasher::new();
+        let mut put = |v: f64| hasher.write_bytes(&v.to_bits().to_le_bytes());
+        for s in &spans {
+            put(match s.kind {
+                SpanKind::Floor => 0.0,
+                SpanKind::Wall { facing } => 1.0 + facing as f64,
+                SpanKind::Ceiling => 3.0,
+                SpanKind::Fly => 4.0,
+                SpanKind::Burrow => 5.0,
+            });
+            for v in [s.a.0, s.a.1, s.b.0, s.b.1] {
+                put(v);
+            }
+        }
+        for l in &links {
+            for v in [
+                l.from as f64,
+                l.to as f64,
+                l.kind as u8 as f64,
+                l.cost as f64,
+            ] {
+                put(v);
+            }
+        }
+        let fingerprint = hasher.finish();
         PlatformGraph {
             spans,
             links,
             out,
             top_speed: profile.top_speed(),
+            size: (profile.size.0 as f64, profile.size.1 as f64),
+            fingerprint,
         }
+    }
+
+    /// The creature's box, width and height, as built for.
+    pub fn size(&self) -> (f64, f64) {
+        self.size
+    }
+
+    /// A hash of every span and link: two graphs with the same fingerprint plan the same paths. A
+    /// follower compares it to ask for a repath when the graph has been rebuilt.
+    pub fn fingerprint(&self) -> u64 {
+        self.fingerprint
     }
 
     /// The nodes, by index.

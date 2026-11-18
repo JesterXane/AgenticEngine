@@ -19,6 +19,7 @@ mod follow;
 mod grid;
 mod movement;
 mod platform;
+mod platform_follow;
 mod smooth;
 
 pub use astar::{BinaryHeapList, Key, OpenList, Path, PathError, astar, astar_with};
@@ -26,6 +27,9 @@ pub use follow::{FollowSettings, Follower, Steer};
 pub use grid::{CellRect, GridError, NavGrid, SizeClasses, StampId, StepCosts, WALL};
 pub use movement::{MoveKind, MoveProfile};
 pub use platform::{Link, LinkKind, NavZones, PlatformGraph, Span, SpanKind};
+pub use platform_follow::{
+    Intent, Leg, PlanError, PlatformFollower, PlatformPath, PlatformSettings,
+};
 pub use smooth::{line_of_sight, smooth};
 
 /// A graph A* can search. Nodes are `0..node_count()`.

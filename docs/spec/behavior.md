@@ -98,7 +98,33 @@ Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; 
 - Sloped floors are not cut by headroom.
 - A ground line can't block an arc in the air; an arc can only land on one.
 
-Tests: `tests/platform.rs` (13), run natively on 2026-11-18. They cover: the profile and its errors; floors, headroom and merging; walking onto a ramp; a gap jumped only by a jump long enough, and not when a ceiling is in the arc's way; a ledge reached only by a jump high enough; falls only going down; fly and burrow zones; cling up a wall's face; floors from tiles; a link's cost in milliseconds; and the same graph on every build.
+Tests: `tests/platform.rs` (13), run natively and on WebAssembly in Node on 2026-11-18, all passing. They cover: the profile and its errors; floors, headroom and merging; walking onto a ramp; a gap jumped only by a jump long enough, and not when a ceiling is in the arc's way; a ledge reached only by a jump high enough; falls only going down; fly and burrow zones; cling up a wall's face; floors from tiles; a link's cost in milliseconds; and the same graph on every build.
+
+## Planning and following on the platformer graph (track I step 2)
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track I step 2, planning and following"):
+- **`graph.span_under(feet)`** finds the span under a point:
+    - First choice: a floor whose surface is at the feet or below them, within the creature's height. Its ends are widened by half the creature's width, since the creature stands on a floor until its box is clear of it. The nearest such floor wins.
+    - Otherwise: the nearest wall, ceiling or zone within that height.
+- **`graph.plan(from, to, node_cap)`** returns a `PlatformPath` or an error (`NoStart`, `NoGoal`, `Search(PathError)`):
+    - It runs A* between the spans under the two points.
+    - Each step becomes a `Leg` (kind, spans, `leave`, `arrive`), using the cheapest link between the two spans.
+    - The path ends with a last stretch to the exact goal.
+- **`PlatformFollower::step(graph, feet, grounded)`** returns an `Intent`: `Run(dir)`, `Jump(dir)`, `Air(dir)`, `Climb(point)`, `Fly(point)`, `Burrow(point)`, `Arrived` or `Repath`. The game's controller turns the intent into motion.
+    - **Repath** comes in three cases: on landing on a span other than the leg's, after `blocked_steps` steps without `min_progress` toward the current point (the grid follower's rule), or when the graph's `fingerprint()` differs from the one the path was planned on.
+- **The proof:** in `tests/platform_follow.rs`, an engine-physics `Actor` driven by the intents (with the profile's speeds and gravity, at 60 steps a second) crosses a gap and jumps up to a ledge in 256 steps.
+    - Its positions' replay golden is `0x3727a261c0b29bf0`. It was recorded natively on 2026-11-18 and matches on WebAssembly in Node.
+
+**My own judgments, as built:**
+- **Walk legs:** the follower moves on at the meeting point or once on the next span.
+- **Jump legs:** it jumps when grounded within `point_radius` of the take-off.
+- **Fall legs:** it runs off the end.
+- **Cling legs:** it runs along a floor to the wall's foot, then climbs.
+- **Fly and burrow legs:** it heads for each leg's arrival point.
+- **Landing:** it is checked only after the creature has left the ground, so a jump asked for but not yet taken holds as `Air`.
+- **Golden scope:** the golden covers the test's own controller, not a game's.
+
+Tests: `tests/platform_follow.rs` (6), run natively and on WebAssembly in Node on 2026-11-18, all passing. They cover: a path's ends and its errors; the intents of a jump leg; a repath on an off-plan landing, on no progress, and on a rebuilt graph; and the actor's run with its golden.
 ## Perception and flocking (`sense`, M13)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), and how they work was answered on Nov 11 ("Track G, M13 wind and scent, and M13 as built"), which also accepted the "Mine, not asked" choices of steps 7 to 14 as built, to be revisited in the demo. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.
