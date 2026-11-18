@@ -4,14 +4,15 @@
 //! `CombatEvents`; `hit_stops` queues their hit-stops on the `ScaledClock`; `step_health` counts
 //! down and records the push.
 
-use engine_combat::{HitEffect, Posed, Role, TargetSpec, Vitals};
+use engine_combat::{Area, HitEffect, Posed, Role, TargetSpec, Vitals};
 use engine_core::scaled_clock::ScaledClock;
 use engine_core::vec::IVec2;
 use engine_ecs::entity::Entity;
 use engine_ecs::schedule::{IntoSystem, Phase, Phases};
 use engine_ecs::world::World;
 use engine_glue::{
-    CombatEvents, Combatant, Health, Key, Keys, ScaledDt, hit_stops, resolve_hits, step_health,
+    AreaEffect, CombatEvents, Combatant, Health, Key, Keys, ScaledDt, hit_stops, resolve_areas,
+    resolve_hits, step_areas, step_health,
 };
 use engine_physics::{Aabb, TriggerShape};
 #[cfg(target_arch = "wasm32")]
@@ -221,4 +222,82 @@ fn a_stun_s_push_is_recorded_each_step() {
     phases.run_step(&mut world);
     let moved = world.get::<Health>(b).unwrap().moved;
     assert!((moved - 720.0 * DT).abs() < 1e-9, "{moved}");
+}
+
+fn ring(world: &mut World, key: u32, reach: f64) -> Entity {
+    let flare = HitEffect {
+        stun: 1.5,
+        damage: 1,
+        ..HitEffect::default()
+    };
+    world.spawn((
+        Key(key),
+        Combatant {
+            at: (0.0, 0.0),
+            shapes: vec![hurt("lamp", WANDERER, bx(-5, -5, 10, 10))],
+        },
+        Health::new(Vitals::new(TargetSpec {
+            health: 12,
+            safe: 0.0,
+        })),
+        AreaEffect::new(Area::new("flare", (0.0, 0.0), reach, 0.1, CREATURE, flare)),
+    ))
+}
+
+fn shell_at(world: &mut World, key: u32, x: i32) -> Entity {
+    world.spawn((
+        Key(key),
+        Combatant {
+            at: (x as f64 + 10.0, 0.0),
+            shapes: vec![hurt("shell", CREATURE, bx(x, -5, 20, 10))],
+        },
+        Health::new(Vitals::new(TargetSpec {
+            health: 4,
+            safe: 0.0,
+        })),
+    ))
+}
+
+#[test]
+fn an_area_hits_each_target_once_as_its_ring_reaches_it_nearer_first() {
+    // `DECISIONS.md`, 2026-11-18, "Track H step 3, area effects".
+    let (mut world, mut phases) = area_world();
+    let lamp = ring(&mut world, 1, 120.0);
+    let near = shell_at(&mut world, 2, 30);
+    let far = shell_at(&mut world, 3, 100);
+    let mut hits = Vec::new();
+    for _ in 0..12 {
+        phases.run_step(&mut world);
+        hits.extend(events(&world));
+    }
+    assert_eq!(
+        hits,
+        [
+            (lamp, near, "flare".to_string(), 1),
+            (lamp, far, "flare".to_string(), 1)
+        ],
+        "each once, the nearer first; never its own owner"
+    );
+    assert!(world.get::<AreaEffect>(lamp).unwrap().spent);
+    let late = shell_at(&mut world, 4, 50);
+    phases.run_step(&mut world);
+    assert!(events(&world).is_empty(), "a spent ring hits no newcomer");
+    let _ = late;
+}
+
+/// The test world with the area systems too, after the hits and before the hit-stops.
+fn area_world() -> (World, Phases) {
+    let mut world = World::new();
+    world.insert_resource(Keys::default());
+    world.insert_resource(CombatEvents::default());
+    world.insert_resource(ScaledClock::new());
+    world.insert_resource(ScaledDt(DT));
+    let mut phases = Phases::new();
+    phases.add(Phase::PrePhysics, step_health);
+    phases.add(Phase::PrePhysics, step_areas);
+    phases.add(Phase::PostPhysics, resolve_hits);
+    phases.add(Phase::PostPhysics, resolve_areas.after("resolve_hits"));
+    phases.add(Phase::PostPhysics, hit_stops.after("resolve_areas"));
+    phases.build(&mut world).expect("build");
+    (world, phases)
 }

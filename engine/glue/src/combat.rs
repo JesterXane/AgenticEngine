@@ -13,7 +13,7 @@
 //! step); each landed hit queues its own hit-stop, back to back as `ScaledClock` runs them;
 //! `hit_stops` is its own system so a game without a clock needn't add it.
 
-use engine_combat::{Outcome, Posed, Role, Vitals, meets};
+use engine_combat::{Area, Outcome, Posed, Role, Vitals, meets};
 use engine_core::scaled_clock::ScaledClock;
 use engine_ecs::Component;
 use engine_ecs::entity::Entity;
@@ -126,4 +126,83 @@ pub fn step_health(dt: Res<ScaledDt>, mut healths: Query<&mut Health>) {
     healths.for_each(|health| {
         health.moved = health.vitals.step(dt.0);
     });
+}
+
+/// An expanding ring its entity fired (track H step 3; `DECISIONS.md`, 2026-11-18, "Track H step
+/// 3, area effects"), the hitter of what it reaches: the area, who it has reached so far, and
+/// whether it's spent.
+#[derive(Component, Clone, Debug, PartialEq)]
+#[component(opaque)]
+pub struct AreaEffect {
+    pub area: Area,
+    pub hit: Vec<Entity>,
+    pub spent: bool,
+}
+
+impl AreaEffect {
+    pub fn new(area: Area) -> AreaEffect {
+        AreaEffect {
+            area,
+            hit: Vec::new(),
+            spent: false,
+        }
+    }
+}
+
+/// Each step, by `ScaledDt`: every area's ring grows.
+pub fn step_areas(dt: Res<ScaledDt>, mut areas: Query<&mut AreaEffect>) {
+    areas.for_each(|a| a.area.step(dt.0));
+}
+
+/// After [`resolve_hits`], before [`hit_stops`]: every unspent area, by its entity's `Key`, tries
+/// each target it hasn't yet (by `Key`, never its own entity) once its ring reaches one of the
+/// target's hurt shapes, from the area's centre; landed hits join [`CombatEvents`]. A target
+/// reached in its safe time counts as passed. A ring at its reach makes this last check, then is
+/// spent; removing it is the game's.
+pub fn resolve_areas(
+    mut events: ResMut<CombatEvents>,
+    mut areas: Query<(Entity, &Key, &mut AreaEffect)>,
+    mut targets: Query<(Entity, &Key, &Combatant, &mut Health)>,
+) {
+    let mut owners: Vec<(Key, Entity)> = Vec::new();
+    areas.for_each(|(entity, key, area)| {
+        if !area.spent {
+            owners.push((*key, entity));
+        }
+    });
+    owners.sort_by_key(|&(key, _)| key);
+    let mut all: Vec<(Key, Entity, f64, Vec<Posed>)> = Vec::new();
+    targets.for_each(|(entity, key, combatant, _)| {
+        all.push((*key, entity, combatant.at.0, combatant.shapes.clone()));
+    });
+    all.sort_by_key(|t| t.0);
+    for (_, owner) in owners {
+        let Some((_, _, effect)) = areas.get_mut(owner) else {
+            continue;
+        };
+        for (_, target, at, shapes) in &all {
+            if *target == owner
+                || effect.hit.contains(target)
+                || !shapes.iter().any(|s| effect.area.reaches(s))
+            {
+                continue;
+            }
+            effect.hit.push(*target);
+            let Some((_, _, _, health)) = targets.get_mut(*target) else {
+                continue;
+            };
+            let hit = effect.area.effect();
+            if let Some(outcome) = health.vitals.take(&hit, effect.area.centre().0, *at) {
+                events.0.push(CombatEvent {
+                    hitter: owner,
+                    target: *target,
+                    hit: effect.area.name().to_string(),
+                    outcome,
+                });
+            }
+        }
+        if effect.area.done() {
+            effect.spent = true;
+        }
+    }
 }
