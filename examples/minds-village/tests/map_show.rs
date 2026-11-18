@@ -653,3 +653,38 @@ fn the_map_has_its_own_words_and_the_plan_keeps_its() {
     assert!(showcase.status_lines()[1].contains("fear the mill"));
     assert!(showcase.notes()[1].starts_with("Arrived"));
 }
+
+/// The map's pixel art is sampled nearest, so its pixels stay whole blocks at 4x (Nov 18, "Nearest
+/// for pixel art"; the engine's `Sampling::Nearest`): the showcase loads two atlases, the painted
+/// art (the plan's pictures and figures, the ring, the buttons' sheet) sampled linear and the map's
+/// tiles, roofs, walls, furniture, figures and plain colours sampled nearest; every texture is in
+/// exactly one.
+#[test]
+fn the_map_art_is_sampled_nearest() {
+    use engine_render::atlas::Sampling;
+    use minds_village::map_view::{
+        figure_images, ground_tile_images, roof_images, swatch_images, thing_images, wall_images,
+    };
+    use minds_village::show::{atlases, is_pixel_art};
+    let (painted, pixel) = atlases().unwrap();
+    assert_eq!(painted.sampling(), Sampling::Linear);
+    assert_eq!(pixel.sampling(), Sampling::Nearest);
+    let map_art: Vec<u32> = figure_images()
+        .unwrap()
+        .into_iter()
+        .chain(ground_tile_images())
+        .chain(roof_images())
+        .chain(wall_images())
+        .chain(thing_images())
+        .chain(swatch_images())
+        .map(|(id, _)| id.0)
+        .collect();
+    for (id, _) in textures().unwrap() {
+        assert_eq!(
+            is_pixel_art(id),
+            map_art.contains(&id.0),
+            "texture {}: in the pixel art's atlas only if it is the map's art",
+            id.0
+        );
+    }
+}

@@ -19,7 +19,7 @@ use engine_minds_overlay::panel::{MindPanel, PanelLook};
 use engine_minds_overlay::{HeatOf, MindOverlay};
 use engine_platform::input::{ActionMap, Button, InputFrame, Key, MouseButton};
 use engine_platform::viewport::Insets;
-use engine_render::atlas::AtlasBuilder;
+use engine_render::atlas::{AtlasBuilder, Sampling};
 use engine_render::color::Color;
 use engine_render::gpu::Gpu;
 use engine_render::image::Image;
@@ -571,13 +571,36 @@ pub fn textures() -> Result<Vec<(TextureId, Image)>, String> {
     Ok(textures)
 }
 
-/// Loads what the showcase draws with: its textures and the baked font.
-pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
-    let mut atlas = AtlasBuilder::default();
+/// Whether a texture is the map's pixel art, sampled nearest so its pixels stay whole blocks
+/// (Nov 18, "Nearest for pixel art"): the traveller's and villagers' sheets and the shadow (7 to
+/// 9), and from the plain colours (200) on: the walls, ground tiles, roofs and furniture. The
+/// plan's art, the ring, the buttons' sheet and the region pictures (below 200) are painted.
+pub fn is_pixel_art(id: TextureId) -> bool {
+    (crate::map_view::TRAVELLER_TEXTURE..=crate::map_view::FIGURE_SHADOW_TEXTURE).contains(&id.0)
+        || id.0 >= crate::map_view::FIRST_SWATCH
+}
+
+/// The showcase's two atlases: its painted art sampled linear, and the map's pixel art sampled
+/// nearest (the engine's [`Sampling`]).
+pub fn atlases() -> Result<(AtlasBuilder, AtlasBuilder), String> {
+    let mut painted = AtlasBuilder::default();
+    let mut pixel = AtlasBuilder::default();
+    pixel.set_sampling(Sampling::Nearest);
     for (id, image) in textures()? {
-        atlas.add(id, image);
+        if is_pixel_art(id) {
+            pixel.add(id, image);
+        } else {
+            painted.add(id, image);
+        }
     }
-    renderer.load_atlas(gpu, &atlas)?;
+    Ok((painted, pixel))
+}
+
+/// Loads what the showcase draws with: its two atlases and the baked font.
+pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
+    let (painted, pixel) = atlases()?;
+    renderer.load_atlas(gpu, &painted)?;
+    renderer.load_atlas(gpu, &pixel)?;
     let page = Image::decode_png(PAGE)?;
     renderer.add_font(gpu, FONT, Font::parse(METRICS)?, &[page])
 }
