@@ -124,7 +124,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "05-a-door-shut",
-        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, its ends showing either side of the traveller, at the foot of the inn's shingled roof.",
+        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, its left end showing beside the traveller, at the foot of the inn's shingled roof.",
         parts: &[
             // Out of the inn by its door, back to the cell in front of it, and E.
             Part {
