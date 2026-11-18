@@ -217,6 +217,19 @@ const BINDINGS: UiBindings<Action> = UiBindings {
     previous: None,
 };
 
+/// How much of its colour a sleeper's dot keeps in the plan view (routines build 4; mine).
+pub const ASLEEP_DIM: f32 = 0.45;
+
+/// A sleeper's dot's tint: its tint as it would be awake, darkened to [`ASLEEP_DIM`] of it.
+pub fn asleep_color(awake: Color) -> Color {
+    Color {
+        r: awake.r * ASLEEP_DIM,
+        g: awake.g * ASLEEP_DIM,
+        b: awake.b * ASLEEP_DIM,
+        a: awake.a,
+    }
+}
+
 /// A dot's colour by its villager's fear of the mill, from 0 to 1: pale when calm, red by the
 /// time the fear is half of all it can be.
 pub fn dot_color(fear: f32) -> Color {
@@ -1586,13 +1599,14 @@ impl Showcase {
     /// renderer: all of them the first time, then only what changed.
     pub fn sync(&mut self) -> Texts {
         for (at, villager) in self.village.villagers().iter().enumerate() {
-            self.scene.set_visual(
-                self.dots[at],
-                figure_sprite(
-                    villager.figure,
-                    dot_color(self.fear_of_mill(villager.entity)),
-                ),
-            );
+            let tint = dot_color(self.fear_of_mill(villager.entity));
+            // A sleeper's dot is dimmed (routines build 4, "Hidden in its house").
+            let tint = match self.village.sleeping(villager.entity) {
+                Some(_) => asleep_color(tint),
+                None => tint,
+            };
+            self.scene
+                .set_visual(self.dots[at], figure_sprite(villager.figure, tint));
         }
         self.scene.set_visible(self.ring, self.open.is_some());
         self.scene.set_visible(self.ring_edge, self.open.is_some());

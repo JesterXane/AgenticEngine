@@ -50,7 +50,7 @@ use crate::show::{
     ACT_CASING, ACT_LINE, ActLine, MAX_ACT_LINES, SOLID, act_color, casing_color, dot_color,
     ring_edge_sprite, ring_sprite, solid,
 };
-use crate::sim::{SOUND_SECONDS, Sound, Village};
+use crate::sim::{SOUND_SECONDS, Sleeping, Sound, Village};
 use engine_minds::geography::RegionId;
 use engine_minds_overlay::heat::heat_color;
 
@@ -677,6 +677,8 @@ pub struct MapView {
     sounds: Vec<(NodeId, NodeId)>,
     /// Where each villager's figure was drawn at the last sync, its feet, if it was.
     seen: Vec<Option<(f64, f64)>>,
+    /// The villagers drawn lying down at the last sync, asleep in the open (routines build 4).
+    lying: Vec<usize>,
 }
 
 impl MapView {
@@ -825,6 +827,7 @@ impl MapView {
             ring,
             sounds,
             seen: Vec::new(),
+            lying: Vec::new(),
         }
     }
 
@@ -841,6 +844,12 @@ impl MapView {
             .enumerate()
             .filter_map(|(at, feet)| feet.map(|feet| (at, feet)))
             .collect()
+    }
+
+    /// The villagers drawn lying down at the last sync, by their place in the village's list:
+    /// those asleep in the open (routines build 4, "Hidden in its house").
+    pub fn lying_shown(&self) -> Vec<usize> {
+        self.lying.clone()
     }
 
     /// The villager whose drawn figure covers `point`, in world units: the one in front, lowest
@@ -986,8 +995,9 @@ impl MapView {
                 f64::from(standing.at().1) * tile,
             )
         };
-        // Where each villager's figure is drawn, if it is.
+        // Where each villager's figure is drawn, if it is, and who lies down.
         let mut seen_at: Vec<Option<(f64, f64)>> = vec![None; village.villagers().len()];
+        let mut lying: Vec<usize> = Vec::new();
         self.villagers_were.resize(village.villagers().len(), None);
         self.villagers_walking
             .resize(village.villagers().len(), None);
@@ -1015,7 +1025,11 @@ impl MapView {
                 self.villagers_walking[index] = None;
             }
             let frame = walk_frame(self.villagers_walking[index].map(|since| seconds - since));
+            // Asleep in its house it is in there, out of sight, until it wakes (routines build
+            // 4, "Hidden in its house"); asleep in the open it lies down.
+            let sleeping = village.sleeping(villager.entity);
             let seen = stands.map() == on
+                && sleeping != Some(Sleeping::InItsHouse)
                 && !roofed
                     .iter()
                     .any(|&(corner, size)| within(stands.at(), corner, size));
@@ -1035,14 +1049,28 @@ impl MapView {
             );
             let (x, y) = place(&stands);
             *seen_slot = Some((x, y));
+            let lies = sleeping == Some(Sleeping::InTheOpen);
+            if lies {
+                lying.push(index);
+            }
             for node in [figure, shadow] {
-                if moved {
-                    scene.teleport(node, Transform::at(x, y));
+                // The figure lies on its side, its feet where it stood; its shadow stays.
+                let placed = if lies && node == figure {
+                    Transform {
+                        rotation: -std::f64::consts::FRAC_PI_2,
+                        ..Transform::at(x, y)
+                    }
                 } else {
-                    scene.set_transform(node, Transform::at(x, y));
+                    Transform::at(x, y)
+                };
+                if moved {
+                    scene.teleport(node, placed);
+                } else {
+                    scene.set_transform(node, placed);
                 }
             }
         }
+        self.lying = lying;
         // The player: walking while it moved since the last sync.
         let here = (on, standing.at());
         let walked = self.player_was.is_some_and(|was| was != here);

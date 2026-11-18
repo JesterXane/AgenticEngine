@@ -456,3 +456,56 @@ fn too_tired_to_get_home_it_sleeps_where_it_stands() {
         "at the farm"
     );
 }
+
+/// The mind panel's line for what a mind is doing says it is sleeping, and where: in its house,
+/// out in its usual place, or where it stood; and, on the way, that it is going to bed.
+#[test]
+fn the_inspector_says_a_mind_is_sleeping() {
+    use engine_minds::inspect::inspect;
+    let Built { mut world, minds } = built(1, START);
+    let mut night = schedule(&mut world);
+    let entity = |name: &str| minds.iter().find(|mind| mind.name == name).unwrap().entity;
+    let doing = |world: &World, name: &str| inspect(world, entity(name)).unwrap().doing.unwrap();
+    let (mut alice, mut anne, mut barnaby_going) = (None, None, None);
+    for n in 1..=(3000.0 * STEP_HZ) as u64 {
+        step(&mut world, &mut night, n);
+        if alice.is_none() && sleep_of(&world, entity("alice")).asleep() {
+            alice = Some(doing(&world, "alice"));
+        }
+        if anne.is_none() && sleep_of(&world, entity("anne")).asleep() {
+            anne = Some(doing(&world, "anne"));
+        }
+        let barnaby = entity("barnaby");
+        if barnaby_going.is_none()
+            && !sleep_of(&world, barnaby).asleep()
+            && target_of(&world, barnaby)
+                .is_some_and(|target| world.get::<Home>(barnaby).unwrap().0 == Some(target))
+        {
+            barnaby_going = Some(doing(&world, "barnaby"));
+        }
+    }
+    let alice = alice.expect("alice slept");
+    assert!(alice.starts_with("sleeping in cottage, since "), "{alice}");
+    let anne = anne.expect("anne slept");
+    assert!(anne.starts_with("sleeping out at mill, since "), "{anne}");
+    // Barnaby walks home to the market first, off a map in a single step on arriving, so the
+    // line on the way is that he is going to bed.
+    if let Some(going) = barnaby_going {
+        assert!(going.starts_with("going to bed in hut"), "{going}");
+    }
+    // Too tired, where it stood.
+    let start = START.replace(
+        r#""barnaby": { "house": "hut" }"#,
+        r#""barnaby": { "house": "hut", "sleep": 0.81 }"#,
+    );
+    let Built { mut world, minds } = built(1, Box::leak(start.into_boxed_str()));
+    let mut tired = schedule(&mut world);
+    step(&mut world, &mut tired, 1);
+    let barnaby = minds
+        .iter()
+        .find(|mind| mind.name == "barnaby")
+        .unwrap()
+        .entity;
+    let line = inspect(&world, barnaby).unwrap().doing.unwrap();
+    assert!(line.starts_with("asleep where it stood, since "), "{line}");
+}

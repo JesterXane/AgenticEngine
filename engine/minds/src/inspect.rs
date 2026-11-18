@@ -32,6 +32,7 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::senses::{Percepts, Player};
+use crate::sleep::Sleep;
 use crate::temperament::Temperament;
 use crate::tiers::{MindTier, Tier};
 use crate::trace::ChoiceTrace;
@@ -196,6 +197,36 @@ impl Names<'_> {
                 format!("{action} with {}", self.entity(target))
             }
         }
+    }
+
+    /// What a mind in its act of sleeping is doing, in words (routines build 4): sleeping in its
+    /// house, out at its usual place, or where it stood; or, short of its bed, going to it.
+    fn sleeping(&self, npc: Entity, doing: Doing) -> Option<String> {
+        let Doing::Acting {
+            affordance,
+            target,
+            since,
+        } = doing
+        else {
+            return None;
+        };
+        self.affordances?.get(affordance)?.sleep?;
+        let sleep = self.world.get::<Sleep>(npc);
+        let asleep = sleep.is_some_and(Sleep::asleep);
+        let out_at = || {
+            sleep
+                .and_then(Sleep::out_at)
+                .map_or_else(|| "its usual place".to_owned(), |at| self.region(at))
+        };
+        Some(match (asleep, target == npc) {
+            (true, true) if sleep.is_some_and(Sleep::dropped) => {
+                format!("asleep where it stood, since {since:.1} s")
+            }
+            (true, true) => format!("sleeping out at {}, since {since:.1} s", out_at()),
+            (true, false) => format!("sleeping in {}, since {since:.1} s", self.entity(target)),
+            (false, true) => format!("going to sleep out at {}", out_at()),
+            (false, false) => format!("going to bed in {}", self.entity(target)),
+        })
     }
 
     fn doing(&self, doing: Doing) -> String {
@@ -406,7 +437,11 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
                     |found| (found.name().to_owned(), found.group().to_owned()),
                 )
         }),
-        doing: intent.map(|intent| names.doing(intent.doing())),
+        doing: intent.map(|intent| {
+            names
+                .sleeping(npc, intent.doing())
+                .unwrap_or_else(|| names.doing(intent.doing()))
+        }),
         outcome: intent.and_then(Intent::outcome),
         drives,
         moods,

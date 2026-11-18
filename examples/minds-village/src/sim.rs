@@ -34,6 +34,7 @@ use engine_minds::events::{EventKindId, EventKinds, Happened, Loud};
 use engine_minds::feelings::GameTime;
 use engine_minds::geography::{Geography, RegionId};
 use engine_minds::gossip::GossipTally;
+use engine_minds::homes::Home;
 use engine_minds::inspect::VillageFeelings;
 use engine_minds::known::EntityNumber;
 use engine_minds::pace::{Pace, set_pace};
@@ -42,6 +43,7 @@ use engine_minds::player::PlayerControl;
 use engine_minds::senses::Census;
 use engine_minds::senses::Player;
 use engine_minds::setup::{Built, Documents, Loaded, WorldSettings, add_systems};
+use engine_minds::sleep::Sleep;
 use engine_minds::standing::{Eyes, Standing};
 use engine_minds::temperament::Temperament;
 use engine_minds::tiers::{MindTier, Tier};
@@ -230,6 +232,14 @@ pub struct Villager {
     pub name: String,
     pub entity: Entity,
     pub figure: Figure,
+}
+
+/// How a villager is sleeping (routines build 4, "Hidden in its house"): in its house, where it
+/// isn't drawn, or in the open, where it is drawn lying down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sleeping {
+    InItsHouse,
+    InTheOpen,
 }
 
 /// Where a villager is, for drawing.
@@ -756,6 +766,22 @@ impl Village {
             _ => None,
         };
         Place { region, toward }
+    }
+
+    /// How a villager is sleeping, if it is asleep (routines build 4): in its house, or in the
+    /// open, sleeping out with no home or fallen asleep where it stood.
+    pub fn sleeping(&self, villager: Entity) -> Option<Sleeping> {
+        let sleep = self.world.get::<Sleep>(villager)?;
+        if !sleep.asleep() {
+            return None;
+        }
+        let in_its_house =
+            !sleep.dropped() && matches!(self.world.get::<Home>(villager), Some(Home(Some(_))));
+        Some(if in_its_house {
+            Sleeping::InItsHouse
+        } else {
+            Sleeping::InTheOpen
+        })
     }
 
     /// How a villager feels about a region now, from −1, frightened, to 1.

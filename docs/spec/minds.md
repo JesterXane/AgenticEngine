@@ -2909,7 +2909,9 @@ Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that build
 
 **The village** (both villages' documents): the `sleep` section with the decided numbers, and `{ "action": "sleep", "offered_by": "house", "sleep": { "pull": 3 } }` (pull 3 decided Nov 18 after measuring). Measured, seed 1, 3 game days: 26 to 29% of the time asleep, one sleep a villager a day, nobody falling asleep where they stood, 2.7 meals a villager a day in the plan's village; the whole village asleep around 50 game minutes each night, until build 5 gives each its own timing.
 
-**Tests:** engine-minds `tests/sleep.rs` (7); `tests/setup.rs` restated for the 30th system; minds-village `tests/village.rs` `the_village_sleeps_at_home_on_its_first_night` and `nobody_is_stuck_short_of_its_bed`; `tests/show.rs` `under_fast_forward_the_red_fades_from_the_map` restated (Nov 18, "Wolf's fear gone").
+**How a sleeper is shown** (Nov 18, "Hidden in its house"): the inspector's line for what a mind is doing says "sleeping in house_3", "sleeping out at mill", "asleep where it stood", or, short of its bed, "going to bed in house_3"; the village's `Village::sleeping` says `InItsHouse` or `InTheOpen`. On the map a villager asleep in its house is not drawn; one asleep in the open is drawn lying on its side, rotated a quarter turn about its feet, its shadow left as it is (`MapView::lying_shown`). In the plan view a sleeper's dot is darkened to 0.45 of its colour. Mine: the words, the quarter turn, and 0.45. Checked in real renders at 50 game minutes (the GPU, native; not kept): the plan's sleepers greyed, and on the map Giles lying in the open, his shadow a small dark mark at his feet. The map is not drawn darker at night: nothing decided says it is.
+
+**Tests:** engine-minds `tests/sleep.rs` (8); `tests/setup.rs` restated for the 30th system; minds-village `tests/sleepers.rs` (3); `tests/village.rs` `the_village_sleeps_at_home_on_its_first_night` and `nobody_is_stuck_short_of_its_bed`; `tests/show.rs` `under_fast_forward_the_red_fades_from_the_map` restated (Nov 18, "Wolf's fear gone").
 
 ## Open
 
