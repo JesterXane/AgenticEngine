@@ -2808,6 +2808,20 @@ For the map's stills script ("A new script on the map", decided Nov 16). Mine, n
 
 **Decided** Nov 17 (`DECISIONS.md`, the art: "Four facings and a walk", "Reduce them to pixels"; "the figures' pixel size, fear colour and shadow": "32×48, as the ground", "Keep the tint", "Hard ellipse at the feet"). Each villager on the map has the traveller's sheet: south, north, west and east, four frames of the walk each, drawn in code with its recipe's kept seed (`figures::draw_villager`, the shapes in `villager_parts`). The front is the plan's picture with its legs walking; the back shows no face (hair, or the woman's coif); the side walks left, the feet apart in the strides and the near arm swinging; east is west turned over; the passing frames lift the body 2 texels. The plan keeps its front-facing pictures (`figures::draw`). Every sheet, the traveller's too, is reduced to the map's pixels (`figures::to_pixels`): each 2×2 square of the 64×96 drawing becomes one pixel of a 32×48 frame, clear unless two of its texels are solid, ink if two are ink, otherwise its most common palette colour (the bible's, without the water colours); then each solid pixel beside a clear one is ink, so every figure has a one-pixel ink edge. The map view draws a villager as its sheet's frame for the way its standing faces, walking while it moved since the last sync as the player does (`map_view::villager_cell`, `VILLAGERS_TEXTURE`), still tinted by its fear of the mill. The shadow is a 20×6 ellipse in iron shadow (#22130f), three quarters opaque (half until Nov 18, "More opaque everywhere"), its middle at the feet (`figures::shadow_ellipse`, `FIGURE_SHADOW_TEXTURE`), for every figure. The shapes, the reduction's rule, the lift and the ellipse's size and see-through amount are mine.
 
+## The walkable village, map build 7, eighth part: the review's findings fixed
+
+**Decided** Nov 18 (`DECISIONS.md`, "fixes for the demo review's findings", "the seams, asked again" and "the new table and shingles keeps"). After the independent review of build 7's stills:
+
+- **Seams.** Every ground's 4 variants share their edges (`tile_art::shared_edge`, `share_edges`, `EDGE_BAND` 4): each frame's shared edge is the middle crop's tile made to wrap onto itself with the keep's pixels just past it, and every variant's outer 4 pixels blend toward it by a 4 by 4 ordered dither, wholly the edge's on the outermost ring. Any tile meets any neighbour without a break. The plank floor's long planks still break faintly at tile rows.
+- **The doorway.** An inside's entrance gap is set to the ground just inside in its tile layer, so the floor runs through it; the plain block is gone.
+- **The table and the shingles** are new keeps (`thing-table-2.png`, `roof-shingles-2.png`); a kind is made from its highest-numbered keep (`tile_art::newest_keep`).
+- **The shadow** is three quarters opaque (191 of 255).
+- **The title and the status** sit on the notes' dark band, each fitted round its text by the font's measure, 10 by 6 pixels past it.
+- **Variety.** Each villager is drawn with its own seed, its kind's kept seed mixed with its name by FNV-1a (`show::villager_seed`); `minds-village-tiles` makes all 50 walk sheets into `assets/figures/villagers.png`, ten a row in the people document's order (`figures::villagers_sheet`, `map_view::villager_sheet`).
+- **The view** keeps the player in the middle of the open area left of the buttons, 1,360 pixels (`map_view::view_corner`, `OPEN_TILES` 10.625), and never past the right edge of a map as wide as the view.
+
+The band width, the dither, the seed mixing, the bands' margins and the keep rule are mine. Left as known limits: the river bank's steps along the tile cells, the traveller's red-brown cloak beside the notes' "redder figures fear the mill", and a roof under the notes' band at the screen's foot.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
