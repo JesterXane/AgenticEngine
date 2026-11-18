@@ -78,6 +78,13 @@ const NOTES_BAND: Rect = Rect {
     height: VIEWPORT.1 - 994.0,
 };
 const NOTES_BAND_ALPHA: f32 = 0.7;
+/// How far a top band reaches past its text, across and down (mine).
+const BAND_MARGIN: (f64, f64) = (10.0, 6.0);
+
+/// The colour of every band behind the screen's text: near black, see-through.
+fn band_color() -> Color {
+    Color::linear(0.02, 0.024, 0.034, NOTES_BAND_ALPHA)
+}
 
 /// Behind everything.
 pub const CLEAR: Color = Color {
@@ -596,6 +603,10 @@ pub struct Showcase {
     figures: Vec<Figure>,
     /// Each villager's shadow, which goes where its figure goes.
     shadows: Vec<NodeId>,
+    /// The dark bands behind the title and the status, fitted to their text at each sync (Nov 18,
+    /// "Dark bands, as the notes").
+    title_band: NodeId,
+    status_band: NodeId,
     ring: NodeId,
     /// The ring's dark edge, placed with it.
     ring_edge: NodeId,
@@ -866,12 +877,21 @@ impl Showcase {
             Pass::Screen,
             None,
             NOTES_BAND_LAYER,
-            block(
-                (NOTES_BAND.width, NOTES_BAND.height),
-                Color::linear(0.02, 0.024, 0.034, NOTES_BAND_ALPHA),
-            ),
+            block((NOTES_BAND.width, NOTES_BAND.height), band_color()),
             Transform::at(NOTES_BAND.x, NOTES_BAND.y),
         );
+        // The bands behind the title and the status, sized to their text at each sync.
+        let top_band = |scene: &mut Scene| {
+            scene.add(
+                Pass::Screen,
+                None,
+                NOTES_BAND_LAYER,
+                block((0.0, 0.0), band_color()),
+                Transform::IDENTITY,
+            )
+        };
+        let title_band = top_band(&mut scene);
+        let status_band = top_band(&mut scene);
         for (text, at) in [
             (TITLE_TEXT, (MAP.x, 14.0)),
             (STATUS_TEXTS[0], (SIDE_X, 10.0)),
@@ -963,6 +983,8 @@ impl Showcase {
             dots,
             figures,
             shadows,
+            title_band,
+            status_band,
             ring,
             ring_edge,
             lines,
@@ -1538,6 +1560,29 @@ impl Showcase {
         // The status's two lines in their column, and the notes across the foot of the map.
         let [first, second] = self.status_lines();
         let [legend, arrived, open] = self.notes();
+        // The bands behind the title and the status, fitted round their text.
+        let title = self.fonts.measure(&TextSpec::new(FONT, self.title(), 30.0));
+        let mut status = (0.0_f64, 0.0_f64);
+        for (string, top) in [(&first, 10.0), (&second, 36.0)] {
+            if !string.is_empty() {
+                let mut line = TextSpec::new(FONT, string, 20.0);
+                line.max_width = Some(SIDE_WIDTH as f32);
+                let size = self.fonts.measure(&line);
+                status = (status.0.max(size.width), top - 10.0 + size.height);
+            }
+        }
+        for (band, (x, y), (width, height)) in [
+            (self.title_band, (MAP.x, 14.0), (title.width, title.height)),
+            (self.status_band, (SIDE_X, 10.0), status),
+        ] {
+            let (across, down) = BAND_MARGIN;
+            self.scene.set_visual(
+                band,
+                block((width + 2.0 * across, height + 2.0 * down), band_color()),
+            );
+            self.scene
+                .set_transform(band, Transform::at(x - across, y - down));
+        }
         let lines = [
             (STATUS_TEXTS[0], first, 20.0, SIDE_WIDTH),
             (STATUS_TEXTS[1], second, 20.0, SIDE_WIDTH),

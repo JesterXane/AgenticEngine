@@ -124,8 +124,9 @@ fn the_notes_sit_on_a_dark_band() {
             .items
             .iter()
             .filter(|item| item.layer == NOTES_BAND_LAYER)
+            .filter(|item| item.transform.apply((0.0, 0.0)).1 > 900.0)
             .collect();
-        assert_eq!(bands.len(), 1, "{view}: one band");
+        assert_eq!(bands.len(), 1, "{view}: one band at the foot");
         let band = bands[0];
         let Visual::Sprite(sprite) = band.visual else {
             panic!("the band is a sprite");
@@ -163,6 +164,80 @@ fn the_notes_sit_on_a_dark_band() {
         }
     }
     assert!(!showcase.showing_map(), "the second pass was the plan");
+}
+
+/// The title and the status at the top sit on dark bands too, each fitted round its own text (Nov
+/// 18, "Dark bands, as the notes"): on the map the title and the one line of the clock, on the plan
+/// its longer title and both status lines.
+#[test]
+fn the_title_and_the_status_sit_on_dark_bands() {
+    use engine_render::scene::Visual;
+    use minds_village::show::NOTES_BAND_LAYER;
+    let mut showcase = opened();
+    let mut title_widths = Vec::new();
+    for view in ["map", "plan"] {
+        let frame = showcase.scene().frame(1.0, VIEWPORT);
+        let texts: Vec<(f64, f64)> = frame
+            .screen
+            .items
+            .iter()
+            .filter(|item| matches!(item.visual, Visual::Text { .. }))
+            .map(|item| item.transform.apply((0.0, 0.0)))
+            .filter(|&(_, y)| y < 60.0)
+            // On the map the status's second line is empty (decided Nov 17, "Map's own notes").
+            .filter(|&(_, y)| !(view == "map" && y == 36.0))
+            .collect();
+        let bands: Vec<((f64, f64), (f64, f64), engine_render::color::Color)> = frame
+            .screen
+            .items
+            .iter()
+            .filter(|item| item.layer == NOTES_BAND_LAYER)
+            .filter(|item| item.transform.apply((0.0, 0.0)).1 < 900.0)
+            .map(|item| {
+                let Visual::Sprite(sprite) = item.visual else {
+                    panic!("a band is a sprite");
+                };
+                (item.transform.apply((0.0, 0.0)), sprite.size, sprite.tint)
+            })
+            .collect();
+        assert_eq!(
+            bands.len(),
+            2,
+            "{view}: a band for the title and one for the status"
+        );
+        // Every text at the top starts inside a band, with room for a line under it.
+        for &(tx, ty) in &texts {
+            assert!(
+                bands.iter().any(|&((x, y), (w, h), _)| {
+                    tx > x && tx < x + w && ty > y && ty + 20.0 < y + h
+                }),
+                "{view}: the text at {tx}, {ty} is on a band"
+            );
+        }
+        for &(_, (w, h), tint) in &bands {
+            assert!(
+                w > 100.0 && h > 20.0 && h < 90.0,
+                "{view}: fitted: {w} by {h}"
+            );
+            assert!(tint.r < 0.1 && tint.g < 0.1 && tint.b < 0.1 && (0.5..1.0).contains(&tint.a));
+        }
+        let title = bands
+            .iter()
+            .find(|((x, _), _, _)| *x < 100.0)
+            .expect("the title's band");
+        title_widths.push(title.1.0);
+        if view == "map" {
+            let mut map = keys();
+            press(&mut map, Key::Tab);
+            step_with(&mut showcase, &mut map);
+            release(&mut map, Key::Tab);
+            showcase.sync();
+        }
+    }
+    assert!(
+        title_widths[1] > title_widths[0] + 20.0,
+        "the plan's longer title has a wider band: {title_widths:?}"
+    );
 }
 
 /// Tab shows the plan of the whole village, with its roads, places and dots, and Tab again the
