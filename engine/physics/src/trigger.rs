@@ -161,6 +161,25 @@ impl TriggerShape {
         }
     }
 
+    /// Whether `other` shares area with the shape (track H step 1; `DECISIONS.md`, 2026-11-18,
+    /// "Track H step 1: the shape file, layer names and overlap"), by [`TriggerShape::overlaps`]'s
+    /// rule: touching an edge, rim or corner doesn't count, and a shape of no size counts only
+    /// strictly inside. Exact, in i128.
+    pub fn intersects(&self, other: &TriggerShape) -> bool {
+        use TriggerShape::{Box, Circle, Polygon};
+        match (self, other) {
+            (Box(b), shape) | (shape, Box(b)) => shape.overlaps(b),
+            (Circle(a), Circle(b)) => {
+                let dx = a.centre.x as i128 - b.centre.x as i128;
+                let dy = a.centre.y as i128 - b.centre.y as i128;
+                let r = a.radius as i128 + b.radius as i128;
+                dx * dx + dy * dy < r * r
+            }
+            (Polygon(a), Polygon(b)) => polygons_meet(&a.corners, &b.corners),
+            (Circle(c), Polygon(p)) | (Polygon(p), Circle(c)) => circle_meets_polygon(c, p),
+        }
+    }
+
     /// The smallest box holding the shape (held to what an [`Aabb`] can hold).
     pub fn bounds(&self) -> Aabb {
         match self {
@@ -406,4 +425,68 @@ impl Triggers {
         self.inside = now;
         events
     }
+}
+
+/// Each side's outward-or-inward normal of a polygon's corners (zero-length sides left out).
+fn side_normals(corners: &[IVec2]) -> impl Iterator<Item = (i128, i128)> + '_ {
+    let n = corners.len();
+    (0..n)
+        .map(move |i| {
+            let (ex, ey) = edge(corners[i], corners[(i + 1) % n]);
+            (-ey, ex)
+        })
+        .filter(|&(x, y)| x != 0 || y != 0)
+}
+
+/// The span of `points` along `axis`.
+fn span_along(axis: (i128, i128), points: &[IVec2]) -> (i128, i128) {
+    points.iter().fold((i128::MAX, i128::MIN), |(lo, hi), p| {
+        let d = axis.0 * p.x as i128 + axis.1 * p.y as i128;
+        (lo.min(d), hi.max(d))
+    })
+}
+
+/// Whether two convex polygons share area: no side's normal of either separates them, the
+/// projections meeting at most at a point counting as separated.
+fn polygons_meet(a: &[IVec2], b: &[IVec2]) -> bool {
+    side_normals(a).chain(side_normals(b)).all(|axis| {
+        let (a0, a1) = span_along(axis, a);
+        let (b0, b1) = span_along(axis, b);
+        a0 < b1 && b0 < a1
+    })
+}
+
+/// Whether a circle shares area with a convex polygon: its centre strictly inside, or some side
+/// nearer the centre than the radius (squared distances compared exactly).
+fn circle_meets_polygon(c: &Circle, p: &ConvexPolygon) -> bool {
+    let corners = &p.corners;
+    let n = corners.len();
+    let (px, py) = (c.centre.x as i128, c.centre.y as i128);
+    let r2 = c.radius as i128 * c.radius as i128;
+    // Strictly inside: on the same strict side of every side of some length (either winding).
+    let sides: Vec<i128> = (0..n)
+        .map(|i| (corners[i], edge(corners[i], corners[(i + 1) % n])))
+        .filter(|&(_, e)| e != (0, 0))
+        .map(|(a, e)| cross(e, (px - a.x as i128, py - a.y as i128)))
+        .collect();
+    if sides.iter().all(|s| *s > 0) || sides.iter().all(|s| *s < 0) {
+        return true;
+    }
+    (0..n).any(|i| {
+        let a = corners[i];
+        let b = corners[(i + 1) % n];
+        let e = edge(a, b);
+        let ap = (px - a.x as i128, py - a.y as i128);
+        let along = e.0 * ap.0 + e.1 * ap.1;
+        let len2 = e.0 * e.0 + e.1 * e.1;
+        if len2 == 0 || along <= 0 {
+            ap.0 * ap.0 + ap.1 * ap.1 < r2
+        } else if along >= len2 {
+            let bp = (px - b.x as i128, py - b.y as i128);
+            bp.0 * bp.0 + bp.1 * bp.1 < r2
+        } else {
+            let c = cross(e, ap);
+            c * c < r2 * len2
+        }
+    })
 }
