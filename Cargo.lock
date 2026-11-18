@@ -2904,6 +2904,7 @@ version = "0.1.0"
 name = "engine-behavior"
 version = "0.1.0"
 dependencies = [
+ "engine-agent",
  "engine-core",
  "engine-ecs",
  "engine-physics",

@@ -11,6 +11,9 @@ engine-core = { path = "../core" }
 # M13's neighbour search uses the actor grid (`DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7,
 # M9 and M13": "engine-behavior depends on engine-physics").
 engine-physics = { path = "../physics" }
+# The platformer graph reads a creature's `[movement]` table with the combat files' reader (`DECISIONS.md`,
+# 2026-11-18, "Track I step 1, the navigation graph": "read with the same reader").
+engine-agent = { path = "../agent" }
 
 [dev-dependencies]
 # Their replay tests keep their entities in ECS worlds (`DECISIONS.md`, "ECS Phase 6, the engine port").

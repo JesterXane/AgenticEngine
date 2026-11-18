@@ -67,6 +67,38 @@ Tests: `tests/build.rs`, `tick.rs`, `utility.rs`, `random.rs`, `decorators.rs`, 
 
 Tests: `tests/path_grid.rs`, `astar.rs` (equals Dijkstra on 5,000 seeded grids; two queues agree; a fixed grid's path golden, `0x684def3547cf0b0b`, recorded natively on 2026-11-13 and matching on Wasm, its cost also checked against Dijkstra), `smooth.rs`, `stamps.rs`, `follow.rs`, and `path_replay.rs` (31 walkers and a door shut at step 300, 900 steps; its golden was recorded at the ECS Phase 6 gate, Nov 10). They first ran on 2026-11-13 (same row as above), natively and on WebAssembly in Node: `path_grid.rs` 8, `astar.rs` 8 (once its golden was recorded), `smooth.rs` 6, `stamps.rs` 7 and `follow.rs` 7 (after the follower fix above), all passed; `path_replay.rs` 3 passed with its golden unchanged.
 
+## The platformer graph (`path::PlatformGraph`, track I step 1)
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track I step 1, the navigation graph" and "Track I step 1, links and costs"):
+- **A creature's profile:** `MoveProfile::read(text)` reads its file's `[movement]` table with `engine_agent::doc`, the combat files' reader, and leaves the file's other tables alone.
+    - The keys: `walk`, `jump_height`, `jump_speed`, `gravity` and `max_fall` (in units and seconds), `size = [w, h]`, and `kinds`, from `walk`, `jump`, `fly`, `cling` and `burrow`.
+    - All are required. An unknown key or kind is an error naming it and its line.
+- **Nodes are surface spans** (`Span { kind, a, b, zone }`):
+    - floors: the solids' tops (live boxes, solid tiles, slope-tile tops, walkable ground-line segments);
+    - for a creature that clings: wall faces and ceilings;
+    - for one that flies or burrows: one node per authored zone, from `NavZones { fly, burrow }`, each a list of `(name, TriggerShape)`.
+- **Links join spans the profile can cross; each costs the whole milliseconds its move takes,** middle to middle, at least 1:
+    - **Walk:** floors whose ends meet.
+    - **Jump:** along the real arc, rising to `jump_height`, across at `jump_speed`, down at `gravity` up to `max_fall`, with the creature's box swept against the solids. The first floor the arc comes down on is where it lands; a hit on the way means no link.
+    - **Fall:** the same arc with no rise, from where the creature's box has walked clear of a floor's end.
+    - **Fly and burrow:** a zone and each floor it overlaps, both ways, at walk speed; also zones of one kind that overlap.
+    - **Cling:** a wall and each floor, ceiling or wall it meets end to end, both ways, at walk speed.
+- **Search:** it is a `Graph`, so it is searched with `astar`. Its heuristic is the straight line between middles at the profile's top speed, rounded down.
+- `Link` keeps `leave` and `arrive` (a jump's take-off and landing) for I2's follower.
+
+**My own judgments, as built** (not asked; each is easy to change):
+- A floor is cut wherever a solid fills any of the creature's height above it. A wall face or ceiling is cut wherever a solid fills the creature's width or height beside it. Floors at one height that touch are merged.
+- Every layer counts as solid.
+- Ends within 1 unit meet.
+- Jump take-offs are tried every 8 units along a floor and at both its ends, in both directions. The cheapest arc per pair of floors is kept.
+- The arc is checked at least every 2 units moved, and gives up after 10 seconds or below the room's lowest solid.
+- Cling links run both ways, so a climber can climb down as well as up.
+
+**Known limits:**
+- Sloped floors are not cut by headroom.
+- A ground line can't block an arc in the air; an arc can only land on one.
+
+Tests: `tests/platform.rs` (13), run natively on 2026-11-18. They cover: the profile and its errors; floors, headroom and merging; walking onto a ramp; a gap jumped only by a jump long enough, and not when a ceiling is in the arc's way; a ledge reached only by a jump high enough; falls only going down; fly and burrow zones; cling up a wall's face; floors from tiles; a link's cost in milliseconds; and the same graph on every build.
 ## Perception and flocking (`sense`, M13)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), and how they work was answered on Nov 11 ("Track G, M13 wind and scent, and M13 as built"), which also accepted the "Mine, not asked" choices of steps 7 to 14 as built, to be revisited in the demo. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.

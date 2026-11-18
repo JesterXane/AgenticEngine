@@ -9,17 +9,23 @@
 //! - a [`Follower`] that turns a path into a desired velocity and asks for a repath when
 //!   blocked.
 //!
-//! The input is a plain grid of `u8` costs with 255 for walls, so nothing here depends on
-//! `engine-physics`. Flow fields come later.
+//! The grid's input is a plain grid of `u8` costs with 255 for walls. Flow fields come later.
+//!
+//! Track I step 1 adds a platformer graph ([`PlatformGraph`]) built from a room's solids and a
+//! creature's [`MoveProfile`], searched with the same A*.
 
 mod astar;
 mod follow;
 mod grid;
+mod movement;
+mod platform;
 mod smooth;
 
 pub use astar::{BinaryHeapList, Key, OpenList, Path, PathError, astar, astar_with};
 pub use follow::{FollowSettings, Follower, Steer};
 pub use grid::{CellRect, GridError, NavGrid, SizeClasses, StampId, StepCosts, WALL};
+pub use movement::{MoveKind, MoveProfile};
+pub use platform::{Link, LinkKind, NavZones, PlatformGraph, Span, SpanKind};
 pub use smooth::{line_of_sight, smooth};
 
 /// A graph A* can search. Nodes are `0..node_count()`.
