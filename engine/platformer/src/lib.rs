@@ -173,10 +173,10 @@ pub enum Event {
     Clung(f64),
 }
 
-/// A controlled body.
+/// The controller's state: everything but the actor, which it steps wherever it is held (track C
+/// step 2: the glue keeps the actor in its own `Body`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Body {
-    pub actor: Actor,
+pub struct Motion {
     pub vel: (f64, f64),
     /// Standing on ground it can stand on.
     pub on_ground: bool,
@@ -200,16 +200,27 @@ pub struct Body {
     rose: f64,
 }
 
-impl Body {
-    /// A body with its box's top-left at `pos` and of `size`, at rest.
-    pub fn new(pos: (f64, f64), size: (f64, f64)) -> Body {
-        Body {
-            actor: Actor::new(
-                IVec2::new(pos.0.floor() as i32, pos.1.floor() as i32),
-                IVec2::new(size.0 as i32, size.1 as i32),
-                1,
-                u32::MAX,
-            ),
+impl Default for Motion {
+    fn default() -> Self {
+        Motion::new()
+    }
+}
+
+/// Whether a solid is right against `actor` on `side` (−1 left, 1 right) that isn't a walkable
+/// slope: a wall to cling to.
+pub fn against_wall(actor: &Actor, side: f64, solids: &Solids) -> bool {
+    let aabb = actor.aabb().shifted(IVec2::new(side as i32, 0));
+    let met = solids.query(&aabb, actor.mask);
+    !met.is_empty()
+        && met
+            .iter()
+            .all(|&s| solids.slope(s).is_none_or(|d| !engine_physics::walkable(d)))
+}
+
+impl Motion {
+    /// At rest, facing right.
+    pub fn new() -> Motion {
+        Motion {
             vel: (0.0, 0.0),
             on_ground: false,
             facing: 1.0,
@@ -227,28 +238,10 @@ impl Body {
         }
     }
 
-    /// Its box's top-left, with the part of a unit not yet moved.
-    pub fn pos(&self) -> (f64, f64) {
-        (
-            f64::from(self.actor.pos.x) + self.actor.remainder.x,
-            f64::from(self.actor.pos.y) + self.actor.remainder.y,
-        )
-    }
-
-    /// Whether a solid is right against it on `side` (−1 left, 1 right) that isn't a walkable
-    /// slope: a wall to cling to.
-    pub fn against_wall(&self, side: f64, solids: &Solids) -> bool {
-        let aabb = self.actor.aabb().shifted(IVec2::new(side as i32, 0));
-        let met = solids.query(&aabb, self.actor.mask);
-        !met.is_empty()
-            && met
-                .iter()
-                .all(|&s| solids.slope(s).is_none_or(|d| !engine_physics::walkable(d)))
-    }
-
-    /// One step of `dt` seconds.
+    /// One step of `dt` seconds, moving `actor`.
     pub fn step(
         &mut self,
+        actor: &mut Actor,
         c: &Controls,
         powers: Powers,
         t: &Tuning,
@@ -256,7 +249,7 @@ impl Body {
         dt: f64,
     ) -> Vec<Event> {
         let mut events = Vec::new();
-        let ground = self.actor.ground(solids).filter(|_| self.vel.1 >= 0.0);
+        let ground = actor.ground(solids).filter(|_| self.vel.1 >= 0.0);
         let standing = ground.as_ref().is_some_and(|g| g.steep.is_none());
         let steep = ground.as_ref().and_then(|g| g.steep);
         if standing {
@@ -283,7 +276,7 @@ impl Body {
             && c.run != 0.0
             && self.vel.1 >= 0.0
             && self.dashing <= 0.0
-            && self.against_wall(side, solids)
+            && against_wall(actor, side, solids)
         {
             side
         } else {
@@ -399,31 +392,91 @@ impl Body {
         // Move: walking slopes on the ground, plain moves in the air.
         let dx = self.vel.0 * dt;
         let hit_x = if standing && self.vel.1 >= 0.0 {
-            self.actor.walk_x(dx, solids)
+            actor.walk_x(dx, solids)
         } else {
-            self.actor.move_x(dx, solids)
+            actor.move_x(dx, solids)
         };
         if hit_x.is_some() {
             self.vel.0 = 0.0;
-            self.actor.remainder.x = 0.0;
+            actor.remainder.x = 0.0;
             if self.dashing > 0.0 {
                 self.dashing = 0.0;
             }
         }
         let falling = self.vel.1;
-        if self.actor.move_y(self.vel.1 * dt, solids).is_some() {
+        if actor.move_y(self.vel.1 * dt, solids).is_some() {
             if falling > 0.0 {
                 events.push(Event::Landed(falling));
             }
             self.vel.1 = 0.0;
-            self.actor.remainder.y = 0.0;
+            actor.remainder.y = 0.0;
             self.rising = false;
         }
-        self.on_ground = self
-            .actor
+        self.on_ground = actor
             .ground(solids)
             .is_some_and(|g| g.steep.is_none() && self.vel.1 >= 0.0);
         events
+    }
+}
+
+/// A controlled body: an actor and its [`Motion`], read through as one (`body.vel` is its
+/// motion's).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Body {
+    pub actor: Actor,
+    pub motion: Motion,
+}
+
+impl std::ops::Deref for Body {
+    type Target = Motion;
+    fn deref(&self) -> &Motion {
+        &self.motion
+    }
+}
+
+impl std::ops::DerefMut for Body {
+    fn deref_mut(&mut self) -> &mut Motion {
+        &mut self.motion
+    }
+}
+
+impl Body {
+    /// A body with its box's top-left at `pos` and of `size`, at rest.
+    pub fn new(pos: (f64, f64), size: (f64, f64)) -> Body {
+        Body {
+            actor: Actor::new(
+                IVec2::new(pos.0.floor() as i32, pos.1.floor() as i32),
+                IVec2::new(size.0 as i32, size.1 as i32),
+                1,
+                u32::MAX,
+            ),
+            motion: Motion::new(),
+        }
+    }
+
+    /// Its box's top-left, with the part of a unit not yet moved.
+    pub fn pos(&self) -> (f64, f64) {
+        (
+            f64::from(self.actor.pos.x) + self.actor.remainder.x,
+            f64::from(self.actor.pos.y) + self.actor.remainder.y,
+        )
+    }
+
+    /// Whether a solid is right against it on `side` that isn't a walkable slope.
+    pub fn against_wall(&self, side: f64, solids: &Solids) -> bool {
+        against_wall(&self.actor, side, solids)
+    }
+
+    /// One step of `dt` seconds.
+    pub fn step(
+        &mut self,
+        c: &Controls,
+        powers: Powers,
+        t: &Tuning,
+        solids: &Solids,
+        dt: f64,
+    ) -> Vec<Event> {
+        self.motion.step(&mut self.actor, c, powers, t, solids, dt)
     }
 }
 

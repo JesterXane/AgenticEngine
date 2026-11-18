@@ -35,6 +35,15 @@ Track C (`DECISIONS.md`, 2026-11-18, "Track C, the platformer controller", "Trac
 
 Tests: `tests/movement.rs` (5) and `tests/tuning.rs` (3) were run natively and on WebAssembly in Node on 2026-11-18, and all passed.
 
+## Step 2, part 1: the split API
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track C step 2, the controller in the glue"):
+- **`Motion`** is the controller's state: everything but the actor. `Motion::step(&mut actor, ...)` steps an actor held elsewhere, such as the glue's `Body`.
+- **`Body`** is an actor plus its `Motion`. It derefs to the motion, so `body.vel` and the other fields read as before; lanternfold needed no change.
+- **`against_wall(actor, side, solids)`** is now a free function.
+
+Tests: `tests/split.rs` (1), run natively on 2026-11-18. Over 300 scripted steps with every power, a separate `Motion` and actor give the same events, actor and state as `Body`, step for step. lanternfold's `tests/parity.rs` passes with its goldens unchanged.
+
 ## Still to build (track C's steps)
 
 - **C2:** the glue wrapper, and the bridge from track I's `PlatformMove`.
