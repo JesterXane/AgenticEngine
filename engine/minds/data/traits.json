@@ -7,12 +7,14 @@
     "VOL": {
       "mood_swing": 1.0, "fright": 0.5, "moods_fade": -0.4, "impulsiveness": 0.6, "alarm": 0.5,
       "reassurance": -0.4, "mishearing": 0.3, "stranger_trust": -0.3, "drives_fade": 0.2,
-      "restlessness": 0.3
+      "restlessness": 0.3,
+      "lateness": 0.3, "sleep_drain": -0.5
     },
     "WIT": {
       "fright": 1.0, "moods_fade": -0.7, "places_fade": -0.6, "memories_fade": -0.5,
       "holding_on": 0.8, "alarm": 0.8, "reassurance": -0.5, "road_caution": 0.8, "residue": 0.5,
-      "travel_reluctance": 0.4, "drives_fade": 0.3, "comfort": -0.3, "stranger_trust": -0.3
+      "travel_reluctance": 0.4, "drives_fade": 0.3, "comfort": -0.3, "stranger_trust": -0.3,
+      "lateness": 0.3, "sleep_drain": -0.5
     },
     "COM": {
       "stranger_warmth": 0.8, "stranger_trust": 0.6, "swayed": 0.4, "alarm": 0.4, "comfort": 0.5,
@@ -24,35 +26,42 @@
     },
     "IND": {
       "urgency": 0.8, "idleness": -1.0, "impulsiveness": -0.5, "drives_fade": -0.3,
-      "travel_reluctance": -0.4, "moods_fade": 0.2, "restlessness": -0.4
+      "travel_reluctance": -0.4, "moods_fade": 0.2, "restlessness": -0.4,
+      "lateness": -0.8, "sleep_build": -0.4
     },
     "ORD": {
       "impulsiveness": -0.8, "road_caution": 0.6, "place_pull": 0.5, "travel_reluctance": 0.4,
       "mishearing": -0.5, "memories_fade": -0.3, "news": -0.2, "vividness": 0.2,
-      "restlessness": -0.3
+      "restlessness": -0.3,
+      "lateness": -0.8
     },
     "ENT": {
       "talkativeness": 1.0, "stranger_warmth": 0.8, "comfort": 0.7, "action_mood": 0.7,
       "satisfaction": 0.4, "travel_reluctance": -0.5, "idleness": -0.3, "moods_fade": 0.3,
-      "drives_fade": 0.3, "news": 0.5
+      "drives_fade": 0.3, "news": 0.5,
+      "lateness": 0.6, "sleep_build": -0.5
     },
     "ASS": {
       "urgency": 0.6, "swayed": -0.8, "alarm": -0.4, "talkativeness": 0.5, "stranger_trust": -0.2,
       "idleness": -0.4, "road_caution": -0.3, "reassurance": -0.3, "holding_on": 0.3,
-      "fright": -0.3, "gullible": -0.4
+      "fright": -0.3, "gullible": -0.4,
+      "lateness": 0.6
     },
     "INT": {
       "mishearing": -0.8, "news": 0.6, "swayed": -0.4, "impulsiveness": -0.3, "vividness": 0.3,
-      "memories_fade": -0.4, "alarm": -0.3, "stranger_trust": -0.2, "gullible": -0.8
+      "memories_fade": -0.4, "alarm": -0.3, "stranger_trust": -0.2, "gullible": -0.8,
+      "lateness": 0.3
     },
     "OPE": {
       "vividness": 0.9, "residue": 0.6, "place_pull": 0.6, "mood_swing": 0.4, "comfort": 0.4,
-      "travel_reluctance": -0.4, "news": 0.3, "swayed": 0.3, "memories_fade": -0.2
+      "travel_reluctance": -0.4, "news": 0.3, "swayed": 0.3, "memories_fade": -0.2,
+      "lateness": 0.3
     },
     "SEN": {
       "road_caution": -1.0, "fright": -0.7, "impulsiveness": 0.8, "travel_reluctance": -0.7,
       "idleness": -0.4, "places_fade": 0.5, "holding_on": -0.5, "alarm": -0.5,
-      "drives_fade": 0.3, "satisfaction": -0.3, "action_mood": 0.4, "restlessness": 0.4
+      "drives_fade": 0.3, "satisfaction": -0.3, "action_mood": 0.4, "restlessness": 0.4,
+      "lateness": 0.3, "sleep_build": -0.5
     }
   },
   "traits": [

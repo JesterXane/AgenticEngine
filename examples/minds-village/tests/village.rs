@@ -793,3 +793,41 @@ fn on_the_maps_villagers_eat_rest_and_work_at_the_forge() {
         "in the first game hour: {meals} meals, {rests} rests, {at_the_forge} spells at the forge"
     );
 }
+
+/// Routines build 5 (`DECISIONS.md`, Nov 18, "Elders early, children early"): each villager's
+/// sleep leans as its trait has it, and the elders and the children an hour (150 game seconds of
+/// a 3,600-second day) earlier besides, as the people document says; in both villages.
+#[test]
+fn elders_and_children_lean_an_hour_early() {
+    use engine_minds::catalogue::Catalogue;
+    use engine_minds::sleep::Sleep;
+    use engine_minds::temperament::{Rate, Temperament};
+    for village in [Village::new(1), Village::on_maps(1)] {
+        let world = village.world();
+        let catalogue = world.resource::<Catalogue>().unwrap();
+        for villager in village.villagers() {
+            let lateness = world
+                .get::<Temperament>(villager.entity)
+                .map_or(1.0, |held| {
+                    catalogue
+                        .get(held.which())
+                        .unwrap()
+                        .temper()
+                        .get(Rate::Lateness)
+                });
+            let by_trait = Sleep::new(0.0, None)
+                .tempered(1.0, 1.0, lateness, 3600.0)
+                .lean_seconds();
+            let by_age = match villager.figure {
+                Figure::Elder | Figure::Child => -150.0,
+                _ => 0.0,
+            };
+            let lean = world.get::<Sleep>(villager.entity).unwrap().lean_seconds();
+            assert!(
+                (lean - (by_trait + by_age)).abs() < 1.0e-6,
+                "{}: {lean}, by trait {by_trait}",
+                villager.name
+            );
+        }
+    }
+}

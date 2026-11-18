@@ -23,7 +23,7 @@ use engine_ecs::world::World;
 use crate::pace::{Pace, give, multiplier};
 
 /// How many rates and strengths a trait multiplies.
-pub const RATES: usize = 28;
+pub const RATES: usize = 31;
 
 /// One thing a trait may multiply, in the order the list was shown to the owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -87,6 +87,13 @@ pub enum Rate {
     /// How readily it breaks off what it is doing for something else (decided Nov 15,
     /// `DECISIONS.md`, "restlessness"). The twenty-eighth, outside the balance as gullible is.
     Restlessness,
+    /// How fast its sleep pressure builds while it is awake (routines build 5; decided Nov 18,
+    /// "which dimensions move sleep"). This and the next two stand outside the balance too.
+    SleepBuild,
+    /// How fast its sleep pressure drains while it sleeps.
+    SleepDrain,
+    /// How far it leans toward evening: above 1 later, below 1 toward morning.
+    Lateness,
 }
 
 impl Rate {
@@ -120,6 +127,9 @@ impl Rate {
         Rate::ActionMood,
         Rate::Gullible,
         Rate::Restlessness,
+        Rate::SleepBuild,
+        Rate::SleepDrain,
+        Rate::Lateness,
     ];
 
     /// Its place in [`Rate::ALL`].
@@ -158,6 +168,9 @@ impl Rate {
             Rate::ActionMood => "action_mood",
             Rate::Gullible => "gullible",
             Rate::Restlessness => "restlessness",
+            Rate::SleepBuild => "sleep_build",
+            Rate::SleepDrain => "sleep_drain",
+            Rate::Lateness => "lateness",
         }
     }
 
@@ -167,7 +180,7 @@ impl Rate {
     }
 }
 
-/// A trait's twenty-seven multipliers. Each is 0 or more; 1 changes nothing.
+/// A trait's multipliers, one for each rate. Each is 0 or more; 1 changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Temper {
     values: [f32; RATES],

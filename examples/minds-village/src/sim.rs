@@ -163,6 +163,9 @@ struct People {
     figures: Vec<(String, Figure)>,
     /// The pace a figure starts with, for the figures that have one.
     paces: Vec<(Figure, Pace)>,
+    /// How far a figure's sleep leans, in hours of a day, for the figures that lean (routines
+    /// build 5, "Elders early, children early"): before 0 toward morning.
+    leans: Vec<(Figure, f64)>,
     ill: f32,
 }
 
@@ -182,6 +185,7 @@ impl People {
         let mut people = People {
             figures: Vec::new(),
             paces: Vec::new(),
+            leans: Vec::new(),
             ill: number(document.get("ill"), "ill"),
         };
         for figure in Figure::ALL {
@@ -204,6 +208,14 @@ impl People {
                     Pace::new(of("drives"), of("moods"), of("places"), of("memories")),
                 ));
             }
+            if let Some(lean) = document
+                .get("sleep_lean_hours")
+                .and_then(|leans| leans.get(figure.name()))
+            {
+                people
+                    .leans
+                    .push((figure, f64::from(number(Some(lean), "sleep_lean_hours"))));
+            }
         }
         people
     }
@@ -215,6 +227,14 @@ impl People {
             (None, _) => panic!("the people document doesn't say which figure {name} is"),
             (Some(_), Some(_)) => panic!("the people document lists {name} twice"),
         }
+    }
+
+    /// How far a figure's sleep leans, in hours of a day: none unless the document says.
+    fn lean_hours(&self, figure: Figure) -> f64 {
+        self.leans
+            .iter()
+            .find(|(of, _)| *of == figure)
+            .map_or(0.0, |&(_, hours)| hours)
     }
 
     /// The pace a figure starts with: steady unless the document gives it one.
@@ -455,6 +475,18 @@ impl Village {
                     "{} could not be given a pace",
                     villager.name
                 );
+            }
+        }
+        // The elders and the children lean toward morning (routines build 5), an hour of a day.
+        let day_seconds = world
+            .resource::<engine_minds::day::Day>()
+            .map_or(3600.0, |day| day.seconds);
+        for villager in &villagers {
+            let hours = people.lean_hours(villager.figure);
+            if let Some(sleep) = world.get_mut::<engine_minds::sleep::Sleep>(villager.entity)
+                && hours != 0.0
+            {
+                *sleep = sleep.leaning_by(hours / 24.0 * day_seconds);
             }
         }
         let ill = vec![false; villagers.len()];

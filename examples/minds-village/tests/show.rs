@@ -819,8 +819,9 @@ fn name(showcase: &Showcase, villager: usize) -> &str {
 /// While one villager does something to another, a line joins the two, coloured by what the
 /// act is. At the speed the showcase opens at, with the slower needs of routines build 2 and the
 /// households of build 3 (Nov 18), seed 1's first is Giles comforting Daniel, from step 1,446 for
-/// the 8 seconds a comfort takes; the first two at once are Barnaby comforting Faith beside Isabel
-/// comforting Luke, from step 119,286, until Barnaby's ends at 119,761.
+/// the 8 seconds a comfort takes; with each villager's own sleep timing of build 5 the first two
+/// at once are Oliver making peace with Hester beside Simon comforting Francis, from step 80,404,
+/// until Oliver's ends at 80,417.
 #[test]
 fn an_act_between_two_villagers_is_drawn_as_a_line_between_them() {
     let mut showcase = Showcase::new(1);
@@ -853,14 +854,14 @@ fn an_act_between_two_villagers_is_drawn_as_a_line_between_them() {
     step(&mut showcase);
     assert!(named(&showcase).is_empty());
     assert!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).is_empty());
-    // Two at once from step 119,286, until Barnaby's ends at 119,761.
-    steps(&mut showcase, 119_286 - 1926);
-    let barnaby = ("barnaby".to_owned(), "faith".to_owned(), ActKind::Kindness);
-    let isabel = ("isabel".to_owned(), "luke".to_owned(), ActKind::Kindness);
-    assert_eq!(named(&showcase), [barnaby, isabel.clone()]);
+    // Two at once from step 80,404, until Oliver's ends at 80,417.
+    steps(&mut showcase, 80_404 - 1926);
+    let oliver = ("oliver".to_owned(), "hester".to_owned(), ActKind::Peace);
+    let simon = ("simon".to_owned(), "francis".to_owned(), ActKind::Kindness);
+    assert_eq!(named(&showcase), [oliver, simon.clone()]);
     assert_eq!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).len(), 2);
-    steps(&mut showcase, 119_761 - 119_286);
-    assert_eq!(named(&showcase), [isabel]);
+    steps(&mut showcase, 80_417 - 80_404);
+    assert_eq!(named(&showcase), [simon]);
     assert_eq!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).len(), 1);
 }
 
@@ -999,10 +1000,10 @@ fn each_line_has_a_dark_casing_under_it() {
         "{line:?} {casing:?}"
     );
     assert_eq!(casing.2, dark);
-    steps(&mut showcase, 119_286 - 1446);
+    steps(&mut showcase, 80_404 - 1446);
     assert_eq!(on_layer(&drawn(showcase.scene()), CASINGS_LAYER).len(), 2);
     // When a line goes, its casing goes with it.
-    steps(&mut showcase, 119_761 - 119_286);
+    steps(&mut showcase, 80_417 - 80_404);
     assert_eq!(on_layer(&drawn(showcase.scene()), ACTS_LAYER).len(), 1);
     assert_eq!(on_layer(&drawn(showcase.scene()), CASINGS_LAYER).len(), 1);
 }

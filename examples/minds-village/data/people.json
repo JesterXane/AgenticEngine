@@ -16,5 +16,6 @@
     "elder": { "drives": 1, "moods": 0.5, "places": 0.5, "memories": 0.5 },
     "child": { "drives": 1, "moods": 2, "places": 2, "memories": 2 }
   },
+  "sleep_lean_hours": { "elder": -1, "child": -1 },
   "ill": 0.5
 }

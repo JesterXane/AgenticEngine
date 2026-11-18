@@ -15,7 +15,8 @@ fn close(a: f32, b: f32) -> bool {
 /// The last until restlessness came after it, Nov 15 (`tests/restlessness.rs`).
 #[test]
 fn gullible_is_a_rate_of_its_own_and_the_twenty_seventh() {
-    assert_eq!(RATES, 28);
+    // Thirty-one since routines build 5 added sleep's three (Nov 18).
+    assert_eq!(RATES, 31);
     assert_eq!(Rate::ALL[26], Rate::Gullible);
     assert_eq!(Rate::Gullible.index(), 26);
     assert_eq!(Rate::Gullible.name(), "gullible");

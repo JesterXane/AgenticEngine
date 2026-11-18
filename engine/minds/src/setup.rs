@@ -45,6 +45,7 @@ use crate::senses::{Census, Kind, Percepts, SENSES_SET, perceive, show_minds, ta
 use crate::sleep::{Sleep, sleep};
 use crate::standing::{Eyes, Ground, Link, Standing, link_maps, spawn_doors};
 use crate::start::StartState;
+use crate::temperament::{Rate, Temperament};
 use crate::tiers::{MindTier, TierSettings, TierTable, install_tiers, mind_rates, tier};
 use crate::trace::ChoiceTrace;
 use crate::walking::{Walking, walk};
@@ -707,6 +708,21 @@ impl Loaded {
         world.insert_resource(TraitTally::default());
         for mind in &minds {
             give_temperament(&mut world, mind.entity);
+        }
+        // Each mind's sleep as its trait has it: how fast its pressure builds and drains, and its
+        // lean (routines build 5).
+        let day_seconds = self.world.day().map_or(3600.0, |day| day.seconds);
+        for mind in &minds {
+            let temperament = world.get::<Temperament>(mind.entity).cloned();
+            if let Some(sleep) = world.get_mut::<Sleep>(mind.entity) {
+                let of = |rate| crate::temperament::of(temperament.as_ref(), rate);
+                *sleep = sleep.tempered(
+                    of(Rate::SleepBuild),
+                    of(Rate::SleepDrain),
+                    of(Rate::Lateness),
+                    day_seconds,
+                );
+            }
         }
         // Chance events draw from a stream of their own, taken after every mind's, so they move
         // no NPC's draws. They happen only if the game adds `chance_events` to its schedule.

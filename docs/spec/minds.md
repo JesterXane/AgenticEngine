@@ -2927,6 +2927,20 @@ Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that build
 
 **Tests:** minds-village `tests/village.rs` `on_the_maps_villagers_eat_rest_and_work_at_the_forge`; `tests/map_script.rs`, `tests/host.rs` and `tests/sleepers.rs` restated.
 
+## Routines, build 5, first part: each villager's own sleep timing (`sleep`, the catalogue)
+
+**Decided** Nov 15 ("Its trait and its age") and Nov 18 ("routines build 5: how far villagers' sleep differs, and by what"; "which dimensions move sleep", after a research check).
+
+**Three rates** join the trait catalogue, the 29th to the 31st, outside its balance as `gullible` and `restlessness` are: `sleep_build`, `sleep_drain` and `lateness`. A trait's multiplier m (½ to 2) gives a mind's `Sleep` a build-up factor of 1.3^(log₂ m) (pressure builds up to 30% faster or slower), a drain factor of 1.4^(log₂ m) (up to 40%), and a lean of 2.5 game-day hours × log₂ m (`Sleep::tempered`, at setup once traits are drawn). A lean shifts the sun its marks follow: an evening type's marks fall later (`decide` and `sleep` read `sun(now − lean)`). Age adds to the lean (`Sleep::leaning_by`).
+
+**The engine's catalogue** (`engine/minds/data/traits.json`): lateness IND −0.8 and ORD −0.8 (E: conscientiousness and morningness, ρ = .37 in Lipnevich et al. 2017), ENT +0.6 and ASS +0.6 (E: extraversion and eveningness, β = .23), OPE +0.3 and INT +0.3 (W: openness, β = .17), VOL +0.3 and WIT +0.3 (W: neuroticism, β = −.16 with morningness), SEN +0.3 (W: r = −0.134 in one study); sleep_build ENT −0.5, SEN −0.5, IND −0.4 and sleep_drain VOL −0.5, WIT −0.5 (judgment, no evidence found). The weights' sizes are mine.
+
+**The village:** the people document's `"sleep_lean_hours": { "elder": -1, "child": -1 }` leans elders and children an hour of a day (150 game seconds) toward morning ("Elders early, children early").
+
+**Measured** (seed 1, 3 game days, one run): the plan's village 27.9% asleep, the second day's bedtimes from 30 to 46 game minutes (10th to 90th percentile), at most 48 of 50 asleep at once; the maps 23.2% asleep, bedtimes 13 to 42, at most 35 at once, 27 times one fell asleep where it stood.
+
+**Tests:** engine-minds `tests/sleep_timing.rs` (5); `tests/gullible.rs`, `tests/restlessness.rs` and `tests/temperament.rs` restated for 31 rates and 128 bytes; `tests/sleep.rs` reads each villager's marks with its lean; minds-village `tests/village.rs` `elders_and_children_lean_an_hour_early`; `tests/show.rs`'s two act-line tests restated on the measured timeline.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

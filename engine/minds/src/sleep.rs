@@ -188,6 +188,12 @@ pub struct Sleep {
     out_at: Option<RegionId>,
     /// Whether it fell asleep where it stood, too tired to get to its bed.
     dropped: bool,
+    /// Its own rates, as its trait has them (routines build 5): how many times faster than the
+    /// settings' its pressure builds and drains, and how far its marks' sun runs late, in game
+    /// seconds (before 0 toward morning).
+    build_factor: f32,
+    drain_factor: f32,
+    lean_seconds: f64,
 }
 
 impl Component for Sleep {}
@@ -201,6 +207,9 @@ impl Sleep {
             asleep: false,
             out_at,
             dropped: false,
+            build_factor: 1.0,
+            drain_factor: 1.0,
+            lean_seconds: 0.0,
         }
     }
 
@@ -211,7 +220,59 @@ impl Sleep {
 
     /// Its pressure at game time `now`.
     pub fn pressure_at(&self, now: f64, settings: &SleepSettings) -> f32 {
-        settings.after(self.pressure, now - self.at, self.asleep)
+        let factor = if self.asleep {
+            self.drain_factor
+        } else {
+            self.build_factor
+        };
+        settings.after(
+            self.pressure,
+            (now - self.at) * f64::from(factor),
+            self.asleep,
+        )
+    }
+
+    /// Its pressure `seconds` on from where it was last settled, as it is now, awake or asleep.
+    pub fn pressure_after(&self, seconds: f64, settings: &SleepSettings) -> f32 {
+        self.pressure_at(self.at + seconds, settings)
+    }
+
+    /// The same sleep with its trait's rates (routines build 5; decided Nov 18): multipliers
+    /// `build`, `drain` and `lateness`, each from ½ to 2, give a build-up factor of
+    /// 1.3^(log₂ build), a drain factor of 1.4^(log₂ drain), and a lean of 2.5 game-day hours ×
+    /// log₂ lateness, on a game-day of `day_seconds`.
+    pub fn tempered(self, build: f32, drain: f32, lateness: f32, day_seconds: f64) -> Sleep {
+        let log2 = |multiplier: f32| engine_core::math::log2(f64::from(multiplier.max(1.0e-6)));
+        Sleep {
+            build_factor: engine_core::math::pow(1.3, log2(build)) as f32,
+            drain_factor: engine_core::math::pow(1.4, log2(drain)) as f32,
+            lean_seconds: 2.5 / 24.0 * day_seconds * log2(lateness),
+            ..self
+        }
+    }
+
+    /// The same sleep leaning `seconds` further toward evening (before 0 toward morning), as
+    /// age leans it.
+    pub fn leaning_by(self, seconds: f64) -> Sleep {
+        Sleep {
+            lean_seconds: self.lean_seconds + seconds,
+            ..self
+        }
+    }
+
+    /// How many times faster than the settings' its pressure builds while awake.
+    pub fn build_factor(&self) -> f32 {
+        self.build_factor
+    }
+
+    /// How many times faster than the settings' its pressure drains while asleep.
+    pub fn drain_factor(&self) -> f32 {
+        self.drain_factor
+    }
+
+    /// How far its marks' sun runs late, in game seconds; before 0, early.
+    pub fn lean_seconds(&self) -> f64 {
+        self.lean_seconds
     }
 
     /// Whether it is asleep.
@@ -281,10 +342,11 @@ pub fn sleep(
     if !now.is_finite() {
         return;
     }
-    let sun = rules.sun(now);
     let bed: Option<AffordanceId> = affordances.sleep_act();
     minds.for_each(|(entity, sleep, intent, walking)| {
         sleep.settle(now, &settings);
+        // Its marks follow the sun as its lean has it (routines build 5).
+        let sun = rules.sun(now - sleep.lean_seconds);
         let in_bed = in_bed(intent, &affordances) && intent.outcome().is_none();
         // At its bed: no way left to walk to it.
         let there = in_bed && walking.is_none_or(|walking| walking.way().is_empty());

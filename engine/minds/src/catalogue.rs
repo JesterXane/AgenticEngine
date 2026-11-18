@@ -54,7 +54,8 @@ const FULL_AT: f64 = 2.0;
 /// so that these have a root mean square of 1. [`Rate::Gullible`], the twenty-seventh, is scaled
 /// by the same size without counting toward it (decided Nov 14, `DECISIONS.md`, "organic
 /// events, build 8"), so adding it changed no multiplier there was; and so is
-/// [`Rate::Restlessness`], the twenty-eighth (decided Nov 15, "restlessness").
+/// [`Rate::Restlessness`], the twenty-eighth (decided Nov 15, "restlessness"); and so are sleep's
+/// three, the twenty-ninth to the thirty-first (routines build 5, decided Nov 18).
 const BALANCED: usize = 26;
 
 /// One trait of a catalogue.

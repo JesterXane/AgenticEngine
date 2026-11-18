@@ -11,7 +11,8 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 #[test]
 fn restlessness_is_a_rate_of_its_own_and_the_last() {
-    assert_eq!(RATES, 28);
+    // Thirty-one since routines build 5 added sleep's three after it (Nov 18).
+    assert_eq!(RATES, 31);
     assert_eq!(Rate::ALL[27], Rate::Restlessness);
     assert_eq!(Rate::Restlessness.index(), 27);
     assert_eq!(Rate::Restlessness.name(), "restlessness");

@@ -340,9 +340,10 @@ fn each_villager_sleeps_at_home_and_wakes_rested() {
     for n in 1..=(5400.0 * STEP_HZ) as u64 {
         step(&mut world, &mut schedule, n);
         let now = n as f64 / STEP_HZ;
-        let sun = day.at(now).sun;
         for (mind, night) in minds.iter().zip(&mut nights) {
             let state = sleep_of(&world, mind.entity);
+            // Its marks follow the sun as its lean has it (routines build 5).
+            let sun = day.at(now - state.lean_seconds()).sun;
             if state.asleep() && night.slept.is_none() {
                 let region = world.get::<Whereabouts>(mind.entity).unwrap().0;
                 night.slept = Some((

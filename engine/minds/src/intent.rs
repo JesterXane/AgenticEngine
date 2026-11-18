@@ -318,9 +318,8 @@ pub fn decide(
     };
     // Sleep: the act, the sun, and where each thing stands, for the houses.
     let sleep_act = affordances.sleep_act();
-    let rules = *affordances.sleep_rules();
-    let sun = rules.sun(now);
-    let mut regions: Vec<(Entity, RegionId)> = match (sleep_act, rules.settings) {
+    let sleep_rules = *affordances.sleep_rules();
+    let mut regions: Vec<(Entity, RegionId)> = match (sleep_act, sleep_rules.settings) {
         (Some(_), Some(_)) => census
             .all()
             .iter()
@@ -512,7 +511,10 @@ pub fn decide(
                 }
             }
             // Sleep, past its mark: at its bed, or the way there.
-            if let (Some(act), Some(rules), Some(sleep)) = (sleep_act, rules.settings, sleep) {
+            if let (Some(act), Some(rules), Some(sleep)) = (sleep_act, sleep_rules.settings, sleep)
+            {
+                // Its marks follow the sun as its lean has it (routines build 5).
+                let sun = sleep_rules.sun(now - sleep.lean_seconds());
                 let sleepiness = rules.sleepiness(sleep.pressure_at(now, &rules), sun);
                 let pull = affordances
                     .get(act)
