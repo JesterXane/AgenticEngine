@@ -273,7 +273,15 @@ pub fn ground_sheet_at(
         let (variant, frame) = (row / frames, row % frames);
         let start = corners[variant as usize];
         let corner = (start.0 + frame * DRIFT * CROP_CELL, start.1);
-        let tile = reduce(master, corner, palette);
+        // Its outer pixels blend toward the frame's shared edge (Nov 18, "Variants that share
+        // their edges"), so any tile meets any neighbour without a break.
+        let first = corners[0];
+        let edge = shared_edge(
+            master,
+            (first.0 + frame * DRIFT * CROP_CELL, first.1),
+            palette,
+        );
+        let tile = share_edges(&reduce(master, corner, palette), &edge);
         for sides in 0..16u8 {
             let piece = cut(&tile, sides, palette);
             for y in 0..TILE {
@@ -291,6 +299,62 @@ pub fn ground_sheet_at(
     }
     Image::new((width, TILE * frames * VARIANTS), rgba)
         .expect("the sheet's size matches its pixels")
+}
+
+/// How many pixels in from a tile's side its variant blends toward the shared edge (Nov 18,
+/// "Variants that share their edges"; the width mine).
+pub const EDGE_BAND: u32 = 4;
+
+/// A 4 by 4 ordered dither: the threshold a blend's weight must pass at each pixel, in sixteenths.
+const DITHER: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+/// Whether a blend of `weight` (0 to 1) takes the other pixel at x, y.
+fn dithered(weight: f64, x: u32, y: u32) -> bool {
+    weight * 16.0 > f64::from(DITHER[(y % 4) as usize][(x % 4) as usize]) + 0.5
+}
+
+/// The edge every variant shares, for the crop at `corner`: its tile made to wrap onto itself.
+/// Near its left and top sides each pixel is, dithered, the keep's pixel just past its right
+/// or bottom side instead, so its last column runs on into its first and its last row into its
+/// first, as the keep runs on.
+fn shared_edge(master: &Image, corner: (u32, u32), palette: &Palette) -> Vec<usize> {
+    let side = TILE + EDGE_BAND;
+    let big = reduce_squares(master, corner, CROP_CELL, side, palette);
+    let near = |at: u32| {
+        if at < EDGE_BAND {
+            (f64::from(EDGE_BAND - at) - 0.5) / f64::from(EDGE_BAND)
+        } else {
+            0.0
+        }
+    };
+    let mut edge = Vec::with_capacity((TILE * TILE) as usize);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let from_x = if dithered(near(x), x, y) { x + TILE } else { x };
+            let from_y = if dithered(near(y), y, x) { y + TILE } else { y };
+            edge.push(big[(from_y * side + from_x) as usize]);
+        }
+    }
+    edge
+}
+
+/// A variant's tile with its outer [`EDGE_BAND`] pixels blended toward `edge`, dithered: wholly
+/// the edge's on its outermost ring, wholly its own from the band inward.
+fn share_edges(tile: &[usize], edge: &[usize]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(tile.len());
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let from_side = x.min(TILE - 1 - x).min(y).min(TILE - 1 - y);
+            let weight = 1.0 - f64::from(from_side) / f64::from(EDGE_BAND);
+            let at = (y * TILE + x) as usize;
+            out.push(if from_side == 0 || dithered(weight.max(0.0), x, y) {
+                edge[at]
+            } else {
+                tile[at]
+            });
+        }
+    }
+    out
 }
 
 /// A roof's rim, in pixels: a shade darker round its footprint (decided Nov 17, "A texture per

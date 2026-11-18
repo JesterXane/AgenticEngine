@@ -167,6 +167,46 @@ fn the_committed_grass_sheet_is_made_from_the_keep() {
     );
 }
 
+/// The variants share their edges (Nov 18, "Variants that share their edges"): in every ground's
+/// sheet, each variant's whole piece has the same outermost ring of pixels, so any tile meets any
+/// neighbour without a break, while their middles still differ; for water, frame by frame.
+#[test]
+fn the_variants_share_their_edges() {
+    use minds_village::tile_art::EDGE_BAND;
+    assert_eq!(EDGE_BAND, 4);
+    for (name, sheet, frames) in [
+        ("grass", &include_bytes!("../assets/tiles/grass.png")[..], 1),
+        ("floor", &include_bytes!("../assets/tiles/floor.png")[..], 1),
+        ("water", &include_bytes!("../assets/tiles/water.png")[..], 4),
+    ] {
+        let sheet = Image::decode_png(sheet).unwrap();
+        let width = sheet.size().0;
+        // Piece 15, the whole tile, of variant `v` at `frame`: its pixel at x, y.
+        let at = |v: u32, frame: u32, x: u32, y: u32| {
+            let (px, py) = (15 * TILE + x, (v * frames + frame) * TILE + y);
+            let i = ((py * width + px) * 4) as usize;
+            sheet.rgba()[i..i + 4].to_vec()
+        };
+        for frame in 0..frames {
+            for v in 1..VARIANTS {
+                for k in 0..TILE {
+                    for (x, y) in [(k, 0), (k, TILE - 1), (0, k), (TILE - 1, k)] {
+                        assert_eq!(
+                            at(v, frame, x, y),
+                            at(0, frame, x, y),
+                            "{name} variant {v} frame {frame} at {x}, {y}"
+                        );
+                    }
+                }
+                let middle_differs = (EDGE_BAND..TILE - EDGE_BAND).any(|y| {
+                    (EDGE_BAND..TILE - EDGE_BAND).any(|x| at(v, frame, x, y) != at(0, frame, x, y))
+                });
+                assert!(middle_differs, "{name} variant {v}: its own middle");
+            }
+        }
+    }
+}
+
 /// The water's variants are open water: no crop reaches the bank painted in its keep's corners,
 /// so the sheet holds none of the bushes' three lighter greens (the darkest, dark moss, is a
 /// rim colour some water pieces have anywhere) (a bug in the first variants: the third
