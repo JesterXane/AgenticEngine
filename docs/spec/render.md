@@ -287,6 +287,18 @@ Tests: `tests/light.rs` (headless: the falloff against eq. 9, cones, checks, glo
 
 Six-way tests also live in `tests/light.rs` (the pseudo-normal, Lambert where normal and light share an octant, opposite lights, undirected light through the front map, the emissive mask, light samples and heights) and `tests/atlas.rs` (packing, map pages laid out like color, size checks).
 
+## The gameplay light query (`probe`, track O step 2)
+
+`DECISIONS.md`, 2026-11-17, "Track O, light as gameplay" and "Track O step 2, the gameplay light query".
+
+- **`LightProbe::new(frame, groups)`** gathers a frame's point and spot lights once; `at(layer, area)` answers each query. `groups` are the renderer's layer groups, as set with `set_groups` (none for one implicit group). `Scene::light_at(groups, layer, area)` is one query through a probe of the current step's frame.
+- **`LightArea`:** `Point((x, y))` or `Box(Rect)`, in world units. A box counts each light at the box's point nearest that light.
+- **`LightReading { color, luminance, lights }`:** the summed light as linear RGB and its luminance, which games threshold, and each light that reached it as `LitBy { node, color, luminance }`, strongest first (ties keep the frame's order). Lights that add nothing are left out. `luminance(c)` uses Rec. 709's weights (0.2126, 0.7152, 0.0722), as the shaders do.
+- **What counts:** point and spot lights, each by `point_light_sample`: the falloff and cone the renderer draws, times the light's colour, in the plane (height plays no part). The node places the light and turns a spot's cone; its reach is in world units. Ambient, shape lights, rays, GI, particles' fire lights, hidden lights and lights that fail their check add nothing. Shadows don't block it, since point lights cast none.
+- **Layers:** a light counts for the layers of its own layer group. An explicit group's lights light its layers. Outside every group, a light lights the layers of the implicit group it is drawn in: the same rule `split` uses, so two layers outside every group share one unless a drawn layer of an explicit group lies between them. An explicit group that draws nothing splits nothing.
+
+Tests: `tests/light_probe.rs` (headless: the falloff times the colour, Rec. 709's weights, a light under a scaled and turned node, boxes at their nearest point, shares strongest first with unreached lights left out, ambient and hidden or invalid lights adding nothing, every layer without groups, own groups only, implicit groups split only by a drawn explicit group, and `Scene::light_at`). `tests/light_probe_gpu.rs` (natively, on each rasterizer, HDR and 8-bit) and `tests/browser_look.rs` (in the browser): a wall lit by a point light and a spot under a rig scaled 0.25 and turned a quarter; at nine pixels the drawn level is the lit wall's level for what the probe reads, within 3 levels, and the probe reads light where the lights reach and none where they don't.
+
 ## Bloom (`bloom`, `renderer`, Phase 3b step 5)
 
 - **`Bloom { strength, threshold, soft, mips, radius }`:** `Bloom::OFF` (strength 0), `Bloom::new(strength, threshold)` (half-soft knee, 6 mips, radius 0.005), `is_on()`, `check()` (strength and soft 0 to 1, threshold finite and at least 0, mips 1 to 8, radius finite and above 0). Lerping blends every setting but takes the mips from the newer.

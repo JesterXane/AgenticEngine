@@ -1441,6 +1441,121 @@ fn wall(light: f64) -> u8 {
     Color::linear(v, v, v, 1.0).to_srgb8()[0]
 }
 
+/// The light query's scene (track O step 2): the lit scene's wall under its ambient, lit by a
+/// point light and a spot under a rig scaled 0.25 and turned a quarter (so world units and the
+/// node's turn both show), and the probe of the frame drawn. Returns the probe with the stats.
+pub fn draw_probe_scene(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    target: &Target,
+) -> (Stats, engine_render::probe::LightProbe) {
+    use engine_render::light::{Cone, Light, LightRange, PointLight};
+    use engine_render::probe::LightProbe;
+    if renderer.region(WHITE).is_none() {
+        let mut atlas = AtlasBuilder::new(0);
+        atlas.add(WHITE, Image::new((4, 4), vec![255; 64]).unwrap());
+        renderer.load_atlas(gpu, &atlas).unwrap();
+    }
+    let mut scene = Scene::default();
+    untoned(&mut scene);
+    scene.teleport_view(View::new((80.0, 45.0), 1.0));
+    let ambient = Color::linear(AMBIENT, AMBIENT, AMBIENT, 1.0);
+    scene
+        .teleport_lighting(vec![LightRange::new(0..=0, ambient)])
+        .unwrap();
+    let world = Pass::World;
+    scene.add(
+        world,
+        None,
+        0,
+        white_sprite(160.0, 90.0, Color::WHITE),
+        Transform::at(0.0, 0.0),
+    );
+    let rig = scene.add(
+        world,
+        None,
+        0,
+        Visual::Group,
+        Transform {
+            translation: (40.0, 20.0),
+            rotation: std::f64::consts::FRAC_PI_2,
+            scale: (0.25, 0.25),
+        },
+    );
+    // At (40, 45): 100 along the rig's x axis, which points down.
+    let point = PointLight::new(Color::linear(0.8, 0.8, 0.8, 1.0), 40.0, 8.0);
+    scene.add(
+        world,
+        Some(rig),
+        0,
+        Visual::Light(Light::Point(point)),
+        Transform::at(100.0, 0.0),
+    );
+    // At (40, 20) turned back to point right along the world's x axis: (120, 20) is ahead.
+    let spot = PointLight {
+        cone: Some(Cone {
+            inner: 0.3,
+            outer: 0.6,
+        }),
+        ..PointLight::new(Color::linear(0.9, 0.9, 0.9, 1.0), 90.0, 25.0)
+    };
+    let back = Transform {
+        translation: (0.0, 0.0),
+        rotation: -std::f64::consts::FRAC_PI_2,
+        scale: (1.0, 1.0),
+    };
+    scene.add(world, Some(rig), 0, Visual::Light(Light::Point(spot)), back);
+    let frame = scene.frame(1.0, LIT_VIEWPORT);
+    let probe = LightProbe::new(&frame, &[]);
+    let stats = renderer.render(gpu, &frame, LIT_VIEWPORT, target, background());
+    (stats, probe)
+}
+
+/// Each test pixel of the light query's scene drawn as the probe says, within 3 levels (the lit
+/// scene's bound), and the probe lit where the lights reach and dark where none does.
+pub fn check_probe_scene(
+    probe: &engine_render::probe::LightProbe,
+    rgba: &[u8],
+) -> Result<(), String> {
+    use engine_render::probe::LightArea;
+    let read = |x: u32, y: u32| {
+        let at = LightArea::Point((x as f64 + 0.5, y as f64 + 0.5));
+        probe.at(0, at).color[0] as f64
+    };
+    let mut failures = Vec::new();
+    for (x, y) in [
+        (40, 45),
+        (52, 45),
+        (40, 62),
+        (25, 70),
+        (70, 20),
+        (100, 22),
+        (130, 30),
+        (90, 50),
+        (150, 80),
+    ] {
+        let [r, g, b, a] = pixel(rgba, LIT_SIZE.0, x, y);
+        let want = wall(read(x, y));
+        if r.abs_diff(want) > 3 || r.abs_diff(g) > 1 || g.abs_diff(b) > 1 || a != 255 {
+            failures.push(format!(
+                "({x}, {y}): drawn {:?}, the probe says {want}",
+                [r, g, b, a]
+            ));
+        }
+    }
+    if read(52, 45) <= 0.0 || read(100, 22) <= 0.0 {
+        failures.push("the probe reads no light where the lights reach".into());
+    }
+    if read(150, 80) != 0.0 {
+        failures.push("the probe reads light where none reaches".into());
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
 /// Each light where it should be, at the brightness its formula gives within 3 levels (HDR
 /// stores a little less precision, and 8-bit light buffers store light / 2).
 pub fn check_lit_scene(stats: Stats, rgba: &[u8]) -> Result<(), String> {

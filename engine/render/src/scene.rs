@@ -1582,6 +1582,19 @@ impl Scene {
         }
     }
 
+    /// How lit `area` on `layer` is now, by which lights (track O step 2): one query through a
+    /// [`crate::probe::LightProbe`] of the current step's frame, its layers split by `groups`
+    /// (the renderer's). For many queries a step, make one probe and ask it.
+    pub fn light_at(
+        &self,
+        groups: &[crate::groups::LayerGroup],
+        layer: i32,
+        area: crate::probe::LightArea,
+    ) -> crate::probe::LightReading {
+        // World items don't depend on the viewport.
+        crate::probe::LightProbe::new(&self.frame(1.0, (1.0, 1.0)), groups).at(layer, area)
+    }
+
     /// The frame to draw, `alpha` (0 to 1) of the way from the previous step to the current
     /// one, for a viewport of `viewport` logical pixels.
     pub fn frame(&self, alpha: f64, viewport: (f64, f64)) -> Frame {

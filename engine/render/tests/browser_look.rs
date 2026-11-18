@@ -150,6 +150,22 @@ async fn lighting_matches_its_goldens_in_hdr_and_8_bit() {
     }
 }
 
+/// Track O step 2: the gameplay light query agrees with the rendered light at test points
+/// (natively in `tests/light_probe_gpu.rs`).
+#[wasm_bindgen_test]
+async fn the_light_query_reads_what_is_drawn() {
+    for hdr in [true, false] {
+        let (gpu, r) = browser_gpu().await.unwrap();
+        let mut renderer = common::renderer(&gpu, 4);
+        renderer.set_hdr(&gpu, hdr).unwrap();
+        let target = Target::new(&gpu, common::LIT_SIZE);
+        let (stats, probe) = common::draw_probe_scene(&gpu, &mut renderer, &target);
+        assert_eq!(stats.skipped, 0, "{stats:?}");
+        let rgba = read_rgba(&gpu, &target).await.unwrap();
+        common::check_probe_scene(&probe, &rgba).unwrap_or_else(|e| panic!("{r:?} hdr {hdr}: {e}"));
+    }
+}
+
 /// Recorded on Oct 31, 2026 from SwiftShader in Chrome for Testing 156.0.8078.80.
 const SIX_WAY_GOLDENS_HDR: [(Rasterizer, u64); 2] = [
     (Rasterizer::SwiftShader, 0x22b14df2d93509a9),

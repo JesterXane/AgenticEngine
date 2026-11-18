@@ -35,6 +35,7 @@ pub mod packed;
 pub mod particles;
 pub mod pen;
 pub mod present;
+pub mod probe;
 pub mod ramp;
 pub mod renderer;
 pub mod rig;
