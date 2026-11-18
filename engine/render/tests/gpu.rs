@@ -5131,6 +5131,10 @@ fn snapped_pixel_art_holds_only_source_texels_under_fractional_scroll() {
     for r in native() {
         let gpu = gpu(r).unwrap();
         let mut renderer = Renderer::with_samples(&gpu, 4).unwrap();
+        // Exact colours hold only in 8-bit with the finish's tone map and dither off (`DECISIONS.md`,
+        // "3b-C gate, exact colour", decided after this test came in untested), as
+        // `examples/pixel-camera` renders.
+        renderer.set_hdr(&gpu, false).unwrap();
         let mut atlas = AtlasBuilder::new(0);
         atlas.set_sampling(Sampling::Nearest);
         let mut rgba = Vec::new();
@@ -5146,6 +5150,13 @@ fn snapped_pixel_art_holds_only_source_texels_under_fractional_scroll() {
         for camera in [0.0, 0.25, 0.5, 0.75, 1.3, 2.6] {
             let mut scene = Scene::default();
             scene.teleport_view(View::new((camera, camera * 0.5), 1.0));
+            scene
+                .set_finish(engine_render::finish::Finish {
+                    tone_map: false,
+                    dither: false,
+                    ..engine_render::finish::Finish::DEFAULT
+                })
+                .unwrap();
             let sprite = Visual::Sprite(Sprite {
                 texture: TextureId(1),
                 source: Rect {
