@@ -67,7 +67,7 @@ pub const NORTH_OF_THE_MARKET: (u32, u32) = (192, 52);
 pub const MAP_STAGES: [MapStage; 8] = [
     MapStage {
         name: "01-walking",
-        caption: "A minute and sixteen game seconds in, at eight times speed: the traveller, the player's figure, seen from behind as it walks north beside the river (the blue) on its way from the mill to the inn. The ground is in plain placeholder colours until the art. The notes along the bottom give the keys.",
+        caption: "A minute and sixteen game seconds in, at eight times speed: the traveller, the player's figure, seen from behind as it walks north beside the river (the blue) on its way from the mill to the inn. The grass, the river and the figure are pixel art from the owner's keeps (map build 7). The notes along the bottom, on their dark band, give the keys.",
         parts: &[
             // By the mill, and on toward the inn.
             Part {
@@ -82,7 +82,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "02-into-the-inn",
-        caption: "Into the inn, at 2:17: the player walked into the inn's door and through it, onto the inn's own map, the taproom, with a beige floor and its tables as grey blocks. The gap in the dark wall along the bottom, below the traveller, is the entrance. The view shows only the map the player stands on. Before it could go in, the player waited for John, who was idling on the cell in front of the door, to move on.",
+        caption: "Into the inn, at 2:17: the player walked into the inn's door and through it, onto the inn's own map, the taproom, with a plank floor and its tables and stools drawn from the owner's keeps. The gap in the pale wall along the bottom, below the traveller, is the entrance. The view shows only the map the player stands on. Before it could go in, the player waited for John, who was idling on the cell in front of the door, to move on.",
         parts: &[
             // On to the inn's door, once John, idling in front of it, has moved on; in through it
             // with the up key.
@@ -124,7 +124,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "05-a-door-shut",
-        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, mostly behind the traveller, at the foot of the inn's roof (the red-brown block).",
+        caption: "Five game seconds later, outside: the player walked back out of the inn and pressed E on the cell in front of its door, and the door is shut. It is the short orange bar across the doorway, mostly behind the traveller, at the foot of the inn's shingled roof.",
         parts: &[
             // Out of the inn by its door, back to the cell in front of it, and E.
             Part {

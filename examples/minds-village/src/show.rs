@@ -66,6 +66,19 @@ const LABELS_LAYER: i32 = 10;
 /// The screen pass layer the UI draws from.
 const UI_LAYER: i32 = 100;
 
+/// The screen pass's layer of the dark band under the notes, below the notes' own layer (map
+/// build 7's demo, Nov 17, "A dark band behind them").
+pub const NOTES_BAND_LAYER: i32 = 2;
+/// The band: from just left of the notes to past their width, from above the first to the
+/// screen's foot, near black and see-through (the size and the see-through amount mine).
+const NOTES_BAND: Rect = Rect {
+    x: MAP.x - 10.0,
+    y: 994.0,
+    width: MAP.width + 20.0,
+    height: VIEWPORT.1 - 994.0,
+};
+const NOTES_BAND_ALPHA: f32 = 0.7;
+
 /// Behind everything.
 pub const CLEAR: Color = Color {
     r: 0.012,
@@ -848,6 +861,17 @@ impl Showcase {
                 )
             })
             .collect();
+        // The dark band under the notes, so they read on the map's pale grounds too.
+        scene.add(
+            Pass::Screen,
+            None,
+            NOTES_BAND_LAYER,
+            block(
+                (NOTES_BAND.width, NOTES_BAND.height),
+                Color::linear(0.02, 0.024, 0.034, NOTES_BAND_ALPHA),
+            ),
+            Transform::at(NOTES_BAND.x, NOTES_BAND.y),
+        );
         for (text, at) in [
             (TITLE_TEXT, (MAP.x, 14.0)),
             (STATUS_TEXTS[0], (SIDE_X, 10.0)),

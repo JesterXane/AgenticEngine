@@ -100,6 +100,71 @@ fn the_showcase_opens_on_the_map() {
     assert_eq!(showcase.scene().frame(1.0, VIEWPORT).view.zoom, ZOOM);
 }
 
+/// The three notes along the foot of the screen sit on a dark, see-through band under them, so
+/// they read on any ground (map build 7's demo, "A dark band behind them"): it is drawn before
+/// the notes and spans them, on the map and on the plan.
+#[test]
+fn the_notes_sit_on_a_dark_band() {
+    use engine_render::scene::Visual;
+    use minds_village::plan::MAP;
+    use minds_village::show::NOTES_BAND_LAYER;
+    let mut showcase = opened();
+    for view in ["map", "plan"] {
+        let frame = showcase.scene().frame(1.0, VIEWPORT);
+        let notes: Vec<_> = frame
+            .screen
+            .items
+            .iter()
+            .filter(|item| matches!(item.visual, Visual::Text { .. }))
+            .filter(|item| item.transform.apply((0.0, 0.0)).1 > 990.0)
+            .collect();
+        assert_eq!(notes.len(), 3, "{view}: the three notes");
+        let bands: Vec<_> = frame
+            .screen
+            .items
+            .iter()
+            .filter(|item| item.layer == NOTES_BAND_LAYER)
+            .collect();
+        assert_eq!(bands.len(), 1, "{view}: one band");
+        let band = bands[0];
+        let Visual::Sprite(sprite) = band.visual else {
+            panic!("the band is a sprite");
+        };
+        let (x, y) = band.transform.apply((0.0, 0.0));
+        let (width, height) = sprite.size;
+        for note in &notes {
+            assert!(note.layer > band.layer, "{view}: the notes over the band");
+            let (nx, ny) = note.transform.apply((0.0, 0.0));
+            assert!(
+                nx > x && ny > y && ny + 20.0 < y + height,
+                "{view}: a note at {nx}, {ny}"
+            );
+        }
+        assert!(
+            x < MAP.x && x + width >= MAP.x + MAP.width,
+            "{view}: as wide as the notes"
+        );
+        assert!(y + height <= VIEWPORT.1, "{view}: on the screen");
+        let tint = sprite.tint;
+        assert!(
+            tint.r < 0.1 && tint.g < 0.1 && tint.b < 0.1,
+            "{view}: dark: {tint:?}"
+        );
+        assert!(
+            (0.5..1.0).contains(&tint.a),
+            "{view}: see-through: {}",
+            tint.a
+        );
+        if view == "map" {
+            let mut map = keys();
+            press(&mut map, Key::Tab);
+            step_with(&mut showcase, &mut map);
+            release(&mut map, Key::Tab);
+        }
+    }
+    assert!(!showcase.showing_map(), "the second pass was the plan");
+}
+
 /// Tab shows the plan of the whole village, with its roads, places and dots, and Tab again the
 /// map.
 #[test]

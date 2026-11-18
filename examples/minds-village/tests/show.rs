@@ -252,8 +252,8 @@ fn the_buttons_are_on_the_screen_with_their_words() {
         .count();
     assert_eq!(
         screen_sprites,
-        7 * 9,
-        "seven buttons, nine sprites each, and no panel yet"
+        7 * 9 + 1,
+        "seven buttons, nine sprites each, the notes' band, and no panel yet"
     );
 
     showcase.act(Control::Speed);
@@ -307,8 +307,8 @@ fn an_open_villager_has_a_ring_and_a_panel() {
         .count();
     assert_eq!(
         screen_sprites,
-        8 * 9,
-        "the panel as well as the seven buttons"
+        8 * 9 + 1,
+        "the panel as well as the seven buttons and the notes' band"
     );
 
     showcase.act(Control::Close);
