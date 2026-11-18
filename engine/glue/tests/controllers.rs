@@ -11,8 +11,8 @@ use engine_ecs::world::World;
 use engine_glue::{
     Body, Controller, ControllerEvents, ControllerKinds, FixedDt, Key, Keys, Kind, Pad,
     PlatformAct, PlatformAction, PlatformBudget, PlatformKind, PlatformKinds, PlatformMove,
-    PlatformNav, Scenery, feet, follow_platform_routes, pads_from_moves, plan_platform_routes,
-    platform_actions, profile_promises, step_controllers,
+    PlatformNav, Scenery, Takeovers, feet, follow_platform_routes, pads_from_moves,
+    plan_platform_routes, platform_actions, profile_promises, step_controllers,
 };
 use engine_physics::{Aabb, Actor, SolidBox, Solids};
 use engine_platformer::{Controls, Event, Powers, Tuning, read_tuning};
@@ -98,6 +98,7 @@ fn a_pad_steps_the_entitys_body_as_the_controller_steps_its_own() {
             jump_pressed: step == 30 || step == 150,
             jump_held: step < 60 || (150..170).contains(&step),
             dash_pressed: step == 200,
+            climb: 0.0,
         };
         world.get_mut::<Pad>(e).unwrap().0 = c;
         phases.run_step(&mut world);
@@ -204,4 +205,75 @@ fn a_creature_crosses_a_gap_on_the_controller_driven_by_its_intents() {
         "on B: {at:?}"
     );
     assert_eq!(jumps, 1, "one jump over the gap");
+}
+
+/// A test takeover move: holds the body still, no gravity, until jump is pressed.
+#[derive(Clone, Debug)]
+struct Hold;
+
+impl engine_platformer::Move for Hold {
+    fn boxed(&self) -> Box<dyn engine_platformer::Move> {
+        Box::new(self.clone())
+    }
+
+    fn step(
+        &mut self,
+        motion: &mut engine_platformer::Motion,
+        _actor: &mut Actor,
+        c: &Controls,
+        _t: &Tuning,
+        _solids: &Solids,
+        _dt: f64,
+    ) -> engine_platformer::MoveStep {
+        motion.vel = (0.0, 0.0);
+        engine_platformer::MoveStep {
+            events: Vec::new(),
+            done: c.jump_pressed,
+        }
+    }
+}
+
+#[test]
+fn a_takeover_move_steps_the_body_through_the_glue() {
+    let mut world = base_world();
+    let mut phases = Phases::new();
+    phases.add(Phase::Physics, step_controllers);
+    phases.build(&mut world).expect("build");
+    let e = controlled(&mut world, 1, 100);
+    // Lifted 300 off the floor, in an updraft zone that holds it there.
+    world.get_mut::<Body>(e).unwrap().0.pos.y = 580;
+    let zone = engine_platformer::MoveZone {
+        name: "updraft".into(),
+        shape: engine_physics::TriggerShape::Box(Aabb::new(
+            IVec2::new(0, 500),
+            IVec2::new(300, 300),
+        )),
+        needs_climb: false,
+        start: |_| Box::new(Hold),
+    };
+    world.insert(e, Takeovers(engine_platformer::Moves::new(vec![zone])));
+    for _ in 0..30 {
+        phases.run_step(&mut world);
+    }
+    assert_eq!(
+        world.get::<Body>(e).unwrap().0.pos.y,
+        580,
+        "held, not fallen"
+    );
+    assert_eq!(
+        world.get::<Takeovers>(e).unwrap().0.active(),
+        Some("updraft")
+    );
+    world.get_mut::<Pad>(e).unwrap().0.jump_pressed = true;
+    phases.run_step(&mut world);
+    world.get_mut::<Pad>(e).unwrap().0.jump_pressed = false;
+    for _ in 0..60 {
+        phases.run_step(&mut world);
+    }
+    assert!(world.get::<Takeovers>(e).unwrap().0.active().is_none());
+    assert_eq!(
+        feet(world.get::<Body>(e).unwrap()).1,
+        1000.0,
+        "released, it fell to the floor"
+    );
 }

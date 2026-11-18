@@ -17,6 +17,9 @@ use engine_core::math::sqrt;
 use engine_core::vec::IVec2;
 use engine_physics::{Actor, Solids};
 
+mod moves;
+pub use moves::{Move, MoveStep, MoveZone, Moves};
+
 /// The movement's numbers: a game's tuning file, every key required.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
@@ -150,13 +153,15 @@ impl Powers {
     };
 }
 
-/// One step's controls: the stick (−1 left to 1 right), and the jump and dash buttons.
+/// One step's controls: the stick (−1 left to 1 right; `climb`, −1 up to 1 down, is read only by
+/// takeover moves such as a ladder), and the jump and dash buttons.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
     pub run: f64,
     pub jump_pressed: bool,
     pub jump_held: bool,
     pub dash_pressed: bool,
+    pub climb: f64,
 }
 
 /// What happened in a step, for sound, poses and spectacle.

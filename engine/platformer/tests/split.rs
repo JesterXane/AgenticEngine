@@ -37,6 +37,7 @@ fn controls(step: usize) -> Controls {
         jump_pressed: [10, 70, 100, 130, 160].contains(&step),
         jump_held: step % 50 < 30,
         dash_pressed: step == 220,
+        climb: 0.0,
     }
 }
 

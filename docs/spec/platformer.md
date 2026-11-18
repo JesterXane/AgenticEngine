@@ -44,9 +44,36 @@ Tests: `tests/movement.rs` (5) and `tests/tuning.rs` (3) were run natively and o
 
 Tests: `tests/split.rs` (1), run natively on 2026-11-18. Over 300 scripted steps with every power, a separate `Motion` and actor give the same events, actor and state as `Body`, step for step. lanternfold's `tests/parity.rs` passes with its goldens unchanged.
 
+## Step 3: hooks for future moves
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track C step 3, hooks for future moves"):
+- **`Move`** is a trait a game implements for a swim, a ladder or a grapple swing. While one is active it steps the body instead of the built-in moves. Its `step` gets the motion, the actor, the controls, the tuning and the solids, and returns `MoveStep { events, done }`.
+- **`MoveZone { name, shape, needs_climb, start }`** is a zone in the room (water, a ladder): a trigger shape named in the map, with a function that makes its move.
+- **`Moves`** is a body's zones plus the active move:
+    - `Moves::step` starts a zone's move when the body enters the zone (with `climb` pressed if `needs_climb`), and ends it when the body leaves or the move is done;
+    - `Moves::start(name, move)` starts a move by a call, such as a grapple, which ends only when it says so;
+    - `active()`, `began()` and `ended()` report it;
+    - with no move active, `Moves::step` is `Motion::step` exactly.
+- **`Controls` gains `climb`** (−1 up to 1 down), read only by takeover moves. lanternfold sets it to 0.
+
+**My own judgments, as built:**
+- **Re-entry waits:** a zone whose move ended while the body was still inside won't start again until the body has left it, so a swimmer that leaps out isn't caught at once.
+- **Begin and end are reported by `Moves`,** not as new `Event` variants, which would break a game's exhaustive match.
+- **`Move` needs `boxed()`** (so `Moves` can be cloned), plus `Send` and `Sync`, so moves can live in an ECS component.
+- **Zones are checked in their list order.**
+
+In the glue, `Takeovers(Moves)` is an optional component, and `step_controllers` steps through it when present.
+
+Tests: `tests/moves.rs` (5), plus the glue's `tests/controllers.rs` (4, one new), run natively and on WebAssembly in Node on 2026-11-18, all passing. They cover:
+- no change with no move active;
+- a zone's move starting on entry and ending on leaving;
+- a ladder needing up or down, and a move ending itself;
+- a move started by a call;
+- re-entry waiting until the body leaves;
+- a takeover through the glue holding a body against gravity until released.
+
 ## Still to build (track C's steps)
 
-- **C3:** hooks for grapple, swimming and ladders.
 - **C4:** the tuning file reloading in desktop dev builds.
 - **C5:** the arc preview in the debug view.
 - Then the demo.

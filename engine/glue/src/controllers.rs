@@ -11,7 +11,7 @@ use engine_behavior::path::{Intent, MoveProfile};
 use engine_ecs::Component;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
-use engine_platformer::{Controls, Event, Motion, Powers, Tuning};
+use engine_platformer::{Controls, Event, Motion, Moves, Powers, Tuning};
 
 use crate::bodies::{Body, Scenery};
 use crate::clock::FixedDt;
@@ -42,6 +42,13 @@ impl Controller {
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 #[component(opaque)]
 pub struct Pad(pub Controls);
+
+/// An entity's takeover moves (track C step 3): the room's water and ladder zones, and a game's
+/// calls (a grapple). While one is active, [`step_controllers`] steps it instead of the built-in
+/// moves; what began or ended is read from it. Not saved (it holds the game's moves).
+#[derive(Component, Clone, Debug)]
+#[component(opaque)]
+pub struct Takeovers(pub Moves);
 
 /// Each [`Kind`]'s tuning, a row per kind. The game's, and not saved.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -78,7 +85,7 @@ pub fn pads_from_moves(mut pads: Query<(&PlatformMove, &mut Pad)>) {
                 run: d,
                 jump_pressed: true,
                 jump_held: true,
-                dash_pressed: false,
+                ..Controls::default()
             },
             Intent::Air(d) => Controls {
                 run: d,
@@ -90,25 +97,33 @@ pub fn pads_from_moves(mut pads: Query<(&PlatformMove, &mut Pad)>) {
     });
 }
 
-/// For `Phase::Physics`: each controller steps its entity's [`Body`] from its [`Pad`], with its
+/// For `Phase::Physics`: each controller steps its entity's [`Body`] from its [`Pad`] (through its
+/// [`Takeovers`] if it has them), with its
 /// kind's tuning and the [`Scenery`], by the fixed step. A controlled body moves only here, so it
 /// takes no `Velocity` for `move_bodies`. [`ControllerEvents`] is rewritten, in key order.
+#[allow(clippy::type_complexity)]
 pub fn step_controllers(
     (dt, scenery, kinds): (Res<FixedDt>, Res<Scenery>, Res<ControllerKinds>),
     mut events: ResMut<ControllerEvents>,
-    mut controlled: Query<(&Key, &Kind, &mut Body, &mut Controller, &Pad)>,
+    mut controlled: Query<(
+        &Key,
+        &Kind,
+        &mut Body,
+        &mut Controller,
+        &Pad,
+        Option<&mut Takeovers>,
+    )>,
 ) {
     let mut all = Vec::new();
-    controlled.for_each(|(&key, &kind, body, controller, pad)| {
-        let powers = controller.powers;
-        let happened = controller.motion.step(
-            &mut body.0,
-            &pad.0,
-            powers,
-            kinds.get(kind),
-            &scenery.0,
-            dt.0,
-        );
+    controlled.for_each(|(&key, &kind, body, controller, pad, takeovers)| {
+        let (powers, t) = (controller.powers, kinds.get(kind));
+        let motion = &mut controller.motion;
+        let happened = match takeovers {
+            Some(moves) => moves
+                .0
+                .step(motion, &mut body.0, &pad.0, powers, t, &scenery.0, dt.0),
+            None => motion.step(&mut body.0, &pad.0, powers, t, &scenery.0, dt.0),
+        };
         all.extend(happened.into_iter().map(|ev| (key, ev)));
     });
     // Stable: each entity's events keep their order.

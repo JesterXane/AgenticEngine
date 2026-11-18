@@ -51,8 +51,8 @@ pub use combat::{
     resolve_hits, step_areas, step_health,
 };
 pub use controllers::{
-    Controller, ControllerEvents, ControllerKinds, Pad, pads_from_moves, profile_promises,
-    step_controllers,
+    Controller, ControllerEvents, ControllerKinds, Pad, Takeovers, pads_from_moves,
+    profile_promises, step_controllers,
 };
 #[cfg(feature = "debug-view")]
 pub use debug::{debug_shapes, trigger_shapes};
