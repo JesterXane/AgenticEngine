@@ -483,6 +483,10 @@ pub const KEY_DISTANCE: f64 = 0.12;
 const HUE_CHROMA: f64 = 0.04;
 const HUE_WIDTH: f64 = 35.0;
 
+/// A pixel at least this light in OKLab, with no more colour than [`HUE_CHROMA`], joined to the
+/// backdrop, is a halo left round the thing, trimmed with it (Nov 18, "Workbench halo"; mine).
+const HALO_LIGHTNESS: f64 = 0.65;
+
 /// The backdrop's colour: the mean of the keep's four 8-pixel corners.
 fn backdrop(master: &Image) -> Oklab {
     let (width, height) = master.size();
@@ -569,7 +573,10 @@ fn sprite_keyed(
         let lab = oklab(rgb_at(x, y));
         let apart = (hue(lab) - hue(magenta)).abs();
         let apart = apart.min(std::f64::consts::TAU - apart);
-        trim && chroma(lab) > HUE_CHROMA && apart < HUE_WIDTH.to_radians()
+        let magenta_shade = chroma(lab) > HUE_CHROMA && apart < HUE_WIDTH.to_radians();
+        // A pale, nearly colourless halo left round the thing (Nov 18, "Workbench halo").
+        let pale_halo = f64::from(lab.l) >= HALO_LIGHTNESS && chroma(lab) <= HUE_CHROMA;
+        trim && (magenta_shade || pale_halo)
     };
     // Shades of the backdrop's hue are keyed out only where they join the backdrop, so a tint in
     // the thing's own colours, inside it, stays.

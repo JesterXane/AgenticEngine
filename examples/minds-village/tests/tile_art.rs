@@ -449,34 +449,36 @@ fn on_backdrop(side: u32, paint: impl Fn(u32, u32) -> Option<[u8; 3]>) -> Image 
     Image::new((side, side), rgba).unwrap()
 }
 
-/// A frame round a thing left from its picture's backdrop, the magenta backdrop's own shadow or
-/// mortar lines in a darker or paler magenta, is keyed out with it where it joins the backdrop
-/// (Nov 18, "Trim the frame in code"): a shade of magenta, the colour the recipes ask for, counts as
-/// backdrop, so the thing itself fills the footprint.
-/// White or grey parts of the thing, of no hue, stay, even where they meet the backdrop.
+/// A frame round a thing left from its picture's backdrop is keyed out with it where it joins
+/// the backdrop (Nov 18, "Trim the frame in code"): the magenta backdrop's own shadow or mortar,
+/// a shade of magenta, and a pale, nearly colourless halo (Nov 18, "Workbench halo"), so the
+/// thing itself fills the footprint. White inside the thing, not joined to the backdrop, stays.
+/// Only the kinds that gain by it are trimmed ("Only where it helps").
 #[test]
-fn a_frame_in_the_backdrops_hue_is_trimmed() {
+fn a_frame_and_halo_from_the_backdrop_are_trimmed() {
     use minds_village::tile_art::{furniture_sprite, thing_sprite_trimmed};
     let palette = palette();
     let brown = [0x80, 0x4a, 0x24];
     let linen = [0xf0, 0xec, 0xe4];
+    let halo = [0xc8, 0xc4, 0xc0];
     let shadow = [0x70, 0x20, 0x70];
-    // A brown square 64..192 with white linen along its left side out to the backdrop, inside a
-    // frame 32..224 of a dark magenta.
+    // A brown square 64..192 with a white square 112..144 in its middle, a pale halo 40..216 round it
+    // and a dark magenta frame 24..232 round that.
     let master = on_backdrop(256, |x, y| {
         let inside = |a: u32, b: u32| (a..b).contains(&x) && (a..b).contains(&y);
-        if inside(64, 192) && x < 96 {
+        if inside(112, 144) {
             Some(linen)
         } else if inside(64, 192) {
             Some(brown)
-        } else if inside(32, 224) {
+        } else if inside(40, 216) {
+            Some(halo)
+        } else if inside(24, 232) {
             Some(shadow)
         } else {
             None
         }
     });
     let sprite = thing_sprite_trimmed(&master, &palette, (1, 1)).unwrap();
-    // Only the kinds that gain by it are trimmed (Nov 18, "Only where it helps").
     assert_eq!(
         furniture_sprite("table", &master, &palette, (1, 1))
             .unwrap()
@@ -488,28 +490,27 @@ fn a_frame_in_the_backdrops_hue_is_trimmed() {
             .unwrap()
             .rgba(),
         sprite.rgba(),
-        "the anvil keeps its reds"
+        "the anvil is keyed as before"
     );
     let at = |x: u32, y: u32| {
         let i = ((y * TILE + x) * 4) as usize;
         sprite.rgba()[i..i + 4].to_vec()
     };
-    // The thing fills the footprint: brown just inside the outline at the right corners, linen
-    // at the left.
-    for (x, y, colour, what) in [
-        (TILE - 3, 2, brown, "brown"),
-        (TILE - 3, TILE - 3, brown, "brown"),
-        (2, 2, linen, "linen"),
-        (2, TILE - 3, linen, "linen"),
-    ] {
+    for (x, y) in [(2, 2), (TILE - 3, 2), (2, TILE - 3), (TILE - 3, TILE - 3)] {
         let p = at(x, y);
         assert_eq!(p[3], 255, "solid at {x}, {y}");
         assert_eq!(
             [p[0], p[1], p[2]],
-            palette.rgb(palette.nearest(colour)),
-            "{what}, not the frame, at {x}, {y}"
+            palette.rgb(palette.nearest(brown)),
+            "brown, not the frame or halo, at {x}, {y}"
         );
     }
+    let p = at(TILE / 2, TILE / 2);
+    assert_eq!(
+        [p[0], p[1], p[2]],
+        palette.rgb(palette.nearest(linen)),
+        "the white stays"
+    );
 }
 
 /// A thing's sprite: its keep with the backdrop (the colour of its corners) keyed out, the
