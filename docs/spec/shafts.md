@@ -56,8 +56,8 @@ daylight's shafts read as soft glows under the skylights; the look waits on the 
 `tests/shafts.rs` (written, not run, by the owner's rule): the checks, the disc, the blur carrying
 the source outward and fading, every direction alike when nothing's in the way, an occluder over
 half the disc darkening only the shafts it faces, a short reach, and the decay's weights.
-`tests/gpu.rs` (written, not run): `a_shaft_lights_the_open_side_and_what_stands_in_front_casts_a_gap`
+`tests/gpu.rs` (passing on WARP and lavapipe since Nov 18): `a_shaft_lights_the_open_side_and_what_stands_in_front_casts_a_gap`
 (8-bit and HDR: the open side brighter with the shaft; behind a bar on a layer in front over half the
 source disc, under a quarter of the open side's gain;
-barely, a wall on a layer behind cutting nothing). The glassworks' `tests/level.rs`:
+a wall on a layer behind cutting nothing). The glassworks' `tests/level.rs`:
 `daylight_and_the_furnace_cast_shafts_from_the_air_in_front_of_the_walls`.
