@@ -3,7 +3,7 @@
 //! lanterns, its safe time after damage, stun, the push away, the impulse and the hit-stop a hit
 //! hands back, and a death reported once.
 
-use engine_combat::{HitEffect, TargetSpec, Vitals};
+use engine_combat::{HitEffect, Responses, TargetSpec, Vitals};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -148,4 +148,101 @@ fn health_stops_at_zero_and_a_death_is_reported_once() {
         w.take(&big, 0.0, 0.0).is_none(),
         "the dead take no more hits"
     );
+}
+
+// Track H step 4 (`DECISIONS.md`, 2026-11-18, "Track H step 4, creature responses").
+
+fn beetle(responses: Responses) -> Vitals {
+    Vitals::with_responses(
+        TargetSpec {
+            health: 4,
+            safe: 0.0,
+        },
+        responses,
+    )
+}
+
+fn flare() -> HitEffect {
+    HitEffect {
+        stun: 1.5,
+        push: (720.0, 6.0),
+        ..HitEffect::default()
+    }
+}
+
+fn sword() -> HitEffect {
+    HitEffect {
+        damage: 2,
+        stun: 0.5,
+        ..HitEffect::default()
+    }
+}
+
+#[test]
+fn a_creature_immune_to_a_hit_ignores_it() {
+    let mut b = beetle(Responses {
+        immune_to: vec!["sword".into()],
+        ..Responses::default()
+    });
+    assert!(b.take_hit("sword", &sword(), 0.0, 10.0).is_none());
+    assert_eq!(b.health(), 4);
+    assert!(b.take_hit("flare", &flare(), 0.0, 10.0).is_some());
+}
+
+#[test]
+fn only_the_named_hits_stun_a_creature_stunned_by_them() {
+    let mut b = beetle(Responses {
+        stunned_by: Some(vec!["flare".into()]),
+        ..Responses::default()
+    });
+    let out = b.take_hit("sword", &sword(), 0.0, 10.0).unwrap();
+    assert_eq!(out.damage, 2, "the sword still cuts");
+    assert!(!b.stunned(), "but doesn't stun");
+    b.take_hit("flare", &flare(), 0.0, 10.0).unwrap();
+    assert!(b.stunned());
+    let mut never = beetle(Responses {
+        stunned_by: Some(Vec::new()),
+        ..Responses::default()
+    });
+    never.take_hit("flare", &flare(), 0.0, 10.0).unwrap();
+    assert!(!never.stunned(), "an empty list: nothing stuns it");
+    assert_eq!(never.step(DT), 0.0, "and nothing pushes it");
+}
+
+#[test]
+fn a_creature_only_hurt_while_stunned_takes_damage_only_once_stunned() {
+    let mut b = beetle(Responses {
+        only_hurt_while_stunned: true,
+        ..Responses::default()
+    });
+    let out = b.take_hit("sword", &sword(), 0.0, 10.0).unwrap();
+    assert_eq!(
+        out.damage, 0,
+        "not stunned when it landed; its own stun doesn't count"
+    );
+    assert!(b.stunned());
+    let out = b.take_hit("sword", &sword(), 0.0, 10.0).unwrap();
+    assert_eq!((out.damage, b.health()), (2, 2), "stunned now");
+}
+
+#[test]
+fn a_creature_harmless_while_stunned_says_so_only_while_stunned() {
+    let mut b = beetle(Responses {
+        harmless_while_stunned: true,
+        ..Responses::default()
+    });
+    assert!(!b.harmless());
+    b.take_hit("flare", &flare(), 0.0, 10.0).unwrap();
+    assert!(b.harmless());
+    assert!(!beetle(Responses::default()).harmless());
+}
+
+#[test]
+fn an_unnamed_take_is_a_hit_with_no_name() {
+    let mut b = beetle(Responses {
+        stunned_by: Some(vec!["flare".into()]),
+        ..Responses::default()
+    });
+    b.take(&flare(), 0.0, 10.0).unwrap();
+    assert!(!b.stunned(), "no name is not in the list");
 }

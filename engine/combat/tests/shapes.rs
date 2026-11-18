@@ -5,7 +5,7 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use engine_combat::{CombatShapes, HitEffect, Layers, Posed, Role, TargetSpec, meets};
+use engine_combat::{CombatShapes, HitEffect, Layers, Posed, Responses, Role, TargetSpec, meets};
 use engine_core::transform::{Affine, Transform};
 use engine_core::vec::IVec2;
 use engine_physics::{Aabb, TriggerShape};
@@ -326,4 +326,34 @@ hit = [{ name = "tip", mask = ["wanderer"], circle = [0, 0, 1], stun = 0.5 }]
     );
     let neg = CombatShapes::read("[defaults]\ndamage = -1\n", &layers());
     assert!(neg.unwrap_err().contains("damage"));
+}
+
+#[test]
+fn a_figures_responses_are_read_from_its_file() {
+    // `DECISIONS.md`, 2026-11-18, "Track H step 4, creature responses".
+    let text = "[responses]\nonly_hurt_while_stunned = false\nharmless_while_stunned = true\nstunned_by = [\"flare\"]\nimmune_to = [\"sword\"]\n";
+    let shapes = CombatShapes::read(text, &layers()).unwrap();
+    assert_eq!(
+        shapes.responses(),
+        &Responses {
+            only_hurt_while_stunned: false,
+            harmless_while_stunned: true,
+            stunned_by: Some(vec!["flare".into()]),
+            immune_to: vec!["sword".into()],
+        }
+    );
+    let plain = CombatShapes::read("", &layers()).unwrap();
+    assert_eq!(
+        plain.responses(),
+        &Responses::default(),
+        "none: the defaults"
+    );
+    assert_eq!(Responses::default().stunned_by, None, "any stun applies");
+    let bad = |text: &str, word: &str| {
+        let e = CombatShapes::read(text, &layers()).unwrap_err();
+        assert!(e.contains(word), "{e}");
+    };
+    bad("[responses]\ndrawn_to_light = true\n", "drawn_to_light");
+    bad("[responses]\nharmless_while_stunned = 1\n", "true or false");
+    bad("[responses]\nimmune_to = \"sword\"\n", "immune_to");
 }

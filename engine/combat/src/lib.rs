@@ -21,5 +21,7 @@ mod shapes;
 mod vitals;
 
 pub use areas::Area;
-pub use shapes::{CombatShapes, Geometry, HitEffect, Layers, Posed, Role, TargetSpec, meets};
+pub use shapes::{
+    CombatShapes, Geometry, HitEffect, Layers, Posed, Responses, Role, TargetSpec, meets,
+};
 pub use vitals::{Outcome, Vitals};

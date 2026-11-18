@@ -109,6 +109,64 @@ pub struct TargetSpec {
     pub safe: f64,
 }
 
+/// How a creature answers hits (track H step 4; `DECISIONS.md`, 2026-11-18, "Track H step 4,
+/// creature responses"), from its file's `[responses]`: a fixed set of keys the kit enforces.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Responses {
+    /// Damage lands only while it's stunned (when the hit arrives; a hit's own stun doesn't count).
+    pub only_hurt_while_stunned: bool,
+    /// Its own hits and areas don't land while it's stunned.
+    pub harmless_while_stunned: bool,
+    /// Only these hits' and areas' stun (and push) apply; none: any's; empty: none's.
+    pub stunned_by: Option<Vec<String>>,
+    /// Hits and areas it ignores entirely, by name.
+    pub immune_to: Vec<String>,
+}
+
+/// The `[responses]` table.
+fn responses(entry: &Entry) -> Read<Responses> {
+    let Item::Table(t) = &entry.item else {
+        return Err(at(entry, "responses must be a table"));
+    };
+    only(
+        t,
+        &[
+            "only_hurt_while_stunned",
+            "harmless_while_stunned",
+            "stunned_by",
+            "immune_to",
+        ],
+    )?;
+    let flag = |key: &str| -> Read<bool> {
+        match t.get(key) {
+            None => Ok(false),
+            Some(e) => match e.item {
+                Item::Bool(b) => Ok(b),
+                _ => Err(at(e, format!("{key} must be true or false"))),
+            },
+        }
+    };
+    let names = |key: &str| -> Read<Option<Vec<String>>> {
+        t.get(key)
+            .map(|e| {
+                let Item::Array(a) = &e.item else {
+                    return Err(at(e, format!("{key} must be an array of names")));
+                };
+                a.items
+                    .iter()
+                    .map(|n| string(n, key).map(str::to_string))
+                    .collect::<Read<Vec<String>>>()
+            })
+            .transpose()
+    };
+    Ok(Responses {
+        only_hurt_while_stunned: flag("only_hurt_while_stunned")?,
+        harmless_while_stunned: flag("harmless_while_stunned")?,
+        stunned_by: names("stunned_by")?,
+        immune_to: names("immune_to")?.unwrap_or_default(),
+    })
+}
+
 /// A shape riding a bone, or the figure's root when it names none.
 #[derive(Clone, Debug, PartialEq)]
 struct BoneShape {
@@ -137,6 +195,7 @@ pub struct CombatShapes {
     bones: Vec<BoneShape>,
     frames: Vec<FrameShape>,
     target: Option<TargetSpec>,
+    responses: Responses,
 }
 
 /// A shape posed in the world: its name, what it does and where it is, and a hit's effect.
@@ -554,7 +613,10 @@ impl CombatShapes {
     /// error names the line and what's wrong.
     pub fn read(text: &str, layers: &Layers) -> Result<CombatShapes, String> {
         let root = doc::parse(text).map_err(|e| e.to_string())?;
-        only(&root, &["hit", "hurt", "frame", "defaults", "target"])?;
+        only(
+            &root,
+            &["hit", "hurt", "frame", "defaults", "target", "responses"],
+        )?;
         let defaults = match root.get("defaults") {
             None => HitEffect::default(),
             Some(entry) => {
@@ -566,6 +628,11 @@ impl CombatShapes {
             }
         };
         let target = root.get("target").map(target).transpose()?;
+        let responses = root
+            .get("responses")
+            .map(responses)
+            .transpose()?
+            .unwrap_or_default();
         let mut bones = Vec::new();
         // In the file's order: hits and hurts interleaved as written.
         let mut both: Vec<(&Table, usize, bool)> = Vec::new();
@@ -584,7 +651,13 @@ impl CombatShapes {
             bones,
             frames,
             target,
+            responses,
         })
+    }
+
+    /// How the figure answers hits (its `[responses]` table); the defaults if it has none.
+    pub fn responses(&self) -> &Responses {
+        &self.responses
     }
 
     /// The figure as a target (its `[target]` table); none if it has none.

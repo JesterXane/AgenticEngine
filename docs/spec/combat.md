@@ -97,3 +97,26 @@ negative damage refused).
 Tests: `tests/areas.rs` (growing to its reach and done; no time, full at once; reached by the
 edge at the nearest point, on a layer in its mask, beyond its reach not, a hit shape not; its name,
 point and effect).
+
+## Creature responses (step 4, `shapes` and `vitals`)
+
+`DECISIONS.md`, 2026-11-18, "Track H step 4, creature responses". "Drawn to light" is not here: it
+comes later, with behaviour, reading track O's light query.
+
+- **`Responses`**, from the file's `[responses]` (`CombatShapes::responses()`; the defaults
+  without one; unknown keys and wrong types refused): `only_hurt_while_stunned` and
+  `harmless_while_stunned` (true or false, false by default), `stunned_by` (names; none given:
+  any stun applies; an empty list: none does) and `immune_to` (names).
+- **`Vitals::with_responses(spec, responses)`** enforces them; `Vitals::new` answers plainly.
+  `take_hit(name, effect, from, at)` gives a hit or area its name: one in `immune_to` is ignored;
+  damage lands only while stunned for a creature only hurt while stunned; stun and push apply only
+  when `stunned_by` allows the name. `take` is `take_hit` with no name. `harmless()`: stunned and
+  harmless while stunned, so its own hits and areas don't land (the glue enforces it).
+- **The builder's own (not asked):** "while stunned" for damage means stunned when the hit
+  arrives, so a hit's own stun doesn't count for its own damage; an absent `stunned_by` and an
+  empty one differ (any; none); an unnamed hit is in no list.
+
+Tests: `tests/vitals.rs` (immune by name; only the named hits stunning, and an empty list stunning
+none; hurt only once stunned, its own stun not counting; harmless only while stunned; an unnamed
+hit in no list) and `tests/shapes.rs` (the table read; the defaults without one; an unknown key, a
+non-boolean flag and a name list that isn't an array refused).
