@@ -4917,8 +4917,11 @@ fn a_glint_shines_as_the_light_where_it_stands() {
 }
 
 /// The shaft scene (`docs/spec/shafts.md`), 96 × 64 with world units as pixels from the middle:
-/// a dim grey wall over everything on layer −1 (behind the shaft), a black bar from (−18, −12) to
-/// (−6, 0) on layer 1 (in front), and, if `shaft`, a shaft at (0, −20) on layer 0.
+/// a dim grey wall over everything on layer −1 (behind the shaft), a black bar from (−18, −30) to
+/// (0, −6) on layer 1 (in front) over the left half of the shaft's source disc (radius 6 at (0,
+/// −20)), and, if `shaft`, the shaft on layer 0. The method cuts only what covers the source disc
+/// (`docs/spec/shafts.md`, "Each shaft"); the bar first sat off the disc and cut nothing, a scene
+/// that came in untested (`DECISIONS.md`, 2026-11-18, "The failing native goldens").
 fn draw_shaft(r: Rasterizer, hdr: bool, shaft: bool) -> Vec<u8> {
     use engine_render::atlas::AtlasBuilder;
     use engine_render::image::Image;
@@ -4953,8 +4956,8 @@ fn draw_shaft(r: Rasterizer, hdr: bool, shaft: bool) -> Vec<u8> {
     };
     let wall = block(96.0, 64.0, Color::linear(0.05, 0.05, 0.05, 1.0));
     scene.add(Pass::World, None, -1, wall, Transform::at(-48.0, -32.0));
-    let bar = block(12.0, 12.0, Color::linear(0.0, 0.0, 0.0, 1.0));
-    scene.add(Pass::World, None, 1, bar, Transform::at(-18.0, -12.0));
+    let bar = block(18.0, 24.0, Color::linear(0.0, 0.0, 0.0, 1.0));
+    scene.add(Pass::World, None, 1, bar, Transform::at(-18.0, -30.0));
     if shaft {
         let s = Shaft {
             strength: 2.0,
@@ -4994,10 +4997,14 @@ fn a_shaft_lights_the_open_side_and_what_stands_in_front_casts_a_gap() {
                 at(&lit, 24, 12) >= at(&plain, 24, 12) + 20,
                 "{case}: the open side"
             );
-            // Down and left, through the bar in front: hardly any.
+            // Down and left, its light from the disc's half the bar in front covers: under a
+            // quarter of what the open side gains, the CPU reference test's bar (`DECISIONS.md`,
+            // 2026-11-18, "The light-shaft GPU test's gap check").
+            let open = at(&lit, 24, 12) - at(&plain, 24, 12);
+            let behind = at(&lit, -24, 12) - at(&plain, -24, 12);
             assert!(
-                at(&lit, -24, 12) <= at(&plain, -24, 12) + 5,
-                "{case}: behind the bar"
+                4 * behind < open,
+                "{case}: behind the bar gains {behind}, the open side {open}"
             );
         }
     }
