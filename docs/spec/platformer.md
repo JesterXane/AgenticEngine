@@ -134,4 +134,4 @@ Tests: `tests/slide.rs` (1): with the stick released, the body stays on a 48° s
 
 ## Still to build (track C's steps)
 
-- Then the demo.
+- Done: the demo, `examples/controller-demo`, linked in `ROADMAP.md`.
