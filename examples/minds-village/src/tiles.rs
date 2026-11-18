@@ -11,8 +11,8 @@ fn main() {}
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
     use minds_village::tile_art::{
-        FRAMES_MOVING, ground_sheet_at, ground_sheet_from, newest_keep, palette_for, roof_sheet,
-        thing_sprite, variant_corners,
+        FRAMES_MOVING, furniture_sprite, ground_sheet_at, ground_sheet_from, newest_keep,
+        palette_for, roof_sheet, variant_corners,
     };
     use std::path::Path;
 
@@ -125,7 +125,7 @@ fn main() -> std::process::ExitCode {
             .ok_or_else(|| format!("no keep for {kind}"))?;
             let keep = props.join(keep);
             let master = Image::decode_png(&std::fs::read(&keep).map_err(|e| e.to_string())?)?;
-            let sprite = thing_sprite(&master, &palette, size)?;
+            let sprite = furniture_sprite(&kind, &master, &palette, size)?;
             let to = things.join(format!("{kind}-{}x{}.png", size.0, size.1));
             std::fs::write(&to, sprite.encode_png()?).map_err(|e| e.to_string())?;
             println!("{}", to.display());

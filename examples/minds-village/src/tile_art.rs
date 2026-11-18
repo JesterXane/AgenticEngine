@@ -477,6 +477,12 @@ pub fn newest_keep<'a>(names: impl Iterator<Item = &'a str>, kind: &str) -> Opti
 /// (decided Nov 17, "Plain backdrop, keyed out"; the distance mine).
 pub const KEY_DISTANCE: f64 = 0.12;
 
+/// A pixel at least this colourful (OKLab chroma), within this many degrees of magenta's hue (the
+/// recipes ask for a #ff00ff backdrop), joined to the backdrop, is a shade of it, keyed out with it (Nov 18, "Trim the frame in code"; the numbers
+/// mine). Whites and greys have too little colour to count, so a thing's own stay.
+const HUE_CHROMA: f64 = 0.04;
+const HUE_WIDTH: f64 = 35.0;
+
 /// The backdrop's colour: the mean of the keep's four 8-pixel corners.
 fn backdrop(master: &Image) -> Oklab {
     let (width, height) = master.size();
@@ -508,13 +514,90 @@ fn backdrop(master: &Image) -> Oklab {
 /// clear where most of it is backdrop, and a 1-pixel outline two shades darker where the thing
 /// meets the clear or the sprite's edge. An error if the keep is all backdrop.
 pub fn thing_sprite(master: &Image, palette: &Palette, cells: (u32, u32)) -> Result<Image, String> {
+    sprite_keyed(master, palette, cells, false)
+}
+
+/// A thing's sprite as [`thing_sprite`] makes it, with the frame its picture's backdrop left trimmed:
+/// shades of magenta joined to the backdrop are keyed out too (Nov 18, "Trim the frame in code").
+pub fn thing_sprite_trimmed(
+    master: &Image,
+    palette: &Palette,
+    cells: (u32, u32),
+) -> Result<Image, String> {
+    sprite_keyed(master, palette, cells, true)
+}
+
+/// The kinds whose sprites are trimmed (Nov 18, "Only where it helps"): the ones whose keeps left a
+/// frame, and whose own colours keep clear of magenta. The anvil, bellows and hearths are not: their
+/// dark reds would go with the frame. Kept here, since a recipe takes no key for it.
+pub const TRIMMED_KINDS: [&str; 4] = ["table", "seat", "workbench", "tub"];
+
+/// A piece of furniture's sprite: trimmed for the [`TRIMMED_KINDS`], keyed as before otherwise.
+pub fn furniture_sprite(
+    kind: &str,
+    master: &Image,
+    palette: &Palette,
+    cells: (u32, u32),
+) -> Result<Image, String> {
+    sprite_keyed(master, palette, cells, TRIMMED_KINDS.contains(&kind))
+}
+
+fn sprite_keyed(
+    master: &Image,
+    palette: &Palette,
+    cells: (u32, u32),
+    trim: bool,
+) -> Result<Image, String> {
     let (width, height) = master.size();
     let rgba = master.rgba();
     let back = backdrop(master);
-    let colour_at = |x: u32, y: u32| -> Option<[u8; 3]> {
+    let rgb_at = |x: u32, y: u32| {
         let at = ((y * width + x) * 4) as usize;
-        let rgb = [rgba[at], rgba[at + 1], rgba[at + 2]];
-        (delta_e_ok(oklab(rgb), back) > KEY_DISTANCE).then_some(rgb)
+        [rgba[at], rgba[at + 1], rgba[at + 2]]
+    };
+    // What is the thing: not the backdrop, nor a shade of magenta joined to it, the backdrop's own
+    // shadow or mortar lines left as a frame (Nov 18, "Trim the frame in code").
+    let hue = |lab: Oklab| f64::from(lab.b).atan2(f64::from(lab.a));
+    // The recipes' backdrop, #ff00ff.
+    let magenta = oklab([0xff, 0x00, 0xff]);
+    let chroma = |lab: Oklab| f64::from(lab.a).hypot(f64::from(lab.b));
+    let keyed: Vec<bool> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| delta_e_ok(oklab(rgb_at(x, y)), back) <= KEY_DISTANCE)
+        .collect();
+    let tinted = |x: u32, y: u32| {
+        let lab = oklab(rgb_at(x, y));
+        let apart = (hue(lab) - hue(magenta)).abs();
+        let apart = apart.min(std::f64::consts::TAU - apart);
+        trim && chroma(lab) > HUE_CHROMA && apart < HUE_WIDTH.to_radians()
+    };
+    // Shades of the backdrop's hue are keyed out only where they join the backdrop, so a tint in
+    // the thing's own colours, inside it, stays.
+    let mut thing: Vec<bool> = keyed.iter().map(|&k| !k).collect();
+    let mut reached: Vec<(u32, u32)> = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            if keyed[(y * width + x) as usize] {
+                reached.push((x, y));
+            }
+        }
+    }
+    while let Some((x, y)) = reached.pop() {
+        for (dx, dy) in [(-1_i64, 0_i64), (1, 0), (0, -1), (0, 1)] {
+            let (nx, ny) = (i64::from(x) + dx, i64::from(y) + dy);
+            if nx < 0 || ny < 0 || nx >= i64::from(width) || ny >= i64::from(height) {
+                continue;
+            }
+            let (nx, ny) = (nx as u32, ny as u32);
+            let at = (ny * width + nx) as usize;
+            if thing[at] && tinted(nx, ny) {
+                thing[at] = false;
+                reached.push((nx, ny));
+            }
+        }
+    }
+    let colour_at = |x: u32, y: u32| -> Option<[u8; 3]> {
+        thing[(y * width + x) as usize].then(|| rgb_at(x, y))
     };
     // The thing's bounding box.
     let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);

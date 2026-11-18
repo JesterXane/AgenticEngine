@@ -449,6 +449,69 @@ fn on_backdrop(side: u32, paint: impl Fn(u32, u32) -> Option<[u8; 3]>) -> Image 
     Image::new((side, side), rgba).unwrap()
 }
 
+/// A frame round a thing left from its picture's backdrop, the magenta backdrop's own shadow or
+/// mortar lines in a darker or paler magenta, is keyed out with it where it joins the backdrop
+/// (Nov 18, "Trim the frame in code"): a shade of magenta, the colour the recipes ask for, counts as
+/// backdrop, so the thing itself fills the footprint.
+/// White or grey parts of the thing, of no hue, stay, even where they meet the backdrop.
+#[test]
+fn a_frame_in_the_backdrops_hue_is_trimmed() {
+    use minds_village::tile_art::{furniture_sprite, thing_sprite_trimmed};
+    let palette = palette();
+    let brown = [0x80, 0x4a, 0x24];
+    let linen = [0xf0, 0xec, 0xe4];
+    let shadow = [0x70, 0x20, 0x70];
+    // A brown square 64..192 with white linen along its left side out to the backdrop, inside a
+    // frame 32..224 of a dark magenta.
+    let master = on_backdrop(256, |x, y| {
+        let inside = |a: u32, b: u32| (a..b).contains(&x) && (a..b).contains(&y);
+        if inside(64, 192) && x < 96 {
+            Some(linen)
+        } else if inside(64, 192) {
+            Some(brown)
+        } else if inside(32, 224) {
+            Some(shadow)
+        } else {
+            None
+        }
+    });
+    let sprite = thing_sprite_trimmed(&master, &palette, (1, 1)).unwrap();
+    // Only the kinds that gain by it are trimmed (Nov 18, "Only where it helps").
+    assert_eq!(
+        furniture_sprite("table", &master, &palette, (1, 1))
+            .unwrap()
+            .rgba(),
+        sprite.rgba()
+    );
+    assert_ne!(
+        furniture_sprite("anvil", &master, &palette, (1, 1))
+            .unwrap()
+            .rgba(),
+        sprite.rgba(),
+        "the anvil keeps its reds"
+    );
+    let at = |x: u32, y: u32| {
+        let i = ((y * TILE + x) * 4) as usize;
+        sprite.rgba()[i..i + 4].to_vec()
+    };
+    // The thing fills the footprint: brown just inside the outline at the right corners, linen
+    // at the left.
+    for (x, y, colour, what) in [
+        (TILE - 3, 2, brown, "brown"),
+        (TILE - 3, TILE - 3, brown, "brown"),
+        (2, 2, linen, "linen"),
+        (2, TILE - 3, linen, "linen"),
+    ] {
+        let p = at(x, y);
+        assert_eq!(p[3], 255, "solid at {x}, {y}");
+        assert_eq!(
+            [p[0], p[1], p[2]],
+            palette.rgb(palette.nearest(colour)),
+            "{what}, not the frame, at {x}, {y}"
+        );
+    }
+}
+
 /// A thing's sprite: its keep with the backdrop (the colour of its corners) keyed out, the
 /// thing's bounding box scaled to its footprint, each pixel the palette colour most of its
 /// square is, or clear where most is backdrop, and a 1-pixel outline two shades darker where
@@ -532,7 +595,7 @@ fn a_kinds_keep_is_its_highest_numbered() {
 /// byte for byte: `assets/things/<kind>-<cols>x<rows>.png`.
 #[test]
 fn the_committed_furniture_sprites_are_made_from_the_keeps() {
-    use minds_village::tile_art::{newest_keep, palette_for, thing_sprite};
+    use minds_village::tile_art::{furniture_sprite, newest_keep, palette_for};
     let root = env!("CARGO_MANIFEST_DIR");
     let palette = palette_for(include_str!("../art/bible.toml"), "thing").unwrap();
     let mut checked = 0;
@@ -550,7 +613,8 @@ fn the_committed_furniture_sprites_are_made_from_the_keeps() {
         let master =
             Image::decode_png(&std::fs::read(format!("{root}/art/masters/prop/{keep}")).unwrap())
                 .unwrap();
-        let made = thing_sprite(
+        let made = furniture_sprite(
+            kind,
             &master,
             &palette,
             (cols.parse().unwrap(), rows.parse().unwrap()),
