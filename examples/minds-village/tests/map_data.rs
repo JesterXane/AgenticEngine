@@ -17,7 +17,7 @@ fn map_loaded() -> Loaded {
     Loaded::parse(&map_documents()).unwrap_or_else(|errors| panic!("{errors:#?}"))
 }
 
-/// Warmth is a need that falls only out of doors, half in five game minutes; privacy a mood a
+/// Warmth is a need that falls only out of doors, half in forty game minutes; privacy a mood a
 /// crowd of five or more raises.
 #[test]
 fn warmth_and_privacy_are_in_the_map_villages_feelings() {
@@ -28,7 +28,8 @@ fn warmth_and_privacy_are_in_the_map_villages_feelings() {
         .find(|drive| drive.name == "warmth")
         .expect("warmth");
     assert!(warmth.outdoors);
-    assert!((warmth.rate_per_second - std::f64::consts::LN_2 / 300.0).abs() < 1.0e-12);
+    // Eight times slower than first set, with every need (routines build 2, Nov 18).
+    assert!((warmth.rate_per_second - std::f64::consts::LN_2 / 2400.0).abs() < 1.0e-12);
     let private = feelings
         .moods()
         .iter()

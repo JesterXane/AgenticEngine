@@ -128,8 +128,9 @@ fn maps() -> Vec<(&'static str, Map)> {
 /// The showcase village's documents, with warmth added to its drives.
 fn village_with_warmth() -> Built {
     let feelings = include_str!("../../../examples/minds-village/data/feelings.json").replace(
-        r#"{ "name": "company", "half_life_seconds": 150 }"#,
-        r#"{ "name": "company", "half_life_seconds": 150 },
+        // The village's company line, its half-life 8 times Phase 0's since routines build 2.
+        r#"{ "name": "company", "half_life_seconds": 1200 }"#,
+        r#"{ "name": "company", "half_life_seconds": 1200 },
     { "name": "warmth", "half_life_seconds": 300, "outdoors": true }"#,
     );
     // Every class starts warm.

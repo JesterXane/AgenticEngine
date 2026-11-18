@@ -2834,6 +2834,16 @@ The band width, the dither, the seed mixing, the bands' margins and the keep rul
 
 Known limits: the shingles' mirrored repeat and dark arches; Simon's grey hat near the planks' tone; the sound ring over the inn's roof edge; the plain bar of a shut door; the inn's pale wall reading as sand; houses' floors still a plain colour; the plan view unchanged but for its bands and column.
 
+## Routines, build 2: slower needs (the village's data)
+
+**Decided** Nov 15 (`DECISIONS.md`, "Take these to start") and Nov 18 ("routines build 2, slower needs: where they go, and warmth"; "the map's stills on the new pace"). A game-day stays 3,600 game seconds, and every need fades 8 times slower so a day holds about three meals: in `data/feelings.json` and `data/map/feelings.json` fed's half-life is 1,440 s, rested's 1,920, busy's 1,600 and company's 1,200; on the maps warmth's is 2,400. Eating takes 60 s, resting 120, working 450 at the fields and the forge, talking 30, and warming up at a hearth 60. Moods keep their half-lives; acts done to another (comfort, share food, quarrel, make up, mediate) and the doors keep their lengths (mine). The data is shared, so the harness, the map village and the plan view all run on it.
+
+**The plan script is retired** (the owner's answer): `src/script.rs` and its test are gone, with the host's `?stage=` and the stills program's plan mode; the Phase 0 demo document stays as its record. The map's script has seven stills: still 6, a quarrel heard out of sight, returns with homes.
+
+**What it changed, measured** (seed 1): the village is much quieter. In the plan village the first act done to another comes at step 2,165, not 361, and they come several times less often; in four-minute windows few trips are made; minds fill slowly, so the fullest panel reaches the screen's foot after about 32 game minutes, not 2. On the maps no quarrel happened inside a building or house in 4.4 game hours. How many meals a day the village eats is measured with sleep (build 4) and put to the owner, as decided Nov 15.
+
+**Tests** (`tests/village.rs` `the_needs_are_slower_and_the_acts_longer`, new; restated on the new pace with their checks kept: `show.rs`'s line, casing, panel and attack tests, `village.rs`'s paths round the mill, `map_data.rs`'s warmth, `map_script.rs`'s seven stills; `engine-minds`'s warmth test finds the new company line).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

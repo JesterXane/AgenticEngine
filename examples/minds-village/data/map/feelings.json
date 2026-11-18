@@ -1,10 +1,10 @@
 {
   "drives": [
-    { "name": "fed", "half_life_seconds": 180 },
-    { "name": "rested", "half_life_seconds": 240 },
-    { "name": "busy", "half_life_seconds": 200 },
-    { "name": "company", "half_life_seconds": 150 },
-    { "name": "warmth", "half_life_seconds": 300, "outdoors": true }
+    { "name": "fed", "half_life_seconds": 1440 },
+    { "name": "rested", "half_life_seconds": 1920 },
+    { "name": "busy", "half_life_seconds": 1600 },
+    { "name": "company", "half_life_seconds": 1200 },
+    { "name": "warmth", "half_life_seconds": 2400, "outdoors": true }
   ],
   "moods": [
     { "name": "afraid", "half_life_seconds": 120,

@@ -1,11 +1,11 @@
 {
   "affordances": [
-    { "action": "eat", "offered_by": "stall", "seconds": 20,
+    { "action": "eat", "offered_by": "stall", "seconds": 60,
       "drives": { "fed": 0.7 }, "moods": { "cheerful": 0.1 } },
-    { "action": "rest", "offered_by": "hearth", "seconds": 25, "drives": { "rested": 0.7 } },
-    { "action": "work", "offered_by": "field", "seconds": 30, "drives": { "busy": 0.7 } },
-    { "action": "work", "offered_by": "forge", "seconds": 30, "drives": { "busy": 0.7 } },
-    { "action": "talk", "offered_by": "villager", "seconds": 6,
+    { "action": "rest", "offered_by": "hearth", "seconds": 120, "drives": { "rested": 0.7 } },
+    { "action": "work", "offered_by": "field", "seconds": 450, "drives": { "busy": 0.7 } },
+    { "action": "work", "offered_by": "forge", "seconds": 450, "drives": { "busy": 0.7 } },
+    { "action": "talk", "offered_by": "villager", "seconds": 30,
       "drives": { "company": 0.4 }, "moods": { "cheerful": 0.1 },
       "appeal": { "affection": 0.3, "traits": { "sociable": 0.1 } },
       "joining": { "pull": 0.4, "point": 0.5, "traits": { "sociable": -0.4 } } },

@@ -202,7 +202,9 @@ fn paths_bend_round_the_mill() {
     let mut village = settled();
     let (mill, ford) = (village.region("mill"), village.region("ford"));
     let (mill_before, ford_before) = (village.arrivals(mill), village.arrivals(ford));
-    run(&mut village, 240.0);
+    // Windows of sixteen game minutes: with the slower needs of routines build 2 (Nov 18)
+    // villagers make fewer trips than in the four minutes this first watched.
+    run(&mut village, 960.0);
     let through_mill = village.arrivals(mill) - mill_before;
     let by_ford = village.arrivals(ford) - ford_before;
     assert!(
@@ -214,7 +216,7 @@ fn paths_bend_round_the_mill() {
     // Give the news a few minutes to get about.
     run(&mut village, 240.0);
     let (mill_before, ford_before) = (village.arrivals(mill), village.arrivals(ford));
-    run(&mut village, 240.0);
+    run(&mut village, 960.0);
     let through_mill_after = village.arrivals(mill) - mill_before;
     let by_ford_after = village.arrivals(ford) - ford_before;
     assert!(
@@ -511,4 +513,60 @@ fn the_village_on_its_maps_stands_everyone_and_steps() {
         .filter(|villager| plan.world().get::<PlayerControl>(villager.entity).is_some())
         .count();
     assert_eq!(players, 0);
+}
+
+/// Routines build 2, slower needs (`DECISIONS.md`, Nov 15, "Take these to start", and Nov 18,
+/// "routines build 2"): every need fades 8 times slower than Phase 0's, in the plan's village and
+/// on the maps alike, warmth too; and eating takes 60 game seconds, resting 120, working 450,
+/// talking 30, and warming up at a hearth 60.
+#[test]
+fn the_needs_are_slower_and_the_acts_longer() {
+    use engine_minds::affordances::Affordances;
+    for (village, on_maps) in [(Village::new(1), false), (Village::on_maps(1), true)] {
+        let schema = village.world().resource::<FeelingsSchema>().unwrap();
+        let mut wanted = vec![
+            ("fed", 1440.0),
+            ("rested", 1920.0),
+            ("busy", 1600.0),
+            ("company", 1200.0),
+        ];
+        if on_maps {
+            wanted.push(("warmth", 2400.0));
+        }
+        for (name, half_life) in wanted {
+            let drive = schema
+                .drives()
+                .iter()
+                .find(|drive| drive.name == name)
+                .unwrap_or_else(|| panic!("{name}"));
+            let measured = std::f64::consts::LN_2 / drive.rate_per_second;
+            assert!(
+                (measured - half_life).abs() < 1.0e-6,
+                "{name} on maps {on_maps}: half-life {measured}, wanted {half_life}"
+            );
+        }
+        let affordances = village.world().resource::<Affordances>().unwrap();
+        let mut lengths = vec![
+            ("eat", 60.0),
+            ("rest", 120.0),
+            ("work", 450.0),
+            ("talk", 30.0),
+        ];
+        if on_maps {
+            lengths.push(("warm_up", 60.0));
+        }
+        for (action, seconds) in lengths {
+            let found: Vec<f64> = affordances
+                .all()
+                .iter()
+                .filter(|a| a.action == action)
+                .map(|a| a.seconds)
+                .collect();
+            assert!(!found.is_empty(), "{action}");
+            assert!(
+                found.iter().all(|&s| s == seconds),
+                "{action} on maps {on_maps}: {found:?}, wanted {seconds}"
+            );
+        }
+    }
 }
