@@ -19,6 +19,7 @@ mod clock;
 mod debug;
 mod eye;
 mod flipbooks;
+mod glow;
 mod keys;
 mod lifetimes;
 mod maps;
@@ -49,6 +50,7 @@ pub use eye::{
     direction_views_with_margin, eye_follows_body, view, viewer_forward,
 };
 pub use flipbooks::{Animated, Clips, ScaledDt, advance_clock, animate, show_frames};
+pub use glow::{GlowNode, GlowSync, Glowed, Glowing};
 pub use keys::{Group, Key, Keys, Kind, rebuild_keys};
 pub use lifetimes::{Lifetime, lifetimes};
 pub use maps::{map_nav, map_ranks, map_solids, map_tiles, view_following};

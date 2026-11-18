@@ -449,6 +449,21 @@ Decided Nov 17 (`DECISIONS.md`, "Track B4c, triggers in the overlay and the ECS 
 
 Tests: `tests/areas.rs` (a solid body added, moved, disabled, enabled and removed with its entity; a layer change kept; the same spawns giving the same slots; an actor entering, staying and leaving an area, named; a despawned area and a despawned actor exiting named as they were; a shape and a mask change kept; events cleared each step) and `tests/debug_view.rs` (each live, enabled trigger drawn as its shape).
 
+## Emissive props (track O step 4, `src/glow.rs`)
+
+Decided Nov 18 (`DECISIONS.md`, "Track O step 4, emissive props" and "how the glue keeps an emissive prop in the scene"): glowing art plus its point light, as an ECS component.
+
+- **`Glowing { pass, layer, art, light, light_at, glow, visible }`:** on an entity with extract's `Placed`. `Glowing::new(pass, layer, art, light)` is shown at glow 1 with the light at the art's origin; `.light_at(at)` puts it elsewhere on the art, in the art's units. Not saved, as drawing isn't.
+- **`GlowSync`**, run by the game next to `Extraction::run` (`GlowSync::new(world)`, then `run(world, scene)` each step, returning `Glowed { made, moved, restyled, removed }`):
+    - a new prop gets its art drawn unlit (`Scene::set_lit` 0) at its `Placed`, and its light as the art's child at `light_at` on the same layer; `GlowNode { art, light }` records them;
+    - a changed `Placed` moves the art, and the light with it;
+    - a changed `Glowing` draws both again: the art's tint (a sprite's; other visuals as given) and the light's colour times the glow level (below 0 counts as 0; alpha and the light's reach kept), the light at `light_at`, and both shown or hidden;
+    - a gone entity's art is removed, its light with it.
+- **The light query** sees a prop's light like any point light, at its glow level.
+- **The builder's own (not asked):** only a sprite's tint is scaled; a negative glow counts as 0; a still prop costs one change-tick test, as in extraction.
+
+Tests: `tests/glow.rs` (unlit art and its light on it; a still prop costing nothing and a moved one taking its light along; the glow level scaling the tint and the light's colour, reach and alpha kept, below 0 as 0; the light query reading a prop's light and its glow; a hidden prop drawing and lighting nothing, and a gone one leaving the scene).
+
 ## Not built yet
 
 - Design step 15 (`docs/design/g-ecs-glue.md`, section 11): the `DECISIONS.md` row, the `ROADMAP.md` line and the demo document (Q9), which are the coordinating session's. Later, when the game first needs each: M6 rigs, M3 voices, engine-fx wrappers, and the rest of Q6 (draw order, sort root, the opaque mark, flash, rig nodes).
