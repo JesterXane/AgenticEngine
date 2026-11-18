@@ -158,7 +158,7 @@ pub const MAP_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "07-the-village",
-        caption: "Nearly three game minutes later, north of the market, among villagers: Hester, Kit, Lettice and Thomas are talking (a talk draws no line), and Clement and Rose are passing. Two of them, at the right, have their heads under the buttons.",
+        caption: "Nearly three game minutes later, north of the market, among villagers: Hester, Kit, Lettice and Thomas are talking (a talk draws no line), and Clement and Rose are passing. Four of the six are in view; the other two stand just past the open area's right edge.",
         parts: &[
             // A while by the inn, then up the way north of the market, where several are about.
             Part {

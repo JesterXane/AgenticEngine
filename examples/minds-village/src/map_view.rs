@@ -45,7 +45,7 @@ use crate::figures::{
     Facing, PIXEL_SIZE, WALK_FRAMES, draw_traveller, facing_of, shadow_ellipse, to_pixels,
     walk_frame,
 };
-use crate::plan::{FIGURE, VIEWPORT};
+use crate::plan::{FIGURE, MAP, VIEWPORT};
 use crate::show::{
     ACT_CASING, ACT_LINE, ActLine, MAX_ACT_LINES, SOLID, act_color, casing_color, dot_color,
     ring_edge_sprite, ring_sprite, solid,
@@ -178,22 +178,16 @@ pub const VIEW_TILES: (f32, f32) = (15.0, 8.4375);
 /// Screen pixels an art pixel: four, at 1,920 by 1,080.
 pub const ZOOM: f64 = 4.0;
 
-/// How many tiles across the open area shows: the screen left of the buttons and panel, where the
-/// player is kept in the middle (Nov 18, "Centre on the open area"), 1,360 screen pixels.
-pub const OPEN_TILES: f32 = (crate::show::SIDE_X / (32.0 * ZOOM)) as f32;
+/// How many tiles across the open area shows: the screen left of the dark column behind the
+/// buttons and panel, 1,340 screen pixels, where the player is kept in the middle (Nov 18, "Centre
+/// on the open area", "Map stops at the buttons").
+pub const OPEN_TILES: f32 = ((MAP.x + MAP.width) / (32.0 * ZOOM)) as f32;
 
 /// Where the view's top-left corner goes, in tiles, for someone at `at` on a map of `map` cells:
 /// the open area across and the whole view down follow them as `view_following` does, so they stand
-/// in the open area's middle; on a map at least as wide as the view, the view never reaches past its
-/// right edge, so near it they stand further right.
+/// in the open area's middle, and the open area stays within the map.
 pub fn view_corner(at: (f32, f32), map: (u32, u32)) -> (f32, f32) {
-    let open = view_following(at, (OPEN_TILES, VIEW_TILES.1), map);
-    let across = if map.0 as f32 >= VIEW_TILES.0 {
-        open.0.min(map.0 as f32 - VIEW_TILES.0)
-    } else {
-        open.0
-    };
-    (across, open.1)
+    view_following(at, (OPEN_TILES, VIEW_TILES.1), map)
 }
 
 /// The first plain colour's texture; the rest follow in order, grounds first.

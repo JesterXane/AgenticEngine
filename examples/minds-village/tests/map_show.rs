@@ -253,6 +253,47 @@ fn the_title_and_the_status_sit_on_dark_bands() {
     );
 }
 
+/// The map stops at the buttons (Nov 18, "Map stops at the buttons"): an opaque dark column covers the
+/// screen from the open area's edge to the right, the whole height, under the buttons, the panel and
+/// the status, so nothing on the map shows behind them.
+#[test]
+fn a_dark_column_stands_behind_the_buttons() {
+    use engine_render::scene::Visual;
+    use minds_village::show::{COLUMN_LAYER, NOTES_BAND_LAYER};
+    let showcase = opened();
+    let frame = showcase.scene().frame(1.0, VIEWPORT);
+    let columns: Vec<_> = frame
+        .screen
+        .items
+        .iter()
+        .filter(|item| item.layer == COLUMN_LAYER)
+        .collect();
+    assert_eq!(columns.len(), 1);
+    let Visual::Sprite(sprite) = columns[0].visual else {
+        panic!("the column is a sprite");
+    };
+    let (x, y) = columns[0].transform.apply((0.0, 0.0));
+    assert_eq!(
+        (x, y),
+        (1340.0, 0.0),
+        "from the open area's edge, at the top"
+    );
+    assert_eq!(
+        sprite.size,
+        (VIEWPORT.0 - 1340.0, VIEWPORT.1),
+        "to the right, the whole height"
+    );
+    let tint = sprite.tint;
+    assert!(
+        tint.r < 0.1 && tint.g < 0.1 && tint.b < 0.1 && tint.a == 1.0,
+        "{tint:?}"
+    );
+    assert!(
+        COLUMN_LAYER < NOTES_BAND_LAYER,
+        "under the bands and the text"
+    );
+}
+
 /// Tab shows the plan of the whole village, with its roads, places and dots, and Tab again the
 /// map.
 #[test]

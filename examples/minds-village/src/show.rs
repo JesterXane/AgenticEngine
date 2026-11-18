@@ -69,6 +69,9 @@ const UI_LAYER: i32 = 100;
 /// The screen pass's layer of the dark band under the notes, below the notes' own layer (map
 /// build 7's demo, Nov 17, "A dark band behind them").
 pub const NOTES_BAND_LAYER: i32 = 2;
+/// The screen pass's layer of the dark column behind the buttons and panel, under the bands (Nov
+/// 18, "Map stops at the buttons").
+pub const COLUMN_LAYER: i32 = 1;
 /// The band: from just left of the notes to past their width, from above the first to the
 /// screen's foot, near black and see-through (the size and the see-through amount mine).
 const NOTES_BAND: Rect = Rect {
@@ -884,6 +887,17 @@ impl Showcase {
                 )
             })
             .collect();
+        // The dark column from the open area's edge to the right, so the map stops at the buttons.
+        scene.add(
+            Pass::Screen,
+            None,
+            COLUMN_LAYER,
+            block(
+                (VIEWPORT.0 - (MAP.x + MAP.width), VIEWPORT.1),
+                Color::linear(0.02, 0.024, 0.034, 1.0),
+            ),
+            Transform::at(MAP.x + MAP.width, 0.0),
+        );
         // The dark band under the notes, so they read on the map's pale grounds too.
         scene.add(
             Pass::Screen,
