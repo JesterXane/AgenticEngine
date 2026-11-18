@@ -91,8 +91,32 @@ fn every_ground_has_a_colour_of_its_own() {
     }
 }
 
-/// The view is close in on the player, four screen pixels an art pixel, centred on it and kept
-/// within the map's edges, as `view_following` puts it.
+/// The view puts the player in the middle of the open area left of the buttons and panel (Nov 18,
+/// "Centre on the open area"): 1,360 screen pixels, 10.625 tiles, across and the whole height
+/// down, kept within the map's edges; the view reaches on under the buttons, but never past the
+/// map's right edge on a map as wide as the view. A map narrower than the open area sits in its
+/// middle.
+#[test]
+fn the_player_is_centred_in_the_open_area() {
+    use minds_village::map_view::{OPEN_TILES, view_corner};
+    assert_eq!(OPEN_TILES, 10.625);
+    // In the middle of the village: the player at the open area's middle.
+    let corner = view_corner((128.0, 96.0), (256, 192));
+    assert_eq!(corner, (128.0 - 10.625 / 2.0, 96.0 - 8.4375 / 2.0));
+    let screen_x = (128.0 - corner.0) * 32.0 * ZOOM as f32;
+    assert_eq!(screen_x, 680.0, "half of 1,360");
+    // At the left edge the open area stops at the map; at the right the whole view does.
+    assert_eq!(view_corner((1.0, 96.0), (256, 192)).0, 0.0);
+    assert_eq!(view_corner((255.0, 96.0), (256, 192)).0, 256.0 - 15.0);
+    // A small inside sits in the middle of the open area.
+    assert_eq!(
+        view_corner((3.0, 3.0), (8, 6)),
+        ((8.0 - 10.625) / 2.0, (6.0 - 8.4375) / 2.0)
+    );
+}
+
+/// The view is close in on the player, four screen pixels an art pixel, its corner where
+/// `view_corner` puts it.
 #[test]
 fn the_view_follows_the_player_four_times_over() {
     let (village, scene, view) = drawn();
@@ -100,7 +124,7 @@ fn the_view_follows_the_player_four_times_over() {
     assert_eq!(VIEW_TILES, (15.0, 8.4375));
     let standing = player_standing(&village);
     let map = village_map(&village);
-    let corner = engine_glue::view_following(standing.at(), VIEW_TILES, (map.cols(), map.rows()));
+    let corner = minds_village::map_view::view_corner(standing.at(), (map.cols(), map.rows()));
     let tile = f64::from(map.tile());
     let centre = (
         (f64::from(corner.0) + f64::from(VIEW_TILES.0) / 2.0) * tile,

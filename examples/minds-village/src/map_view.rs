@@ -178,6 +178,24 @@ pub const VIEW_TILES: (f32, f32) = (15.0, 8.4375);
 /// Screen pixels an art pixel: four, at 1,920 by 1,080.
 pub const ZOOM: f64 = 4.0;
 
+/// How many tiles across the open area shows: the screen left of the buttons and panel, where the
+/// player is kept in the middle (Nov 18, "Centre on the open area"), 1,360 screen pixels.
+pub const OPEN_TILES: f32 = (crate::show::SIDE_X / (32.0 * ZOOM)) as f32;
+
+/// Where the view's top-left corner goes, in tiles, for someone at `at` on a map of `map` cells:
+/// the open area across and the whole view down follow them as `view_following` does, so they stand
+/// in the open area's middle; on a map at least as wide as the view, the view never reaches past its
+/// right edge, so near it they stand further right.
+pub fn view_corner(at: (f32, f32), map: (u32, u32)) -> (f32, f32) {
+    let open = view_following(at, (OPEN_TILES, VIEW_TILES.1), map);
+    let across = if map.0 as f32 >= VIEW_TILES.0 {
+        open.0.min(map.0 as f32 - VIEW_TILES.0)
+    } else {
+        open.0
+    };
+    (across, open.1)
+}
+
 /// The first plain colour's texture; the rest follow in order, grounds first.
 pub const FIRST_SWATCH: u32 = 200;
 
@@ -873,7 +891,7 @@ impl MapView {
             self.shown = Some(on);
         }
         let tile = f64::from(map.tile());
-        let corner = view_following(standing.at(), VIEW_TILES, (map.cols(), map.rows()));
+        let corner = view_corner(standing.at(), (map.cols(), map.rows()));
         let centre = (
             (f64::from(corner.0) + f64::from(VIEW_TILES.0) / 2.0) * tile,
             (f64::from(corner.1) + f64::from(VIEW_TILES.1) / 2.0) * tile,

@@ -119,7 +119,7 @@ const METRICS: &str = include_str!("../../../assets/fonts/noto-sans.msdf.txt");
 const PAGE: &[u8] = include_bytes!("../../../assets/fonts/noto-sans-0.msdf.png");
 
 /// Where the panel and the buttons are: right of the map.
-const SIDE_X: f64 = MAP.x + MAP.width + 20.0;
+pub(crate) const SIDE_X: f64 = MAP.x + MAP.width + 20.0;
 const SIDE_WIDTH: f64 = VIEWPORT.0 - SIDE_X - 20.0;
 const BUTTONS_Y: f64 = 76.0;
 const PANEL_Y: f64 = 290.0;
