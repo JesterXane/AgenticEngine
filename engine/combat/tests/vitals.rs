@@ -246,3 +246,29 @@ fn an_unnamed_take_is_a_hit_with_no_name() {
     b.take(&flare(), 0.0, 10.0).unwrap();
     assert!(!b.stunned(), "no name is not in the list");
 }
+
+#[test]
+fn a_game_can_read_what_s_left_of_the_safe_time_and_stun_and_the_push() {
+    // Track H step 5: lanternfold draws its blink and the stunned beetle's tilt from these.
+    let mut w = wanderer();
+    assert_eq!((w.safe_left(), w.stun_left(), w.push()), (0.0, 0.0, 0.0));
+    w.take(&bite(), 0.0, 10.0).unwrap();
+    assert_eq!(w.safe_left(), 1.0);
+    w.step(0.25);
+    assert_eq!(w.safe_left(), 0.75);
+    let mut b = Vitals::new(TargetSpec {
+        health: 4,
+        safe: 0.0,
+    });
+    b.take(
+        &HitEffect {
+            stun: 1.5,
+            push: (720.0, 6.0),
+            ..HitEffect::default()
+        },
+        20.0,
+        10.0,
+    )
+    .unwrap();
+    assert_eq!((b.stun_left(), b.push()), (1.5, -720.0), "away to the left");
+}

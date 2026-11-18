@@ -70,6 +70,21 @@ impl Vitals {
         self.stun_left > 0.0
     }
 
+    /// Seconds of the safe time left (0 when not safe).
+    pub fn safe_left(&self) -> f64 {
+        self.safe_left
+    }
+
+    /// Seconds of the stun left (0 when not stunned).
+    pub fn stun_left(&self) -> f64 {
+        self.stun_left
+    }
+
+    /// The push's speed along x now, signed (away from the last stunning hitter).
+    pub fn push(&self) -> f64 {
+        self.push
+    }
+
     /// Its own hits and areas don't land now: stunned, and harmless while stunned.
     pub fn harmless(&self) -> bool {
         self.responses.harmless_while_stunned && self.stunned()

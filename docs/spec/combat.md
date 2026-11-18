@@ -65,7 +65,7 @@ hit-stop and the file keys".
 - **`Vitals::new(spec)`:** whole, not safe, not stunned. `take(effect, from, at)` lands a hit from
   a hitter at x `from` on the target at x `at`, giving an `Outcome { damage, impulse, hitstop,
   died }`, or none when ignored. `step(dt)` counts down and returns how far the push moves the
-  target along x. `health()`, `dead()`, `safe()`, `stunned()`.
+  target along x. `health()`, `dead()`, `safe()`, `stunned()`; `safe_left()`, `stun_left()` and `push()` (signed) for drawing (track H step 5).
 - **At 0 health** the kit reports the death once and the game decides what follows.
 - **The builder's own (not asked):** the safe time starts only when a hit does damage, and while it
   runs every hit is ignored; damage takes no more than the health left; the dead take no more
