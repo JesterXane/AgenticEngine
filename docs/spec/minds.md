@@ -2941,6 +2941,16 @@ Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that build
 
 **Tests:** engine-minds `tests/sleep_timing.rs` (5); `tests/gullible.rs`, `tests/restlessness.rs` and `tests/temperament.rs` restated for 31 rates and 128 bytes; `tests/sleep.rs` reads each villager's marks with its lean; minds-village `tests/village.rs` `elders_and_children_lean_an_hour_early`; `tests/show.rs`'s two act-line tests restated on the measured timeline.
 
+## Routines, build 5, second part: waking (`sleep`, `events`)
+
+**Decided** Nov 15 (`DECISIONS.md`, "what hearing does, waking by hearing": "Loud things wake those who hear them"; off a map, "events that wake keep waking their region").
+
+**On a map** a sleeper within hearing of a loud thing (the event kind's `loud` reach: 20 tiles in the open, 12 through walls, in the village) is roused, whatever the thing; quiet things rouse nobody. Asleep it sees nothing, so whatever is loud enough it hears, and on waking it turns to the sound and takes the heard share of its mood, as anyone who hears it does (mine). **Off a map** an event whose kind `wakes` rouses the sleepers of its region, who then witness it as anyone there does, as a mind woken from its tier's `Asleep` does (mine). `Sleep::rouse` marks a sleeper; the `sleep` system wakes it at its next run, ending its sleep whatever its pressure. A game may rouse one too. A woken villager still past its mark soon chooses sleep again.
+
+**Found, not changed:** the showcase's "Wolf at the mill" button sends the attack with no spot, so on the maps nobody hears it and only those standing in the mill region witness it; chance events get a spot, where their subject stands. The map test sends the attack with the wolf's spot.
+
+**Tests:** minds-village `tests/village.rs` `the_wolf_wakes_those_asleep_at_the_mill` and `on_the_maps_the_wolf_wakes_those_within_hearing` (both failed before the code and pass with it).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

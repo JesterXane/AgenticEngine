@@ -26,6 +26,7 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::Regard;
 use crate::senses::{Census, Percepts};
+use crate::sleep::Sleep;
 use crate::standing::{Ground, Standing};
 use crate::temperament::{self, Rate, Temperament};
 use crate::tiers::Roused;
@@ -599,8 +600,14 @@ type Witness<'a> = (
     ),
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
-    // Whether it sleeps, and on a map where it stands and what it perceives.
-    (Has<Asleep>, Option<&'a Standing>, Option<&'a Percepts>),
+    // Whether it sleeps, and on a map where it stands and what it perceives; and its own sleep
+    // (routines build 5: an event that wakes rouses it, and it witnesses as one woken).
+    (
+        Has<Asleep>,
+        Option<&'a Standing>,
+        Option<&'a Percepts>,
+        Option<&'a mut Sleep>,
+    ),
 );
 
 /// Applies every [`Happened`] message to every NPC in its region that is awake (on a map, an act
@@ -651,31 +658,33 @@ pub fn witness(
             (mut settled, pace, temperament),
             mut drives,
             mut moods,
-            (asleep, standing, percepts),
+            (asleep, standing, percepts, mut sleep),
         )| {
-            // A sleeper witnesses nothing (routines build 4; waking comes with build 5).
-            if census.sleeping(entity) {
-                return;
-            }
+            // Asleep in its own sleep it sees nothing, as a mind asleep in its tier: only an event
+            // that wakes reaches it, and wakes it (routines build 5).
+            let sleeping = sleep.as_deref().is_some_and(Sleep::asleep);
             let mut roused = false;
             for (event, effects) in &events {
                 if !event.reaches(
                     whereabouts.0,
                     standing,
-                    asleep,
+                    asleep || sleeping,
                     percepts,
                     standing.and_then(|standing| census.ground_of(standing.map())),
                 ) || event.passes_by(entity)
                 {
                     continue;
                 }
-                if asleep {
+                if asleep || sleeping {
                     if !effects.wakes {
                         continue;
                     }
-                    if !roused {
+                    if asleep && !roused {
                         commands.signal(entity, Roused);
                         roused = true;
+                    }
+                    if let Some(sleep) = sleep.as_deref_mut() {
+                        sleep.rouse();
                     }
                 }
                 // How the witness's moods, as they are when the event lands, scale it: a fright
@@ -754,7 +763,8 @@ type Hearer<'a> = (
         Option<&'a Pace>,
         Option<&'a mut Drives>,
     ),
-    Option<&'a Temperament>,
+    // Its temperament, and its own sleep, which a loud thing heard rouses (routines build 5).
+    (Option<&'a Temperament>, Option<&'a mut Sleep>),
 );
 
 /// The share of a loud thing's mood that one who hears it and doesn't see it takes (decided
@@ -806,12 +816,10 @@ pub fn hear(
             asleep,
             mut moods,
             (mut settled, pace, mut drives),
-            temperament,
+            (temperament, mut sleep),
         )| {
-            // A sleeper hears nothing (routines build 4; waking comes with build 5).
-            if census.sleeping(entity) {
-                return;
-            }
+            // Asleep in its own sleep, it sees nothing, so whatever is loud enough it hears.
+            let sleeping = sleep.as_deref().is_some_and(Sleep::asleep);
             let mut roused = false;
             for (event, carries, effects) in &loud {
                 let Some(spot) = event.spot else {
@@ -844,7 +852,7 @@ pub fn hear(
                         || event.reaches(
                             whereabouts.0,
                             Some(&*standing),
-                            asleep,
+                            asleep || sleeping,
                             percepts,
                             Some(ground),
                         )
@@ -868,6 +876,11 @@ pub fn hear(
                 if asleep && !roused {
                     commands.signal(entity, Roused);
                     roused = true;
+                }
+                // A sleeper within hearing wakes, whatever the thing (decided Nov 15, "Loud
+                // things wake those who hear them").
+                if let Some(sleep) = sleep.as_deref_mut() {
+                    sleep.rouse();
                 }
                 if effects.moods.iter().any(|&change| change != 0.0)
                     && let Some(moods) = moods.as_deref_mut()

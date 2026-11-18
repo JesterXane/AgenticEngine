@@ -831,3 +831,149 @@ fn elders_and_children_lean_an_hour_early() {
         }
     }
 }
+
+/// Who is asleep in a village, by their place in its list.
+fn asleep_now(village: &Village) -> Vec<usize> {
+    village
+        .villagers()
+        .iter()
+        .enumerate()
+        .filter(|(_, villager)| village.sleeping(villager.entity).is_some())
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Routines build 5, waking (`DECISIONS.md`, Nov 15, "Loud things wake those who hear them"): in
+/// the plan's village an event that wakes wakes the sleepers of its region, and only them. The
+/// wolf at the mill in the first night: those asleep at the mill wake within a game second;
+/// those asleep elsewhere sleep on.
+#[test]
+fn the_wolf_wakes_those_asleep_at_the_mill() {
+    let mut village = Village::new(1);
+    village.set_speed(8);
+    run(&mut village, 2700.0);
+    let mill = village.region("mill");
+    let before = asleep_now(&village);
+    let at_the_mill: Vec<usize> = before
+        .iter()
+        .copied()
+        .filter(|&at| village.place(village.villagers()[at].entity).region == mill)
+        .collect();
+    assert!(!at_the_mill.is_empty(), "nobody asleep at the mill");
+    village.wolf_attack();
+    run(&mut village, 1.0);
+    let after = asleep_now(&village);
+    for at in &before {
+        let name = &village.villagers()[*at].name;
+        if at_the_mill.contains(at) {
+            assert!(
+                !after.contains(at),
+                "{name} slept through the wolf at the mill"
+            );
+        } else {
+            assert!(after.contains(at), "{name} woke far from the mill");
+        }
+    }
+}
+
+/// On the maps a sleeper within hearing of a loud thing wakes (20 tiles in the open, 12 through
+// walls), and one beyond it sleeps on: the wolf's attack in the first night, the wolf set down beside
+/// a sleeper.
+#[test]
+fn on_the_maps_the_wolf_wakes_those_within_hearing() {
+    use engine_minds::standing::Standing;
+    let mut village = Village::on_maps(1);
+    village.set_speed(8);
+    run(&mut village, 2700.0);
+    let before = asleep_now(&village);
+    // The wolf stands beside the first sleeper, so someone is surely within hearing.
+    let beside = *village
+        .world()
+        .get::<Standing>(village.villagers()[before[0]].entity)
+        .unwrap();
+    let wolf_entity = {
+        let world = village.world();
+        let number = world
+            .resource::<engine_minds::known::EntityNumbers>()
+            .unwrap()
+            .named("wolf")
+            .unwrap();
+        world
+            .resource::<engine_minds::senses::Census>()
+            .unwrap()
+            .entity_of(number)
+            .unwrap()
+    };
+    *village
+        .world_mut()
+        .get_mut::<Standing>(wolf_entity)
+        .unwrap() = beside;
+    // Sent with its spot, where the wolf stands, as a chance event is: the showcase's own button
+    // sends the attack with none, and then nobody hears it.
+    let (kind, mill) = (
+        village
+            .world()
+            .resource::<engine_minds::events::EventKinds>()
+            .unwrap()
+            .kind("wolf_attack")
+            .unwrap(),
+        village.region("mill"),
+    );
+    let wolf_number = village
+        .world()
+        .resource::<engine_minds::known::EntityNumbers>()
+        .unwrap()
+        .named("wolf")
+        .unwrap();
+    village.world_mut().send_message(
+        engine_minds::events::Happened::of_kind(kind, mill)
+            .about(wolf_number)
+            .at_spot_on(beside.map(), beside.at()),
+    );
+    run(&mut village, 1.0);
+    // It happens where the wolf stands (Nov 15, "Where its subject stands").
+    let wolf = {
+        let world = village.world();
+        let number = world
+            .resource::<engine_minds::known::EntityNumbers>()
+            .unwrap()
+            .named("wolf")
+            .unwrap();
+        let census = world.resource::<engine_minds::senses::Census>().unwrap();
+        *world
+            .get::<Standing>(census.entity_of(number).unwrap())
+            .unwrap()
+    };
+    let after = asleep_now(&village);
+    let (mut woke, mut slept_on) = (0, 0);
+    for at in &before {
+        let villager = &village.villagers()[*at];
+        let stands = *village.world().get::<Standing>(villager.entity).unwrap();
+        let far = if stands.map() == wolf.map() {
+            let (across, down) = (stands.at().0 - wolf.at().0, stands.at().1 - wolf.at().1);
+            (across * across + down * down).sqrt()
+        } else {
+            f32::INFINITY
+        };
+        if far <= 12.0 {
+            assert!(
+                !after.contains(at),
+                "{} slept through it {far} tiles away",
+                villager.name
+            );
+            woke += 1;
+        }
+        if far > 20.0 {
+            assert!(
+                after.contains(at),
+                "{} woke {far} tiles away",
+                villager.name
+            );
+            slept_on += 1;
+        }
+    }
+    assert!(
+        woke >= 1 && slept_on >= 1,
+        "{woke} woke near it, {slept_on} slept on far off"
+    );
+}

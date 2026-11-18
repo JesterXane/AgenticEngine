@@ -194,6 +194,8 @@ pub struct Sleep {
     build_factor: f32,
     drain_factor: f32,
     lean_seconds: f64,
+    /// Whether something has roused it since `sleep` last ran (routines build 5, waking).
+    roused: bool,
 }
 
 impl Component for Sleep {}
@@ -210,6 +212,7 @@ impl Sleep {
             build_factor: 1.0,
             drain_factor: 1.0,
             lean_seconds: 0.0,
+            roused: false,
         }
     }
 
@@ -257,6 +260,15 @@ impl Sleep {
         Sleep {
             lean_seconds: self.lean_seconds + seconds,
             ..self
+        }
+    }
+
+    /// Rouses it, if it is asleep: it wakes the next time [`sleep`] runs (routines build 5;
+    /// decided Nov 15, "Loud things wake those who hear them"). Hearing and witnessing an event
+    /// that wakes rouse a sleeper; a game may too.
+    pub fn rouse(&mut self) {
+        if self.asleep {
+            self.roused = true;
         }
     }
 
@@ -350,8 +362,14 @@ pub fn sleep(
         let in_bed = in_bed(intent, &affordances) && intent.outcome().is_none();
         // At its bed: no way left to walk to it.
         let there = in_bed && walking.is_none_or(|walking| walking.way().is_empty());
+        let roused = std::mem::take(&mut sleep.roused);
         if sleep.asleep {
-            if !in_bed {
+            if roused {
+                // Woken by something heard or seen: up, whatever its pressure.
+                intent.report(crate::decisions::Outcome::Done);
+                sleep.asleep = false;
+                sleep.dropped = false;
+            } else if !in_bed {
                 // Woken, or its sleep ended some other way.
                 sleep.asleep = false;
                 sleep.dropped = false;
