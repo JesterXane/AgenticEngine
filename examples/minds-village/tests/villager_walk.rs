@@ -281,10 +281,10 @@ fn a_thin_ink_line_survives_reduction() {
     }
 }
 
-/// The shadow is a hard flat ellipse ("Hard ellipse at the feet"): one dark palette colour, half
-/// see-through, wider than it is tall, its middle solid and its corners clear.
+/// The shadow is a hard flat ellipse ("Hard ellipse at the feet"): one dark palette colour, about
+/// three quarters opaque so it reads on the dark planks too (Nov 18, "More opaque everywhere"), wider than it is tall, its middle solid and its corners clear.
 #[test]
-fn the_shadow_is_a_hard_half_see_through_ellipse() {
+fn the_shadow_is_a_hard_mostly_opaque_ellipse() {
     let palette = palette();
     let shadow = shadow_ellipse();
     let (width, height) = shadow.size();
@@ -314,7 +314,7 @@ fn the_shadow_is_a_hard_half_see_through_ellipse() {
     );
     let solid: Vec<u8> = alphas.into_iter().filter(|&a| a > 0).collect();
     assert_eq!(solid.len(), 1, "one see-through amount: {solid:?}");
-    assert!((100..=160).contains(&solid[0]), "about half: {}", solid[0]);
+    assert!((180..=200).contains(&solid[0]), "about three quarters: {}", solid[0]);
     assert!(pixel(&shadow, width / 2, height / 2)[3] > 0);
     assert_eq!(pixel(&shadow, 0, 0)[3], 0);
     assert_eq!(pixel(&shadow, width - 1, height - 1)[3], 0);

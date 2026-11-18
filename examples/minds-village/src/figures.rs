@@ -1140,10 +1140,11 @@ pub fn to_pixels(picture: &Image, palette: &Palette) -> Image {
 
 /// How wide and tall a figure's shadow is, in art pixels, and how solid (mine).
 const SHADOW_SIZE: (u32, u32) = (20, 6);
-const SHADOW_ALPHA: u8 = 128;
+const SHADOW_ALPHA: u8 = 191;
 
 /// A figure's shadow on the map ("Hard ellipse at the feet"): a flat ellipse in iron shadow, the
-/// palette's darkest brown, half see-through, every pixel inside it or out.
+/// palette's darkest brown, three quarters opaque so it reads on dark floors too (Nov 18, "More
+/// opaque everywhere"), every pixel inside it or out.
 pub fn shadow_ellipse() -> Image {
     let (width, height) = SHADOW_SIZE;
     let (rx, ry) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
