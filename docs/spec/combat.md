@@ -47,3 +47,35 @@ Tests: `tests/shapes.rs` (layers as bits, unknown and repeated names, more than 
 sketch read and posed on its bones, the bite on only during its frames, a frame's own list; a
 turned box as a polygon and a scaled circle; a hit meeting a hurt only on a layer in its mask and
 where they share area; a bad file refused naming what and where; an unknown bone).
+
+## The combat core (step 2, `shapes` and `vitals`)
+
+`DECISIONS.md`, 2026-11-18, "Track H step 2, the combat core" and "Track H step 2: knock-back,
+hit-stop and the file keys".
+
+- **`HitEffect { damage, impulse, push, stun, hitstop }`**, all 0 by default. `damage` is in
+  quarter lanterns; `impulse = [away, up]` sets velocity at once (the wanderer's hurt hop);
+  `push = [speed, drag]` drives the target away while it's stunned, slowing by the drag (the
+  beetle's stun push); `stun` is seconds; `hitstop = [seconds, scale]` is the whole world's, on
+  the game's `ScaledClock`.
+- **The file:** `[defaults]` gives a creature's hits these keys, and each `[[hit]]` or frame hit
+  may override any of them (a hurt shape takes none: an error). `[target]` gives the figure as a
+  target its `health` (quarters, 1 or more) and `safe` (seconds), both needed; `target()` reads
+  it, none without. `Posed::effect` is a hit's effect, none for a hurt.
+- **`Vitals::new(spec)`:** whole, not safe, not stunned. `take(effect, from, at)` lands a hit from
+  a hitter at x `from` on the target at x `at`, giving an `Outcome { damage, impulse, hitstop,
+  died }`, or none when ignored. `step(dt)` counts down and returns how far the push moves the
+  target along x. `health()`, `dead()`, `safe()`, `stunned()`.
+- **At 0 health** the kit reports the death once and the game decides what follows.
+- **The builder's own (not asked):** the safe time starts only when a hit does damage, and while it
+  runs every hit is ignored; damage takes no more than the health left; the dead take no more
+  hits; "away" is +x when the target is at or right of the hitter, as lanternfold's stun has it;
+  the push runs while the target is stunned, a step at a time exactly as lanternfold's
+  `Stun::step`, and stops with the stun.
+
+Tests: `tests/vitals.rs` (quarters taken and the impulse and hit-stop handed back; away from the
+hitter both ways; every hit ignored through the safe time; a hit without damage starting none; the
+stun's push step by step against lanternfold's, and the other way; health stopping at 0 and a death
+reported once) and `tests/shapes.rs` (a hit's effect from the defaults with its own keys over
+them, a frame hit's too; the target table; no defaults, no effect; a hurt with damage refused; a
+negative damage refused).

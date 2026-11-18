@@ -5,7 +5,7 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use engine_combat::{CombatShapes, Layers, Posed, Role, meets};
+use engine_combat::{CombatShapes, HitEffect, Layers, Posed, Role, TargetSpec, meets};
 use engine_core::transform::{Affine, Transform};
 use engine_core::vec::IVec2;
 use engine_physics::{Aabb, TriggerShape};
@@ -180,6 +180,7 @@ fn a_hit_meets_a_hurt_only_on_a_layer_in_its_mask_and_where_they_share_area() {
             layer: layers().bit(layer).unwrap(),
         },
         shape,
+        effect: None,
     };
     let near = bx(125, 55, 10, 10);
     assert!(meets(bite, &posed("wanderer", near.clone())));
@@ -232,4 +233,97 @@ fn an_unknown_bone_is_an_error_when_posed() {
     let shapes = CombatShapes::read(BEETLE, &layers()).unwrap();
     let e = shapes.pose(Affine::IDENTITY, |_| None, None).unwrap_err();
     assert!(e.contains("body"), "{e}");
+}
+
+#[test]
+fn a_hits_effect_is_the_figures_defaults_with_its_own_keys_over_them() {
+    // `DECISIONS.md`, 2026-11-18, "Track H step 2: knock-back, hit-stop and the file keys".
+    let text = r#"
+[defaults]
+damage = 2
+impulse = [0, 0]
+push = [0, 0]
+stun = 0.0
+hitstop = [0.25, 0.1]
+
+[target]
+health = 12
+safe = 1.0
+
+[[hit]]
+name = "bite"
+mask = ["wanderer"]
+circle = [0, 0, 4]
+damage = 4
+impulse = [0, 630]
+
+[[hit]]
+name = "brush"
+mask = ["wanderer"]
+circle = [0, 0, 2]
+
+[[frame]]
+clip = "lunge"
+index = 0
+hit = [{ name = "tip", mask = ["wanderer"], circle = [0, 0, 1], stun = 0.5 }]
+"#;
+    let shapes = CombatShapes::read(text, &layers()).unwrap();
+    assert_eq!(
+        shapes.target(),
+        Some(TargetSpec {
+            health: 12,
+            safe: 1.0
+        })
+    );
+    let posed = shapes
+        .pose(Affine::IDENTITY, |_| None, Some(("lunge", 0)))
+        .unwrap();
+    let effect = |i: usize| posed[i].effect.unwrap();
+    assert_eq!(
+        effect(0),
+        HitEffect {
+            damage: 4,
+            impulse: (0.0, 630.0),
+            push: (0.0, 0.0),
+            stun: 0.0,
+            hitstop: (0.25, 0.1),
+        }
+    );
+    assert_eq!(effect(1).damage, 2, "the default");
+    assert_eq!(
+        (effect(2).stun, effect(2).damage),
+        (0.5, 2),
+        "a frame hit too"
+    );
+    let none = CombatShapes::read(
+        "[[hit]]\nname = \"a\"\nmask = [\"wanderer\"]\ncircle = [0, 0, 1]\n",
+        &layers(),
+    )
+    .unwrap();
+    assert_eq!(none.target(), None, "no [target]: not a target");
+    let p = none.pose(Affine::IDENTITY, |_| None, None).unwrap();
+    assert_eq!(
+        p[0].effect,
+        Some(HitEffect::default()),
+        "no defaults: no effect"
+    );
+    let hurt = CombatShapes::read(
+        "[[hurt]]\nname = \"a\"\nlayer = \"creature\"\ncircle = [0, 0, 1]\n",
+        &layers(),
+    )
+    .unwrap();
+    assert_eq!(
+        hurt.pose(Affine::IDENTITY, |_| None, None).unwrap()[0].effect,
+        None
+    );
+    let bad = CombatShapes::read(
+        "[[hurt]]\nname = \"a\"\nlayer = \"creature\"\ncircle = [0, 0, 1]\ndamage = 2\n",
+        &layers(),
+    );
+    assert!(
+        bad.unwrap_err().contains("damage"),
+        "a hurt shape deals no damage"
+    );
+    let neg = CombatShapes::read("[defaults]\ndamage = -1\n", &layers());
+    assert!(neg.unwrap_err().contains("damage"));
 }

@@ -85,12 +85,37 @@ struct Window {
     last: usize,
 }
 
+/// What a hit does to a target it meets (track H step 2; `DECISIONS.md`, 2026-11-18, "Track H
+/// step 2: knock-back, hit-stop and the file keys"). All 0 by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HitEffect {
+    /// Quarter lanterns.
+    pub damage: u32,
+    /// Velocity set at once, `[away, up]` in units a second (the wanderer's hurt hop).
+    pub impulse: (f64, f64),
+    /// A speed away, units a second, dying off by a drag (per second) while stunned (the beetle's
+    /// stun push): `[speed, drag]`.
+    pub push: (f64, f64),
+    /// Seconds stunned.
+    pub stun: f64,
+    /// The world's hit-stop: `[seconds, time scale]` on the game's `ScaledClock`.
+    pub hitstop: (f64, f64),
+}
+
+/// A figure as a target: its health (quarter lanterns) and safe time after damage (seconds).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TargetSpec {
+    pub health: u32,
+    pub safe: f64,
+}
+
 /// A shape riding a bone, or the figure's root when it names none.
 #[derive(Clone, Debug, PartialEq)]
 struct BoneShape {
     name: String,
     bone: Option<String>,
     role: Role,
+    effect: Option<HitEffect>,
     geometry: Geometry,
     window: Option<Window>,
 }
@@ -102,22 +127,111 @@ struct FrameShape {
     index: usize,
     name: String,
     role: Role,
+    effect: Option<HitEffect>,
     geometry: Geometry,
 }
 
-/// A figure's hit and hurt shapes, as its file gives them.
+/// A figure's hit and hurt shapes, as its file gives them, and its part as a target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CombatShapes {
     bones: Vec<BoneShape>,
     frames: Vec<FrameShape>,
+    target: Option<TargetSpec>,
 }
 
-/// A shape posed in the world: its name, what it does and where it is.
+/// A shape posed in the world: its name, what it does and where it is, and a hit's effect.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Posed {
     pub name: String,
     pub role: Role,
     pub shape: TriggerShape,
+    /// A hit's effect (the figure's defaults with its own keys over them); none for a hurt.
+    pub effect: Option<HitEffect>,
+}
+
+/// The effect keys a hit (or `[defaults]`) may give.
+const EFFECT_KEYS: [&str; 5] = ["damage", "impulse", "push", "stun", "hitstop"];
+
+/// `base` with `table`'s effect keys over it.
+fn effect(table: &Table, base: HitEffect) -> Read<HitEffect> {
+    let mut e = base;
+    if let Some(entry) = table.get("damage") {
+        e.damage = match entry.item {
+            Item::Int(v) if (0..=u32::MAX as i64).contains(&v) => v as u32,
+            _ => {
+                return Err(at(
+                    entry,
+                    "damage must be a whole number of quarters, 0 or more",
+                ));
+            }
+        };
+    }
+    let pair = |key: &str| -> Read<Option<(f64, f64)>> {
+        table
+            .get(key)
+            .map(|entry| numbers(entry, key, 2).map(|v| (v[0], v[1])))
+            .transpose()
+    };
+    if let Some(v) = pair("impulse")? {
+        e.impulse = v;
+    }
+    if let Some(v) = pair("push")? {
+        if v.1 < 0.0 {
+            return Err(at(
+                table.get("push").expect("given"),
+                "a push's drag can't be negative",
+            ));
+        }
+        e.push = v;
+    }
+    if let Some(entry) = table.get("stun") {
+        let v = number(entry, "stun")?;
+        if v < 0.0 {
+            return Err(at(entry, "stun can't be negative"));
+        }
+        e.stun = v;
+    }
+    if let Some(v) = pair("hitstop")? {
+        if v.0 < 0.0 || v.1 < 0.0 {
+            return Err(at(
+                table.get("hitstop").expect("given"),
+                "a hitstop can't be negative",
+            ));
+        }
+        e.hitstop = v;
+    }
+    Ok(e)
+}
+
+/// The `[target]` table: `health` (quarters) and `safe` (seconds), both needed.
+fn target(entry: &Entry) -> Read<TargetSpec> {
+    let Item::Table(t) = &entry.item else {
+        return Err(at(entry, "target must be a table"));
+    };
+    only(t, &["health", "safe"])?;
+    let health = t
+        .get("health")
+        .ok_or_else(|| at(entry, "a target needs its health"))?;
+    let health = match health.item {
+        Item::Int(v) if (1..=u32::MAX as i64).contains(&v) => v as u32,
+        _ => {
+            return Err(at(
+                health,
+                "health must be a whole number of quarters, 1 or more",
+            ));
+        }
+    };
+    let safe = t
+        .get("safe")
+        .ok_or_else(|| at(entry, "a target needs its safe time"))?;
+    let safe_v = number(safe, "safe")?;
+    if safe_v < 0.0 {
+        return Err(at(safe, "a safe time can't be negative"));
+    }
+    Ok(TargetSpec {
+        health,
+        safe: safe_v,
+    })
 }
 
 /// Whether the hit `hit` meets the hurt `hurt`: `hit` is a hit whose mask holds `hurt`'s layer,
@@ -285,14 +399,21 @@ fn tables<'a>(root: &'a Table, key: &str) -> Read<Vec<(&'a Table, usize)>> {
     }
 }
 
-fn bone_shape(table: &Table, line: usize, hit: bool, layers: &Layers) -> Read<BoneShape> {
+fn bone_shape(
+    table: &Table,
+    line: usize,
+    hit: bool,
+    layers: &Layers,
+    defaults: HitEffect,
+) -> Read<BoneShape> {
     let role_key = if hit { "mask" } else { "layer" };
-    only(
-        table,
-        &[
-            "name", "bone", role_key, "box", "circle", "polygon", "clip", "frames",
-        ],
-    )?;
+    let mut known = vec![
+        "name", "bone", role_key, "box", "circle", "polygon", "clip", "frames",
+    ];
+    if hit {
+        known.extend(EFFECT_KEYS);
+    }
+    only(table, &known)?;
     let window = match (table.get("clip"), table.get("frames")) {
         (None, None) => None,
         (Some(clip), Some(frames)) => {
@@ -323,12 +444,18 @@ fn bone_shape(table: &Table, line: usize, hit: bool, layers: &Layers) -> Read<Bo
             .map(|e| string(e, "bone").map(str::to_string))
             .transpose()?,
         role: role(table, hit, layers, line)?,
+        effect: hit.then(|| effect(table, defaults)).transpose()?,
         geometry: geometry(table, line)?,
         window,
     })
 }
 
-fn frame_shapes(table: &Table, line: usize, layers: &Layers) -> Read<Vec<FrameShape>> {
+fn frame_shapes(
+    table: &Table,
+    line: usize,
+    layers: &Layers,
+    defaults: HitEffect,
+) -> Read<Vec<FrameShape>> {
     only(table, &["clip", "index", "hit", "hurt"])?;
     let clip = string(
         table
@@ -353,12 +480,17 @@ fn frame_shapes(table: &Table, line: usize, layers: &Layers) -> Read<Vec<FrameSh
                 return Err(at(item, format!("{key} holds inline tables")));
             };
             let role_key = if hit { "mask" } else { "layer" };
-            only(t, &["name", role_key, "box", "circle", "polygon"])?;
+            let mut known = vec!["name", role_key, "box", "circle", "polygon"];
+            if hit {
+                known.extend(EFFECT_KEYS);
+            }
+            only(t, &known)?;
             shapes.push(FrameShape {
                 clip: clip.clone(),
                 index,
                 name: name(t, item.line)?,
                 role: role(t, hit, layers, item.line)?,
+                effect: hit.then(|| effect(t, defaults)).transpose()?,
                 geometry: geometry(t, item.line)?,
             });
         }
@@ -422,7 +554,18 @@ impl CombatShapes {
     /// error names the line and what's wrong.
     pub fn read(text: &str, layers: &Layers) -> Result<CombatShapes, String> {
         let root = doc::parse(text).map_err(|e| e.to_string())?;
-        only(&root, &["hit", "hurt", "frame"])?;
+        only(&root, &["hit", "hurt", "frame", "defaults", "target"])?;
+        let defaults = match root.get("defaults") {
+            None => HitEffect::default(),
+            Some(entry) => {
+                let Item::Table(t) = &entry.item else {
+                    return Err(at(entry, "defaults must be a table"));
+                };
+                only(t, &EFFECT_KEYS)?;
+                effect(t, HitEffect::default())?
+            }
+        };
+        let target = root.get("target").map(target).transpose()?;
         let mut bones = Vec::new();
         // In the file's order: hits and hurts interleaved as written.
         let mut both: Vec<(&Table, usize, bool)> = Vec::new();
@@ -431,13 +574,22 @@ impl CombatShapes {
         }
         both.sort_by_key(|&(_, line, _)| line);
         for (table, line, hit) in both {
-            bones.push(bone_shape(table, line, hit, layers)?);
+            bones.push(bone_shape(table, line, hit, layers, defaults)?);
         }
         let mut frames = Vec::new();
         for (table, line) in tables(&root, "frame")? {
-            frames.extend(frame_shapes(table, line, layers)?);
+            frames.extend(frame_shapes(table, line, layers, defaults)?);
         }
-        Ok(CombatShapes { bones, frames })
+        Ok(CombatShapes {
+            bones,
+            frames,
+            target,
+        })
+    }
+
+    /// The figure as a target (its `[target]` table); none if it has none.
+    pub fn target(&self) -> Option<TargetSpec> {
+        self.target
     }
 
     /// The shapes on now, posed: bone shapes through `bone` (each named bone's place in the world;
@@ -470,6 +622,7 @@ impl CombatShapes {
                 name: shape.name.clone(),
                 role: shape.role,
                 shape: posed(&shape.geometry, place),
+                effect: shape.effect,
             });
         }
         if let Some((clip, frame)) = playing {
@@ -482,6 +635,7 @@ impl CombatShapes {
                     name: shape.name.clone(),
                     role: shape.role,
                     shape: posed(&shape.geometry, root),
+                    effect: shape.effect,
                 });
             }
         }

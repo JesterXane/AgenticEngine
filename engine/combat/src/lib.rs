@@ -7,7 +7,14 @@
 //! root), optionally on only during some frames of a clip, or is listed for one clip frame in the
 //! figure's space. A hit meets a hurt where its mask holds the hurt's layer and they share area
 //! ([`meets`]).
+//!
+//! Step 2 ("Track H step 2, the combat core" and "Track H step 2: knock-back, hit-stop and the
+//! file keys"): a hit's [`HitEffect`] from the file's `[defaults]` and its own keys, a figure's
+//! [`TargetSpec`] from its `[target]`, and a target's [`Vitals`]: health in quarter lanterns, the
+//! safe time, stun and push, each landed hit's [`Outcome`].
 
 mod shapes;
+mod vitals;
 
-pub use shapes::{CombatShapes, Geometry, Layers, Posed, Role, meets};
+pub use shapes::{CombatShapes, Geometry, HitEffect, Layers, Posed, Role, TargetSpec, meets};
+pub use vitals::{Outcome, Vitals};
