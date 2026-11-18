@@ -1067,6 +1067,35 @@ fn cut_frame(sheet: &Image, (width, height): (u32, u32), facing: Facing, step: u
     Image::new((width, height), rgba).expect("a frame has its size's pixels")
 }
 
+/// How many villagers' sheets stand side by side in a row of the villagers' sheet.
+pub const SHEETS_ACROSS: u32 = 10;
+
+/// Every villager's walk sheet, each drawn with its own seed (`show::villager_seed`) and reduced
+/// to pixels, [`SHEETS_ACROSS`] a row in `people`'s order (Nov 18, "A build per villager").
+pub fn villagers_sheet(people: &[(String, Figure)], palette: &Palette) -> Image {
+    let (width, height) = (PIXEL_SIZE.0 * WALK_FRAMES as u32, PIXEL_SIZE.1 * 4);
+    let rows = (people.len() as u32).div_ceil(SHEETS_ACROSS);
+    let total = width * SHEETS_ACROSS;
+    let mut rgba = vec![0_u8; (total * height * rows * 4) as usize];
+    for (at, (name, figure)) in people.iter().enumerate() {
+        let sheet = to_pixels(
+            &draw_villager(*figure, crate::show::villager_seed(name, *figure)),
+            palette,
+        );
+        let (left, top) = (
+            (at as u32 % SHEETS_ACROSS) * width,
+            (at as u32 / SHEETS_ACROSS) * height,
+        );
+        for y in 0..height {
+            let from = (y * width * 4) as usize;
+            let to = (((top + y) * total + left) * 4) as usize;
+            rgba[to..to + (width * 4) as usize]
+                .copy_from_slice(&sheet.rgba()[from..from + (width * 4) as usize]);
+        }
+    }
+    Image::new((total, height * rows), rgba).expect("the sheet has its villagers' pixels")
+}
+
 /// The palette figures are reduced to: the bible's, without the water colours, as the
 /// furniture's (map build 7).
 pub fn figure_palette() -> Result<Palette, String> {

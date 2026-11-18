@@ -1,7 +1,8 @@
 //! Makes the walkable village's ground and roof sheets from the owner's kept masters (map build
 //! 7): `cargo run -p minds-village --bin minds-village-tiles --release` writes
 //! `assets/tiles/<ground>.png` for each ground with a keep and `assets/tiles/roof-<material>.png`
-//! for each roof material. `tests/tile_art.rs` checks each committed sheet is what this makes.
+//! for each roof material, the furniture's sprites and the villagers' walk sheets
+//! (`assets/figures/villagers.png`). Tests check each committed sheet is what this makes.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -112,6 +113,18 @@ fn main() -> std::process::ExitCode {
             println!("{}", to.display());
             made += 1;
         }
+        // Every villager's walk sheet, each with a build of its own (Nov 18, "A build per
+        // villager").
+        let figures = root.join("assets/figures");
+        std::fs::create_dir_all(&figures).map_err(|e| e.to_string())?;
+        let sheet = minds_village::figures::villagers_sheet(
+            &minds_village::sim::people(),
+            &minds_village::figures::figure_palette()?,
+        );
+        let to = figures.join("villagers.png");
+        std::fs::write(&to, sheet.encode_png()?).map_err(|e| e.to_string())?;
+        println!("{}", to.display());
+        made += 1;
         println!("{made} sheet(s) and sprite(s)");
         Ok(())
     };

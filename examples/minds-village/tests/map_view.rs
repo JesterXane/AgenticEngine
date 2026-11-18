@@ -11,7 +11,7 @@ use minds_village::map_view::{
     DOORS_LAYER, GROUND_LAYER, MapView, Marks, ROOFS_LAYER, VIEW_TILES, WALLS_LAYER, ZOOM,
     ground_color,
 };
-use minds_village::sim::{Figure, Village};
+use minds_village::sim::Village;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -334,7 +334,7 @@ use engine_render::scene::Rect;
 use minds_village::figures::{Facing, PIXEL_SIZE, facing_of, walk_frame};
 use minds_village::map_view::{
     FIGURE_SHADOW_TEXTURE, FIGURES_LAYER, SHADOWS_LAYER, TRAVELLER_TEXTURE, VILLAGERS_TEXTURE,
-    traveller_cell, villager_cell,
+    traveller_cell, villager_cell, villager_sheet,
 };
 use minds_village::plan::FIGURE;
 use minds_village::show::dot_color;
@@ -403,7 +403,7 @@ fn the_villagers_and_the_player_stand_as_their_figures_where_they_are() {
         assert_eq!(
             sprite.source,
             villager_cell(
-                villager.figure,
+                villager_sheet(&villager.name).expect("every villager has a sheet"),
                 facing_of(standing.facing()),
                 walk_frame(None)
             ),
@@ -550,21 +550,31 @@ fn a_traveller_frame_is_its_cell_of_the_sheet() {
     );
 }
 
-/// Where a villager's frame is in the villagers' texture: each villager's sheet in turn down it,
-/// in the figures' order, laid out as the traveller's.
+/// Where a villager's frame is in the villagers' texture: each villager has a sheet of its own
+/// (Nov 18, "A build per villager"), in the people document's order, ten sheets a row, each laid
+/// out as the traveller's.
 #[test]
 fn a_villager_frame_is_its_cell_of_the_villagers_sheet() {
+    use minds_village::map_view::SHEETS_ACROSS;
     let (width, height) = (f64::from(PIXEL_SIZE.0), f64::from(PIXEL_SIZE.1));
+    assert_eq!(SHEETS_ACROSS, 10);
     assert_eq!(
-        villager_cell(Figure::Child, Facing::North, 2),
+        villager_cell(12, Facing::North, 2),
         Rect {
-            x: width * 2.0,
-            y: height * (4.0 * 2.0 + 1.0),
+            x: width * (4.0 * 2.0 + 2.0),
+            y: height * (4.0 * 1.0 + 1.0),
             width,
             height,
         }
     );
-    assert_eq!(villager_cell(Figure::Man, Facing::South, 0).y, 0.0);
+    assert_eq!(villager_cell(0, Facing::South, 0).y, 0.0);
+    // Every villager has its own sheet, in the people document's order.
+    let people = minds_village::sim::people();
+    assert_eq!(people.len(), 50);
+    for (at, (name, _)) in people.iter().enumerate() {
+        assert_eq!(villager_sheet(name), Some(at), "{name}");
+    }
+    assert_eq!(villager_sheet("nobody"), None);
 }
 
 /// A villager who moves is drawn walking: its facing's frames while it moves, an eighth of a
@@ -582,7 +592,7 @@ fn a_villager_faces_its_way_and_walks_in_frames() {
             let at = feet(&village, standing);
             figures.iter().any(|item| origin(item) == at).then_some((
                 villager.entity,
-                villager.figure,
+                villager_sheet(&villager.name).unwrap(),
                 at,
             ))
         })

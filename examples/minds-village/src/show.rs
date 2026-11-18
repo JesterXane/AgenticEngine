@@ -468,6 +468,18 @@ pub fn figure_seed(figure: Figure) -> u64 {
     }
 }
 
+/// The seed a villager is drawn with on the map (Nov 18, "A build per villager"): its kind's kept
+/// seed mixed with its name by FNV-1a, so each villager has its own build of its kind's shapes
+/// (the mixing mine).
+pub fn villager_seed(name: &str, figure: Figure) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in name.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    figure_seed(figure) ^ hash
+}
+
 /// Where a figure is in the figures' texture: the four stand side by side.
 pub fn figure_cell(figure: Figure) -> Source {
     let at = Figure::ALL

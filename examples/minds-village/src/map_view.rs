@@ -40,16 +40,17 @@ use engine_render::sort::LayerSort;
 use engine_render::tiles::{TileArt, TileKind, TileLayer};
 use engine_render::transform::Transform;
 
+pub use crate::figures::SHEETS_ACROSS;
 use crate::figures::{
-    Facing, PIXEL_SIZE, WALK_FRAMES, draw_traveller, draw_villager, facing_of, shadow_ellipse,
-    to_pixels, walk_frame,
+    Facing, PIXEL_SIZE, WALK_FRAMES, draw_traveller, facing_of, shadow_ellipse, to_pixels,
+    walk_frame,
 };
 use crate::plan::{FIGURE, VIEWPORT};
 use crate::show::{
     ACT_CASING, ACT_LINE, ActLine, MAX_ACT_LINES, SOLID, act_color, casing_color, dot_color,
     ring_edge_sprite, ring_sprite, solid,
 };
-use crate::sim::{Figure, SOUND_SECONDS, Sound, Village};
+use crate::sim::{SOUND_SECONDS, Sound, Village};
 use engine_minds::geography::RegionId;
 use engine_minds_overlay::heat::heat_color;
 
@@ -93,8 +94,8 @@ pub struct Marks<'a> {
 /// The number of the texture that holds the traveller's sheet, the player's figure, reduced to
 /// pixels (map build 7).
 pub const TRAVELLER_TEXTURE: u32 = 7;
-/// The number of the texture that holds the villagers' sheets reduced to pixels, each in turn
-/// down it in [`Figure::ALL`]'s order (map build 7, "Four facings and a walk").
+/// The number of the texture that holds the villagers' sheets reduced to pixels, a sheet each in
+/// the people document's order (map build 7, "Four facings and a walk", "A build per villager").
 pub const VILLAGERS_TEXTURE: u32 = 8;
 /// The number of the texture that holds a figure's shadow, a hard ellipse (map build 7).
 pub const FIGURE_SHADOW_TEXTURE: u32 = 9;
@@ -113,42 +114,41 @@ pub fn traveller_cell(facing: Facing, step: usize) -> Rect {
 
 /// Where a villager's frame is in the villagers' texture: its figure's sheet, then the frame as
 /// in the traveller's.
-pub fn villager_cell(figure: Figure, facing: Facing, step: usize) -> Rect {
-    let at = Figure::ALL
-        .iter()
-        .position(|&held| held == figure)
-        .expect("one of the four figures");
+pub fn villager_cell(sheet: usize, facing: Facing, step: usize) -> Rect {
     let cell = traveller_cell(facing, step);
+    let (across, down) = (
+        (sheet as u32 % SHEETS_ACROSS) as f64,
+        (sheet as u32 / SHEETS_ACROSS) as f64,
+    );
     Rect {
-        y: cell.y + f64::from(PIXEL_SIZE.1) * 4.0 * at as f64,
+        x: cell.x + f64::from(PIXEL_SIZE.0) * WALK_FRAMES as f64 * across,
+        y: cell.y + f64::from(PIXEL_SIZE.1) * 4.0 * down,
         ..cell
     }
 }
 
-/// The figures' textures on the map: the traveller's sheet and the villagers', each drawn with
-/// its recipe's seed and reduced to pixels, and the shadow.
+/// Which sheet of the villagers' texture is the villager named `name`: its place in the people
+/// document (`sim::people`), each villager drawn with a build of its own (Nov 18, "A build per
+/// villager").
+pub fn villager_sheet(name: &str) -> Option<usize> {
+    crate::sim::people()
+        .iter()
+        .position(|(named, _)| named == name)
+}
+
+/// The villagers' sheet, made by `minds-village-tiles` (`figures::villagers_sheet`).
+const VILLAGERS_SHEET: &[u8] = include_bytes!("../assets/figures/villagers.png");
+
+/// The figures' textures on the map: the traveller's sheet, drawn with its recipe's seed and
+/// reduced to pixels, the villagers' committed sheet, and the shadow.
 pub fn figure_images() -> Result<Vec<(TextureId, Image)>, String> {
     let palette = crate::figures::figure_palette()?;
     let traveller = to_pixels(&draw_traveller(crate::show::traveller_seed()), &palette);
-    let sheets: Vec<Image> = Figure::ALL
-        .iter()
-        .map(|&figure| {
-            to_pixels(
-                &draw_villager(figure, crate::show::figure_seed(figure)),
-                &palette,
-            )
-        })
-        .collect();
-    let (width, height) = sheets[0].size();
-    let mut rgba = Vec::with_capacity((width * height * 4 * 4) as usize);
-    for sheet in &sheets {
-        rgba.extend_from_slice(sheet.rgba());
-    }
     Ok(vec![
         (TextureId(TRAVELLER_TEXTURE), traveller),
         (
             TextureId(VILLAGERS_TEXTURE),
-            Image::new((width, height * sheets.len() as u32), rgba)?,
+            Image::decode_png(VILLAGERS_SHEET)?,
         ),
         (TextureId(FIGURE_SHADOW_TEXTURE), shadow_ellipse()),
     ])
@@ -667,6 +667,8 @@ pub struct MapView {
     villagers: Vec<(NodeId, NodeId)>,
     /// The player's figure and shadow.
     player: (NodeId, NodeId),
+    /// Each villager's sheet in the villagers' texture, in the village's order.
+    sheets: Vec<usize>,
     /// Where each villager stood at the last sync, and since when it has been walking.
     villagers_were: Vec<Option<(u8, (f32, f32))>>,
     villagers_walking: Vec<Option<f64>>,
@@ -738,7 +740,11 @@ impl MapView {
                     scene,
                     figure_visual(
                         VILLAGERS_TEXTURE,
-                        villager_cell(villager.figure, Facing::South, walk_frame(None)),
+                        villager_cell(
+                            villager_sheet(&villager.name).unwrap_or(0),
+                            Facing::South,
+                            walk_frame(None),
+                        ),
                         Color::WHITE,
                     ),
                     shadow_visual(),
@@ -812,6 +818,11 @@ impl MapView {
             figures_root,
             villagers,
             player,
+            sheets: village
+                .villagers()
+                .iter()
+                .map(|villager| villager_sheet(&villager.name).unwrap_or(0))
+                .collect(),
             villagers_were: Vec::new(),
             villagers_walking: Vec::new(),
             player_was: None,
@@ -1024,7 +1035,7 @@ impl MapView {
                 figure,
                 figure_visual(
                     VILLAGERS_TEXTURE,
-                    villager_cell(villager.figure, facing_of(stands.facing()), frame),
+                    villager_cell(self.sheets[index], facing_of(stands.facing()), frame),
                     dot_color(fear),
                 ),
             );

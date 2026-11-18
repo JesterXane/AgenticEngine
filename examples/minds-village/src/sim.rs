@@ -65,6 +65,12 @@ pub const EYES: Eyes = Eyes {
 pub const PACE: f32 = 2.0;
 
 /// The village's map and its four insides, by the names its buildings give them (map build 5).
+/// Every villager the people document names, with its figure, in the document's order: the order
+/// of their sheets in the map's villagers texture (map build 7, "A build per villager").
+pub fn people() -> Vec<(String, Figure)> {
+    People::parse(include_str!("../data/people.json")).figures
+}
+
 pub fn maps() -> Vec<(&'static str, Map)> {
     [
         ("village", include_str!("../map/village.map.json")),

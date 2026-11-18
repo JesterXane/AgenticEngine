@@ -314,7 +314,11 @@ fn the_shadow_is_a_hard_mostly_opaque_ellipse() {
     );
     let solid: Vec<u8> = alphas.into_iter().filter(|&a| a > 0).collect();
     assert_eq!(solid.len(), 1, "one see-through amount: {solid:?}");
-    assert!((180..=200).contains(&solid[0]), "about three quarters: {}", solid[0]);
+    assert!(
+        (180..=200).contains(&solid[0]),
+        "about three quarters: {}",
+        solid[0]
+    );
     assert!(pixel(&shadow, width / 2, height / 2)[3] > 0);
     assert_eq!(pixel(&shadow, 0, 0)[3], 0);
     assert_eq!(pixel(&shadow, width - 1, height - 1)[3], 0);
@@ -322,4 +326,51 @@ fn the_shadow_is_a_hard_mostly_opaque_ellipse() {
 
 fn traveller_frame_pixels(sheet: &Image, facing: Facing, step: usize) -> Image {
     minds_village::figures::pixel_frame(sheet, facing, step)
+}
+
+/// Each villager is drawn with a seed of its own from its kind's shapes (Nov 18, "A build per
+/// villager"): its kind's kept seed mixed with its name, so no two villagers share a seed and two
+/// of one kind differ in build.
+#[test]
+fn each_villager_has_a_build_of_its_own() {
+    use minds_village::show::villager_seed;
+    let people = minds_village::sim::people();
+    let seeds: std::collections::BTreeSet<u64> = people
+        .iter()
+        .map(|(name, figure)| villager_seed(name, *figure))
+        .collect();
+    assert_eq!(seeds.len(), people.len(), "a seed each");
+    assert_eq!(
+        villager_seed("ann", Figure::Woman),
+        villager_seed("ann", Figure::Woman)
+    );
+    let men: Vec<&String> = people
+        .iter()
+        .filter(|(_, figure)| *figure == Figure::Man)
+        .map(|(name, _)| name)
+        .take(2)
+        .collect();
+    assert_ne!(
+        draw_villager(Figure::Man, villager_seed(men[0], Figure::Man)).rgba(),
+        draw_villager(Figure::Man, villager_seed(men[1], Figure::Man)).rgba(),
+        "{} and {}",
+        men[0],
+        men[1]
+    );
+}
+
+/// The villagers' sheet the map draws is what the code makes, byte for byte: every villager's
+/// walk sheet drawn with its own seed and reduced to pixels, ten a row in the people document's
+/// order (`assets/figures/villagers.png`, made by `minds-village-tiles`).
+#[test]
+fn the_committed_villagers_sheet_is_made_from_their_seeds() {
+    use minds_village::figures::villagers_sheet;
+    let made = villagers_sheet(&minds_village::sim::people(), &palette());
+    let committed = Image::decode_png(include_bytes!("../assets/figures/villagers.png")).unwrap();
+    assert_eq!(committed.size(), made.size());
+    assert!(
+        committed.rgba() == made.rgba(),
+        "run minds-village-tiles to make it again"
+    );
+    assert_eq!(made.size(), (PIXEL_SIZE.0 * 4 * 10, PIXEL_SIZE.1 * 4 * 5));
 }
