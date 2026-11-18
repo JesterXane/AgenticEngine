@@ -203,6 +203,9 @@ pub fn walk(
         .all()
         .iter()
         .filter(|present| door_entities.binary_search(&present.entity).is_err())
+        // A sleeper is hidden in its house, or lies where it sleeps, and takes no room
+        // (routines build 4).
+        .filter(|present| !present.sleeping)
         .filter_map(|present| {
             census_now
                 .standing_of(present.entity)
@@ -234,7 +237,18 @@ pub fn walk(
             return;
         }
         // An act on someone, or at something, that stands somewhere: walk up to it first.
-        if let Doing::Acting { target, since, .. } = intent.doing() {
+        if let Doing::Acting {
+            affordance,
+            target,
+            since,
+        } = intent.doing()
+        {
+            // Going to bed in its house (routines build 4): onto the house's own cell, which
+            // any number of sleepers share.
+            let to_bed = target != entity
+                && affordances
+                    .get(affordance)
+                    .is_some_and(|act| act.sleep.is_some());
             // What it walks up to: the one it acts on, or, sleeping out with no home (routines
             // build 4), the middle of its place's open ground. Anything else it does by itself
             // it does where it stands, as does one that fell asleep where it stood.
@@ -259,7 +273,13 @@ pub fn walk(
             let mine = standing.at();
             let on_its_way = walking.up_to == Some(target) && !walking.way.is_empty();
             // Beside them, and not part-way along a way to the middle of a cell: the act goes on.
-            if !on_its_way && ground.within_reach(mine, footprint) {
+            // Going to bed, on the house's cell.
+            let there = if to_bed {
+                cell(mine) == cell(aim)
+            } else {
+                ground.within_reach(mine, footprint)
+            };
+            if !on_its_way && there {
                 if aim != mine {
                     standing.face((aim.0 - mine.0, aim.1 - mine.1));
                 }
@@ -267,8 +287,12 @@ pub fn walk(
                 return;
             }
             if !on_its_way {
-                let Some(way) = ground.path_beside(mine, footprint, &others(&taken, entity, map))
-                else {
+                let way = if to_bed {
+                    ground.path_to_cell(mine, cell(aim), &[])
+                } else {
+                    ground.path_beside(mine, footprint, &others(&taken, entity, map))
+                };
+                let Some(way) = way else {
                     walking.clear();
                     intent.report(Outcome::Failed);
                     return;

@@ -2905,7 +2905,11 @@ Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that build
 - a sleeper's chat clock starts again when it wakes, so it doesn't wake to a burst of chats;
 - the homeless walk up beside the middle cell, not onto it.
 
-**Tests:** engine-minds `tests/sleep.rs` (7); `tests/setup.rs` restated for the 30th system.
+**On a map, going to bed** (a bug the village's measuring found, Nov 18): a sleeper takes no room, and a sleep at home walks onto the house's own cell, which any number of sleepers share, so a household never crowds its house's small floor and fails to get to bed (mine, from "Hidden in its house").
+
+**The village** (both villages' documents): the `sleep` section with the decided numbers, and `{ "action": "sleep", "offered_by": "house", "sleep": { "pull": 3 } }` (pull 3 decided Nov 18 after measuring). Measured, seed 1, 3 game days: 26 to 29% of the time asleep, one sleep a villager a day, nobody falling asleep where they stood, 2.7 meals a villager a day in the plan's village; the whole village asleep around 50 game minutes each night, until build 5 gives each its own timing.
+
+**Tests:** engine-minds `tests/sleep.rs` (7); `tests/setup.rs` restated for the 30th system; minds-village `tests/village.rs` `the_village_sleeps_at_home_on_its_first_night` and `nobody_is_stuck_short_of_its_bed`; `tests/show.rs` `under_fast_forward_the_red_fades_from_the_map` restated (Nov 18, "Wolf's fear gone").
 
 ## Open
 

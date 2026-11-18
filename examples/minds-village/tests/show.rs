@@ -400,9 +400,12 @@ fn under_fast_forward_the_red_fades_from_the_map() {
     // Four game hours.
     steps(&mut showcase, 4 * 3600 * 60 / 120);
     showcase.sync();
-    // The mill's red is gone: no wash, or one too faint to see.
+    // The wolf's red is gone: nobody fears the mill (below), and the wash is no stronger than
+    // quarrels there alone leave it. The wash is not steady after the wolf, since quarrels at
+    // the mill sour it again: measured hour by hour before sleep, 0.06 at most from hour 4 on
+    // (`DECISIONS.md`, Nov 18, "the fast-forward wash test: Wolf's fear gone").
     let wash = mill_wash(&drawn(showcase.scene()));
-    assert!(wash.is_none_or(|wash| wash[3] < 0.02), "{wash:?}");
+    assert!(wash.is_none_or(|wash| wash[3] < 0.07), "{wash:?}");
     assert!(
         showcase.status().contains("0 of 50 fear the mill"),
         "{}",

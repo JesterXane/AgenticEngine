@@ -646,3 +646,91 @@ fn the_village_lives_in_its_fifteen_houses() {
         }
     }
 }
+
+/// Routines build 4 (`DECISIONS.md`, Nov 18): in the plan's village and on the maps alike, the
+/// first night (dark falls at 30 game minutes) puts most of the village to sleep, each sleeper at
+/// its own house, the homeless by themselves at their usual place, or, too tired to get there,
+/// where it stood.
+#[test]
+fn the_village_sleeps_at_home_on_its_first_night() {
+    use engine_minds::decisions::{Doing, Intent};
+    use engine_minds::homes::Home;
+    use engine_minds::sleep::Sleep;
+    for (label, mut village) in [("plan", Village::new(1)), ("map", Village::on_maps(1))] {
+        village.set_speed(8);
+        run(&mut village, 3000.0);
+        let world = village.world();
+        let mut asleep = 0;
+        for villager in village.villagers() {
+            let sleep = world.get::<Sleep>(villager.entity).unwrap();
+            if !sleep.asleep() {
+                continue;
+            }
+            asleep += 1;
+            let Doing::Acting { target, .. } =
+                world.get::<Intent>(villager.entity).unwrap().doing()
+            else {
+                panic!("{label}: {} asleep doing nothing", villager.name);
+            };
+            let bed = match world.get::<Home>(villager.entity).unwrap().0 {
+                _ if sleep.dropped() => villager.entity,
+                Some(house) => house,
+                None => villager.entity,
+            };
+            assert_eq!(target, bed, "{label}: {}", villager.name);
+        }
+        assert!(asleep >= 25, "{label}: {asleep} of 50 asleep");
+    }
+}
+
+/// A bug found Nov 18 (routines build 4): on the maps a household walking up beside one cell of
+/// a small house's floor ran out of free cells, so the later ones' walks failed and they chose
+/// sleep again every step, never getting to bed. A sleeper is hidden in its house and takes no
+/// room, so nobody is ever stuck at a bed: in a sleep act at a house, with no way left to walk,
+/// and not asleep, for more than three game seconds (a mind a long way from the player is
+/// visited once a game second, so it may wait that long to be put to sleep).
+#[test]
+fn nobody_is_stuck_short_of_its_bed() {
+    use engine_minds::decisions::{Doing, Intent};
+    use engine_minds::sleep::Sleep;
+    use engine_minds::walking::Walking;
+    let mut village = Village::on_maps(1);
+    village.set_speed(8);
+    let sleep_act = village
+        .world()
+        .resource::<engine_minds::affordances::Affordances>()
+        .unwrap()
+        .sleep_act()
+        .unwrap();
+    let mut stuck = vec![0u32; village.villagers().len()];
+    let steps = (3600.0 * f64::from(STEP_HZ) / 8.0) as u32;
+    for _ in 0..steps {
+        village.step();
+        let world = village.world();
+        for (index, villager) in village.villagers().iter().enumerate() {
+            let in_bed = matches!(
+                world.get::<Intent>(villager.entity).unwrap().doing(),
+                Doing::Acting { affordance, target, .. }
+                    if affordance == sleep_act && target != villager.entity
+            );
+            let still = world
+                .get::<Walking>(villager.entity)
+                .unwrap()
+                .way()
+                .is_empty();
+            let asleep = world.get::<Sleep>(villager.entity).unwrap().asleep();
+            stuck[index] = if in_bed && still && !asleep {
+                stuck[index] + 1
+            } else {
+                0
+            };
+            // Steps of 8 / STEP_HZ game seconds each.
+            let seconds = f64::from(stuck[index]) * 8.0 / f64::from(STEP_HZ);
+            assert!(
+                seconds <= 3.0,
+                "{} is stuck short of its bed",
+                villager.name
+            );
+        }
+    }
+}
