@@ -1,0 +1,17 @@
+[package]
+name = "engine-platformer"
+version = "0.1.0"
+description = "The platformer controller: run, variable jump, coyote and buffer, double jump, wall cling and jump, dash, glide and steep slides, ported from lanternfold (track C)."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The tuning file is read with the engine's TOML reader (`DECISIONS.md`, 2026-11-18, "Track C step
+# 1, the port").
+engine-agent = { path = "../agent" }
+engine-core = { path = "../core" }
+engine-physics = { path = "../physics" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

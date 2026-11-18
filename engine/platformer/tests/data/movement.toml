@@ -1,0 +1,44 @@
+# A test tuning: lanternfold's data/movement.toml numbers as of 2026-11-18 (track C step 1;
+# `DECISIONS.md`, "Track C step 1, the port": the engine ships no default tuning). World units are
+# pixels at 1080p; the test box is 56 by 120.
+
+# Running: near-instant to full speed and to a stop.
+run = 430.0
+ground_accel = 9000.0
+air_accel = 6500.0
+
+# The jump: rises jump_height in jump_rise seconds; released early, its rise is cut to
+# jump_cut of its speed, but not before tap_time seconds, so a quick tap still rises about 160
+# (over a low step); it falls fall_gravity times faster than it rose, at most max_fall.
+jump_height = 270.0
+jump_rise = 0.36
+jump_cut = 0.4
+tap_time = 0.11
+fall_gravity = 1.6
+max_fall = 1350.0
+# Seconds a jump is still allowed after walking off an edge, and a press is remembered before
+# landing.
+coyote = 0.08
+buffer = 0.12
+
+# Double jump: a second rise of this height in the air.
+double_jump_height = 200.0
+
+# Wall jump: clinging, it slides down at wall_slide; the leap goes up and away, and the stick is
+# ignored for wall_lock seconds so the leap carries away from the wall.
+wall_slide = 240.0
+wall_jump_up = 1350.0
+wall_jump_away = 560.0
+wall_lock = 0.14
+
+# Dash: dash_speed along the facing for dash_time seconds (about 260 units), with no gravity.
+dash_speed = 1550.0
+dash_time = 0.17
+
+# Glide: holding jump while falling, it sinks at glide_fall and moves at most glide_run.
+glide_fall = 150.0
+glide_run = 380.0
+
+# On a slope over 30 degrees it slides down it, gathering slide_accel to at most slide_max.
+slide_accel = 2600.0
+slide_max = 900.0

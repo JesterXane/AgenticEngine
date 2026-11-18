@@ -3099,6 +3099,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-platformer"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-core",
+ "engine-physics",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-reload"
 version = "0.1.0"
 dependencies = [
