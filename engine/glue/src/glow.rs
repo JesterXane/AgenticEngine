@@ -1,9 +1,11 @@
 //! Emissive props (track O step 4; `DECISIONS.md`, 2026-11-18, "Track O step 4, emissive props"
 //! and "how the glue keeps an emissive prop in the scene"): a [`Glowing`] entity with extract's
 //! [`Placed`] is glowing art plus its point light. [`GlowSync`], run beside `Extraction`, keeps
-//! the art in the scene drawn unlit (`Scene::set_lit` 0) and the light as the art's child, so it
+//! the art in the scene, self-lit by its glow, and the light as the art's child, so it
 //! glows, lights what is near as drawn, and the light query (`engine_render::probe`) sees it like
-//! any point light. One glow level scales the art's tint and the light's colour together.
+//! any point light. One glow level scales the light's colour and blends the art from self-lit
+//! (glow 1) to lit like any sprite (glow 0: the ambient and nearby lights, never black;
+//! `DECISIONS.md`, 2026-11-18, "Emissive props at low glow").
 
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
@@ -20,14 +22,15 @@ use engine_render::transform::Transform;
 pub struct Glowing {
     pub pass: Pass,
     pub layer: i32,
-    /// What glows, drawn unlit; a sprite's tint is scaled by the glow level, other visuals are
-    /// drawn as given.
+    /// What glows: self-lit by the glow level (`Scene::set_lit` 1 − glow), its tint as painted
+    /// up to glow 1; above 1 a sprite's tint is scaled by the glow. Other visuals draw as given.
     pub art: Visual,
     /// Its light, in world units (track O step 1), on the art's layer.
     pub light: PointLight,
     /// Where the light sits on the art, in the art's units.
     pub light_at: (f64, f64),
-    /// 0 (dark) up, scaling the art's tint and the light's colour; below 0 counts as 0.
+    /// 0 (out: the art lit like any sprite, the light dark) up; scales the light's colour and
+    /// blends the art from lit to self-lit; below 0 counts as 0.
     pub glow: f32,
     pub visible: bool,
 }
@@ -59,11 +62,16 @@ impl Glowing {
         if self.glow > 0.0 { self.glow } else { 0.0 }
     }
 
-    /// The art as drawn at its glow level.
+    /// How much the scene's light changes the art: 1 − glow, clamped 0 to 1.
+    fn lit(&self) -> f32 {
+        1.0 - self.level().min(1.0)
+    }
+
+    /// The art as drawn at its glow level: its tint as painted, brighter above glow 1.
     fn art_drawn(&self) -> Visual {
         match self.art {
             Visual::Sprite(mut sprite) => {
-                sprite.tint = scaled(sprite.tint, self.level());
+                sprite.tint = scaled(sprite.tint, self.level().max(1.0));
                 Visual::Sprite(sprite)
             }
             other => other,
@@ -119,6 +127,7 @@ impl std::fmt::Debug for GlowSync {
 /// Sets both nodes' look and visibility from `glowing`.
 fn restyle(scene: &mut Scene, glowing: &Glowing, nodes: &GlowNode) {
     scene.set_visual(nodes.art, glowing.art_drawn());
+    scene.set_lit(nodes.art, glowing.lit());
     scene.set_visual(nodes.light, glowing.light_drawn());
     scene.set_transform(
         nodes.light,
@@ -169,7 +178,7 @@ impl GlowSync {
                 glowing.art_drawn(),
                 placed.0,
             );
-            scene.set_lit(art, 0.0);
+            scene.set_lit(art, glowing.lit());
             let light = scene.add(
                 glowing.pass,
                 Some(art),

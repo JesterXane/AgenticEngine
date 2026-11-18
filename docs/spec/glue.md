@@ -455,14 +455,14 @@ Decided Nov 18 (`DECISIONS.md`, "Track O step 4, emissive props" and "how the gl
 
 - **`Glowing { pass, layer, art, light, light_at, glow, visible }`:** on an entity with extract's `Placed`. `Glowing::new(pass, layer, art, light)` is shown at glow 1 with the light at the art's origin; `.light_at(at)` puts it elsewhere on the art, in the art's units. Not saved, as drawing isn't.
 - **`GlowSync`**, run by the game next to `Extraction::run` (`GlowSync::new(world)`, then `run(world, scene)` each step, returning `Glowed { made, moved, restyled, removed }`):
-    - a new prop gets its art drawn unlit (`Scene::set_lit` 0) at its `Placed`, and its light as the art's child at `light_at` on the same layer; `GlowNode { art, light }` records them;
+    - a new prop gets its art at its `Placed`, self-lit by its glow (`Scene::set_lit` 1 − glow, clamped 0 to 1: unlit at glow 1, lit like any sprite at glow 0), and its light as the art's child at `light_at` on the same layer; `GlowNode { art, light }` records them;
     - a changed `Placed` moves the art, and the light with it;
-    - a changed `Glowing` draws both again: the art's tint (a sprite's; other visuals as given) and the light's colour times the glow level (below 0 counts as 0; alpha and the light's reach kept), the light at `light_at`, and both shown or hidden;
+    - a changed `Glowing` draws both again: the art's lit amount (1 − glow, clamped 0 to 1) with its tint as painted, a sprite's tint scaled by the glow only above 1 (`DECISIONS.md`, 2026-11-18, "Emissive props at low glow"), and the light's colour times the glow level (below 0 counts as 0; alpha and the light's reach kept), the light at `light_at`, and both shown or hidden;
     - a gone entity's art is removed, its light with it.
 - **The light query** sees a prop's light like any point light, at its glow level.
-- **The builder's own (not asked):** only a sprite's tint is scaled; a negative glow counts as 0; a still prop costs one change-tick test, as in extraction.
+- **The builder's own (not asked):** only a sprite's tint is scaled above glow 1; a negative glow counts as 0; a still prop costs one change-tick test, as in extraction.
 
-Tests: `tests/glow.rs` (unlit art and its light on it; a still prop costing nothing and a moved one taking its light along; the glow level scaling the tint and the light's colour, reach and alpha kept, below 0 as 0; the light query reading a prop's light and its glow; a hidden prop drawing and lighting nothing, and a gone one leaving the scene).
+Tests: `tests/glow.rs` (unlit art and its light on it; a still prop costing nothing and a moved one taking its light along; the glow level blending the art from self-lit to lit with its tint as painted, out at 0 lit like any sprite rather than black, brighter above 1, and scaling the light's colour, reach and alpha kept, below 0 as 0; the light query reading a prop's light and its glow; a hidden prop drawing and lighting nothing, and a gone one leaving the scene).
 
 ## Not built yet
 

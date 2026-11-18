@@ -93,35 +93,61 @@ fn a_still_prop_costs_nothing_and_a_moved_one_takes_its_light_along() {
 }
 
 #[test]
-fn one_glow_level_scales_the_art_and_the_light_together() {
+fn one_glow_level_blends_the_art_from_self_lit_to_lit_and_scales_the_light() {
+    // `DECISIONS.md`, 2026-11-18, "Emissive props at low glow": the art's lit amount is 1 − glow
+    // (clamped 0 to 1) and its tint stays as painted; above 1 the glow brightens the tint.
     let mut world = World::new();
     let mut scene = Scene::default();
     let mut sync = GlowSync::new(&mut world);
     let e = world.spawn((Placed(Transform::at(0.0, 0.0)), lamp()));
     sync.run(&mut world, &mut scene);
+    let GlowNode { art, light } = nodes(&world, e);
+    let drawn = |scene: &Scene| {
+        let art = item(scene, art).unwrap();
+        let Visual::Sprite(sprite) = art.visual else {
+            panic!("a sprite")
+        };
+        let Visual::Light(Light::Point(point)) = item(scene, light).unwrap().visual else {
+            panic!("a point light")
+        };
+        (art.lit, sprite.tint, point)
+    };
+    let painted = Color::linear(1.0, 0.8, 0.6, 1.0);
+
     world.get_mut::<Glowing>(e).unwrap().glow = 0.5;
     assert_eq!(sync.run(&mut world, &mut scene).restyled, 1);
-    let GlowNode { art, light } = nodes(&world, e);
-    let Visual::Sprite(sprite) = item(&scene, art).unwrap().visual else {
-        panic!("a sprite")
-    };
-    assert_eq!(sprite.tint, Color::linear(0.5, 0.4, 0.3, 1.0), "alpha kept");
-    let Visual::Light(Light::Point(point)) = item(&scene, light).unwrap().visual else {
-        panic!("a point light")
-    };
+    let (lit, tint, point) = drawn(&scene);
+    assert_eq!(
+        (lit, tint),
+        (0.5, painted),
+        "half self-lit, the tint as painted"
+    );
     assert_eq!(point.color, Color::linear(0.8, 0.55, 0.25, 1.0));
     assert_eq!((point.radius, point.core), (160.0, 30.0), "its reach kept");
 
+    world.get_mut::<Glowing>(e).unwrap().glow = 0.0;
+    sync.run(&mut world, &mut scene);
+    let (lit, tint, point) = drawn(&scene);
+    assert_eq!(
+        (lit, tint),
+        (1.0, painted),
+        "out: lit by the ambient and nearby lights like any sprite, not black"
+    );
+    assert_eq!(point.color, Color::linear(0.0, 0.0, 0.0, 1.0));
+
     world.get_mut::<Glowing>(e).unwrap().glow = -1.0;
     sync.run(&mut world, &mut scene);
-    let Visual::Light(Light::Point(point)) = item(&scene, light).unwrap().visual else {
-        panic!("a point light")
-    };
+    assert_eq!(drawn(&scene).0, 1.0, "below 0 is 0");
+
+    world.get_mut::<Glowing>(e).unwrap().glow = 2.0;
+    sync.run(&mut world, &mut scene);
+    let (lit, tint, point) = drawn(&scene);
     assert_eq!(
-        point.color,
-        Color::linear(0.0, 0.0, 0.0, 1.0),
-        "below 0 is 0"
+        (lit, tint),
+        (0.0, Color::linear(2.0, 1.6, 1.2, 1.0)),
+        "brighter"
     );
+    assert_eq!(point.color, Color::linear(3.2, 2.2, 1.0, 1.0));
 }
 
 #[test]
