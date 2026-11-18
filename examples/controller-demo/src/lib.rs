@@ -342,6 +342,8 @@ impl Panel {
             self.line(&arc.points, 5.0, color, 3);
             let end = *arc.points.last().unwrap();
             self.rect((end.0 - 7.0, end.1 - 7.0), (14.0, 14.0), color, 4);
+            // The body where the arc ends: the arc traces its feet, the middle of its box.
+            self.figure(end, (0.6, 0.6, 0.65), 0.35, 2);
         }
     }
 }
@@ -422,9 +424,14 @@ pub const SHOTS: [&str; 10] = [
 const TEAL: (f32, f32, f32) = (0.12, 0.42, 0.5);
 const RED: (f32, f32, f32) = (0.65, 0.12, 0.1);
 
+/// Running right, jump pressed at step `at` and held until `held_until`; stopping once down again.
 fn right_and_jump(at: usize, held_until: usize) -> impl Fn(usize, &Motion) -> Controls {
-    move |step, _| Controls {
-        run: 1.0,
+    move |step, m| Controls {
+        run: if step > at + 2 && m.on_ground {
+            0.0
+        } else {
+            1.0
+        },
         jump_pressed: step == at,
         jump_held: step >= at && step < held_until,
         ..Controls::default()
@@ -497,8 +504,8 @@ pub async fn shots(
         peak(&tap)
     ));
     let mut panel = Panel::new(&solids, bounds(&[&held, &tap], &[]));
-    panel.trail(&held, TEAL, 6);
     panel.trail(&tap, RED, 6);
+    panel.trail(&held, TEAL, 6);
     each("c2-tap-held".into(), draw(gpu, &mut renderer, panel).await?)?;
 
     // c3: a double jump, pressed again at the top.
@@ -587,21 +594,15 @@ pub async fn shots(
         a.pos = IVec2::new(-60, 500 - BODY.1 as i32);
         (m, a)
     };
-    let gliding = run(
-        start(),
-        glide,
-        &ledge,
-        150,
-        |step, _: &Motion| Controls {
-            run: 1.0,
-            jump_pressed: step == 2,
-            jump_held: step >= 2,
-            ..Controls::default()
-        },
-        None,
-        &t,
-    );
-    let falling = run(start(), none, &ledge, 150, right_and_jump(2, 2), None, &t);
+    // The same held jump both times: holding jump glides only with the power.
+    let held_jump = |step: usize, _: &Motion| Controls {
+        run: 1.0,
+        jump_pressed: step == 2,
+        jump_held: step >= 2,
+        ..Controls::default()
+    };
+    let gliding = run(start(), glide, &ledge, 150, held_jump, None, &t);
+    let falling = run(start(), none, &ledge, 150, held_jump, None, &t);
     let land = |tr: &Trail| {
         tr.events
             .iter()
@@ -717,7 +718,7 @@ pub async fn shots(
         Color::linear(0.15, 0.45, 0.9, 0.35),
         5,
     );
-    panel.trail(&trail, TEAL, 8);
+    panel.trail(&trail, TEAL, 14);
     each("c9-water".into(), draw(gpu, &mut renderer, panel).await?)?;
 
     // c10: one tuning's preview before (white) and after (pink) its jump height is raised.
