@@ -520,6 +520,42 @@ Tests: `tests/platforms.rs` (6), run natively and on WebAssembly in Node on 2026
 - the budget in key order, and no action standing still;
 - a rebuilt graph's repath, after which the creature still arrives.
 
+## The platformer controller (track C step 2, `src/controllers.rs`)
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track C step 2, the controller in the glue"):
+
+**Components:**
+- **`Controller { motion, powers }`:** engine-platformer's state and the powers learned.
+- **`Pad(Controls)`:** this step's controls.
+- Both are opaque, and not saved.
+
+**Resources:**
+- **`ControllerKinds`:** a tuning per `Kind`. A kind past the table panics, naming it.
+- **`ControllerEvents`:** this step's events, `(Key, Event)` in key order.
+
+**Systems and the check:**
+- **`step_controllers`** (`Phase::Physics`) steps each controller's own `Body` from its `Pad`, by `FixedDt`, among the `Scenery`.
+    - A controlled body moves only here, so it takes no `Velocity`.
+- **`pads_from_moves`** (`Phase::PrePhysics`, after `follow_platform_routes`) maps track I's intents directly:
+    - run: the stick;
+    - jump: jump pressed and held, plus the stick;
+    - air: jump held, plus the stick;
+    - anything else: no input.
+- **`profile_promises(profile, tuning)`** lists where a hand-written `[movement]` profile promises more than its tuning can do. An empty list means it promises no more. It compares:
+    - walk against run;
+    - jump height against the stepped jump's peak;
+    - for jumps and falls, how far across each comes down at every depth from its peak to 1,000 below, against the controller's arc at 60 steps a second, jump held and at full run.
+
+**My own judgments, as built:**
+- **Where the stepped arc touches down:** the check takes the controller's position at the step that reaches a depth. A body moved a step at a time touches down there, not between steps. The test's first run found a false warning when the check interpolated between steps.
+- **Depths** are checked every 10 units.
+- **The check's tolerance** is half a unit.
+
+Tests: `tests/controllers.rs` (3), run natively and on WebAssembly in Node on 2026-11-18, all passing:
+- a pad steps the entity's body exactly as engine-platformer's `Body` steps its own, with the same events, over 240 scripted steps;
+- the check passes a fair profile and warns on a profile that jumps too high, reaches too far, or walks too fast;
+- a creature told to go across a 150-unit gap gets there on the controller, with one jump, driven by its intents.
+
 ## Not built yet
 
 - Design step 15 (`docs/design/g-ecs-glue.md`, section 11): the `DECISIONS.md` row, the `ROADMAP.md` line and the demo document (Q9), which are the coordinating session's. Later, when the game first needs each: M6 rigs, M3 voices, engine-fx wrappers, and the rest of Q6 (draw order, sort root, the opaque mark, flash, rig nodes).

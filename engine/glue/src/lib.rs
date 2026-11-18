@@ -16,6 +16,7 @@ mod bodies;
 mod brains;
 mod clock;
 mod combat;
+mod controllers;
 #[cfg(feature = "debug-view")]
 mod debug;
 mod eye;
@@ -48,6 +49,10 @@ pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
 pub use combat::{
     AreaEffect, CombatEvent, CombatEvents, Combatant, Health, hit_stops, resolve_areas,
     resolve_hits, step_areas, step_health,
+};
+pub use controllers::{
+    Controller, ControllerEvents, ControllerKinds, Pad, pads_from_moves, profile_promises,
+    step_controllers,
 };
 #[cfg(feature = "debug-view")]
 pub use debug::{debug_shapes, trigger_shapes};

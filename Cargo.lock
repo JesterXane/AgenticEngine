@@ -2986,6 +2986,7 @@ dependencies = [
  "engine-map",
  "engine-physics",
  "engine-platform",
+ "engine-platformer",
  "engine-render",
  "engine-testkit",
  "wasm-bindgen-test",

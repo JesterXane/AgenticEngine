@@ -22,6 +22,8 @@ engine-extract = { path = "../extract" }
 # A game's map, read into the tile grid, collision and the path grid (`src/maps.rs`).
 engine-map = { path = "../map" }
 engine-physics = { path = "../physics" }
+# The platformer controller's glue (track C step 2; `DECISIONS.md`, 2026-11-18).
+engine-platformer = { path = "../platformer" }
 # For the first-person view helper; without runtime text, as engine-extract has it.
 engine-render = { path = "../render", default-features = false }
 

@@ -35,7 +35,7 @@ Track C (`DECISIONS.md`, 2026-11-18, "Track C, the platformer controller", "Trac
 
 Tests: `tests/movement.rs` (5) and `tests/tuning.rs` (3) were run natively and on WebAssembly in Node on 2026-11-18, and all passed.
 
-## Step 2, part 1: the split API
+## Step 2: the split API (the glue half is in `docs/spec/glue.md`, "The platformer controller")
 
 **Decided** (`DECISIONS.md`, 2026-11-18, "Track C step 2, the controller in the glue"):
 - **`Motion`** is the controller's state: everything but the actor. `Motion::step(&mut actor, ...)` steps an actor held elsewhere, such as the glue's `Body`.
@@ -46,7 +46,6 @@ Tests: `tests/split.rs` (1), run natively on 2026-11-18. Over 300 scripted steps
 
 ## Still to build (track C's steps)
 
-- **C2:** the glue wrapper, and the bridge from track I's `PlatformMove`.
 - **C3:** hooks for grapple, swimming and ladders.
 - **C4:** the tuning file reloading in desktop dev builds.
 - **C5:** the arc preview in the debug view.
