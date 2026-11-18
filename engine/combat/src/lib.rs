@@ -12,9 +12,14 @@
 //! file keys"): a hit's [`HitEffect`] from the file's `[defaults]` and its own keys, a figure's
 //! [`TargetSpec`] from its `[target]`, and a target's [`Vitals`]: health in quarter lanterns, the
 //! safe time, stun and push, each landed hit's [`Outcome`].
+//!
+//! Step 3 ("Track H step 3, area effects"): an [`Area`], a ring from a point growing to its reach
+//! over its time, carrying a hit's mask and effect.
 
+mod areas;
 mod shapes;
 mod vitals;
 
+pub use areas::Area;
 pub use shapes::{CombatShapes, Geometry, HitEffect, Layers, Posed, Role, TargetSpec, meets};
 pub use vitals::{Outcome, Vitals};

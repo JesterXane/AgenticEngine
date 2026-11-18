@@ -79,3 +79,21 @@ stun's push step by step against lanternfold's, and the other way; health stoppi
 reported once) and `tests/shapes.rs` (a hit's effect from the defaults with its own keys over
 them, a frame hit's too; the target table; no defaults, no effect; a hurt with damage refused; a
 negative damage refused).
+
+## Area effects (step 3, `areas`)
+
+`DECISIONS.md`, 2026-11-18, "Track H step 3, area effects".
+
+- **`Area::new(name, centre, reach, time, mask, effect)`:** a ring from `centre` growing from 0 to
+  `reach` over `time` seconds, as a shock wave, carrying a hit's mask and `HitEffect`. `step(dt)`;
+  `radius()`; `done()` once at its reach; `name()`, `centre()`, `effect()`.
+- **`reaches(shape)`:** a hurt shape on a layer in its mask that the disc so far shares area with,
+  so a shape is reached once the ring's edge gets to its nearest point; filled, nothing inside
+  skipped.
+- **The builder's own (not asked):** the ring grows linearly; a time of 0 is full at once; the disc
+  tested is the radius rounded to whole world units, by `TriggerShape::intersects`; it holds its
+  reach once there; who it has hit is the caller's to keep.
+
+Tests: `tests/areas.rs` (growing to its reach and done; no time, full at once; reached by the
+edge at the nearest point, on a layer in its mask, beyond its reach not, a hit shape not; its name,
+point and effect).
