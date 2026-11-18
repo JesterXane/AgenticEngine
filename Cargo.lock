@@ -9442,6 +9442,7 @@ version = "0.1.0"
 dependencies = [
  "ctt",
  "engine-agent",
+ "engine-assets",
  "engine-audio-decode",
  "engine-core",
  "engine-render",

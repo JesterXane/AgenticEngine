@@ -27,6 +27,9 @@ pub struct AtlasLayout {
     pub places: Vec<Placement>,
     pub masks: Vec<(TextureId, Mask)>,
     pub edges: Vec<(TextureId, Edges)>,
+    /// Each image's `kind/name` (track P step 2), when its manifest named them; empty for a
+    /// numbered manifest.
+    pub names: Vec<(TextureId, String)>,
 }
 
 /// Which of a page's images.
@@ -150,7 +153,8 @@ impl AtlasLayout {
     /// The layout as text, one fact a line: `atlas`, `mip_levels`, `raw` (when raw), each
     /// `page <index> <width> <height> [maps]`, each `place <id> <page> <x> <y> <width>
     /// <height>`, each `mask <id> <width> <height> <alpha as hex>`, each `edges <id> <width> <top
-    /// rows> <bottom rows>` (four hex digits a column, `ffff` for none).
+    /// rows> <bottom rows>` (four hex digits a column, `ffff` for none), and each `name <id>
+    /// <kind/name>` when the images are named.
     pub fn to_text(&self) -> String {
         let mut out = format!("atlas {}\nmip_levels {}\n", self.name, self.mip_levels);
         if self.raw {
@@ -185,6 +189,10 @@ impl AtlasLayout {
                 rows(&edges.bottom)
             );
         }
+        for (id, name) in &self.names {
+            out += &format!("name {} {name}
+", id.0);
+        }
         out
     }
 
@@ -198,6 +206,7 @@ impl AtlasLayout {
             places: Vec::new(),
             masks: Vec::new(),
             edges: Vec::new(),
+            names: Vec::new(),
         };
         for (i, line) in text.lines().enumerate() {
             let at = |e: String| format!("line {}: {e}", i + 1);
@@ -236,6 +245,9 @@ impl AtlasLayout {
                         normal: false,
                         height: false,
                     });
+                }
+                (_, ["name", _, name]) => {
+                    layout.names.push((TextureId(number(1)?), name.to_string()));
                 }
                 (_, ["mask", _, _, _, alpha]) => {
                     let id = TextureId(number(1)?);

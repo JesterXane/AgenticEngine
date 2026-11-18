@@ -16,6 +16,8 @@ harfrust = "=0.15.0"
 nalgebra = "=0.34.2"
 # The packer the runtime uses for sprite atlases.
 engine-render = { path = "../engine/render", default-features = false }
+# Pack manifests by name (track P step 2; `DECISIONS.md`, 2026-11-18, "Track P's registry steps").
+engine-assets = { path = "../engine/assets" }
 # Value noise for the look test's art (`gen-look-art`).
 engine-core = { path = "../engine/core" }
 # The 3b-GI CPU references (`gi-reference`; DECISIONS.md, "3b-GI M1 step 3b plan").

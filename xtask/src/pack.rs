@@ -312,6 +312,9 @@ pub fn run(manifest: &Path, out: &Path) -> Result<Vec<String>, String> {
     let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
     let text = String::from_utf8(read(manifest)?)
         .map_err(|_| format!("{}: not UTF-8 text", manifest.display()))?;
+    // Named images get their ids from the texture registry first (track P step 2).
+    let (text, names) =
+        crate::pack_names::number(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let parsed = parse_manifest(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let name = manifest
         .file_stem()
@@ -352,6 +355,10 @@ pub fn run(manifest: &Path, out: &Path) -> Result<Vec<String>, String> {
         places: layout.places.clone(),
         masks,
         edges,
+        names: names
+            .into_iter()
+            .map(|(id, name)| (TextureId(id), name))
+            .collect(),
     };
 
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -523,6 +530,7 @@ pub fn frame_budget(count: u32, side: u32, mip_levels: u32) -> Result<FrameBudge
         places: layout.places.clone(),
         masks: Vec::new(),
         edges: Vec::new(),
+        names: Vec::new(),
     };
     let formats = [
         PageFormat::Astc,

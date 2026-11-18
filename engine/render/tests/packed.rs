@@ -196,6 +196,7 @@ fn layout() -> AtlasLayout {
         ],
         masks: vec![(TextureId(9), mask)],
         edges: vec![(TextureId(9), Edges::from_image(&full))],
+        names: Vec::new(),
     }
 }
 
@@ -287,4 +288,23 @@ fn a_device_gets_astc_then_bc7_then_etc2_then_pngs() {
         PageFormat::Png,
         "a raw atlas"
     );
+}
+
+#[test]
+fn a_layouts_names_round_trip_and_a_nameless_layout_is_unchanged() {
+    // Track P step 2 (`DECISIONS.md`, 2026-11-18, "Track P's registry steps"): the pack tool
+    // writes each image's `kind/name` into the layout; layouts without names read and write as
+    // before.
+    let plain = layout();
+    assert!(!plain.to_text().contains("\nname "));
+    let mut named = layout();
+    named.names = vec![
+        (TextureId(7), "prop/fold-bridge".into()),
+        (TextureId(9), "ui/lantern".into()),
+    ];
+    let text = named.to_text();
+    assert!(text.ends_with("name 7 prop/fold-bridge\nname 9 ui/lantern\n"), "{text}");
+    assert_eq!(AtlasLayout::parse(&text).unwrap(), named);
+    let err = AtlasLayout::parse(&text.replace("name 9 ui/lantern", "name 9")).unwrap_err();
+    assert!(err.contains("line"), "{err}");
 }

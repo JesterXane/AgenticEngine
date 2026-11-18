@@ -29,6 +29,7 @@ mod itch_upload;
 mod lint_ban;
 mod look_art;
 mod pack;
+mod pack_names;
 mod parts;
 mod pixel_art;
 mod safari;
