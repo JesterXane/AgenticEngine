@@ -248,3 +248,21 @@ fn a_physics_actor_follows_the_path_across_a_gap_and_up_to_a_ledge() {
     );
     assert_eq!(hash, LEDGE_RUN, "{hash:#018x} in {steps} steps");
 }
+
+#[test]
+fn reachable_lists_every_span_within_a_cost_and_its_cost() {
+    let g = graph();
+    let a = g.span_under((40.0, 400.0)).unwrap();
+    let all = g.reachable(a, u64::MAX);
+    assert_eq!(all.len(), g.spans().len(), "every span is reachable from A");
+    assert_eq!(all.iter().find(|r| r.0 == a).unwrap().1, 0);
+    let to_b = g.plan((40.0, 400.0), (450.0, 400.0), 1000).unwrap().cost;
+    let b = g.span_under((450.0, 400.0)).unwrap();
+    assert_eq!(
+        all.iter().find(|r| r.0 == b).unwrap().1,
+        to_b,
+        "the same cost A* finds"
+    );
+    let near = g.reachable(a, to_b - 1);
+    assert_eq!(near, vec![(a, 0)], "B is just out of a smaller limit");
+}

@@ -124,7 +124,9 @@ Tests: `tests/platform.rs` (13), run natively and on WebAssembly in Node on 2026
 - **Landing:** it is checked only after the creature has left the ground, so a jump asked for but not yet taken holds as `Air`.
 - **Golden scope:** the golden covers the test's own controller, not a game's.
 
-Tests: `tests/platform_follow.rs` (6), run natively and on WebAssembly in Node on 2026-11-18, all passing. They cover: a path's ends and its errors; the intents of a jump leg; a repath on an off-plan landing, on no progress, and on a rebuilt graph; and the actor's run with its golden.
+**Added in track I step 3,** for the glue's flee: `graph.reachable(start, limit)` lists every span reachable within `limit` milliseconds, with its cheapest cost, by Dijkstra.
+
+Tests: `tests/platform_follow.rs` (7), run natively and on WebAssembly in Node on 2026-11-18, all passing. They cover: a path's ends and its errors; the intents of a jump leg; a repath on an off-plan landing, on no progress, and on a rebuilt graph; the actor's run with its golden; and `reachable`, whose costs match A*'s.
 ## Perception and flocking (`sense`, M13)
 
 **Decided** (Nov 9): `DECISIONS.md`, "Track G wave 2: M2, M5, M6 rest, M7, M9 and M13", the M13 part, which accepted every recommendation of `docs/design/g-projectiles-perception.md`. Scent and wind were added on Nov 10 ("Track G, the model test's content, M15's tests, and three of the game's open points"), and how they work was answered on Nov 11 ("Track G, M13 wind and scent, and M13 as built"), which also accepted the "Mine, not asked" choices of steps 7 to 14 as built, to be revisited in the demo. State lives in the game's entities as plain values, and becomes ECS components through a glue crate ("Track G resumes after the ECS merge", Nov 10), so nothing here uses the ECS.

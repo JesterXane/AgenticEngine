@@ -478,6 +478,48 @@ Decided Nov 18 (`DECISIONS.md`, "Track H step 2, the glue"): `engine-combat`'s r
 
 Tests: `tests/combat.rs` (a stunned hitter harmless while stunned landing nothing; an area hitting each target once as its ring reaches it, nearer first, never its own entity, and a spent ring hitting no newcomer; a hit landing once with its first shape and its hit-stop queued; the safe time stopping the next hits, and events cleared each step; pairs in `Key` order, a target's safe time stopping a later hitter; a mask meeting only its layers, and no one hitting themselves; a stun's push recorded each step).
 
+## Platformer creatures (track I step 3, `src/platforms.rs`)
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track I step 3, platformer actions in the glue"):
+
+**Components:**
+- **`PlatformAct`:** the action a game's tree sets with `set` (`Patrol { a, b }`, `GoTo(point)`, `Chase(Key)`, `Flee(Key)`, or none). Setting a different action starts it afresh.
+- **`PlatformRequest { goal }`:** the ask for a route.
+- **`PlatformRoute`:** the I2 follower, its goal and its state. Read through `follower()`, `goal()` and `waiting()`.
+- **`PlatformMove(Intent)`:** this step's movement intent, for the game's controller.
+- All four are opaque. Not saved.
+
+**Resources:**
+- **`PlatformNav { graphs }`:** one graph per movement profile. It is the game's: built from the room and rebuilt when its solids change.
+- **`PlatformKinds`:** a row per `Kind`: its graph, its `PlatformSettings`, `chase_steps` and `flee_reach` (milliseconds of travel). A kind past the table panics, naming it.
+- **`PlatformBudget { per_step, node_cap, retry_steps }`.**
+
+**Systems, all `Phase::PrePhysics`, in this order:**
+1. **`platform_actions`**, after the game's `think`, turns each act into requests:
+    - **Patrol:** asks for `a`, then for the other end on each arrival.
+    - **Go to:** asks once.
+    - **Chase:** asks for the target's feet when the target's span changes, and every `chase_steps` steps while it stays on one span.
+    - **Flee:** when it starts and when the threat's span changes, it asks for the middle of the floor reachable within `flee_reach` that is farthest from the threat (ties go to the cheaper, then the lower index).
+    - **No action:** drops the route and stands.
+2. **`plan_platform_routes`:** at most `per_step` plans a step, in key order, from the body's `feet()`. Due are new requests, repaths and waits that are over. An unreachable goal waits `retry_steps`.
+3. **`follow_platform_routes`:** each follower's step into `PlatformMove`. It is grounded if anything is under the body's box in `Scenery`.
+    - A repath it asks for (an off-plan landing, no progress, a rebuilt graph's new fingerprint) is planned on a later step.
+    - Meanwhile the creature stands: `Run(0)` on the ground, `Air(0)` in the air.
+
+**My own judgments, as built:**
+- **Plans wait for the ground.** A plan falls due only while the body is grounded, and a creature in the air keeps to its current route until it lands. In the air, a new path would have no span to start from. The first run of the chase test found this: a replan in mid-jump stopped the chaser over a gap.
+- **`feet(body)`** is the box's bottom middle, plus the remainder.
+- **Patrol's "arrived"** is the previous step's `PlatformMove`.
+- **A target or threat whose body is gone** is ignored for that step.
+
+Tests: `tests/platforms.rs` (6), run natively and on WebAssembly in Node on 2026-11-18, all passing. Each creature is moved by the test's controller at its profile's speeds and gravity. It checks:
+- go to a ledge across a gap;
+- patrol alternating its ends;
+- chase across both gaps, then back to A when the target is carried there;
+- flee to D, the farthest floor, with the reach to get there, and to its own floor's middle with none;
+- the budget in key order, and no action standing still;
+- a rebuilt graph's repath, after which the creature still arrives.
+
 ## Not built yet
 
 - Design step 15 (`docs/design/g-ecs-glue.md`, section 11): the `DECISIONS.md` row, the `ROADMAP.md` line and the demo document (Q9), which are the coordinating session's. Later, when the game first needs each: M6 rigs, M3 voices, engine-fx wrappers, and the rest of Q6 (draw order, sort root, the opaque mark, flash, rig nodes).

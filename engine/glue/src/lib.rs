@@ -25,6 +25,7 @@ mod keys;
 mod lifetimes;
 mod maps;
 mod paths;
+mod platforms;
 mod saves;
 mod shots;
 mod steering;
@@ -61,6 +62,11 @@ pub use lifetimes::{Lifetime, lifetimes};
 pub use maps::{map_nav, map_ranks, map_solids, map_tiles, view_following};
 pub use paths::{
     Nav, Path, PathBudget, PathKinds, PathRequest, PathSteer, follow_paths, plan_paths,
+};
+pub use platforms::{
+    PlatformAct, PlatformAction, PlatformBudget, PlatformKind, PlatformKinds, PlatformMove,
+    PlatformNav, PlatformRequest, PlatformRoute, feet, follow_platform_routes,
+    plan_platform_routes, platform_actions,
 };
 pub use saves::{SlotError, WORLD_KEY, register_saved, world_from_slot, world_to_slot};
 pub use shots::{

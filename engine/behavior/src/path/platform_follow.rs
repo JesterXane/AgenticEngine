@@ -359,3 +359,33 @@ impl PlatformFollower {
         intent
     }
 }
+
+impl PlatformGraph {
+    /// Every span reachable from `start` at a cost of at most `limit` milliseconds, with its
+    /// cheapest cost, by span index (Dijkstra; ties settle by node).
+    pub fn reachable(&self, start: u32, limit: u64) -> Vec<(u32, u64)> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let mut best = vec![u64::MAX; self.spans().len()];
+        let mut heap = BinaryHeap::new();
+        best[start as usize] = 0;
+        heap.push(Reverse((0u64, start)));
+        while let Some(Reverse((cost, node))) = heap.pop() {
+            if cost > best[node as usize] {
+                continue;
+            }
+            for link in self.links_from(node) {
+                let next = cost.saturating_add(link.cost as u64);
+                if next <= limit && next < best[link.to as usize] {
+                    best[link.to as usize] = next;
+                    heap.push(Reverse((next, link.to)));
+                }
+            }
+        }
+        best.iter()
+            .enumerate()
+            .filter(|(_, c)| **c != u64::MAX)
+            .map(|(i, &c)| (i as u32, c))
+            .collect()
+    }
+}
