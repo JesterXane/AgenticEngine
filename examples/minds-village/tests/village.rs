@@ -977,3 +977,123 @@ fn on_the_maps_the_wolf_wakes_those_within_hearing() {
         "{woke} woke near it, {slept_on} slept on far off"
     );
 }
+
+/// A bug found Nov 18: a thing spread over a place's open ground could land on the cell by a door
+/// between maps and block it for good (the almshouse's resting hearth stood in the hall's
+/// doorway, so nobody could leave the hall). No thing starts on a door's cell, either side.
+#[test]
+fn no_thing_stands_in_a_doorway() {
+    use engine_minds::senses::Census;
+    use engine_minds::standing::Standing;
+    let mut village = Village::on_maps(1);
+    village.step();
+    let world = village.world();
+    let census = world.resource::<Census>().unwrap();
+    let doorways: Vec<(u8, (u32, u32))> = census
+        .links()
+        .iter()
+        .flat_map(|link| [link.outside, link.inside])
+        .collect();
+    let minds: Vec<_> = village
+        .villagers()
+        .iter()
+        .map(|villager| villager.entity)
+        .collect();
+    for present in census.all() {
+        if minds.contains(&present.entity) || present.entity == village.player() {
+            continue;
+        }
+        let Some(stands) = world.get::<Standing>(present.entity) else {
+            continue;
+        };
+        let cell = (stands.at().0 as u32, stands.at().1 as u32);
+        assert!(
+            !doorways.contains(&(stands.map(), cell)),
+            "{:?} stands in a doorway at {cell:?} on map {}",
+            present.number,
+            stands.map()
+        );
+    }
+}
+
+/// Doorways are never blocked (`DECISIONS.md`, Nov 18, "Never blocked"): with a villager standing
+/// on the inn's step, the traveller still walks onto it.
+#[test]
+fn a_villager_in_a_doorway_blocks_nobody() {
+    use engine_minds::standing::Standing;
+    use minds_village::map_script::{INN_STEP, keys};
+    use minds_village::show::Showcase;
+    let mut showcase = Showcase::on_maps(1);
+    let mut keys = keys();
+    showcase.step(&keys.take_step());
+    let margery = showcase
+        .village()
+        .villagers()
+        .iter()
+        .find(|villager| villager.name == "margery")
+        .unwrap()
+        .entity;
+    let on_the_step = (INN_STEP.0 as f32 + 0.5, INN_STEP.1 as f32 + 0.5);
+    // She stands there throughout, put back each step, and is counted there before the traveller
+    // sets off.
+    let hold = |showcase: &mut Showcase| {
+        showcase
+            .village_mut()
+            .world_mut()
+            .get_mut::<Standing>(margery)
+            .unwrap()
+            .stand(on_the_step);
+    };
+    hold(&mut showcase);
+    showcase.step(&keys.take_step());
+    hold(&mut showcase);
+    showcase.step(&keys.take_step());
+    showcase.walk_to(INN_STEP);
+    let player = |showcase: &Showcase| {
+        *showcase
+            .village()
+            .world()
+            .get::<Standing>(showcase.village().player())
+            .unwrap()
+    };
+    let start = player(&showcase).at();
+    for _ in 0..60 * 60 * 2 {
+        hold(&mut showcase);
+        showcase.step(&keys.take_step());
+        let at = player(&showcase).at();
+        if (at.0 as u32, at.1 as u32) == INN_STEP {
+            return;
+        }
+    }
+    panic!("the traveller never reached the inn's step from {start:?}");
+}
+
+/// When what a villager wants has no room, it turns away a while (`DECISIONS.md`, Nov 18, "Turn
+/// away a while"): a failed walk puts that act with that thing out of its choices for half a game
+/// minute, so walks don't fail over and over. Before, the village failed 9,172 walks to eat in
+/// two game hours on the maps, each villager choosing the full stall again every step.
+#[test]
+fn on_the_maps_nobody_fails_the_same_walk_over_and_over() {
+    use engine_minds::decisions::{Intent, Outcome};
+    let mut village = Village::on_maps(1);
+    village.set_speed(8);
+    let mut was = vec![false; village.villagers().len()];
+    let mut failed = 0;
+    for _ in 0..(3600.0 * f64::from(STEP_HZ) / 8.0) as u32 {
+        village.step();
+        let world = village.world();
+        for (index, villager) in village.villagers().iter().enumerate() {
+            let now =
+                world.get::<Intent>(villager.entity).unwrap().outcome() == Some(Outcome::Failed);
+            if now && !was[index] {
+                failed += 1;
+            }
+            was[index] = now;
+        }
+    }
+    // At most one failure a villager every two game minutes, on average.
+    assert!(
+        failed <= 50 * 30,
+        "{failed} walks failed in the first game hour"
+    );
+}

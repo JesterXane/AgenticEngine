@@ -112,6 +112,7 @@ fn settings() -> DecisionSettings {
         breaking_off: None,
         travel_per_tile: 0.0,
         keep_to_destination: false,
+        turn_away_seconds: 0.0,
     }
 }
 
@@ -680,6 +681,7 @@ fn an_npcs_settings_are_the_documents_times_its_traits_multipliers() {
         breaking_off: None,
         travel_per_tile: 0.0,
         keep_to_destination: false,
+        turn_away_seconds: 0.0,
     };
     assert_eq!(document.tempered(None), document);
     let own = document.tempered(Some(&temperament(&[

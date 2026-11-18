@@ -217,10 +217,11 @@ pub fn walk(
             taken.push((entity, standing.map(), cell(end)));
         }
     });
+    // Nobody in a doorway is in anyone's way (decided Nov 18, "Never blocked").
     let others = |taken: &[(Entity, u8, (u32, u32))], me: Entity, map: u8| -> Vec<(u32, u32)> {
         taken
             .iter()
-            .filter(|(who, on, _)| *who != me && *on == map)
+            .filter(|(who, on, at)| *who != me && *on == map && !census_now.in_doorway(map, *at))
             .map(|&(_, _, at)| at)
             .collect()
     };

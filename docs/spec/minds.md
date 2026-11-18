@@ -2951,6 +2951,20 @@ Each mind then has a `Sleep` (`sleep::Sleep`): a pressure from 0 to 1 that build
 
 **Tests:** minds-village `tests/village.rs` `the_wolf_wakes_those_asleep_at_the_mill` and `on_the_maps_the_wolf_wakes_those_within_hearing` (both failed before the code and pass with it).
 
+## On the maps, walks that fail (`walking`, `player`, `decide`, setup)
+
+**Decided** Nov 18 (`DECISIONS.md`, "doorways": "Never blocked"; "when what a villager wants has no room": "Turn away a while").
+
+**Found** while measuring for the routines demo: 29,385 trip legs and 3,748 walks to eat failed in two game hours on the maps.
+
+- **No thing in a doorway** (a bug): spreading the things and minds with no map thing of their name over a place's open ground leaves out every cell by a door between maps. The almshouse's resting hearth had stood in the hall's doorway, so nobody could leave the hall.
+- **Doorways are never blocked:** a doorway's cells, by a door between maps on either side (`Census::in_doorway`), are never taken; walkers and the player pass onto or through them while someone stands there.
+- **Turning away:** a failed walk (an act at a thing, or a trip's leg) is noted on the mind's `TurnedAway` (its last four), and `decide` leaves each out of its choices for the decisions document's `turn_away_seconds` (30 in both villages; without it nobody is turned away and minds get no `TurnedAway`).
+
+**Measured** (seed 1, the maps, 3 game days): 565 failed walks an hour (from about 16,000), 27.4% of the time asleep, nobody falling asleep where it stood, 1.07 meals a villager a day, and three days run in 14 seconds where they took 44.
+
+**Tests:** minds-village `tests/village.rs` `no_thing_stands_in_a_doorway`, `a_villager_in_a_doorway_blocks_nobody` and `on_the_maps_nobody_fails_the_same_walk_over_and_over` (each failed before its fix); engine-minds `tests/turning_away.rs`; `tests/show.rs`'s two act-line tests restated on the measured timeline (the first two at once now at step 9,011); `turn_away_seconds: 0.0` added to the tests' settings.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

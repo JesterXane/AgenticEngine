@@ -77,6 +77,7 @@ fn with_keeping(keep_to_destination: bool) -> DecisionSettings {
         breaking_off: None,
         travel_per_tile: 0.0,
         keep_to_destination,
+        turn_away_seconds: 0.0,
     }
 }
 

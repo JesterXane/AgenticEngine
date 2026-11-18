@@ -129,6 +129,8 @@ pub fn move_player(
             .filter_map(|present| census_now.standing_of(present.entity))
             .filter(|stands| stands.map() == map)
             .map(|stands| cell_of(stands.at()))
+            // Nobody in a doorway is in the way (decided Nov 18, "Never blocked").
+            .filter(|&(x, y)| x < 0 || y < 0 || !census_now.in_doorway(map, (x as u32, y as u32)))
             .collect();
         // E: the door the player stands at, either side.
         if std::mem::take(&mut control.door) {

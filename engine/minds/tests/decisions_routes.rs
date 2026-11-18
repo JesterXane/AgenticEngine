@@ -108,6 +108,7 @@ fn settings() -> DecisionSettings {
         breaking_off: None,
         travel_per_tile: 0.0,
         keep_to_destination: false,
+        turn_away_seconds: 0.0,
     }
 }
 
@@ -477,6 +478,7 @@ fn on_a_map_a_trip_costs_its_links_and_its_walk() {
     let walking = DecisionSettings {
         travel_per_tile: 0.01,
         keep_to_destination: false,
+        turn_away_seconds: 0.0,
         ..settings()
     };
     // Twenty tiles to the lane, forty to the market, sixty to the field.

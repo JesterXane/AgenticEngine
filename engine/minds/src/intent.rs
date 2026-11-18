@@ -128,6 +128,38 @@ pub struct Intent {
 
 impl Component for Intent {}
 
+/// What a mind was last turned away from, and when (decided Nov 18, "Turn away a while"): the
+/// act with the thing, or the trip, whose walk failed. [`act`] notes it, and [`decide`] leaves it
+/// out of the mind's choices for the decisions document's `turn_away_seconds`. A component; a
+/// mind without one is never turned away.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TurnedAway {
+    /// The last four it was turned away from, the newest first, each with the game time.
+    from: [Option<(Choice, f64)>; 4],
+}
+
+impl Component for TurnedAway {}
+
+impl TurnedAway {
+    /// What it was turned away from, the newest first, each with the game time it was: the last
+    /// four (mine), so it doesn't go back and forth between two places both full.
+    pub fn from(&self) -> impl Iterator<Item = (Choice, f64)> + '_ {
+        self.from.iter().flatten().copied()
+    }
+
+    /// Notes that it was turned away from `choice` at game time `at`.
+    fn note(&mut self, choice: Choice, at: f64) {
+        self.from.rotate_right(1);
+        self.from[0] = Some((choice, at));
+    }
+
+    /// Whether `choice` is no choice at game time `now`, turned away from in the last `seconds`.
+    fn refused(&self, choice: Choice, now: f64, seconds: f64) -> bool {
+        self.from()
+            .any(|(from, at)| from == choice && now - at < seconds)
+    }
+}
+
 impl Default for Intent {
     /// Nothing in hand.
     fn default() -> Self {
@@ -235,8 +267,13 @@ type Decider<'a> = (
         // What it believes of the others, which it acts on in place of what they show.
         Option<&'a Beliefs>,
     ),
-    // Where it sleeps, and its sleep (routines build 4).
-    (Entity, Option<&'a Home>, Option<&'a Sleep>),
+    // Where it sleeps, and its sleep (routines build 4); what it was last turned away from.
+    (
+        Entity,
+        Option<&'a Home>,
+        Option<&'a Sleep>,
+        Option<&'a TurnedAway>,
+    ),
 );
 
 /// Chooses what every awake NPC with nothing in hand does next: the reference mind.
@@ -337,7 +374,7 @@ pub fn decide(
 
     npcs.for_each(
         |((intent, stream, whereabouts, percepts, trace, standing), feelings, others, bed)| {
-            let (me, home, sleep) = bed;
+            let (me, home, sleep, turned_away) = bed;
             // Asleep, it chooses nothing until it wakes.
             if sleep.is_some_and(Sleep::asleep) {
                 return;
@@ -602,6 +639,15 @@ pub fn decide(
                 }
                 candidates.extend(ways);
             }
+            // What it was turned away from a moment ago is no choice for a while (decided Nov
+            // 18, "Turn away a while").
+            if let Some(turned_away) = turned_away
+                && settings.turn_away_seconds > 0.0
+            {
+                candidates.retain(|candidate| {
+                    !turned_away.refused(candidate.choice, now, settings.turn_away_seconds)
+                });
+            }
             // Weighing: the pull to carry on goes to what it is doing, and it keeps at it unless
             // something else is chosen. If what it is doing is no longer on offer, it keeps at it.
             if weighing {
@@ -794,11 +840,13 @@ type Actor<'a> = (
     Option<&'a mut SettledAt>,
     Option<&'a mut Drives>,
     Option<&'a mut Moods>,
-    // The pace its feelings fade at, its temperament, and where it stands.
+    // The pace its feelings fade at, its temperament, and where it stands; and what it was last
+    // turned away from, noted when a walk fails.
     (
         Option<&'a Pace>,
         Option<&'a Temperament>,
         Option<&'a Standing>,
+        Option<&'a mut TurnedAway>,
     ),
 );
 
@@ -826,71 +874,83 @@ pub fn act(
         return;
     }
     npcs.for_each(
-        |(entity, intent, settled, drives, moods, (pace, temperament, standing))| match intent.doing
-        {
-            Doing::Undecided => {}
-            Doing::Idle { until } => {
-                if now >= until {
-                    intent.start(Doing::Undecided);
-                }
-            }
-            Doing::Acting {
-                affordance, target, ..
-            } => {
-                if alive.get(target).is_none() {
-                    intent.start(Doing::Undecided);
-                    return;
-                }
-                match intent.outcome {
-                    None => {}
-                    Some(Outcome::Failed) => intent.start(Doing::Undecided),
-                    Some(Outcome::Done) => {
-                        if affordances
-                            .get(affordance)
-                            .is_some_and(Affordance::reaches_other)
-                        {
-                            acted.send(Acted {
-                                doer: entity,
-                                target,
-                                affordance,
-                            });
-                            intent.start(Doing::Undecided);
-                            return;
-                        }
-                        let (mut drives, mut moods) = (drives, moods);
-                        if let Some(settled) = settled {
-                            settle_to(
-                                now,
-                                &schema,
-                                pace.copied().unwrap_or_default(),
-                                settled,
-                                drives.as_deref_mut(),
-                                moods.as_deref_mut(),
-                            );
-                        }
-                        if let Some(affordance) = affordances.get(affordance) {
-                            let satisfaction = temperament::of(temperament, Rate::Satisfaction);
-                            affordance.apply_to(
-                                drives.as_deref_mut(),
-                                moods,
-                                satisfaction,
-                                temperament::of(temperament, Rate::ActionMood),
-                            );
-                            // What it gives only to one standing indoors (map build 8).
-                            if standing.is_some_and(Standing::indoors) {
-                                affordance.apply_indoors(drives, satisfaction);
-                            }
-                        }
+        |(entity, intent, settled, drives, moods, (pace, temperament, standing, mut turned))| {
+            match intent.doing {
+                Doing::Undecided => {}
+                Doing::Idle { until } => {
+                    if now >= until {
                         intent.start(Doing::Undecided);
                     }
                 }
-            }
-            Doing::Going { to, next, .. } => {
-                if let Some(outcome) = intent.outcome {
-                    intent.start(Doing::Undecided);
-                    // A stage done short of the destination: still bound there.
-                    if outcome == Outcome::Done && next != to {
-                        intent.bound_for = Some(to);
+                Doing::Acting {
+                    affordance, target, ..
+                } => {
+                    if alive.get(target).is_none() {
+                        intent.start(Doing::Undecided);
+                        return;
+                    }
+                    match intent.outcome {
+                        None => {}
+                        Some(Outcome::Failed) => {
+                            // Turned away: noted, so it is no choice for a while.
+                            if let Some(turned) = turned.as_deref_mut() {
+                                turned.note(Choice::Do { affordance, target }, now);
+                            }
+                            intent.start(Doing::Undecided);
+                        }
+                        Some(Outcome::Done) => {
+                            if affordances
+                                .get(affordance)
+                                .is_some_and(Affordance::reaches_other)
+                            {
+                                acted.send(Acted {
+                                    doer: entity,
+                                    target,
+                                    affordance,
+                                });
+                                intent.start(Doing::Undecided);
+                                return;
+                            }
+                            let (mut drives, mut moods) = (drives, moods);
+                            if let Some(settled) = settled {
+                                settle_to(
+                                    now,
+                                    &schema,
+                                    pace.copied().unwrap_or_default(),
+                                    settled,
+                                    drives.as_deref_mut(),
+                                    moods.as_deref_mut(),
+                                );
+                            }
+                            if let Some(affordance) = affordances.get(affordance) {
+                                let satisfaction = temperament::of(temperament, Rate::Satisfaction);
+                                affordance.apply_to(
+                                    drives.as_deref_mut(),
+                                    moods,
+                                    satisfaction,
+                                    temperament::of(temperament, Rate::ActionMood),
+                                );
+                                // What it gives only to one standing indoors (map build 8).
+                                if standing.is_some_and(Standing::indoors) {
+                                    affordance.apply_indoors(drives, satisfaction);
+                                }
+                            }
+                            intent.start(Doing::Undecided);
+                        }
+                    }
+                }
+                Doing::Going { to, next, .. } => {
+                    if let Some(outcome) = intent.outcome {
+                        if outcome == Outcome::Failed
+                            && let Some(turned) = turned.as_deref_mut()
+                        {
+                            turned.note(Choice::Go { to, next }, now);
+                        }
+                        intent.start(Doing::Undecided);
+                        // A stage done short of the destination: still bound there.
+                        if outcome == Outcome::Done && next != to {
+                            intent.bound_for = Some(to);
+                        }
                     }
                 }
             }

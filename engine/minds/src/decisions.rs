@@ -17,8 +17,8 @@ pub use crate::choice::{
     target_chances,
 };
 pub use crate::intent::{
-    Acted, Doing, Holding, Intent, Outcome, Seen, act, decide, finish_on_time, hold, land_acts,
-    onlook, show_doings,
+    Acted, Doing, Holding, Intent, Outcome, Seen, TurnedAway, act, decide, finish_on_time, hold,
+    land_acts, onlook, show_doings,
 };
 
 /// The decisions document: a game's own values for how its NPCs choose. A resource.
@@ -85,6 +85,11 @@ pub struct DecisionSettings {
     /// reaches (decided Nov 17, "Keep to the destination" and "A setting, on for the map").
     /// False if the document leaves it out.
     pub keep_to_destination: bool,
+    /// For how long, in game seconds, a mind whose walk to do something failed (no room, no way)
+    /// leaves that act with that thing, or that trip, out of its choices (decided Nov 18, "Turn
+    /// away a while"): `turn_away_seconds` in the document. 0, turning nobody away, if the
+    /// document leaves it out.
+    pub turn_away_seconds: f64,
 }
 
 impl DecisionSettings {
@@ -144,13 +149,25 @@ impl DecisionSettings {
         let mut breaking_off = None;
         let mut travel_per_tile = 0.0;
         let mut keep_to_destination = false;
+        let mut turn_away_seconds = 0.0;
         if let Some(Json::Object(members)) = report.document(text) {
             let mut known = KEYS.to_vec();
             known.push("joining_leaving");
             known.push("breaking_off");
             known.push("travel_per_tile");
             known.push("keep_to_destination");
+            known.push("turn_away_seconds");
             report.keys("", &members, &known);
+            if member(&members, "turn_away_seconds").is_some() {
+                turn_away_seconds = read_number(
+                    &mut report,
+                    &members,
+                    "turn_away_seconds",
+                    |given| given >= 0.0 && given.is_finite(),
+                    "a number, 0 or more",
+                )
+                .unwrap_or(0.0);
+            }
             if member(&members, "travel_per_tile").is_some() {
                 travel_per_tile = read_number(
                     &mut report,
@@ -225,6 +242,7 @@ impl DecisionSettings {
             breaking_off,
             travel_per_tile,
             keep_to_destination,
+            turn_away_seconds,
         })
     }
 }

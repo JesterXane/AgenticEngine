@@ -98,6 +98,7 @@ fn settings(breaking_off: Option<BreakingOff>) -> DecisionSettings {
         breaking_off,
         travel_per_tile: 0.0,
         keep_to_destination: false,
+        turn_away_seconds: 0.0,
     }
 }
 

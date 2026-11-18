@@ -502,6 +502,15 @@ impl Census {
         &self.present
     }
 
+    /// Whether a cell on a map is a doorway: the cell by a door between maps, on either side.
+    /// A doorway is never blocked (decided Nov 18, "Never blocked"): nobody standing on one is
+    /// in anyone's way.
+    pub fn in_doorway(&self, map: u8, cell: (u32, u32)) -> bool {
+        self.links
+            .iter()
+            .any(|link| link.outside == (map, cell) || link.inside == (map, cell))
+    }
+
     /// Whether a mind is sleeping (routines build 4), as the census last counted it.
     pub fn sleeping(&self, entity: Entity) -> bool {
         self.sleepers.binary_search(&entity).is_ok()

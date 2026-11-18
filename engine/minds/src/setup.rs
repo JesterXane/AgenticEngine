@@ -26,8 +26,8 @@ use crate::catching::{Crowding, MoodsCaught, catch_moods, crowd};
 use crate::chance::{ChanceEvents, chance_events};
 use crate::data::{DataError, FeelingsSchema, KindId, Personalities, WorldSchema};
 use crate::decisions::{
-    DecisionSettings, Holding, Intent, act, decide, finish_on_time, hold, land_acts, onlook,
-    show_doings,
+    DecisionSettings, Holding, Intent, TurnedAway, act, decide, finish_on_time, hold, land_acts,
+    onlook, show_doings,
 };
 use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, advance_entropy};
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
@@ -420,11 +420,21 @@ impl Loaded {
                 .position(|ground| ground.has_place(home))
                 .unwrap_or(0);
             let ground = &grounds[on];
+            // Nothing starts on the cell by a door between maps, which it would block (a bug
+            // found Nov 18: a hearth spread over the almshouse's hall stood in its doorway).
+            let doorway = |cell: (u32, u32)| {
+                links
+                    .iter()
+                    .any(|link| link.outside == (on as u8, cell) || link.inside == (on as u8, cell))
+            };
             let mut cells = Vec::new();
             for y in 0..ground.rows() {
                 for x in 0..ground.cols() {
                     let middle = (x as f32 + 0.5, y as f32 + 0.5);
-                    if ground.walkable(x, y) && ground.place_at(middle) == Some(home) {
+                    if ground.walkable(x, y)
+                        && ground.place_at(middle) == Some(home)
+                        && !doorway((x, y))
+                    {
                         cells.push(middle);
                     }
                 }
@@ -577,6 +587,11 @@ impl Loaded {
                 // What it believes of the others, where the feelings document has beliefs.
                 if self.feelings.belief_rates().is_some() {
                     world.insert(entity, Beliefs::default());
+                }
+                // What it was last turned away from, where the decisions document turns minds
+                // away (decided Nov 18, "Turn away a while").
+                if self.decisions.turn_away_seconds > 0.0 {
+                    world.insert(entity, TurnedAway::default());
                 }
                 minds.push(Mind {
                     name: name.clone(),

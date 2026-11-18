@@ -8,6 +8,7 @@
   "travel": 0.15,
   "fear_detour": 8,
   "seconds_per_cost": 12,
+  "turn_away_seconds": 30,
   "breaking_off": { "every_seconds": 5, "carry_on": 1.2, "at_most": 1.1 },
   "travel_per_tile": 0.005,
   "keep_to_destination": true,

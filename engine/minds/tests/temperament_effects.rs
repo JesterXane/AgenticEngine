@@ -138,6 +138,7 @@ fn world() -> (World, Schedule) {
         breaking_off: None,
         travel_per_tile: 0.0,
         keep_to_destination: false,
+        turn_away_seconds: 0.0,
     });
     world.insert_resource(Entropy::new(FixedEntropy::new(3), EntropySettings::default()).unwrap());
     let mut schedule = Schedule::new();
