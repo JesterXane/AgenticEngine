@@ -957,16 +957,36 @@ fn an_insides_entrance_is_a_gap_with_its_door_drawn_while_shut() {
         (at.0 - door_at.0).abs() < 2.0 && (at.1 - door_at.1).abs() < 2.0,
         "{at:?} {door_at:?}"
     );
-    // The gap: floor drawn over the wall cell beyond the entrance.
+    // The gap: the wall cell beyond the entrance is drawn as the inside's floor, its planks from
+    // the floor's own pieces, with no plain block over it (Nov 18, "The floor through the gap").
     let gap = (
         f64::from(entrance.at.0) * tile,
         f64::from(entrance.at.1 + 1) * tile,
     );
+    let floor: Vec<u32> = (0..4)
+        .flat_map(|variant| {
+            (0..16).map(move |piece| {
+                minds_village::map_view::ground_tile_texture("floor", variant, 0, piece)
+                    .unwrap()
+                    .0
+            })
+        })
+        .collect();
+    let ground_at_gap: Vec<u32> = on_layer(&scene, minds_village::map_view::GROUND_LAYER)
+        .iter()
+        .filter(|item| origin(item) == gap)
+        .map(|item| sprite_of(item).texture.0)
+        .collect();
+    assert!(!ground_at_gap.is_empty(), "the gap's ground is drawn");
     assert!(
-        on_layer(&scene, minds_village::map_view::THINGS_LAYER)
+        ground_at_gap.iter().all(|id| floor.contains(id)),
+        "the gap is the floor's own pieces: {ground_at_gap:?}"
+    );
+    assert!(
+        !on_layer(&scene, minds_village::map_view::THINGS_LAYER)
             .iter()
             .any(|item| origin(item) == gap),
-        "the gap in the wall"
+        "no plain block over the gap"
     );
     set_door(&mut village, true);
     view.sync(&village, &mut scene, 0.2, &Marks::default());

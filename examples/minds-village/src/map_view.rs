@@ -1255,7 +1255,18 @@ fn draw_map(
             }
         })
         .collect();
-    let tiles = TileLayer::new(map_tiles(map), kinds, tile, (0.0, 0.0), GROUND_LAYER)
+    // An inside's entrance is a gap in its wall: the wall cell beyond it is drawn as the ground
+    // just inside, so the floor runs through (Nov 18, "The floor through the gap").
+    let mut grid = map_tiles(map);
+    if let Some(way_in) = map.entrance().filter(|_| inside_of.is_some()) {
+        if let (Some(gap), Some(inside)) = (
+            beyond(way_in.at, way_in.side),
+            map.ground_at(way_in.at.0, way_in.at.1),
+        ) {
+            grid.set(gap.0, gap.1, inside);
+        }
+    }
+    let tiles = TileLayer::new(grid, kinds, tile, (0.0, 0.0), GROUND_LAYER)
         .expect("a map's grounds make a tile layer");
     let mut roofs = Vec::new();
     let mut doors = Vec::new();
@@ -1357,18 +1368,10 @@ fn draw_map(
             doors.push((node, thing.name.clone()));
         }
     }
-    // An inside's entrance: a gap in its wall, the floor carried through, and the building's
-    // door across it, drawn while that door is shut.
+    // An inside's entrance: the building's door across it (its gap is in the tile layer, above),
+    // drawn while that door is shut.
     let mut entrance = None;
     if let (Some(building), Some(way_in)) = (inside_of, map.entrance()) {
-        if let Some(gap) = beyond(way_in.at, way_in.side) {
-            add(
-                scene,
-                THINGS_LAYER,
-                block("floor", (tile, tile)),
-                (f64::from(gap.0) * tile, f64::from(gap.1) * tile),
-            );
-        }
         let (place, size) = edge(way_in.at, way_in.side, tile);
         let node = add(scene, DOORS_LAYER, block("door", size), place);
         entrance = Some((node, building.to_owned()));
