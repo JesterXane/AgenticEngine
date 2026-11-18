@@ -220,14 +220,14 @@ fn four_keeps_make_a_variant_each() {
 
 /// The variants share their edges (Nov 18, "Variants that share their edges"): in every ground's
 /// sheet, each variant's whole piece has the same outermost ring of pixels, so any tile meets any
-/// neighbour without a break, while their middles still differ; for water, frame by frame.
+/// neighbour without a break, while their middles still differ; for water, frame by frame. (The
+/// floor, drawn in code since Nov 18, runs on by its planks instead: its own test.)
 #[test]
 fn the_variants_share_their_edges() {
     use minds_village::tile_art::EDGE_BAND;
     assert_eq!(EDGE_BAND, 4);
     for (name, sheet, frames) in [
         ("grass", &include_bytes!("../assets/tiles/grass.png")[..], 1),
-        ("floor", &include_bytes!("../assets/tiles/floor.png")[..], 1),
         ("water", &include_bytes!("../assets/tiles/water.png")[..], 4),
     ] {
         let sheet = Image::decode_png(sheet).unwrap();
@@ -628,4 +628,53 @@ fn the_committed_furniture_sprites_are_made_from_the_keeps() {
         checked += 1;
     }
     assert_eq!(checked, 14);
+}
+
+/// The inn's floor is drawn in code (Nov 18, "Planks drawn in code"): planks 8 pixels wide run
+/// down every tile at the same places, with their joints inside a tile, never on its top or bottom
+/// row, so any variant meets any other above or below it without a break; the variants differ in
+/// where their joints fall; every pixel is a palette colour; and the committed sheet is what the
+/// code draws.
+#[test]
+fn the_floor_is_planks_that_run_on_across_tiles() {
+    use minds_village::tile_art::{floor_sheet, palette_for};
+    let palette = palette_for(include_str!("../art/bible.toml"), "floor").unwrap();
+    let sheet = floor_sheet(&palette);
+    assert_eq!(sheet.size(), (TILE * 16, TILE * VARIANTS));
+    let width = sheet.size().0;
+    let at = |v: u32, x: u32, y: u32| {
+        let i = (((v * TILE + y) * width + 15 * TILE + x) * 4) as usize;
+        sheet.rgba()[i..i + 4].to_vec()
+    };
+    for a in 0..VARIANTS {
+        for b in 0..VARIANTS {
+            for x in 0..TILE {
+                // A's bottom row runs on into B's top row: the same plank, the same colour.
+                assert_eq!(
+                    at(a, x, TILE - 1),
+                    at(b, x, 0),
+                    "variant {a} over {b} at x {x}"
+                );
+            }
+        }
+        for y in 0..TILE {
+            // Its right edge is a gap between planks, and its left edge a plank: tiles side by
+            // side run on too.
+            assert_eq!(
+                at(a, TILE - 1, y),
+                at(0, TILE - 1, 0),
+                "variant {a}'s gap at y {y}"
+            );
+        }
+    }
+    assert!(
+        (1..VARIANTS).all(|v| (0..TILE).any(|y| (0..TILE).any(|x| at(v, x, y) != at(0, x, y)))),
+        "the variants differ"
+    );
+    for pixel in sheet.rgba().chunks(4).filter(|p| p[3] == 255) {
+        let rgb = [pixel[0], pixel[1], pixel[2]];
+        assert_eq!(palette.rgb(palette.nearest(rgb)), rgb);
+    }
+    let committed = Image::decode_png(include_bytes!("../assets/tiles/floor.png")).unwrap();
+    assert!(committed.rgba() == sheet.rgba(), "run minds-village-tiles");
 }

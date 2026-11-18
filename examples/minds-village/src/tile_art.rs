@@ -671,3 +671,79 @@ fn sprite_keyed(
     }
     Image::new((out_w, out_h), out)
 }
+
+/// The plank floor's colours, from the bible: each plank's tone in turn across a tile, the gaps
+/// between planks and the joints where one board ends, and a light fleck in the wood (Nov 18,
+/// "Planks drawn in code"; the colours mine).
+const PLANK_TONES: [[u8; 3]; 4] = [
+    [0x80, 0x6f, 0x5e],
+    [0xa0, 0x92, 0x81],
+    [0x80, 0x6f, 0x5e],
+    [0x5b, 0x4f, 0x43],
+];
+const PLANK_GAP: [u8; 3] = [0x3f, 0x2b, 0x22];
+const PLANK_FLECK: [u8; 3] = [0xc7, 0xb6, 0x9f];
+
+/// How wide a plank is, in pixels, its last column the gap to the next.
+pub const PLANK: u32 = 8;
+
+/// A number from 0 up to `below`, fixed by `parts`: where a variant's joints, knots and flecks go.
+fn placed(parts: [u32; 3], below: u32) -> u32 {
+    let mut z = u64::from(parts[0]) << 40 ^ u64::from(parts[1]) << 20 ^ u64::from(parts[2]);
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((z ^ (z >> 31)) % u64::from(below)) as u32
+}
+
+/// The inn's floor, drawn in code (Nov 18, "Planks drawn in code"): planks [`PLANK`] pixels wide
+/// run down every tile at the same places, each in its tone, with a gap between; each variant
+/// puts a joint across each plank at its own height, a knot and a few flecks, never on a tile's
+/// top or bottom row, so any tile meets any other without a break. The sheet is laid out as a
+/// ground's, its pieces cut as a ground's are.
+pub fn floor_sheet(palette: &Palette) -> Image {
+    let width = TILE * 16;
+    let mut rgba = vec![0u8; (width * TILE * VARIANTS * 4) as usize];
+    for variant in 0..VARIANTS {
+        let mut tile = vec![0usize; (TILE * TILE) as usize];
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let plank = x / PLANK;
+                let within = x % PLANK;
+                let inner = y > 0 && y < TILE - 1;
+                let joint = 2 + placed([variant, plank, 0], TILE - 4);
+                let knot = (
+                    placed([variant, plank, 1], PLANK - 2),
+                    2 + placed([variant, plank, 2], TILE - 4),
+                );
+                let colour = if within == PLANK - 1 {
+                    PLANK_GAP
+                } else if inner && y == joint {
+                    PLANK_GAP
+                } else if inner && (within, y) == knot {
+                    PLANK_GAP
+                } else if inner && placed([variant, x, y], 23) == 0 {
+                    PLANK_FLECK
+                } else {
+                    PLANK_TONES[plank as usize % PLANK_TONES.len()]
+                };
+                tile[(y * TILE + x) as usize] = palette.nearest(colour);
+            }
+        }
+        for sides in 0..16u8 {
+            let piece = cut(&tile, sides, palette);
+            for y in 0..TILE {
+                for x in 0..TILE {
+                    let Some(colour) = piece[(y * TILE + x) as usize] else {
+                        continue;
+                    };
+                    let [r, g, b] = palette.rgb(colour);
+                    let (px, py) = (u32::from(sides) * TILE + x, variant * TILE + y);
+                    let at = ((py * width + px) * 4) as usize;
+                    rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
+                }
+            }
+        }
+    }
+    Image::new((width, TILE * VARIANTS), rgba).expect("the floor's sheet has its pixels")
+}

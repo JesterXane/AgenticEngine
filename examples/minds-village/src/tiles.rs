@@ -11,8 +11,8 @@ fn main() {}
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
     use minds_village::tile_art::{
-        FRAMES_MOVING, furniture_sprite, ground_sheet_at, ground_sheet_from, newest_keep,
-        palette_for, roof_sheet, variant_corners,
+        FRAMES_MOVING, floor_sheet, furniture_sprite, ground_sheet_at, ground_sheet_from,
+        newest_keep, palette_for, roof_sheet, variant_corners,
     };
     use std::path::Path;
 
@@ -89,7 +89,10 @@ fn main() -> std::process::ExitCode {
                 )?);
             }
             let palette = palette_for(&bible, &ground)?;
-            let sheet = if keeps.len() == 4 {
+            // The floor is drawn in code, its keep set aside (Nov 18, "Planks drawn in code").
+            let sheet = if ground == "floor" {
+                floor_sheet(&palette)
+            } else if keeps.len() == 4 {
                 ground_sheet_from(&keeps, &palette, frames)
             } else {
                 ground_sheet_at(&keeps[0], &palette, frames, variant_corners(&ground))
