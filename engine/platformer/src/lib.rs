@@ -19,6 +19,10 @@ use engine_physics::{Actor, Solids};
 
 mod moves;
 pub use moves::{Move, MoveStep, MoveZone, Moves};
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+mod reload;
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+pub use reload::TuningFile;
 
 /// The movement's numbers: a game's tuning file, every key required.
 #[derive(Clone, Copy, Debug, PartialEq)]

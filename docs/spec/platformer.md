@@ -72,8 +72,30 @@ Tests: `tests/moves.rs` (5), plus the glue's `tests/controllers.rs` (4, one new)
 - re-entry waiting until the body leaves;
 - a takeover through the glue holding a body against gravity until released.
 
+## Step 4: the tuning file reloading
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track C step 4, the tuning file reloading"):
+- **Gating:** desktop dev builds only, behind a `dev-reload` feature on engine-platformer and the glue. It is off by default and native only, so a game's dev profile turns it on.
+- **`TuningFile::open(path, every)`** reads the file and starts watching it.
+- **`poll(now)`** looks no more often than `every`. If the file's modified time has changed, it reads the file again:
+    - `Ok` gives the new tuning, which becomes the last good one;
+    - `Err` names the file and what is wrong, and the last good tuning is kept;
+    - each change is reported once, and the next save is tried again.
+- **In the glue,** `TuningFiles` holds the files, each for its kind's row, plus `errors`. `reload_tunings` (start of `Phase::Input`) swaps a good save into `ControllerKinds`; a bad one is logged with `eprintln` and kept in `errors`.
+
+**My own judgments, as built:**
+- **`poll` takes the time** as an argument, so tests can drive it; `reload_tunings` passes `Instant::now()`.
+- **A missing file at open is an error;** a file that later vanishes or won't read is a bad save.
+
+Tests: `tests/reload.rs` (3, feature `dev-reload`) and the glue's `tests/tuning_reload.rs` (1, feature `dev-reload`), run natively on 2026-11-18, all passing. They cover:
+- a saved change is read once, and not before the interval;
+- a bad save keeps the last good tuning and is reported once, then a fixed save is read;
+- a missing file is an error at open;
+- through the ECS, a save reaches its kind and a bad one is kept out.
+
+The tests set the file's modified time themselves, so a change is seen however coarse the file system's clock is.
+
 ## Still to build (track C's steps)
 
-- **C4:** the tuning file reloading in desktop dev builds.
 - **C5:** the arc preview in the debug view.
 - Then the demo.

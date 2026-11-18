@@ -15,3 +15,9 @@ engine-physics = { path = "../physics" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
+
+[features]
+# The tuning file reloading while running, for desktop dev builds only (`DECISIONS.md`, 2026-11-18,
+# "Track C step 4, the tuning file reloading"); off by default, so release and web builds never carry
+# it.
+dev-reload = []

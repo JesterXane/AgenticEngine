@@ -30,6 +30,8 @@ mod platforms;
 mod saves;
 mod shots;
 mod steering;
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+mod tuning_reload;
 
 pub use aim::{
     AimHeight, AimMark, AimNow, AimSettings, Assist, LookInput, aim, aim_from_bodies, bend_at_fire,
@@ -81,3 +83,5 @@ pub use shots::{
 pub use steering::{
     DiceSeed, Drive, Obstacle, Sensed, Steering, Wandering, dice, sense, show, steer,
 };
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+pub use tuning_reload::{TuningFiles, reload_tunings};
