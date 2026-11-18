@@ -32,7 +32,7 @@ pub struct Combatant {
 }
 
 /// A target's `Vitals`, and how far its push moved it along x this step.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, PartialEq)]
 #[component(opaque)]
 pub struct Health {
     pub vitals: Vitals,
@@ -65,6 +65,8 @@ struct Fighter {
     at: (f64, f64),
     shapes: Vec<Posed>,
     target: bool,
+    /// Stunned and harmless while stunned: its hits don't land (track H step 4).
+    harmless: bool,
 }
 
 /// After the game has filled this step's `Combatant`s: every hitter-target pair, hitters then
@@ -82,10 +84,11 @@ pub fn resolve_hits(
             at: combatant.at,
             shapes: combatant.shapes.clone(),
             target: health.is_some(),
+            harmless: health.is_some_and(|h| h.vitals.harmless()),
         });
     });
     all.sort_by_key(|f| f.key);
-    for hitter in &all {
+    for hitter in all.iter().filter(|h| !h.harmless) {
         for target in all.iter().filter(|t| t.target && t.entity != hitter.entity) {
             let landed = hitter.shapes.iter().find(|h| {
                 matches!(h.role, Role::Hit { .. })
@@ -98,7 +101,11 @@ pub fn resolve_hits(
             let Some((_, _, _, Some(health))) = fighters.get_mut(target.entity) else {
                 continue;
             };
-            if let Some(outcome) = health.vitals.take(&effect, hitter.at.0, target.at.0) {
+            if let Some(outcome) =
+                health
+                    .vitals
+                    .take_hit(&shape.name, &effect, hitter.at.0, target.at.0)
+            {
                 events.0.push(CombatEvent {
                     hitter: hitter.entity,
                     target: target.entity,
@@ -172,11 +179,16 @@ pub fn resolve_areas(
     });
     owners.sort_by_key(|&(key, _)| key);
     let mut all: Vec<(Key, Entity, f64, Vec<Posed>)> = Vec::new();
-    targets.for_each(|(entity, key, combatant, _)| {
+    // A stunned owner harmless while stunned fires nothing that lands (track H step 4).
+    let mut harmless: Vec<Entity> = Vec::new();
+    targets.for_each(|(entity, key, combatant, health)| {
         all.push((*key, entity, combatant.at.0, combatant.shapes.clone()));
+        if health.vitals.harmless() {
+            harmless.push(entity);
+        }
     });
     all.sort_by_key(|t| t.0);
-    for (_, owner) in owners {
+    for (_, owner) in owners.into_iter().filter(|(_, e)| !harmless.contains(e)) {
         let Some((_, _, effect)) = areas.get_mut(owner) else {
             continue;
         };
@@ -192,7 +204,11 @@ pub fn resolve_areas(
                 continue;
             };
             let hit = effect.area.effect();
-            if let Some(outcome) = health.vitals.take(&hit, effect.area.centre().0, *at) {
+            if let Some(outcome) =
+                health
+                    .vitals
+                    .take_hit(effect.area.name(), &hit, effect.area.centre().0, *at)
+            {
                 events.0.push(CombatEvent {
                     hitter: owner,
                     target: *target,

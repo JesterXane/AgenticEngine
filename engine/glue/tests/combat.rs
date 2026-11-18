@@ -4,7 +4,7 @@
 //! `CombatEvents`; `hit_stops` queues their hit-stops on the `ScaledClock`; `step_health` counts
 //! down and records the push.
 
-use engine_combat::{Area, HitEffect, Posed, Role, TargetSpec, Vitals};
+use engine_combat::{Area, HitEffect, Posed, Responses, Role, TargetSpec, Vitals};
 use engine_core::scaled_clock::ScaledClock;
 use engine_core::vec::IVec2;
 use engine_ecs::entity::Entity;
@@ -300,4 +300,31 @@ fn area_world() -> (World, Phases) {
     phases.add(Phase::PostPhysics, hit_stops.after("resolve_areas"));
     phases.build(&mut world).expect("build");
     (world, phases)
+}
+
+#[test]
+fn a_stunned_hitter_harmless_while_stunned_lands_nothing() {
+    // `DECISIONS.md`, 2026-11-18, "Track H step 4, creature responses": the beetle today.
+    let (mut world, mut phases) = world();
+    let w = wanderer(&mut world, 1, 0);
+    let b = beetle(&mut world, 2, 5);
+    let mut vitals = Vitals::with_responses(
+        TargetSpec {
+            health: 4,
+            safe: 0.0,
+        },
+        Responses {
+            harmless_while_stunned: true,
+            ..Responses::default()
+        },
+    );
+    let flare = HitEffect {
+        stun: 1.5,
+        ..HitEffect::default()
+    };
+    vitals.take_hit("flare", &flare, 0.0, 10.0).unwrap();
+    world.insert(b, Health::new(vitals));
+    phases.run_step(&mut world);
+    assert!(events(&world).is_empty(), "stunned: harmless");
+    assert_eq!(health(&world, w), 12);
 }
