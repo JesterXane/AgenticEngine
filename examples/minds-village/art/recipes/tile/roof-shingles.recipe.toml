@@ -1,21 +1,22 @@
 # Living Minds showcase, the walkable village: the shingles roofs of the village's map (AgenticEngine
 # DECISIONS.md, 2026-11-17, "map build 7: roofs, furniture and walls": a texture per material,
 # reduced in code to the bible's colours and laid over each footprint). The brief is the
-# builder's, approved by the owner on Nov 17.
+# builder's, approved by the owner on Nov 17; asked again on Nov 18 for warm brown wooden
+# shingles, since the first keep read as grey stonework ("Regenerate shingles"), with a new seed.
 format = 1
 id = "roof-shingles"
 kind = "image"
 class = "tile"
 route = "model"
-brief = "Weathered timber shingles, for the four big buildings, as a seamless top-down roof texture for the village's map."
-seed = 9201
+brief = "Warm brown wooden shingles in overlapping rows, not stone, for the four big buildings, as a seamless top-down roof texture for the village's map."
+seed = 9211
 gpu_seconds = 150
 
 [model]
 workflow = "templates/sd3.5-large-fp8.api.json"
 workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
-prompt = "pixel art seamless tileable texture of weathered grey brown timber roof shingles in overlapping rows, seen from directly above, 16-bit top-down game roof, limited palette, flat colours, crisp hard pixel edges, even lighting"
-negative = "photograph, 3d render, perspective, horizon, walls, sky, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
+prompt = "pixel art seamless tileable texture of warm brown split wooden roof shingles, small overlapping wooden shakes in staggered rows with dark gaps between them, seen from directly above, 16-bit top-down game roof, limited palette, flat colours, crisp hard pixel edges, even lighting"
+negative = "stone, slate, bricks, masonry, stone wall, grey, cobbles, photograph, 3d render, perspective, horizon, walls, sky, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text, shadows"
 width = 1024
 height = 1024
 

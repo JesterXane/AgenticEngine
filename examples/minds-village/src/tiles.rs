@@ -10,7 +10,8 @@ fn main() {}
 fn main() -> std::process::ExitCode {
     use engine_render::image::Image;
     use minds_village::tile_art::{
-        FRAMES_MOVING, ground_sheet_at, palette_for, roof_sheet, thing_sprite, variant_corners,
+        FRAMES_MOVING, ground_sheet_at, newest_keep, palette_for, roof_sheet, thing_sprite,
+        variant_corners,
     };
     use std::path::Path;
 
@@ -22,18 +23,33 @@ fn main() -> std::process::ExitCode {
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let masters = root.join("art/masters/tile");
         let mut made = 0;
-        for entry in std::fs::read_dir(&masters).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
+        // Each kind is made from its newest keep, the highest-numbered (Nov 18).
+        let names = |folder: &Path| -> Result<Vec<String>, String> {
+            Ok(std::fs::read_dir(folder)
+                .map_err(|e| e.to_string())?
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect())
+        };
+        let tile_keeps = names(&masters)?;
+        for name in &tile_keeps {
+            let name = name.as_str();
+            let path = masters.join(name);
             // A roof's keep is `roof-<material>-<n>.png`, its sheet `roof-<material>.png`.
             if let Some((material, _)) = name
                 .strip_prefix("roof-")
                 .and_then(|rest| rest.strip_suffix(".png"))
                 .and_then(|rest| rest.rsplit_once('-'))
             {
+                if newest_keep(
+                    tile_keeps.iter().map(String::as_str),
+                    &format!("roof-{material}"),
+                )
+                .as_deref()
+                    != Some(name)
+                {
+                    continue;
+                }
                 let master = Image::decode_png(&std::fs::read(&path).map_err(|e| e.to_string())?)?;
                 let sheet = roof_sheet(&master, &palette_for(&bible, "roof")?);
                 let to = out.join(format!("roof-{material}.png"));
@@ -82,7 +98,13 @@ fn main() -> std::process::ExitCode {
             }
         }
         for (kind, size) in sizes {
-            let keep = root.join(format!("art/masters/prop/thing-{kind}-1.png"));
+            let props = root.join("art/masters/prop");
+            let keep = newest_keep(
+                names(&props)?.iter().map(String::as_str),
+                &format!("thing-{kind}"),
+            )
+            .ok_or_else(|| format!("no keep for {kind}"))?;
+            let keep = props.join(keep);
             let master = Image::decode_png(&std::fs::read(&keep).map_err(|e| e.to_string())?)?;
             let sprite = thing_sprite(&master, &palette, size)?;
             let to = things.join(format!("{kind}-{}x{}.png", size.0, size.1));

@@ -313,7 +313,8 @@ fn a_roof_is_cut_whole_with_a_darker_rim_and_ridge() {
     }
 }
 
-/// The roof sheets the map draws are what the code makes from the owner's keeps, byte for byte.
+/// The roof sheets the map draws are what the code makes from the owner's newest keeps, byte for
+/// byte (the shingles' second keep, Nov 18, "Regenerate shingles").
 #[test]
 fn the_committed_roof_sheets_are_made_from_the_keeps() {
     use minds_village::tile_art::{palette_for, roof_sheet};
@@ -324,7 +325,7 @@ fn the_committed_roof_sheets_are_made_from_the_keeps() {
             &include_bytes!("../assets/tiles/roof-thatch.png")[..],
         ),
         (
-            include_bytes!("../art/masters/tile/roof-shingles-1.png"),
+            include_bytes!("../art/masters/tile/roof-shingles-2.png"),
             include_bytes!("../assets/tiles/roof-shingles.png"),
         ),
         (
@@ -416,11 +417,31 @@ fn a_things_sprite_is_its_keep_keyed_out_and_outlined() {
     assert!(thing_sprite(&on_backdrop(256, |_, _| None), &palette, (1, 1)).is_err());
 }
 
+/// A kind's keep is its newest: the highest-numbered `<kind>-<n>.png`, so a keep picked again
+/// (`thing-table-2.png`, Nov 18) takes over from the first; a longer name that starts the same is
+/// another kind.
+#[test]
+fn a_kinds_keep_is_its_highest_numbered() {
+    use minds_village::tile_art::newest_keep;
+    let names = [
+        "thing-table-1.png",
+        "thing-table-10.png",
+        "thing-table-2.png",
+        "thing-tablet-30.png",
+        "thing-table.prov.toml",
+    ];
+    assert_eq!(
+        newest_keep(names.into_iter(), "thing-table").as_deref(),
+        Some("thing-table-10.png")
+    );
+    assert_eq!(newest_keep(names.into_iter(), "thing-stool"), None);
+}
+
 /// Each furniture sprite the map draws is what the code makes from the owner's keep at its size,
 /// byte for byte: `assets/things/<kind>-<cols>x<rows>.png`.
 #[test]
 fn the_committed_furniture_sprites_are_made_from_the_keeps() {
-    use minds_village::tile_art::{palette_for, thing_sprite};
+    use minds_village::tile_art::{newest_keep, palette_for, thing_sprite};
     let root = env!("CARGO_MANIFEST_DIR");
     let palette = palette_for(include_str!("../art/bible.toml"), "thing").unwrap();
     let mut checked = 0;
@@ -429,10 +450,15 @@ fn the_committed_furniture_sprites_are_made_from_the_keeps() {
         let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
         let (kind, size) = name.rsplit_once('-').unwrap();
         let (cols, rows) = size.split_once('x').unwrap();
-        let master = Image::decode_png(
-            &std::fs::read(format!("{root}/art/masters/prop/thing-{kind}-1.png")).unwrap(),
-        )
-        .unwrap();
+        let keeps: Vec<String> = std::fs::read_dir(format!("{root}/art/masters/prop"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        let keep = newest_keep(keeps.iter().map(String::as_str), &format!("thing-{kind}"))
+            .unwrap_or_else(|| panic!("{kind} has a keep"));
+        let master =
+            Image::decode_png(&std::fs::read(format!("{root}/art/masters/prop/{keep}")).unwrap())
+                .unwrap();
         let made = thing_sprite(
             &master,
             &palette,

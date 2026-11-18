@@ -665,3 +665,605 @@ date = "2026-11-17"
 variant = 8
 master = "thing-table-1.png"
 why = "The owner's pick, Nov 17 (map build 7's furniture, the builder's recommendation approved)."
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 12
+file = "v012.png"
+sha256 = "c2f83925f98898583b85d9aa7857d137992f0a011dab799d3b4f8e40109c6e19"
+seed = "2413175937345145168"
+gpu_seconds = 21.409
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 13
+file = "v013.png"
+sha256 = "4ec8f841353ce920261c1c0700c9ee14348463bb1625821fdf0a4706c6a216d9"
+seed = "9379061536195082242"
+gpu_seconds = 14.142
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 14
+file = "v014.png"
+sha256 = "30489f20a00418201083be29808a84f2e935294efea47a072ec7d1518d586312"
+seed = "3730334155728598959"
+gpu_seconds = 13.838
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 15
+file = "v015.png"
+sha256 = "66fa10476b65a4f56b4f33b457391c216f1e0bb8cdf01dc9c6542a5a11b249b0"
+seed = "1746877057792880078"
+gpu_seconds = 13.621
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 16
+file = "v016.png"
+sha256 = "ee8ed0b422e508722f480c144430c851752fef13b98983eb37a5f3170f5e5ca0"
+seed = "16783290189367287418"
+gpu_seconds = 13.293
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 17
+file = "v017.png"
+sha256 = "50ccc3485b1aaa1f894b35dbe6c4900a4f4e8630495fd1c0628e1131def64bae"
+seed = "14800980842927137865"
+gpu_seconds = 13.275
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 18
+file = "v018.png"
+sha256 = "391fd470763d84d21b8883ad60e8cf341c9458403b478566fe87a54f80ae50d5"
+seed = "9442681230133968724"
+gpu_seconds = 13.197
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 19
+file = "v019.png"
+sha256 = "2395a5ecac532880a02ceccf4116cf6f5e38bc2c78405bf67eb0567f5ed6782e"
+seed = "780146570315283774"
+gpu_seconds = 13.318
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 20
+file = "v020.png"
+sha256 = "29b01e869a467fd834918edb263eb477f31f37fc5132ac08b50e126c47256d96"
+seed = "10875544013893069025"
+gpu_seconds = 13.18
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 21
+file = "v021.png"
+sha256 = "ad848cc189a4ba8411bdac67afee4a69b5f3f9034589ff6c0548e14dadb1d989"
+seed = "60961585543299062"
+gpu_seconds = 13.557
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "generated"
+actor = "tool"
+date = "2026-11-18"
+variant = 22
+file = "v022.png"
+sha256 = "03edb0cbf93ad25982e2cc1cc54d98d9201ae17fca489677329664581e286b8f"
+seed = "9518424491035207753"
+gpu_seconds = 14.154
+runner = "ComfyUI 0.44.0 (Python 3.13.14, PyTorch 2.14.1+cu130) on cuda:0 NVIDIA GeForce RTX 5070 Ti : cudaMallocAsync"
+workflow_sha256 = "541735a763587f3437b8173caa66e74148b15193ebdddb424c8044d45353f73d"
+prompt = "pixel art of a single bare rough wooden plank table with no chairs and no stools around it, seen from directly above, top-down 16-bit game sprite, a single object centred, isolated on a solid flat pure magenta (#ff00ff) background, no ground, no grass, no floor, no shadow, limited palette, flat colours, crisp hard pixel edges"
+negative = "chairs, stools, benches, seats, cast shadow, dark rectangle under the table, rug, grass, ground, green background, floor tiles, photograph, 3d render, perspective, side view, floor, room, shadow on the ground, gradient background, several objects, smooth gradients, blurry, anti-aliasing, lettering, watermark, frame, text"
+weights = ["sd3.5_large_fp8_scaled.safetensors 5ad94d6f951556b1ab6b75930fd4effbafaf3130fe9df440e7f2d05a220dd1be Stability AI Community License (2024-07-05) (read 2026-11-10)"]
+width = 1024
+height = 1024
+bits = 8
+color = "rgb"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 12
+file = "v012.png"
+sha256 = "c2f83925f98898583b85d9aa7857d137992f0a011dab799d3b4f8e40109c6e19"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.2180423487608218
+lightness_high = 0.9260328447220606
+chroma_high = 0.14309665770495264
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.2176952362060547
+findings = ["fail palette.share_within: 0.218 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.218 to 0.926", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.143", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 12
+file = "v012.png"
+sha256 = "c2f83925f98898583b85d9aa7857d137992f0a011dab799d3b4f8e40109c6e19"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.3357312788836848
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 13
+file = "v013.png"
+sha256 = "4ec8f841353ce920261c1c0700c9ee14348463bb1625821fdf0a4706c6a216d9"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.24662494828644033
+lightness_high = 0.8752102755644626
+chroma_high = 0.17194534900319502
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.24020004272460938
+findings = ["fail palette.share_within: 0.240 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.247 to 0.875", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.172", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 13
+file = "v013.png"
+sha256 = "4ec8f841353ce920261c1c0700c9ee14348463bb1625821fdf0a4706c6a216d9"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.3242028136290252
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 14
+file = "v014.png"
+sha256 = "30489f20a00418201083be29808a84f2e935294efea47a072ec7d1518d586312"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.24473844014670604
+lightness_high = 0.9524106040036149
+chroma_high = 0.19197901859144825
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.28110599517822266
+findings = ["fail palette.share_within: 0.281 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.245 to 0.952", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.192", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 14
+file = "v014.png"
+sha256 = "30489f20a00418201083be29808a84f2e935294efea47a072ec7d1518d586312"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.27206605386853855
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-anvil-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 15
+file = "v015.png"
+sha256 = "66fa10476b65a4f56b4f33b457391c216f1e0bb8cdf01dc9c6542a5a11b249b0"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.2868309302058589
+lightness_high = 0.9205430819975223
+chroma_high = 0.2769355765506678
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.23078632354736328
+findings = ["fail palette.share_within: 0.231 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.287 to 0.921", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.277", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 15
+file = "v015.png"
+sha256 = "66fa10476b65a4f56b4f33b457391c216f1e0bb8cdf01dc9c6542a5a11b249b0"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.19926862901532236
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 16
+file = "v016.png"
+sha256 = "ee8ed0b422e508722f480c144430c851752fef13b98983eb37a5f3170f5e5ca0"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.2811057717130621
+lightness_high = 0.9869825875033311
+chroma_high = 0.18559755061222205
+pure_black = 0.0
+pure_white = 3.814697265625e-5
+share_within = 0.2669858932495117
+findings = ["fail palette.share_within: 0.267 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.281 to 0.987", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.186", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 16
+file = "v016.png"
+sha256 = "ee8ed0b422e508722f480c144430c851752fef13b98983eb37a5f3170f5e5ca0"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.14250066165343137
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 17
+file = "v017.png"
+sha256 = "50ccc3485b1aaa1f894b35dbe6c4900a4f4e8630495fd1c0628e1131def64bae"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.27204500367490947
+lightness_high = 0.7906188598810004
+chroma_high = 0.17886400977608238
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.08191204071044922
+findings = ["fail palette.share_within: 0.082 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.272 to 0.791", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.179", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 17
+file = "v017.png"
+sha256 = "50ccc3485b1aaa1f894b35dbe6c4900a4f4e8630495fd1c0628e1131def64bae"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.4181133256051216
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 18
+file = "v018.png"
+sha256 = "391fd470763d84d21b8883ad60e8cf341c9458403b478566fe87a54f80ae50d5"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.2762037839361822
+lightness_high = 0.9295410960876531
+chroma_high = 0.31503072726771697
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.1064300537109375
+findings = ["fail palette.share_within: 0.106 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.276 to 0.930", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.315", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 18
+file = "v018.png"
+sha256 = "391fd470763d84d21b8883ad60e8cf341c9458403b478566fe87a54f80ae50d5"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.14651251115803557
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bed-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 19
+file = "v019.png"
+sha256 = "2395a5ecac532880a02ceccf4116cf6f5e38bc2c78405bf67eb0567f5ed6782e"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.31898997591625977
+lightness_high = 0.8930214967767034
+chroma_high = 0.21365707164402695
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.09343624114990234
+findings = ["fail palette.share_within: 0.093 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.319 to 0.893", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.214", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 19
+file = "v019.png"
+sha256 = "2395a5ecac532880a02ceccf4116cf6f5e38bc2c78405bf67eb0567f5ed6782e"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.5398882130283669
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 20
+file = "v020.png"
+sha256 = "29b01e869a467fd834918edb263eb477f31f37fc5132ac08b50e126c47256d96"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.2919053663403471
+lightness_high = 0.7815506555984743
+chroma_high = 0.1550113571390192
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.0982828140258789
+findings = ["fail palette.share_within: 0.098 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.292 to 0.782", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.155", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 20
+file = "v020.png"
+sha256 = "29b01e869a467fd834918edb263eb477f31f37fc5132ac08b50e126c47256d96"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.36773976448592166
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 21
+file = "v021.png"
+sha256 = "ad848cc189a4ba8411bdac67afee4a69b5f3f9034589ff6c0548e14dadb1d989"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.20322951744665219
+lightness_high = 0.8278885694001095
+chroma_high = 0.20268823268112804
+pure_black = 0.0
+pure_white = 0.0
+share_within = 0.15572643280029297
+findings = ["fail palette.share_within: 0.156 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.203 to 0.828", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.203", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.00%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 21
+file = "v021.png"
+sha256 = "ad848cc189a4ba8411bdac67afee4a69b5f3f9034589ff6c0548e14dadb1d989"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.34122295214827275
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bellows-1.png"
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 22
+file = "v022.png"
+sha256 = "03edb0cbf93ad25982e2cc1cc54d98d9201ae17fca489677329664581e286b8f"
+critic = "pixel"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "fail"
+weight = 267386880.0
+lightness_low = 0.2544025946038719
+lightness_high = 0.9878880541467995
+chroma_high = 0.31100888132106813
+pure_black = 0.0
+pure_white = 0.00014400482177734375
+share_within = 0.24007701873779297
+findings = ["fail palette.share_within: 0.240 of the image is within 0.060 of the palette, below `palette.share_within`, 0.700", "report palette.lightness_range: `palette.lightness_range` is pending: this image measures 0.254 to 0.988", "report palette.max_chroma: `palette.max_chroma` is pending: this image measures 0.311", "report palette.no_pure_black: `palette.no_pure_black` is pending: this image measures 0.00%", "report palette.no_pure_white: `palette.no_pure_white` is pending: this image measures 0.01%"]
+
+[[event]]
+kind = "critic"
+actor = "agent"
+date = "2026-11-18"
+variant = 22
+file = "v022.png"
+sha256 = "03edb0cbf93ad25982e2cc1cc54d98d9201ae17fca489677329664581e286b8f"
+critic = "duplicate"
+version = 1
+bible_hash = "00dbbc906faa1eda"
+outcome = "pass"
+ssim = 0.10415746338260273
+masters_hash = "f9a30f53cde68982"
+nearest = "thing-bed-1.png"
+
+[[event]]
+kind = "picked"
+actor = "agent"
+date = "2026-11-18"
+variant = 14
+master = "thing-table-2.png"
+why = "The owner's pick on Nov 18 (\"Regenerate the table\"): a bare plank table, its sprite clean but for a small shadow at the lower right."

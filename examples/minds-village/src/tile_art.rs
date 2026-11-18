@@ -378,6 +378,23 @@ pub fn roof_picture(sheet: &Image, palette: &Palette, at: (u32, u32), size: (u32
     Image::new((width, height), rgba).expect("the picture's size matches its pixels")
 }
 
+/// Among a folder's file names, a kind's keep: the highest-numbered `<kind>-<n>.png`, so a keep
+/// picked again takes over from the first (Nov 18; mine). `None` if the kind has none.
+pub fn newest_keep<'a>(names: impl Iterator<Item = &'a str>, kind: &str) -> Option<String> {
+    names
+        .filter_map(|name| {
+            let n: u32 = name
+                .strip_prefix(kind)?
+                .strip_prefix('-')?
+                .strip_suffix(".png")?
+                .parse()
+                .ok()?;
+            Some((n, name))
+        })
+        .max_by_key(|&(n, _)| n)
+        .map(|(_, name)| name.to_owned())
+}
+
 /// How far from the backdrop's colour a keep's pixel must be, in ΔEOK, to be part of the thing
 /// (decided Nov 17, "Plain backdrop, keyed out"; the distance mine).
 pub const KEY_DISTANCE: f64 = 0.12;
