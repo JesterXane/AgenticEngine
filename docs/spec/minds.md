@@ -2996,6 +2996,37 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **After the churn was measured** (Nov 18, "New ones count first", "No habits of doors"): a habit formed in this part of the day is not forgotten before its part closes (the weakest of those that have counted goes, and if all are new nothing new is formed), and opening or shutting a door forms no habit. Twelve game-days on the maps since: 9.6 habits forgotten a villager a game-day (12.1 before), 127 of the 800 places at 0.5 or more (121), the usual stall 66% of meals, hearth 64% of rests, place 63% of work, fireside 59% of warming up, friend 16% of talks. The fast-forward wash test reads the quietest of hours 3 to 6 ("The quietest of hours 3 to 6"). Tests: `tests/habits.rs` `a_new_habit_is_not_forgotten_before_it_counts`; minds-village `on_the_maps_no_villager_keeps_a_habit_of_a_door` (both failed first); `show.rs` `under_fast_forward_the_red_fades_from_the_map` restated.
 
+## Routines build 8a, first step: gatherings in the data and on the calendar (`gatherings`, `events`, `setup`)
+
+**Decided** Nov 18 and 19 (`DECISIONS.md`, the gathering's four rounds and "routines build 8a"): a gathering is an event in the world with a time, put on a calendar by the game's data or scheduled by a villager; one a game-week; set three game-days ahead; each kind's part of the day as data; the calendar by a day of the year or every N days; built in four parts, 8a the gathering itself.
+
+**The events document** may have a `gatherings` section:
+
+```json
+"gatherings": {
+    "between_days": 7, "ahead_days": 3, "invite": 6,
+    "kinds": [ { "name": "celebration", "part": "evening", "where": ["green", "taproom"],
+                 "remember": "gathered" } ],
+    "calendar": [ { "kind": "celebration", "where": "green", "every_days": 30, "first_day": 10 },
+                  { "kind": "celebration", "where": "taproom", "day_of_year": 120 } ]
+}
+```
+
+- `between_days` more than 0, `ahead_days` 0 or more, `invite` whole from 0 to 64; all three required. `kinds` required; `calendar` optional.
+- **A kind:** a `name` (unique), its `part` (`morning`, `afternoon`, `evening` or `night`), `where` (regions by name or tag, at least one, found as chance events' places are) and optionally `remember`, an event kind of the same document.
+- **A calendar entry:** a `kind`, a `where` that is one of the kind's regions by name, and either `day_of_year` (whole, under the world's `year_days`) or `every_days` (whole, 1 or more) with an optional `first_day` (whole, 0 if left out). Its part is its kind's (mine). Calendar gatherings are public and have no host.
+- The world document needs a `day`. `EventKinds::gatherings()` gives the section as read; `Loaded::gatherings` is a `Gatherings` resource with the places found (`Gatherings::resolve`).
+
+**When:** `gatherings::part_window(day, game_day, part)` gives a part's start and end on a game-day from where the sun stands, as `habits::day_part` reads it: morning dawn to noon, afternoon noon to dusk, evening dusk to midnight, night midnight to the next dawn (noon a quarter through the game-day; the day's light share read at noon, or at the next noon for the night's end).
+
+**`keep_gatherings`**, a new system in the decisions set after `keep_habits`, every step (no tick rates): gatherings whose end has passed go and `Gatherings::last_ended()` notes the latest end; each calendar entry's next occasion is posted once its start is `ahead_days` off or nearer (mine: the calendar's are posted as far ahead as a villager sets its own). `Gatherings::planned()`, `get(id)`, `running(now)` and `at(region, now)`; each `Gathering` has an `id`, `kind`, `region`, `host`, `public`, `starts` and `ends`. Thirty-two systems.
+
+**Mine, not asked (say if any should be otherwise):** the section in the events document rather than a document of its own; the key names; a calendar place being one of its kind's; a day of the year past the year refused.
+
+**Not yet:** knowing of gatherings, telling and invitations; villagers planning one; going to one and what being there does; the village's celebration. Each is a later step of 8a.
+
+**Tests:** `tests/gatherings.rs` (5, written first and seen failing to build): the section read and its places found; nineteen kinds of problem refused, with a world without a day; each part's window agreeing with `day_part` through the year; a calendar gathering every second day posted three days ahead, running through its evening and gone after, with the next posted; a day of the year coming round again a year later. `tests/setup.rs` counts thirty-two systems (restated: every system after `keep_habits` one place later).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

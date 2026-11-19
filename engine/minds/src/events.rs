@@ -20,6 +20,7 @@ use engine_ecs::signal::Asleep;
 
 use crate::data::{DataError, FeelingsSchema, MAX_MOODS, Report, join, member, number, read_named};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, settle_to};
+use crate::gatherings::{GatheringSettings, read_gatherings};
 use crate::geography::{Geography, RegionId};
 use crate::known::{EntityNumber, EntityNumbers, KnownEntities};
 use crate::pace::Pace;
@@ -141,6 +142,8 @@ pub struct Loud {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventKinds {
     kinds: Vec<EventKind>,
+    /// The `gatherings` section, if it has one (routines build 8a).
+    gatherings: Option<GatheringSettings>,
 }
 
 impl EventKinds {
@@ -148,8 +151,9 @@ impl EventKinds {
     pub fn parse(text: &str, feelings: &FeelingsSchema) -> Result<EventKinds, Vec<DataError>> {
         let mut report = Report::new("events");
         let mut kinds = Vec::new();
+        let mut gatherings = None;
         if let Some(Json::Object(members)) = report.document(text) {
-            report.keys("", &members, &["events"]);
+            report.keys("", &members, &["events", "gatherings"]);
             if let Some(items) = report.array("", &members, "events") {
                 if items.len() > usize::from(u16::MAX) {
                     report.error(
@@ -185,8 +189,30 @@ impl EventKinds {
                     }
                 }
             }
+            // Gatherings (routines build 8a), each kind remembered as one of the event kinds.
+            if let Some(value) = member(&members, "gatherings") {
+                gatherings = read_gatherings(&mut report, value);
+                for (index, kind) in gatherings
+                    .iter()
+                    .flat_map(|held| held.kinds.iter().enumerate())
+                {
+                    if let Some(name) = &kind.remember
+                        && !kinds.iter().any(|known: &EventKind| known.name == *name)
+                    {
+                        report.error(
+                            format!("gatherings.kinds[{index}].remember"),
+                            format!("\"{name}\" isn't an event kind"),
+                        );
+                    }
+                }
+            }
         }
-        report.finish(EventKinds { kinds })
+        report.finish(EventKinds { kinds, gatherings })
+    }
+
+    /// The `gatherings` section, if the document has one (routines build 8a).
+    pub fn gatherings(&self) -> Option<&GatheringSettings> {
+        self.gatherings.as_ref()
     }
 
     /// Every kind, in the document's order.

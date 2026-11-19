@@ -27,6 +27,7 @@ pub mod entropy;
 pub mod episodes;
 pub mod events;
 pub mod feelings;
+pub mod gatherings;
 pub mod geography;
 pub mod gossip;
 pub mod habits;

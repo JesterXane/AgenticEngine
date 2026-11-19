@@ -1,0 +1,653 @@
+//! Gatherings (Living Minds routines build 8; `DECISIONS.md`, Nov 18 and 19, the gathering's
+//! four rounds and "routines build 8a").
+//!
+//! A gathering is an event in the world with a time, which people can come to ("A gathering is
+//! an event in the world where people can come joing and optionally participate in a central
+//! theme or activity"). The game's data puts some on a calendar; villagers schedule others.
+//! This first step reads the kinds and the calendar, and keeps the calendar's gatherings: each
+//! is posted when its start is `ahead_days` off, runs through its part of the day, and is gone
+//! when that ends.
+//!
+//! The events document may have a `gatherings` section:
+//!
+//! ```json
+//! "gatherings": {
+//!     "between_days": 7, "ahead_days": 3, "invite": 6,
+//!     "kinds": [ { "name": "celebration", "part": "evening", "where": ["green", "taproom"],
+//!                  "remember": "gathered" } ],
+//!     "calendar": [ { "kind": "celebration", "where": "green", "every_days": 30, "first_day": 10 },
+//!                   { "kind": "celebration", "where": "taproom", "day_of_year": 120 } ]
+//! }
+//! ```
+//!
+//! - **`between_days`** (more than 0): no villager schedules one within this many game-days of
+//!   the last gathering ending ("One a game-week"). **`ahead_days`** (0 or more): how far ahead a
+//!   villager sets one ("Some days ahead"), and how far ahead the calendar's are posted (mine).
+//!   **`invite`** (a whole number, 0 to 64): how many a host invites to a private one.
+//! - **A kind** has a `name`, its `part` of the day ("Each kind's own, as data"), `where` it may
+//!   be held (regions by name or tag, as chance events' places are) and optionally what it is
+//!   `remember`ed as, an event kind.
+//! - **A calendar entry** names a `kind` and a place among the kind's (`where`, one region), and
+//!   either a `day_of_year` (from 0, yearly) or `every_days` (whole, 1 or more) from a
+//!   `first_day` (0 if left out). Its part is its kind's (mine). Calendar gatherings are public.
+//!
+//! The world needs a day. Details: `docs/spec/minds.md`.
+
+use engine_core::json::Json;
+use engine_ecs::entity::Entity;
+use engine_ecs::schedule::{Res, ResMut};
+
+use crate::data::{DataError, Report, join, member, number};
+use crate::day::Day;
+use crate::events::{EventKindId, EventKinds};
+use crate::feelings::GameTime;
+use crate::geography::{Geography, RegionId};
+use crate::habits::DayPart;
+
+/// A kind of gathering as the events document says it, its places still names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KindData {
+    /// Its name.
+    pub name: String,
+    /// The part of the day it takes.
+    pub part: DayPart,
+    /// Where it may be held: regions by name, or by tag.
+    pub places: Vec<String>,
+    /// What it is remembered as, an event kind, by name.
+    pub remember: Option<String>,
+}
+
+/// When a calendar gathering comes round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    /// On this day of each year, counting from 0.
+    Yearly(u32),
+    /// Every `every` game-days from game-day `first`.
+    Every { every: u32, first: u32 },
+}
+
+/// A calendar entry as the events document says it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntryData {
+    /// The kind, by name.
+    pub kind: String,
+    /// The place, a region by name.
+    pub place: String,
+    /// When it comes round.
+    pub when: When,
+}
+
+/// The events document's `gatherings` section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GatheringSettings {
+    /// No villager schedules one within this many game-days of the last ending.
+    pub between_days: f64,
+    /// How far ahead one is set, or posted, in game-days.
+    pub ahead_days: f64,
+    /// How many a host invites to a private one.
+    pub invite: usize,
+    /// The kinds, in the document's order.
+    pub kinds: Vec<KindData>,
+    /// The calendar, in the document's order.
+    pub calendar: Vec<EntryData>,
+}
+
+const PARTS: [(&str, DayPart); 4] = [
+    ("morning", DayPart::Morning),
+    ("afternoon", DayPart::Afternoon),
+    ("evening", DayPart::Evening),
+    ("night", DayPart::Night),
+];
+
+/// Reads the events document's `gatherings` section, reporting every problem in it. The event
+/// kinds a kind is remembered as are checked by the caller, once all are read.
+pub(crate) fn read_gatherings(report: &mut Report, value: &Json) -> Option<GatheringSettings> {
+    let path = "gatherings";
+    let written = report.object(path, value)?;
+    report.keys(
+        path,
+        written,
+        &["between_days", "ahead_days", "invite", "kinds", "calendar"],
+    );
+    let amount = |report: &mut Report, key: &str, above_nought: bool| -> Option<f64> {
+        let value = report.required(path, written, key)?;
+        let given = number(value).filter(|given| {
+            if above_nought {
+                *given > 0.0
+            } else {
+                *given >= 0.0
+            }
+        });
+        if given.is_none() {
+            let wanted = if above_nought {
+                "more than 0"
+            } else {
+                "0 or more"
+            };
+            report.error(
+                join(path, key),
+                format!("has to be a number, {wanted}, and is {}", value.to_text()),
+            );
+        }
+        given
+    };
+    let between_days = amount(report, "between_days", true);
+    let ahead_days = amount(report, "ahead_days", false);
+    let invite = report.required(path, written, "invite").and_then(|value| {
+        let given = number(value)
+            .filter(|given| given.fract() == 0.0 && (0.0..=64.0).contains(given))
+            .map(|given| given as usize);
+        if given.is_none() {
+            report.error(
+                join(path, "invite"),
+                format!(
+                    "has to be a whole number from 0 to 64, and is {}",
+                    value.to_text()
+                ),
+            );
+        }
+        given
+    });
+    let mut kinds = Vec::new();
+    let mut taken = Vec::new();
+    let mut kinds_read = true;
+    if let Some(items) = report.array(path, written, "kinds") {
+        for (index, item) in items.iter().enumerate() {
+            match read_kind(report, &format!("{path}.kinds[{index}]"), item, &mut taken) {
+                Some(kind) => kinds.push(kind),
+                None => kinds_read = false,
+            }
+        }
+    } else {
+        kinds_read = false;
+    }
+    let mut calendar = Vec::new();
+    if let Some(value) = member(written, "calendar") {
+        match value.as_array() {
+            None => report.error(
+                join(path, "calendar"),
+                format!("has to be an array, and is {}", value.kind()),
+            ),
+            Some(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    let at = format!("{path}.calendar[{index}]");
+                    if let Some(entry) = read_entry(report, &at, item, &kinds, kinds_read) {
+                        calendar.push(entry);
+                    }
+                }
+            }
+        }
+    }
+    Some(GatheringSettings {
+        between_days: between_days?,
+        ahead_days: ahead_days?,
+        invite: invite?,
+        kinds,
+        calendar,
+    })
+}
+
+fn read_kind(
+    report: &mut Report,
+    path: &str,
+    item: &Json,
+    taken: &mut Vec<(String, String)>,
+) -> Option<KindData> {
+    let entry = report.object(path, item)?;
+    report.keys(path, entry, &["name", "part", "where", "remember"]);
+    let name = report
+        .required(path, entry, "name")
+        .and_then(|value| report.name(join(path, "name"), value, taken));
+    let part = report.required(path, entry, "part").and_then(|value| {
+        let part = value
+            .as_str()
+            .and_then(|text| PARTS.iter().find(|(name, _)| *name == text))
+            .map(|(_, part)| *part);
+        if part.is_none() {
+            report.error(
+                join(path, "part"),
+                format!(
+                    "has to be one of morning, afternoon, evening and night, and is {}",
+                    value.to_text()
+                ),
+            );
+        }
+        part
+    });
+    let places = report.array(path, entry, "where").and_then(|items| {
+        let mut places = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            match item.as_str().filter(|text| !text.is_empty()) {
+                Some(text) => places.push(text.to_string()),
+                None => report.error(
+                    format!("{path}.where[{index}]"),
+                    format!(
+                        "has to be a region's name or tag, and is {}",
+                        item.to_text()
+                    ),
+                ),
+            }
+        }
+        if items.is_empty() {
+            report.error(join(path, "where"), "names no place");
+        }
+        (places.len() == items.len() && !items.is_empty()).then_some(places)
+    });
+    let remember = match member(entry, "remember") {
+        None => Some(None),
+        Some(value) => match value.as_str() {
+            Some(text) => Some(Some(text.to_string())),
+            None => {
+                report.error(
+                    join(path, "remember"),
+                    format!("has to be an event kind's name, and is {}", value.to_text()),
+                );
+                None
+            }
+        },
+    };
+    Some(KindData {
+        name: name?,
+        part: part?,
+        places: places?,
+        remember: remember?,
+    })
+}
+
+fn whole(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+    key: &str,
+    least: f64,
+    most: f64,
+) -> Option<u32> {
+    let value = member(entry, key)?;
+    let given = number(value)
+        .filter(|given| given.fract() == 0.0 && *given >= least && *given <= most)
+        .map(|given| given as u32);
+    if given.is_none() {
+        let range = if most == f64::from(u32::MAX) {
+            format!("{least} or more")
+        } else {
+            format!("from {least} to {most}")
+        };
+        report.error(
+            join(path, key),
+            format!(
+                "has to be a whole number {range}, and is {}",
+                value.to_text()
+            ),
+        );
+    }
+    given
+}
+
+fn read_entry(
+    report: &mut Report,
+    path: &str,
+    item: &Json,
+    kinds: &[KindData],
+    kinds_read: bool,
+) -> Option<EntryData> {
+    let entry = report.object(path, item)?;
+    report.keys(
+        path,
+        entry,
+        &["kind", "where", "day_of_year", "every_days", "first_day"],
+    );
+    let kind = report.required(path, entry, "kind").and_then(|value| {
+        let text = value.as_str();
+        let found = text.and_then(|text| kinds.iter().find(|kind| kind.name == text));
+        if found.is_none() && kinds_read {
+            report.error(
+                join(path, "kind"),
+                format!("{} isn't a kind of gathering", value.to_text()),
+            );
+        }
+        found
+    });
+    let place = report.required(path, entry, "where").and_then(|value| {
+        let text = value.as_str().filter(|text| !text.is_empty());
+        if text.is_none() {
+            report.error(
+                join(path, "where"),
+                format!("has to be a region's name, and is {}", value.to_text()),
+            );
+        }
+        text.map(str::to_string)
+    });
+    // The year has `year_days` days; the world document is not read here, so a day of the year
+    // past 364 is refused as the engine's years are 365 days (mine: checked against the
+    // world's own year in `Gatherings::resolve`).
+    let yearly = member(entry, "day_of_year").is_some();
+    let every = member(entry, "every_days").is_some();
+    let when = match (yearly, every) {
+        (false, false) => {
+            report.error(path, "needs day_of_year or every_days");
+            None
+        }
+        (true, true) => {
+            report.error(path, "has both day_of_year and every_days");
+            None
+        }
+        (true, false) => {
+            if member(entry, "first_day").is_some() {
+                report.error(join(path, "first_day"), "is only for every_days");
+            }
+            whole(report, path, entry, "day_of_year", 0.0, f64::from(u32::MAX)).map(When::Yearly)
+        }
+        (false, true) => {
+            let every = whole(report, path, entry, "every_days", 1.0, f64::from(u32::MAX));
+            let first = match member(entry, "first_day") {
+                None => Some(0),
+                Some(_) => whole(report, path, entry, "first_day", 0.0, f64::from(u32::MAX)),
+            };
+            match (every, first) {
+                (Some(every), Some(first)) => Some(When::Every { every, first }),
+                _ => None,
+            }
+        }
+    };
+    let (kind, place, when) = (kind?, place?, when?);
+    Some(EntryData {
+        kind: kind.name.clone(),
+        place,
+        when,
+    })
+}
+
+/// A kind of gathering, its places found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GatheringKind {
+    /// Its name.
+    pub name: String,
+    /// The part of the day it takes.
+    pub part: DayPart,
+    /// The regions it may be held in, in the geography's order, each once.
+    pub regions: Vec<RegionId>,
+    /// What it is remembered as.
+    pub remember: Option<EventKindId>,
+}
+
+/// A calendar entry, its kind and place found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Entry {
+    kind: usize,
+    region: RegionId,
+    when: When,
+    /// The next game-day it comes round on that has not been posted.
+    next: u64,
+}
+
+/// A gathering planned or running.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gathering {
+    /// Its number, unique in the world.
+    pub id: u32,
+    /// Its kind, by its place among the kinds.
+    pub kind: usize,
+    /// Where it is held.
+    pub region: RegionId,
+    /// Who scheduled it; nothing for the calendar's.
+    pub host: Option<Entity>,
+    /// Whether anyone may hear of it; a private one is known only to those invited.
+    pub public: bool,
+    /// When it starts and ends, in game seconds.
+    pub starts: f64,
+    pub ends: f64,
+}
+
+impl Gathering {
+    /// Whether it is running at `now`.
+    pub fn running(&self, now: f64) -> bool {
+        self.starts <= now && now < self.ends
+    }
+}
+
+/// The world's gatherings: the kinds, the calendar, and those planned or running. A resource.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Gatherings {
+    settings: Option<GatheringSettings>,
+    kinds: Vec<GatheringKind>,
+    calendar: Vec<Entry>,
+    day: Option<Day>,
+    planned: Vec<Gathering>,
+    last_ended: Option<f64>,
+    next_id: u32,
+}
+
+impl Gatherings {
+    /// Finds the places of every kind and calendar entry the events document has, or returns
+    /// every one that can't be found. A world with no `gatherings` section has none.
+    pub fn resolve(
+        events: &EventKinds,
+        geography: &Geography,
+        day: Option<Day>,
+    ) -> Result<Gatherings, Vec<DataError>> {
+        let Some(settings) = events.gatherings() else {
+            return Ok(Gatherings::default());
+        };
+        let mut errors = Vec::new();
+        let error = |errors: &mut Vec<DataError>, path: String, message: String| {
+            errors.push(DataError {
+                document: "events",
+                path,
+                message,
+            });
+        };
+        if day.is_none() {
+            error(
+                &mut errors,
+                "gatherings".into(),
+                "needs the world document's day, whose time a gathering keeps".into(),
+            );
+        }
+        let mut kinds = Vec::new();
+        for (index, kind) in settings.kinds.iter().enumerate() {
+            let mut regions = Vec::new();
+            for (place_index, place) in kind.places.iter().enumerate() {
+                let before = regions.len();
+                for (region_index, region) in geography.regions().iter().enumerate() {
+                    if region.name == *place || region.tags.iter().any(|tag| tag == place) {
+                        regions.push(RegionId(region_index as u8));
+                    }
+                }
+                if regions.len() == before {
+                    error(
+                        &mut errors,
+                        format!("gatherings.kinds[{index}].where[{place_index}]"),
+                        format!("no region is named or tagged `{place}`"),
+                    );
+                }
+            }
+            regions.sort_unstable();
+            regions.dedup();
+            kinds.push(GatheringKind {
+                name: kind.name.clone(),
+                part: kind.part,
+                regions,
+                remember: kind.remember.as_deref().and_then(|name| events.kind(name)),
+            });
+        }
+        let mut calendar = Vec::new();
+        for (index, entry) in settings.calendar.iter().enumerate() {
+            let path = format!("gatherings.calendar[{index}]");
+            let Some(kind) = kinds.iter().position(|kind| kind.name == entry.kind) else {
+                continue;
+            };
+            let region = geography
+                .regions()
+                .iter()
+                .position(|region| region.name == entry.place)
+                .map(|at| RegionId(at as u8));
+            let Some(region) = region.filter(|region| kinds[kind].regions.contains(region)) else {
+                error(
+                    &mut errors,
+                    format!("{path}.where"),
+                    format!("`{}` isn't one of the kind's places", entry.place),
+                );
+                continue;
+            };
+            if let (When::Yearly(on), Some(day)) = (entry.when, day)
+                && f64::from(on) >= day.year_days
+            {
+                error(
+                    &mut errors,
+                    format!("{path}.day_of_year"),
+                    format!(
+                        "has to be a whole number from 0 to {}, and is {on}",
+                        day.year_days - 1.0
+                    ),
+                );
+                continue;
+            }
+            let next = match entry.when {
+                When::Yearly(on) => u64::from(on),
+                When::Every { first, .. } => u64::from(first),
+            };
+            calendar.push(Entry {
+                kind,
+                region,
+                when: entry.when,
+                next,
+            });
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(Gatherings {
+            settings: Some(settings.clone()),
+            kinds,
+            calendar,
+            day,
+            planned: Vec::new(),
+            last_ended: None,
+            next_id: 0,
+        })
+    }
+
+    /// The `gatherings` section, if the world has one.
+    pub fn settings(&self) -> Option<&GatheringSettings> {
+        self.settings.as_ref()
+    }
+
+    /// The kinds, in the document's order.
+    pub fn kinds(&self) -> &[GatheringKind] {
+        &self.kinds
+    }
+
+    /// Every gathering planned or running, in the order they were set.
+    pub fn planned(&self) -> &[Gathering] {
+        &self.planned
+    }
+
+    /// A gathering planned or running, by its number.
+    pub fn get(&self, id: u32) -> Option<&Gathering> {
+        self.planned.iter().find(|gathering| gathering.id == id)
+    }
+
+    /// Those running at `now`.
+    pub fn running(&self, now: f64) -> impl Iterator<Item = &Gathering> + '_ {
+        self.planned
+            .iter()
+            .filter(move |gathering| gathering.running(now))
+    }
+
+    /// Those running at `now` in a region.
+    pub fn at(&self, region: RegionId, now: f64) -> impl Iterator<Item = &Gathering> + '_ {
+        self.running(now)
+            .filter(move |gathering| gathering.region == region)
+    }
+
+    /// When the last gathering ended, if one has.
+    pub fn last_ended(&self) -> Option<f64> {
+        self.last_ended
+    }
+
+    /// Sets a gathering, giving it its number.
+    pub(crate) fn set(&mut self, mut gathering: Gathering) -> u32 {
+        gathering.id = self.next_id;
+        self.next_id += 1;
+        self.planned.push(gathering);
+        gathering.id
+    }
+
+    /// Moves the gatherings on to `now`: those ended are gone, and the calendar's whose start is
+    /// `ahead_days` off or nearer are posted.
+    fn keep(&mut self, now: f64) {
+        let (Some(day), Some(settings)) = (self.day, &self.settings) else {
+            return;
+        };
+        if !now.is_finite() {
+            return;
+        }
+        let mut ended = None::<f64>;
+        self.planned.retain(|gathering| {
+            let over = gathering.ends <= now;
+            if over {
+                ended = Some(ended.map_or(gathering.ends, |was| was.max(gathering.ends)));
+            }
+            !over
+        });
+        if let Some(ended) = ended {
+            self.last_ended = Some(self.last_ended.map_or(ended, |was| was.max(ended)));
+        }
+        let ahead = settings.ahead_days * day.seconds;
+        let mut posted = Vec::new();
+        for entry in &mut self.calendar {
+            let part = self.kinds[entry.kind].part;
+            loop {
+                let (starts, ends) = part_window(&day, entry.next, part);
+                if starts - ahead > now {
+                    break;
+                }
+                if ends > now {
+                    posted.push(Gathering {
+                        id: 0,
+                        kind: entry.kind,
+                        region: entry.region,
+                        host: None,
+                        public: true,
+                        starts,
+                        ends,
+                    });
+                }
+                entry.next += match entry.when {
+                    When::Yearly(_) => day.year_days.round().max(1.0) as u64,
+                    When::Every { every, .. } => u64::from(every),
+                };
+            }
+        }
+        for gathering in posted {
+            self.set(gathering);
+        }
+    }
+}
+
+/// When a part of the day begins and ends on a game-day, in game seconds, by where the sun
+/// stands ([`day_part`](crate::habits::day_part)): the morning from dawn to noon, the afternoon
+/// to dusk, the evening to midnight and the night to the next dawn. A game-day's noon is a
+/// quarter of the way through it.
+pub fn part_window(day: &Day, game_day: u64, part: DayPart) -> (f64, f64) {
+    let noon = (game_day as f64 + 0.25) * day.seconds;
+    let half = |at: f64| f64::from(day.at(at).lit) / 2.0 * day.seconds;
+    match part {
+        DayPart::Morning => (noon - half(noon), noon),
+        DayPart::Afternoon => (noon, noon + half(noon)),
+        DayPart::Evening => (noon + half(noon), noon + day.seconds / 2.0),
+        DayPart::Night => {
+            let next = noon + day.seconds;
+            (noon + day.seconds / 2.0, next - half(next))
+        }
+    }
+}
+
+/// Keeps the world's gatherings: those ended go, and the calendar's are posted ahead.
+///
+/// A game adds it to a step phase, in the decisions set, after `keep_habits`, **without tick
+/// rates**. It needs the [`GameTime`] and [`Gatherings`] resources, and does nothing in a world
+/// with no `gatherings` section.
+pub fn keep_gatherings(time: Res<GameTime>, mut gatherings: ResMut<Gatherings>) {
+    gatherings.keep(time.seconds);
+}

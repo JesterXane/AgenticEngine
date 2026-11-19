@@ -33,6 +33,7 @@ use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, adva
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, hear, witness};
 use crate::feelings::{Drives, GameTime, Moods, Traits, newborn, settle_feelings, shelter};
+use crate::gatherings::{Gatherings, keep_gatherings};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
 use crate::habits::{Habits, keep_habits};
@@ -86,6 +87,8 @@ pub struct Loaded {
     pub numbers: EntityNumbers,
     /// The event kinds that happen by chance, with their places and subjects found.
     pub chance: ChanceEvents,
+    /// The world's gatherings: their kinds and calendar, their places found (routines build 8a).
+    pub gatherings: Gatherings,
     /// The map a world is built on, if [`on_map`](Loaded::on_map) gave one: the ground as the
     /// minds read it, and where each named entity stands at the start.
     pub map: Option<OnMap>,
@@ -319,7 +322,16 @@ impl Loaded {
                 None
             }
         };
-        let Some(chance) = chance.filter(|_| errors.is_empty()) else {
+        // Where each kind of gathering and calendar entry is held rests on the geography.
+        let gatherings = match Gatherings::resolve(&events, &geography, world.day()) {
+            Ok(gatherings) => Some(gatherings),
+            Err(problems) => {
+                errors.extend(problems);
+                None
+            }
+        };
+        let (Some(chance), Some(gatherings)) = (chance.filter(|_| errors.is_empty()), gatherings)
+        else {
             return Err(errors);
         };
         Ok(Loaded {
@@ -337,6 +349,7 @@ impl Loaded {
             start,
             numbers,
             chance,
+            gatherings,
         })
     }
 
@@ -489,6 +502,7 @@ impl Loaded {
         }
         world.insert_resource(self.episodes);
         world.insert_resource(self.events.clone());
+        world.insert_resource(self.gatherings.clone());
         world.insert_resource(MoodsCaught::default());
         world.insert_resource(Crowding::default());
         world.insert_resource(Holding::default());
@@ -767,7 +781,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 31] = [
+pub const SYSTEMS: [&str; 32] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -792,6 +806,7 @@ pub const SYSTEMS: [&str; 31] = [
     "tell_news",
     "act",
     "keep_habits",
+    "keep_gatherings",
     "land_acts",
     "onlook",
     "remember_acts",
@@ -892,7 +907,10 @@ pub fn add_systems(schedule: &mut Schedule) {
     // 6), every step: no tick rates.
     schedule.add(keep_habits.in_set(decisions).after("act"));
     // Acts done to another villager land on both, whatever band either is in.
-    schedule.add(land_acts.in_set(decisions).after("keep_habits"));
+    // Gatherings ended go and the calendar's are posted ahead (routines build 8a), every step:
+    // no tick rates.
+    schedule.add(keep_gatherings.in_set(decisions).after("keep_habits"));
+    schedule.add(land_acts.in_set(decisions).after("keep_gatherings"));
     // And on those who were there to see them.
     schedule.add(onlook.in_set(decisions).after("land_acts"));
     // And are remembered by the two, before either chooses again.

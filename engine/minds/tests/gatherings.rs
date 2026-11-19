@@ -1,0 +1,359 @@
+//! Living Minds routines build 8a, first step: gatherings in the data and on the calendar
+//! (`DECISIONS.md`, Nov 18 and 19, the gathering's four rounds and "routines build 8a"). A
+//! gathering is an event in the world with a time: the events document's `gatherings` section
+//! names its kinds (each with its part of the day and its places) and the calendar's entries
+//! (a day of the year, or every N days). Calendar gatherings are posted three game-days ahead,
+//! run through their part of the day, and are gone when it ends.
+
+use engine_ecs::schedule::Schedule;
+use engine_ecs::world::World;
+use engine_minds::day::Day;
+use engine_minds::entropy::FixedEntropy;
+use engine_minds::feelings::GameTime;
+use engine_minds::gatherings::{Gatherings, part_window};
+use engine_minds::geography::RegionId;
+use engine_minds::habits::{DayPart, day_part};
+use engine_minds::setup::{Built, Documents, Loaded, WorldSettings, add_systems};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+const DAY: &str = r#""day": { "seconds": 3600, "year_days": 365,
+                 "light": { "midsummer": 0.6667, "midwinter": 0.3333 } }"#;
+
+const GATHERINGS: &str = r#""gatherings": {
+    "between_days": 7, "ahead_days": 3, "invite": 6,
+    "kinds": [
+        { "name": "celebration", "part": "evening", "where": ["green", "trade"],
+          "remember": "gathered" },
+        { "name": "market_day", "part": "morning", "where": ["trade"] }
+    ],
+    "calendar": [
+        { "kind": "celebration", "where": "green", "every_days": 2, "first_day": 1 },
+        { "kind": "market_day", "where": "market", "day_of_year": 5 }
+    ]
+}"#;
+
+fn documents(world: &'static str, events: &'static str) -> Documents<'static> {
+    Documents {
+        world,
+        geography: r#"{ "regions": [ { "name": "farm" }, { "name": "green" },
+                { "name": "market", "tags": ["trade"] } ],
+            "links": [ { "between": ["farm", "green"], "cost": 1 },
+                       { "between": ["green", "market"], "cost": 1 } ],
+            "place_feelings": { "half_life_seconds": 900 } }"#,
+        feelings: r#"{
+            "drives": [ { "name": "company", "half_life_seconds": 1200 } ],
+            "moods": [ { "name": "cheerful", "half_life_seconds": 120 } ],
+            "traits": ["sociable"]
+        }"#,
+        personalities: r#"{ "classes": [ { "name": "villager",
+            "traits": { "sociable": [0.5, 0.5] }, "drives": { "company": [0.9, 0.9] } } ] }"#,
+        affordances: r#"{ "affordances": [] }"#,
+        events,
+        gossip: r#"{ "chats_per_hour": 0, "stranger_affection": 0.3, "stranger_trust": 0.3,
+            "strength": 0.7, "noise": 0.05, "share_chance": 0.6, "calming": 0.2 }"#,
+        decisions: r#"{ "need": 1.4, "idle_score": 0.15, "idle_seconds": 6,
+            "intent_temperature": 0.12, "target_temperature": 0.2, "place": 1, "travel": 0.15,
+            "fear_detour": 8, "seconds_per_cost": 12 }"#,
+        tiers: r#"{ "near_within": 10, "mid_within": 10, "near_max": 50, "mid_max": 200,
+            "without_a_player": "near" }"#,
+        episodes: r#"{ "half_life_seconds": 900, "consolidation": 0.5 }"#,
+        start: r#"{ "entities": { "villager": ["alice"] }, "homes": { "alice": "farm" },
+            "knows": { "villager": ["farm", "green", "market"] } }"#,
+    }
+}
+
+fn world_with_day() -> &'static str {
+    Box::leak(
+        format!(r#"{{ "kinds": [ {{ "name": "villager", "max": 4 }} ], {DAY} }}"#).into_boxed_str(),
+    )
+}
+
+fn events_with(gatherings: &str) -> &'static str {
+    Box::leak(
+        format!(r#"{{ "events": [ {{ "name": "gathered", "moods": {{ "cheerful": 0.2 }} }} ], {gatherings} }}"#)
+            .into_boxed_str(),
+    )
+}
+
+fn errors_of(world: &'static str, events: &'static str) -> Vec<String> {
+    match Loaded::parse(&documents(world, events)) {
+        Ok(_) => Vec::new(),
+        Err(errors) => errors
+            .iter()
+            .map(|error| format!("{} {}: {}", error.document, error.path, error.message))
+            .collect(),
+    }
+}
+
+#[test]
+fn the_events_document_reads_its_gatherings() {
+    let loaded = Loaded::parse(&documents(world_with_day(), events_with(GATHERINGS)))
+        .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let settings = loaded.events.gatherings().expect("a gatherings section");
+    assert_eq!(settings.between_days, 7.0);
+    assert_eq!(settings.ahead_days, 3.0);
+    assert_eq!(settings.invite, 6);
+    let gatherings = &loaded.gatherings;
+    let kinds = gatherings.kinds();
+    assert_eq!(kinds.len(), 2);
+    assert_eq!(kinds[0].name, "celebration");
+    assert_eq!(kinds[0].part, DayPart::Evening);
+    // A place is a region by name, or every region with that tag.
+    assert_eq!(kinds[0].regions, vec![RegionId(1), RegionId(2)]);
+    assert_eq!(kinds[0].remember, loaded.events.kind("gathered"));
+    assert_eq!(kinds[1].part, DayPart::Morning);
+    assert_eq!(kinds[1].regions, vec![RegionId(2)]);
+    assert_eq!(kinds[1].remember, None);
+    // Without the section a world has no gatherings, and nothing is wrong.
+    let plain = Loaded::parse(&documents(world_with_day(), r#"{ "events": [] }"#)).unwrap();
+    assert!(plain.events.gatherings().is_none());
+    assert!(plain.gatherings.kinds().is_empty());
+}
+
+#[test]
+fn a_gatherings_section_with_problems_is_refused() {
+    let world = world_with_day();
+    let refused = |section: &str, wanted: &str| {
+        let errors = errors_of(world, events_with(section));
+        assert!(
+            errors.iter().any(|error| error.contains(wanted)),
+            "{wanted} in {errors:#?}"
+        );
+    };
+    let kind = r#"{ "name": "celebration", "part": "evening", "where": ["green"] }"#;
+    let with_kind = |rest: &str| -> String {
+        format!(
+            r#""gatherings": {{ "between_days": 7, "ahead_days": 3, "invite": 6, "kinds": [ {kind} ]{rest} }}"#
+        )
+    };
+    refused(
+        &with_kind(r#", "often": 1"#),
+        "events gatherings.often: is an unknown key",
+    );
+    refused(
+        r#""gatherings": { "ahead_days": 3, "invite": 6, "kinds": [] }"#,
+        "events gatherings.between_days: is missing",
+    );
+    refused(
+        r#""gatherings": { "between_days": 0, "ahead_days": 3, "invite": 6, "kinds": [] }"#,
+        "events gatherings.between_days: has to be",
+    );
+    refused(
+        r#""gatherings": { "between_days": 7, "ahead_days": 3, "invite": 1.5, "kinds": [] }"#,
+        "events gatherings.invite: has to be",
+    );
+    refused(
+        r#""gatherings": { "between_days": 7, "ahead_days": 3, "invite": 6, "kinds": [
+            { "name": "celebration", "part": "dusk", "where": ["green"] } ] }"#,
+        "events gatherings.kinds[0].part: has to be one of",
+    );
+    refused(
+        r#""gatherings": { "between_days": 7, "ahead_days": 3, "invite": 6, "kinds": [
+            { "name": "celebration", "part": "evening", "where": ["pond"] } ] }"#,
+        "events gatherings.kinds[0].where[0]: no region is named or tagged `pond`",
+    );
+    refused(
+        r#""gatherings": { "between_days": 7, "ahead_days": 3, "invite": 6, "kinds": [
+            { "name": "celebration", "part": "evening", "where": ["green"], "remember": "fun" } ] }"#,
+        "events gatherings.kinds[0].remember: \"fun\" isn't an event kind",
+    );
+    refused(
+        r#""gatherings": { "between_days": 7, "ahead_days": 3, "invite": 6, "kinds": [
+            { "name": "a", "part": "evening", "where": ["green"] },
+            { "name": "a", "part": "evening", "where": ["green"] } ] }"#,
+        "events gatherings.kinds[1].name: \"a\" is already used",
+    );
+    refused(
+        &with_kind(r#", "calendar": [ { "kind": "parade", "where": "green", "every_days": 2 } ]"#),
+        "events gatherings.calendar[0].kind: \"parade\" isn't a kind of gathering",
+    );
+    refused(
+        &with_kind(
+            r#", "calendar": [ { "kind": "celebration", "where": "market", "every_days": 2 } ]"#,
+        ),
+        "events gatherings.calendar[0].where: `market` isn't one of the kind's places",
+    );
+    refused(
+        &with_kind(r#", "calendar": [ { "kind": "celebration", "where": "green" } ]"#),
+        "events gatherings.calendar[0]: needs day_of_year or every_days",
+    );
+    refused(
+        &with_kind(
+            r#", "calendar": [ { "kind": "celebration", "where": "green", "every_days": 2, "day_of_year": 4 } ]"#,
+        ),
+        "events gatherings.calendar[0]: has both day_of_year and every_days",
+    );
+    refused(
+        &with_kind(
+            r#", "calendar": [ { "kind": "celebration", "where": "green", "day_of_year": 365 } ]"#,
+        ),
+        "events gatherings.calendar[0].day_of_year: has to be a whole number from 0 to 364",
+    );
+    refused(
+        &with_kind(
+            r#", "calendar": [ { "kind": "celebration", "where": "green", "day_of_year": 3, "first_day": 1 } ]"#,
+        ),
+        "events gatherings.calendar[0].first_day: is only for every_days",
+    );
+    // A gathering keeps the day's time, so a world without a day has none.
+    let errors = errors_of(
+        r#"{ "kinds": [ { "name": "villager", "max": 4 } ] }"#,
+        events_with(GATHERINGS),
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("events gatherings: needs the world document's day")),
+        "{errors:#?}"
+    );
+}
+
+/// A part of the day's window on a game-day is where `day_part` says it is.
+#[test]
+fn a_parts_window_is_where_the_light_puts_it() {
+    let day = Day {
+        seconds: 3600.0,
+        year_days: 365.0,
+        midsummer: 0.6667,
+        midwinter: 0.3333,
+    };
+    // Day 0 is the spring equinox: half light. Noon is at 900 s, dusk at 1,800, midnight 2,700.
+    // Within 2 s: by noon the year has moved on a quarter of a day, and the days lengthen.
+    let near = |a: f64, b: f64| (a - b).abs() < 2.0;
+    let (from, to) = part_window(&day, 0, DayPart::Evening);
+    assert!(near(from, 1800.0) && near(to, 2700.0), "{from} {to}");
+    let (from, to) = part_window(&day, 0, DayPart::Morning);
+    assert!(near(from, 0.0) && near(to, 900.0), "{from} {to}");
+    for game_day in [0, 40, 91, 200, 300] {
+        for part in [
+            DayPart::Morning,
+            DayPart::Afternoon,
+            DayPart::Evening,
+            DayPart::Night,
+        ] {
+            let (from, to) = part_window(&day, game_day, part);
+            assert!(from < to, "{game_day} {part:?}");
+            for share in [0.02, 0.5, 0.98] {
+                let at = from + share * (to - from);
+                assert_eq!(day_part(&day.at(at)), part, "{game_day} {part:?} {share}");
+            }
+        }
+    }
+}
+
+fn built() -> (World, Schedule) {
+    let Built { mut world, .. } =
+        Loaded::parse(&documents(world_with_day(), events_with(GATHERINGS)))
+            .unwrap_or_else(|errors| panic!("{errors:#?}"))
+            .build(FixedEntropy::new(1), &WorldSettings::default())
+            .unwrap();
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    (world, schedule)
+}
+
+fn run_to(world: &mut World, schedule: &mut Schedule, seconds: f64) {
+    world.resource_mut::<GameTime>().unwrap().seconds = seconds;
+    schedule.run(world);
+}
+
+/// The calendar's celebration every second day from day 1, on the green in the evening: it is
+/// posted three game-days ahead, runs through the evening, and is gone after, with the next
+/// one posted.
+#[test]
+fn a_calendar_gathering_is_posted_ahead_runs_its_evening_and_ends() {
+    let (mut world, mut schedule) = built();
+    let day = Day {
+        seconds: 3600.0,
+        year_days: 365.0,
+        midsummer: 0.6667,
+        midwinter: 0.3333,
+    };
+    run_to(&mut world, &mut schedule, 10.0);
+    let evening_1 = part_window(&day, 1, DayPart::Evening);
+    {
+        let gatherings = world.resource::<Gatherings>().unwrap();
+        // Day 1's evening starts within three days; day 3's not yet (a gathering is posted
+        // when its start is three days off).
+        let celebrations: Vec<_> = gatherings
+            .planned()
+            .iter()
+            .filter(|gathering| gathering.kind == 0)
+            .map(|gathering| (gathering.starts, gathering.ends))
+            .collect();
+        assert_eq!(celebrations, vec![evening_1]);
+        let first = &gatherings.planned()[0];
+        assert_eq!(first.region, RegionId(1));
+        assert!(first.public);
+        assert_eq!(first.host, None);
+        assert_eq!(gatherings.running(10.0).count(), 0);
+        assert_eq!(gatherings.last_ended(), None);
+    }
+    let during = (evening_1.0 + evening_1.1) / 2.0;
+    run_to(&mut world, &mut schedule, during);
+    {
+        let gatherings = world.resource::<Gatherings>().unwrap();
+        let running: Vec<_> = gatherings.running(during).collect();
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0].starts, evening_1.0);
+        assert_eq!(gatherings.at(RegionId(1), during).count(), 1);
+        assert_eq!(gatherings.at(RegionId(2), during).count(), 0);
+    }
+    let after = evening_1.1 + 1.0;
+    run_to(&mut world, &mut schedule, after);
+    let gatherings = world.resource::<Gatherings>().unwrap();
+    assert_eq!(gatherings.running(after).count(), 0);
+    assert_eq!(gatherings.last_ended(), Some(evening_1.1));
+    assert!(
+        gatherings
+            .planned()
+            .iter()
+            .all(|gathering| gathering.starts > evening_1.1)
+    );
+    // Day 3's evening is posted by now, and day 5's not yet.
+    let starts: Vec<f64> = gatherings
+        .planned()
+        .iter()
+        .filter(|gathering| gathering.kind == 0)
+        .map(|gathering| gathering.starts)
+        .collect();
+    assert_eq!(starts, vec![part_window(&day, 3, DayPart::Evening).0]);
+}
+
+/// A day of the year comes round once a year: the market day on day 5, and again on day 370.
+#[test]
+fn a_day_of_the_year_comes_round_each_year() {
+    let (mut world, mut schedule) = built();
+    let day = Day {
+        seconds: 3600.0,
+        year_days: 365.0,
+        midsummer: 0.6667,
+        midwinter: 0.3333,
+    };
+    let market_days = |world: &World| -> Vec<f64> {
+        world
+            .resource::<Gatherings>()
+            .unwrap()
+            .planned()
+            .iter()
+            .filter(|gathering| gathering.kind == 1)
+            .map(|gathering| gathering.starts)
+            .collect()
+    };
+    run_to(&mut world, &mut schedule, 10.0);
+    assert!(market_days(&world).is_empty());
+    run_to(&mut world, &mut schedule, 2.5 * 3600.0);
+    assert_eq!(
+        market_days(&world),
+        vec![part_window(&day, 5, DayPart::Morning).0]
+    );
+    run_to(&mut world, &mut schedule, 6.0 * 3600.0);
+    assert!(market_days(&world).is_empty());
+    run_to(&mut world, &mut schedule, 368.0 * 3600.0);
+    assert_eq!(
+        market_days(&world),
+        vec![part_window(&day, 370, DayPart::Morning).0]
+    );
+}
