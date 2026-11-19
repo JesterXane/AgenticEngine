@@ -110,12 +110,15 @@ pub fn add_cards(
         let (w, h) = sizes(name).ok_or_else(|| at_line(format!("no size for `{name}`")))?;
         let (sx, sy, sw, sh) = card.crop.unwrap_or((0.0, 0.0, w, h));
         let size = card.size.unwrap_or((sw * card.scale, sh * card.scale));
-        let (anchor, place) = match card.hinge {
-            Some((hx, hy)) => (
-                ((hx - card.at.0) / size.0, (hy - card.at.1) / size.1),
-                (hx, hy),
-            ),
-            None => ((0.0, 0.0), card.at),
+        let (anchor, place) = match (card.anchor, card.hinge) {
+            (Some(anchor), _) => (anchor, card.at),
+            (None, hinge) => match hinge {
+                Some((hx, hy)) => (
+                    ((hx - card.at.0) / size.0, (hy - card.at.1) / size.1),
+                    (hx, hy),
+                ),
+                None => ((0.0, 0.0), card.at),
+            },
         };
         let sprite = Sprite {
             texture: TextureId(texture.id()),

@@ -176,3 +176,20 @@ fn a_card_can_name_its_layer_stretch_and_tint() {
     let t = placed[0].sprite.tint;
     assert_eq!((t.r, t.g, t.b, t.a), (0.2, 0.1, 0.05, 1.0));
 }
+
+/// Track E step 5 (`DECISIONS.md`, 2026-11-19, "Track E step 5, a card's anchor"): with an
+/// `anchor`, the node sits at `at` and the sprite is anchored there exactly, whatever the hinge.
+#[test]
+fn a_cards_own_anchor_places_it_exactly() {
+    let room = Room::read(
+        "[room]\nname = \"c/a\"\nchapter = \"c\"\nsize = [100, 100]\n\
+         [[card]]\npicture = \"backdrop/tree\"\ndepth = 800.0\nat = [123.456, 789.0]\n\
+         anchor = [0.5, 1.0]\nhinge = [123.456, 789.0]\nscale = 0.3\n",
+    )
+    .unwrap();
+    assert_eq!(room.cards[0].anchor, Some((0.5, 1.0)));
+    let mut scene = Scene::default();
+    let placed = add_cards(&room, &mut scene, &art(), sizes, |_| 0, (10.0, 0.0)).unwrap();
+    assert_eq!(placed[0].sprite.anchor, (0.5, 1.0));
+    assert_eq!(placed[0].transform.translation, (123.456 + 10.0, 789.0));
+}

@@ -60,6 +60,7 @@ Tests: `tests/lint.rs` (3): a clean room; an overlap, an entity outside and miss
 - **`layer`:** an optional whole number, the scene layer, overriding the game's depth function.
 - **`size = [w, h]`:** optional; it overrides crop times scale, so a card can stretch.
 - **`tint = [r, g, b, a]`:** optional, linear; white when left out.
+- **`anchor = [ax, ay]`** (`DECISIONS.md`, 2026-11-19, "Track E step 5, a card's anchor"): optional, in fractions of the card. When given, the node sits at `at` with the sprite anchored there exactly; `hinge` stays the base point for folding. Without it, (hinge − at) / size can't always give an exact anchor.
 
 **My own judgments, as built:**
 - **`at` is the card's top-left;** the hinge is a point in the room.

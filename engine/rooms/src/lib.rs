@@ -187,6 +187,9 @@ pub struct Card {
     pub size: Option<(f64, f64)>,
     /// Its tint, linear RGBA; white when not given.
     pub tint: Option<[f64; 4]>,
+    /// Its anchor, fractions of the card, when given: the node sits at `at`, the sprite anchored
+    /// there exactly (track E step 5).
+    pub anchor: Option<(f64, f64)>,
     pub line: usize,
 }
 
@@ -379,7 +382,7 @@ impl Room {
                 line,
                 &[
                     "picture", "depth", "at", "scale", "mirror", "crop", "hinge", "folds", "layer",
-                    "size", "tint",
+                    "anchor", "size", "tint",
                 ],
             )?;
             cards.push(Card {
@@ -405,6 +408,7 @@ impl Room {
                     .unwrap_or(false),
                 layer: f.may("layer").map(|e| whole(e, "layer")).transpose()?,
                 size: f.may("size").map(|e| pair(e, "size")).transpose()?,
+                anchor: f.may("anchor").map(|e| pair(e, "anchor")).transpose()?,
                 tint: f
                     .may("tint")
                     .map(|e| numbers(e, "tint", 4).map(|v| [v[0], v[1], v[2], v[3]]))
