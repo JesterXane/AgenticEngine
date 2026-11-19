@@ -3178,6 +3178,7 @@ dependencies = [
  "engine-assets",
  "engine-core",
  "engine-cutout",
+ "engine-platform",
  "engine-render",
  "wasm-bindgen-test",
 ]

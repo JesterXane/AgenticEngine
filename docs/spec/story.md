@@ -52,8 +52,26 @@ The game registers figures in `Figures`, as functions that make a cutout `Figure
 
 Tests: `tests/page.rs`, 4, native and wasm.
 
+## Step 2: glyphs
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track L step 2, glyphs"). `engine_story::glyph`:
+- **`glyph_name(button)`:** `glyph/keyboard/<key>` or `glyph/pad/<button>`, made from the key's W3C code or the Standard Gamepad position, with a dash before each capital after the first. So `space`, `key-a`, `arrow-left`, `digit1`, `south` and `d-pad-up`. Every key's name is a valid asset name (tested).
+- **`button_for(map, action, device)`:** of the action's bindings, the first bound on the device. It reads engine-platform's new `ActionMap::buttons_of`, the buttons in bound order.
+- **`fallback(button, size)`:** the engine's paper cap, centred, with its width and height. A key gets its name in cut-paper capitals, the cap widening to fit; arrows get arrow shapes. A face button is a diamond of four circles with its own filled; the d-pad a cross with its arm filled; other pad buttons a labelled cap. Mouse, touch and virtual buttons have none.
+
+`Page::show_button` puts a button's glyph at the page's glyph place, replacing any before:
+- **the game's picture,** when its registry and sizes have the name, `size` tall at its own aspect;
+- **otherwise the fallback,** drawn as a mesh id the game chooses, with the shape handed back for the game to load into its renderer.
+
+**Mine, not asked:**
+- the key labels (sides dropped; CTRL, ESC, BKSP);
+- the pad labels (LB, RB, LT, RT, LS, RS, SELECT, START, HOME);
+- the cap's colours, corner and edge;
+- the letters at 0.42 of the glyph's size.
+
+Tests: `tests/glyph.rs`, 3, and `tests/page.rs`, 5 (one new), native and wasm.
+
 ## Still to build
 
-- **Step 2:** glyphs. An action's binding, looked up from the `ActionMap` for a device; its glyph by name, or the engine's fallback.
 - **Step 3:** device changes. The glyph follows the input's last device.
 - **Step 4:** lanternfold's lost page for one power uses the page. Then the demo document.

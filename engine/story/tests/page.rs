@@ -247,3 +247,96 @@ fn the_figure_is_the_games_playing_the_pages_clip() {
     let e = build(PAGE.replace("\"page/paper\"", "\"page/papr\""));
     assert!(e.contains("line 4") && e.contains("page/paper"), "{e}");
 }
+
+// ---- Track L step 2: the page's glyph (`DECISIONS.md`, 2026-11-19, "Track L step 2, glyphs"). ----
+
+use engine_platform::input::{Button, Key, PadButton, PadSlot};
+use engine_render::scene::MeshId;
+
+/// The registry with the game's picture for Space, but none for the pad.
+fn with_space() -> Registry<Texture> {
+    let mut b = RegistryBuilder::new();
+    b.add("page/paper", "test").unwrap();
+    b.add("glyph/keyboard/space", "test").unwrap();
+    b.finish_at(1)
+}
+
+fn glyph_sizes(name: &str) -> Option<(f64, f64)> {
+    match name {
+        "page/paper" => Some((120.0, 90.0)),
+        "glyph/keyboard/space" => Some((60.0, 20.0)),
+        _ => None,
+    }
+}
+
+/// The glyph as drawn: a sprite's texture and size, or a mesh's id; and where it stands.
+fn glyph(scene: &Scene) -> Option<(String, (f64, f64))> {
+    let space_id = with_space().get("glyph/keyboard/space").unwrap().id();
+    scene
+        .frame(1.0, (1920.0, 1080.0))
+        .screen
+        .items
+        .iter()
+        .find_map(|item| {
+            let at = (item.transform.m[4], item.transform.m[5]);
+            match item.visual {
+                Visual::Sprite(s) if s.texture.0 == space_id => {
+                    Some((format!("picture {:?} {:?}", s.size, s.anchor), at))
+                }
+                Visual::Mesh {
+                    mesh: MeshId(77), ..
+                } => Some(("shape".to_string(), at)),
+                _ => None,
+            }
+        })
+}
+
+#[test]
+fn the_page_shows_the_games_glyph_picture_or_the_engines_cap() {
+    let mut scene = Scene::new();
+    let registry = with_space();
+    let mut page = Page::build(
+        &PageDoc::read(PAGE).unwrap(),
+        &mut scene,
+        &registry,
+        glyph_sizes,
+        &figures(),
+        (960.0, 900.0),
+        10,
+    )
+    .unwrap();
+    page.open();
+    // The game's picture for Space: 56 tall at its aspect, centred at (0.5, 0.92) of the card.
+    let shape = page.show_button(
+        &mut scene,
+        Some(Button::Key(Key::Space)),
+        &registry,
+        glyph_sizes,
+        MeshId(77),
+    );
+    assert!(shape.is_none(), "a picture needs no shape");
+    step(&mut page, &mut scene, FOLD_TIME);
+    let (what, at) = glyph(&scene).unwrap();
+    assert_eq!(what, "picture (168.0, 56.0) (0.5, 0.5)");
+    assert!(
+        (at.0 - 960.0).abs() < 1e-9 && (at.1 - (900.0 - 0.08 * 360.0)).abs() < 1e-9,
+        "{at:?}"
+    );
+    assert_eq!(page.button(), Some(Button::Key(Key::Space)));
+    // No picture for the pad's south button: the engine's cap, for the game to load as mesh 77.
+    let south = Button::Pad(PadSlot::Any, PadButton::South);
+    let shape = page.show_button(&mut scene, Some(south), &registry, glyph_sizes, MeshId(77));
+    assert_eq!(
+        shape,
+        Some(engine_story::glyph::fallback(south, 56.0).unwrap().0)
+    );
+    step(&mut page, &mut scene, 1.0 / 60.0);
+    assert_eq!(glyph(&scene).unwrap().0, "shape", "the picture is gone");
+    // No button bound: no glyph.
+    assert!(
+        page.show_button(&mut scene, None, &registry, glyph_sizes, MeshId(77))
+            .is_none()
+    );
+    step(&mut page, &mut scene, 1.0 / 60.0);
+    assert_eq!(glyph(&scene), None);
+}

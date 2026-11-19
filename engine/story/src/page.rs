@@ -30,8 +30,12 @@ use std::collections::BTreeMap;
 use engine_agent::doc::{self, Entry, Item, Table};
 use engine_assets::{Name, Registry, Texture};
 use engine_cutout::figure::Figure;
+use engine_platform::input::Button;
+
+use crate::glyph::{fallback, glyph_name};
 use engine_render::color::Color;
-use engine_render::scene::{NodeId, Pass, Rect, Scene, Sprite, TextureId, Visual};
+use engine_render::scene::{MeshId, NodeId, Pass, Rect, Scene, Sprite, TextureId, Visual};
+use engine_render::shapes::Shape;
 use engine_render::transform::Transform;
 
 /// How long a page takes to fold up or back, in seconds.
@@ -214,6 +218,9 @@ pub struct Page {
     figure: Figure,
     /// How far it is unfolded, 0 to 1, before easing.
     unfolded: f64,
+    /// The glyph's node and the button it shows.
+    glyph: Option<NodeId>,
+    button: Option<Button>,
     open: bool,
 }
 
@@ -306,6 +313,8 @@ impl Page {
             at,
             figure,
             unfolded: 0.0,
+            glyph: None,
+            button: None,
             open: false,
         })
     }
@@ -338,6 +347,66 @@ impl Page {
     /// Its node in the scene.
     pub fn root(&self) -> NodeId {
         self.root
+    }
+
+    /// The button whose glyph shows, if any.
+    pub fn button(&self) -> Option<Button> {
+        self.button
+    }
+
+    /// Shows `button`'s glyph on the page (none for `None`), in place of any before: the game's
+    /// picture named by [`glyph_name`] when `textures` and `sizes` have it, `size` tall at its own
+    /// aspect; else the engine's [`fallback`], drawn as mesh `mesh`, given back for the game to
+    /// load into its renderer under that id.
+    pub fn show_button(
+        &mut self,
+        scene: &mut Scene,
+        button: Option<Button>,
+        textures: &Registry<Texture>,
+        sizes: impl Fn(&str) -> Option<(f64, f64)>,
+        mesh: MeshId,
+    ) -> Option<Shape> {
+        if let Some(node) = self.glyph.take() {
+            scene.remove(node);
+        }
+        self.button = button;
+        let button = button?;
+        let g = &self.doc.glyph;
+        let (w, h) = self.doc.size;
+        let at = Transform::at((g.at.0 - 0.5) * w, (g.at.1 - 1.0) * h);
+        let picture = glyph_name(button).and_then(|name| {
+            let handle = textures.get(&name).ok()?;
+            Some((handle, sizes(&name)?))
+        });
+        let (visual, shape) = match picture {
+            Some((handle, (tw, th))) => (
+                Visual::Sprite(Sprite {
+                    texture: TextureId(handle.id()),
+                    source: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: tw,
+                        height: th,
+                    },
+                    size: (g.size * tw / th, g.size),
+                    anchor: (0.5, 0.5),
+                    tint: Color::WHITE,
+                }),
+                None,
+            ),
+            None => {
+                let (shape, _) = fallback(button, g.size)?;
+                (
+                    Visual::Mesh {
+                        mesh,
+                        tint: Color::WHITE,
+                    },
+                    Some(shape),
+                )
+            }
+        };
+        self.glyph = Some(scene.add(Pass::Screen, Some(self.root), 2, visual, at));
+        shape
     }
 
     /// Its figure.

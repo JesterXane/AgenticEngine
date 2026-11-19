@@ -4,6 +4,7 @@
 //!
 //! The system's spec is `docs/spec/story.md`.
 
+pub mod glyph;
 pub mod page;
 
 pub use page::{FOLD_TIME, FigureSpec, Figures, GlyphSpec, Page, PageDoc};
