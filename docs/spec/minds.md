@@ -3063,6 +3063,17 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/gatherings.rs` (4 more, written first and seen failing to build): `pull` and `there` read, nothing when left out, an unknown key refused; being there filling company, warming affection for the others there by about 0.2 in 200 seconds and leaving one memory, with nothing for one elsewhere or before it starts; a mind knowing of a running gathering going there while one that doesn't stays; the pull's parts adding up and never below 0. One expectation of mine corrected before it passed: company can't pass 1. `tests/setup.rs` counts thirty-five systems (restated: every system from `land_acts` on one place later).
 
+## Routines build 8a, fifth step: the map village's celebration (`examples/minds-village/data/map`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "A celebration, no central act"; "the map village's celebration, measured": "Keep it, about every 10 days", "Leave both", "Restate it on the new timeline"). **The numbers are mine,** measured and put to the owner.
+
+- **`events.json`:** the event kind `gathered` (place feeling 0.3, cheerful +0.2, salience 0.5) and a `gatherings` section: `between_days` 7, `ahead_days` 3, `invite` 6; the kind `celebration`, in the evening, on the green or in the taproom, remembered as `gathered`, its `pull` base 0.3, cheerful 0.5, sociable 0.4, host 0.5, invited 0.4, memories 0.5, and `there` company +0.002 and cheerful +0.001 a second and affection +0.0002 a second; on the calendar every 30 game-days from day 10, on the green.
+- **`affordances.json`:** `plan_celebration`, offered by a villager, 20 seconds, private when −0.3 + the private mood − sociability is above 0; its appeal base −0.5, cheerful 1.0, the needs of company +0.8 and of fed, rested and busy −0.5 each, sociable +0.5.
+- **Measured** (21 game-days on the maps, seed 1): with the base at −1.5 nobody planned one; at −0.5 the calendar's (day 10) drew 32 of the 50 villagers, and villagers planned two, Ned's on the green (day 3) and Dorothy's in the taproom (day 20), each drawing about 30. All three were public, and all 50 had heard of each before it began. The plan village keeps the plan's documents and has no gatherings.
+- **The routines demo restated** on the new timeline: 37 asleep at night (39 before); John asleep in house 7 since 2,862 seconds (2,372); at the mill Walter asleep and Thomas awake (and Tabitha and Oliver before); the wolf frightening 2 (4); the breakfast still at the grocer's doorstep, `AT_THE_GROCER` (185, 99), with Matthew eating there (John at the bakery before, whom the new morning finds resting at the inn's hearth). The stills are rendered again for the demo after 8d.
+
+**Tests:** minds-village `tests/routines_script.rs` restated as above; everything else in minds-village passes unchanged.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

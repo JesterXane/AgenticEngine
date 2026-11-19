@@ -81,7 +81,14 @@
       "requires": { "memories": ["saw_quarrel", "saw_set_on"] },
       "appeal": { "base": -0.6, "affection": 0.6, "moods": { "afraid": -0.3 },
                   "memories": { "saw_quarrel": 0.8, "saw_set_on": 0.8, "had_a_word": -1.2 } } },
-    { "action": "sleep", "offered_by": "house", "sleep": { "pull": 3 } }
+    { "action": "sleep", "offered_by": "house", "sleep": { "pull": 3 } },
+    { "action": "plan_celebration", "offered_by": "villager", "seconds": 20,
+      "gathering": { "kind": "celebration",
+                     "private": { "base": -0.3, "moods": { "private": 1 },
+                                  "traits": { "sociable": -1 } } },
+      "appeal": { "base": -0.5, "moods": { "cheerful": 1.0 },
+                  "needs": { "company": 0.8, "fed": -0.5, "rested": -0.5, "busy": -0.5 },
+                  "traits": { "sociable": 0.5 } } }
   ],
   "envy": { "mood": "cheerful", "cost": 0.02,
             "drives": { "fed": 1, "rested": 1 }, "moods": { "cheerful": 1 } }

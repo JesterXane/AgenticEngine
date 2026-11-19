@@ -16,8 +16,9 @@ pub const BY_JOHNS_HOUSE: (u32, u32) = (168, 30);
 /// Beside where Walter, who has no home, sleeps out, by the mill.
 pub const BY_WALTER: (u32, u32) = (119, 105);
 
-/// On the bakery's doorstep: while its door stands open its roof is lifted.
-pub const AT_THE_BAKERY: (u32, u32) = (173, 99);
+/// On the grocer's doorstep (since Nov 19 the breakfast still is at the grocer: "Restate it on
+/// the new timeline").
+pub const AT_THE_GROCER: (u32, u32) = (185, 99);
 
 /// The stages, in order.
 pub const ROUTINES_STAGES: [MapStage; 7] = [
@@ -35,7 +36,7 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "02-the-plan-at-night",
-        caption: "Thirty game minutes later, at night: the dots of the 39 villagers asleep are greyed. Most sleep at the farm and the green, where most of the houses are, and the insides have all but emptied.",
+        caption: "Thirty game minutes later, at night: the dots of the 37 villagers asleep are greyed. Most sleep at the farm and the green, where most of the houses are, and the insides have all but emptied.",
         parts: &[Part {
             acts: &[],
             steps: 900,
@@ -43,7 +44,7 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "03-a-sleepers-mind",
-        caption: "On the map before John's house on the green (house 7), John's mind opened: his panel says he is sleeping in house_7, since 2,372 game seconds. Asleep in his house he is not drawn.",
+        caption: "On the map before John's house on the green (house 7), John's mind opened: his panel says he is sleeping in house_7, since 2,862 game seconds. Asleep in his house he is not drawn.",
         parts: &[
             Part {
                 acts: &[MapAct::Plan, MapAct::WalkTo(BY_JOHNS_HOUSE)],
@@ -65,7 +66,7 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "05-the-mill-asleep",
-        caption: "Tab shows the plan again: at the mill Tabitha and Walter are asleep, greyed, and Oliver and Thomas awake.",
+        caption: "Tab shows the plan again: at the mill Walter is asleep, greyed, and Thomas awake.",
         parts: &[Part {
             acts: &[MapAct::Plan],
             steps: 1,
@@ -73,7 +74,7 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "06-the-wolf-wakes-the-mill",
-        caption: "The wolf at the mill: everyone there takes fright, Tabitha and Walter in their sleep, and the event wakes them; sixteen game seconds on, all four are awake and red with fear (4 of 50 fear the mill).",
+        caption: "The wolf at the mill: everyone there takes fright, Walter in his sleep, and the event wakes him; sixteen game seconds on, both are awake and red with fear (2 of 50 fear the mill).",
         parts: &[Part {
             acts: &[MapAct::Press(Control::Wolf)],
             steps: 8,
@@ -81,14 +82,14 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "07-breakfast",
-        caption: "The next morning, just after dawn at the hour: on the bakery's doorstep, its door open, so its roof is lifted; John's mind opened, his panel saying he is eating at the bakery.",
+        caption: "The next morning, just after dawn at the hour: on the grocer's doorstep; Matthew's mind opened, the panel saying Matthew is eating at the grocer.",
         parts: &[
             Part {
-                acts: &[MapAct::Plan, MapAct::WalkTo(AT_THE_BAKERY)],
+                acts: &[MapAct::Plan, MapAct::WalkTo(AT_THE_GROCER)],
                 steps: 180,
             },
             Part {
-                acts: &[MapAct::Open("john")],
+                acts: &[MapAct::Open("matthew")],
                 steps: 2,
             },
         ],

@@ -54,11 +54,12 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     assert!(near(showcase.village().seconds(), 1200.0));
     assert_eq!(asleep(showcase.village()), 0);
 
-    // 2: the plan at night, at 50:00, 39 asleep.
+    // 2: the plan at night, at 50:00, 37 asleep (39 before the celebration came, Nov 19,
+    // "Restate it on the new timeline").
     play_to(&mut showcase, &mut keys, 1);
     assert!(!showcase.showing_map());
     assert!(near(showcase.village().seconds(), 3000.0));
-    assert_eq!(asleep(showcase.village()), 39);
+    assert_eq!(asleep(showcase.village()), 37);
 
     // 3: John's mind, asleep in his house, house 7, and not drawn.
     play_to(&mut showcase, &mut keys, 2);
@@ -82,7 +83,7 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
         .iter()
         .position(|villager| villager.name == "john")
         .unwrap();
-    assert!(doing(&mut showcase).starts_with("doing: sleeping in house_7, since 2372.0 s"));
+    assert!(doing(&mut showcase).starts_with("doing: sleeping in house_7, since 2862.0 s"));
     let shown = showcase.map_view().unwrap().figures_shown();
     assert!(
         !shown.iter().any(|(index, _)| *index == at),
@@ -102,7 +103,7 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     showcase.sync();
     assert!(showcase.map_view().unwrap().lying_shown().contains(&at));
 
-    // 5: the plan; Tabitha and Walter asleep at the mill, Oliver and Thomas awake.
+    // 5: the plan; Walter asleep at the mill, Thomas awake.
     play_to(&mut showcase, &mut keys, 4);
     assert!(!showcase.showing_map());
     let village = showcase.village();
@@ -128,36 +129,26 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     };
     assert_eq!(
         at_the_mill(village),
-        named(&[
-            ("oliver", false),
-            ("thomas", false),
-            ("tabitha", true),
-            ("walter", true)
-        ])
+        named(&[("thomas", false), ("walter", true)])
     );
 
-    // 6: the wolf; all four awake, four fear the mill.
+    // 6: the wolf; both awake, two fear the mill.
     play_to(&mut showcase, &mut keys, 5);
     let village = showcase.village();
     assert_eq!(
         at_the_mill(village),
-        named(&[
-            ("oliver", false),
-            ("thomas", false),
-            ("tabitha", false),
-            ("walter", false)
-        ])
+        named(&[("thomas", false), ("walter", false)])
     );
     assert!(
         showcase
             .status()
-            .contains("4 of 50 fear the mill; 1 wolf attack")
+            .contains("2 of 50 fear the mill; 1 wolf attack")
     );
 
-    // 7: the next morning, John eating at the bakery.
+    // 7: the next morning, Matthew eating at the grocer (John was at the bakery before).
     play_to(&mut showcase, &mut keys, 6);
     assert!(showcase.showing_map());
     assert!(showcase.village().seconds() > 3600.0);
-    assert_eq!(showcase.opened(), Some("john"));
-    assert!(doing(&mut showcase).starts_with("doing: eat with bakery"));
+    assert_eq!(showcase.opened(), Some("matthew"));
+    assert!(doing(&mut showcase).starts_with("doing: eat with grocer"));
 }

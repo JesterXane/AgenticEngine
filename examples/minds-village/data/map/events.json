@@ -33,6 +33,19 @@
     { "name": "heard_quarrel", "salience": 0.2, "told_as": "heard_quarrel",
       "heard": { "regard": { "trust": -0.04, "affection": -0.04 } } },
     { "name": "heard_kindness", "salience": 0.15, "told_as": "heard_kindness",
-      "heard": { "regard": { "trust": 0.03, "affection": 0.02 } } }
-  ]
+      "heard": { "regard": { "trust": 0.03, "affection": 0.02 } } },
+    { "name": "gathered", "place_feeling": 0.3, "moods": { "cheerful": 0.2 }, "salience": 0.5 }
+  ],
+  "gatherings": {
+    "between_days": 7, "ahead_days": 3, "invite": 6,
+    "kinds": [
+      { "name": "celebration", "part": "evening", "where": ["green", "taproom"],
+        "remember": "gathered",
+        "pull": { "base": 0.3, "moods": { "cheerful": 0.5 }, "traits": { "sociable": 0.4 },
+                  "host": 0.5, "invited": 0.4, "memories": 0.5 },
+        "there": { "drives": { "company": 0.002 }, "moods": { "cheerful": 0.001 },
+                   "affection": 0.0002 } }
+    ],
+    "calendar": [ { "kind": "celebration", "where": "green", "every_days": 30, "first_day": 10 } ]
+  }
 }
