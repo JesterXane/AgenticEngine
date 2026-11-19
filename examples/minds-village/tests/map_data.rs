@@ -259,7 +259,15 @@ fn every_act_on_another_villager_holds_them() {
     }
     assert_eq!(
         held,
-        ["comfort", "share_food", "quarrel", "make_up", "mediate"]
+        // Buying from one keeping a stall since Nov 19 (routines build 8b).
+        [
+            "comfort",
+            "share_food",
+            "quarrel",
+            "make_up",
+            "mediate",
+            "buy_from"
+        ]
     );
     let holding = loaded
         .affordances

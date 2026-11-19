@@ -3084,6 +3084,18 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/markets.rs` (3, written first and seen failing to build): both read and refused for an unknown kind and an unknown action, `possible` only on one doing the act; keeping a stall never chosen with no market however it appeals, and chosen, by the keeper itself, once one runs there; a villager buying from the one keeping a stall. `tests/mediate.rs` and `tests/reasons.rs`, whose `Knowledge` lists every field, gain `target_doing: None`.
 
+## Routines build 8b, second step: the map village's market (`examples/minds-village/data/map`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "routines build 8b, the market"; "the map village's market, measured": "Fewer stalls, about a quarter", "One or two each is right", "Fine as it comes"). **The numbers are mine,** measured and put to the owner.
+
+- **`events.json`:** the event kind `went_to_market` (place feeling 0.2, cheerful +0.1, salience 0.4); the kind `market`, mornings at the region tagged for trade, remembered as `went_to_market`, its `pull` base 0.3, cheerful 0.3, sociable 0.2, host 0.4, invited 0.4, memories 0.4, and `there` company +0.001, cheerful +0.0005 and affection +0.0001 a second. Not on the calendar ("No; villagers start markets").
+- **`affordances.json`:** `plan_market` (20 s; private as `plan_celebration` is; appeal base −0.5, cheerful 0.5, the needs of busy +0.8, fed −0.3 and rested −0.5, sociable 0.3); `keep_stall` (120 s, `during` the market, +1 for the host; busy +0.2; appeal base −0.9 and the need of busy +1); `buy_from` (30 s, `while_they` keep a stall, holding them as every act on another villager does; fed +0.5, cheerful +0.1, the seller's busy +0.15 and affection for the buyer +0.02; appeal base −0.6 and the need of fed +1).
+- **Measured** (21 game-days on the maps): with keeping a stall at base −0.3, seed 2's two markets drew 46 and 41, of whom 32 and 27 kept stalls, with 39 and 30 buys by 31 and 27 buyers. At −1.0 a sixth kept stalls, at −0.8 two fifths; at −0.9, 16 of 45 (seed 2) and 11 of 45 (seed 4) kept stalls, with 25 buys by 21 buyers and 19 by 17. Seeds 1 and 3 planned only celebrations. With buying at base 0 a fed villager went on buying (the gathering's staying pull lifts every act there): hence its −0.6 and the need of fed.
+- **A probe's mistake, noted:** counting an act's starts by changes in its `since` counted a buyer's walk up to the seller, and being held, as many starts (`Intent::put_off` moves `since` on); completed buys are counted by an act lasting its seconds.
+- **The routines demo restated again**, on the timeline with markets: 40 asleep at night; still 3 opens Judith, of John's household, asleep in house 7 since 2,380 seconds (John is up and on his way to the market); at the mill Thomas, Tabitha and Walter asleep and Bess and Oliver awake; the wolf frightening 5; the breakfast still, from the grocer's doorstep, opens Lettice eating at the bakery.
+
+**Tests:** minds-village `tests/map_data.rs`, the acts on another villager that hold them, gains `buy_from` (Nov 15, "The other stays to hear it"); `tests/routines_script.rs` restated as above.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

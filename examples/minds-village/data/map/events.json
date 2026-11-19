@@ -34,7 +34,8 @@
       "heard": { "regard": { "trust": -0.04, "affection": -0.04 } } },
     { "name": "heard_kindness", "salience": 0.15, "told_as": "heard_kindness",
       "heard": { "regard": { "trust": 0.03, "affection": 0.02 } } },
-    { "name": "gathered", "place_feeling": 0.3, "moods": { "cheerful": 0.2 }, "salience": 0.5 }
+    { "name": "gathered", "place_feeling": 0.3, "moods": { "cheerful": 0.2 }, "salience": 0.5 },
+    { "name": "went_to_market", "place_feeling": 0.2, "moods": { "cheerful": 0.1 }, "salience": 0.4 }
   ],
   "gatherings": {
     "between_days": 7, "ahead_days": 3, "invite": 6,
@@ -44,7 +45,13 @@
         "pull": { "base": 0.3, "moods": { "cheerful": 0.5 }, "traits": { "sociable": 0.4 },
                   "host": 0.5, "invited": 0.4, "memories": 0.5 },
         "there": { "drives": { "company": 0.002 }, "moods": { "cheerful": 0.001 },
-                   "affection": 0.0002 } }
+                   "affection": 0.0002 } },
+      { "name": "market", "part": "morning", "where": ["trade"],
+        "remember": "went_to_market",
+        "pull": { "base": 0.3, "moods": { "cheerful": 0.3 }, "traits": { "sociable": 0.2 },
+                  "host": 0.4, "invited": 0.4, "memories": 0.4 },
+        "there": { "drives": { "company": 0.001 }, "moods": { "cheerful": 0.0005 },
+                   "affection": 0.0001 } }
     ],
     "calendar": [ { "kind": "celebration", "where": "green", "every_days": 30, "first_day": 10 } ]
   }
