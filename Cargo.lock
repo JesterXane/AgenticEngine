@@ -3171,6 +3171,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-story"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-assets",
+ "engine-core",
+ "engine-cutout",
+ "engine-render",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-testkit"
 version = "0.1.0"
 dependencies = [
