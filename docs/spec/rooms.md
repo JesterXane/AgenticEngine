@@ -29,9 +29,24 @@ Track E (`DECISIONS.md`, 2026-11-18, "Track E, side-on rooms as data", "Track E'
 
 Tests: `tests/format.rs` (2): a room with every section, and the errors, each naming its line and what is wrong. Run natively and on WebAssembly in Node on 2026-11-19, all passing.
 
+## Step 2: the lint
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track E step 2, the room lint"): the lint returns findings (`Finding { room, line, rule, message }`). Loading doesn't refuse a room; a game's test asserts there are none.
+- **`lint_room(room, textures)`** finds:
+    - solid boxes and solid tiles whose areas overlap by any amount (touching is fine; ground lines aren't counted);
+    - entities outside the room;
+    - cards whose picture isn't in the texture registry, the message listing near names.
+- **`lint_rooms(rooms)`** finds each exit that leads to a room that isn't there, or whose room has no exit back on the opposite edge over the same span.
+
+**My own judgments, as built:**
+- **Inside the room** means the entity's `at` is within `[0, size]`.
+- **Matching exits** must have equal spans.
+- **Only `#` tiles count** as solid areas; slope tiles aren't whole boxes.
+
+Tests: `tests/lint.rs` (3): a clean room; an overlap, an entity outside and missing art; matched, mismatched and missing exits. Run natively and on WebAssembly in Node on 2026-11-19, all passing.
+
 ## Still to build
 
-- **E2:** the lint.
 - **E3:** the loader.
 - **E4:** chapters.
 - **E5:** lanternfold's room 1 as data.

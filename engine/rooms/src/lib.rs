@@ -21,7 +21,10 @@
 //! Every error names its line. Each item keeps its line, for the lint and the spawners.
 
 use engine_agent::doc::{self, Entry, Item, Table};
+
+mod lint;
 use engine_assets::Name;
+pub use lint::{Finding, lint_room, lint_rooms};
 
 type Read<T> = Result<T, String>;
 
