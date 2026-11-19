@@ -46,6 +46,7 @@ use crate::day::Day;
 use crate::decisions::{Doing, Intent};
 use crate::feelings::GameTime;
 use crate::geography::RegionId;
+use crate::habits::Habits;
 use crate::walking::Walking;
 
 /// The `sleep` section of the feelings document.
@@ -344,7 +345,13 @@ pub fn in_bed(intent: &Intent, affordances: &Affordances) -> bool {
 pub fn sleep(
     time: Res<GameTime>,
     affordances: Res<Affordances>,
-    mut minds: Query<(Entity, &mut Sleep, &mut Intent, Option<&Walking>)>,
+    mut minds: Query<(
+        Entity,
+        &mut Sleep,
+        &mut Intent,
+        Option<&Walking>,
+        Option<&Habits>,
+    )>,
 ) {
     let rules = *affordances.sleep_rules();
     let Some(settings) = rules.settings else {
@@ -355,8 +362,21 @@ pub fn sleep(
         return;
     }
     let bed: Option<AffordanceId> = affordances.sleep_act();
-    minds.for_each(|(entity, sleep, intent, walking)| {
+    // The act of sleeping as habits count it (routines build 7).
+    let sleeping = bed
+        .and_then(|bed| affordances.get(bed))
+        .map(|act| act.counted_as);
+    minds.for_each(|(entity, sleep, intent, walking, habits)| {
         sleep.settle(now, &settings);
+        // One with no home sleeps out at its favourite spot, where it has slept most ("Where it
+        // has slept most", routines build 7); until it has one, at its usual place.
+        if sleep.out_at.is_some()
+            && let Some(favourite) = sleeping
+                .zip(habits)
+                .and_then(|(act, habits)| habits.favourite_place(act))
+        {
+            sleep.out_at = Some(favourite);
+        }
         // Its marks follow the sun as its lean has it (routines build 5).
         let sun = rules.sun(now - sleep.lean_seconds);
         let in_bed = in_bed(intent, &affordances) && intent.outcome().is_none();

@@ -2982,6 +2982,18 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** engine-minds `tests/habits.rs` (5); `tests/setup.rs` restated for the 31st system; minds-village `tests/village.rs` `every_villager_keeps_habits`; `a_wolf_attack_frightens_those_at_the_mill` restated to read each witness's fear from before the wolf (a few now felt a little already); `tests/show.rs`'s two act-line tests on the measured timeline (two at once from step 140,044).
 
+## Routines, build 7: habits in the choice, and the favourite spot (`habits`, `decide`, `sleep`)
+
+**Decided** Nov 18 (`DECISIONS.md`, "routines build 7: habits in the choice, and the homeless's favourite spot").
+
+- **The pull:** the `habits` section's optional `pull` (0.5 in both villages; without it, 0). In `decide`, every act with a thing at hand gains `pull` × the strength of its habit (the act as it is counted, the thing, the part of the day now); a trip's hope gains it too, through the `Traveller`'s `habit`. The rules are kept with the affordances (`Affordances::habit_rules`), as sleep's are, so `decide` needs no new resource.
+- **Talks** form habits as any act does.
+- **The favourite spot:** an act done by itself (sleeping out) is noted with the place it was done at (`Habit::place`, `Habits::did_at`). A mind with no home sleeps out at its favourite, the place of its strongest such habit (`Habits::favourite_place`), which the `sleep` system keeps as its `out_at`; until it has one, its usual place.
+
+**Measured** (seed 1, the maps, one run each, acts carried through): the share of acts done with the villager's most usual thing over twelve game-days, pull 0 against 0.5: eating 64% against 68%, resting 61% / 65%, work 59% / 60%, warming up 53% / 57%, talk 12% / 15%. Over three game-days: eating 78% / 85%. Asleep 28.6% / 28.7%; meals 1.02 / 1.00 a day.
+
+**Tests:** engine-minds `tests/habits.rs` (10: the pull, the favourite spot, a habit tipping what is at hand and pulling a trip, both failing with no pull, and the homeless sleeping at their favourite); `habit: None` added to the tests' travellers.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

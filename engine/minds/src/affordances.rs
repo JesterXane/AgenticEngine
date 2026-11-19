@@ -16,6 +16,7 @@ use crate::data::{
 };
 use crate::events::{EventKindId, EventKinds};
 use crate::feelings::{Drives, Moods, Traits};
+use crate::habits::HabitSettings;
 use crate::relationships::Regard;
 use crate::senses::Shown;
 use crate::sleep::SleepRules;
@@ -399,6 +400,8 @@ pub struct Affordances {
     /// What the act of sleeping goes by: the feelings document's `sleep` section and the
     /// world's day (routines build 4).
     sleep_rules: SleepRules,
+    /// How habits form, fade and pull, read with the feelings document (routines builds 6 and 7).
+    habit_rules: Option<HabitSettings>,
 }
 
 /// What seeing someone better off costs an NPC, each time it chooses what to do (decided Nov
@@ -539,7 +542,14 @@ impl Affordances {
             list,
             envy,
             sleep_rules,
+            habit_rules: feelings.habits(),
         })
+    }
+
+    /// How habits form, fade and pull, if the feelings document keeps habits (routines builds 6
+    /// and 7).
+    pub fn habit_rules(&self) -> Option<HabitSettings> {
+        self.habit_rules
     }
 
     /// What the act of sleeping goes by: how pressure builds and drains, and the day, for the

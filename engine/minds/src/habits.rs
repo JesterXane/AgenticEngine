@@ -33,6 +33,7 @@ use crate::affordances::{AffordanceId, Affordances};
 use crate::data::{FeelingsSchema, Report, join, number};
 use crate::day::Daylight;
 use crate::feelings::GameTime;
+use crate::geography::RegionId;
 
 /// The `habits` section of the feelings document.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,12 +44,16 @@ pub struct HabitSettings {
     pub fade: f32,
     /// How many habits a mind keeps.
     pub kept: usize,
+    /// How hard a habit pulls (routines build 7, "0.5"): its strength times this is added to
+    /// that act's score with that thing in that part of the day, and to a trip's hope. 0 if the
+    /// section leaves it out.
+    pub pull: f32,
 }
 
 /// Reads the feelings document's `habits` section, reporting every problem in it.
 pub(crate) fn read_habits(report: &mut Report, value: &Json) -> Option<HabitSettings> {
     let written = report.object("habits", value)?;
-    report.keys("habits", written, &["gain", "fade", "kept"]);
+    report.keys("habits", written, &["gain", "fade", "kept", "pull"]);
     let mut share = |key: &str| -> Option<f32> {
         let value = report.required("habits", written, key)?;
         let given =
@@ -82,10 +87,24 @@ pub(crate) fn read_habits(report: &mut Report, value: &Json) -> Option<HabitSett
             }
             given
         });
+    let pull = match crate::data::member(written, "pull") {
+        None => Some(0.0),
+        Some(value) => {
+            let given = number(value).filter(|given| given.is_finite() && *given >= 0.0);
+            if given.is_none() {
+                report.error(
+                    "habits.pull",
+                    format!("has to be a number, 0 or more, and is {}", value.to_text()),
+                );
+            }
+            given.map(|given| given as f32)
+        }
+    };
     Some(HabitSettings {
         gain: gain?,
         fade: fade?,
         kept: kept?,
+        pull: pull?,
     })
 }
 
@@ -138,6 +157,9 @@ pub struct Habit {
     pub part: DayPart,
     /// How strong it is.
     pub strength: f32,
+    /// Where it was done, for an act done by itself, as sleeping out is (routines build 7): the
+    /// place, so a mind with no home keeps a habit of each place it sleeps at.
+    pub place: Option<RegionId>,
     /// Whether it was done in this occasion of its part of the day.
     done: bool,
 }
@@ -157,11 +179,21 @@ impl Habits {
     /// Notes that the act was done with `with` in `part`: the habit is marked done for this
     /// occasion, or formed, forgetting the weakest if the mind keeps as many as it can.
     pub fn did(&mut self, act: AffordanceId, with: Entity, part: DayPart, rules: &HabitSettings) {
-        if let Some(habit) = self
-            .list
-            .iter_mut()
-            .find(|habit| habit.act == act && habit.with == with && habit.part == part)
-        {
+        self.did_at(act, with, part, None, rules);
+    }
+
+    /// As [`did`](Habits::did), at a place: for an act done by itself, as sleeping out is.
+    pub fn did_at(
+        &mut self,
+        act: AffordanceId,
+        with: Entity,
+        part: DayPart,
+        place: Option<RegionId>,
+        rules: &HabitSettings,
+    ) {
+        if let Some(habit) = self.list.iter_mut().find(|habit| {
+            habit.act == act && habit.with == with && habit.part == part && habit.place == place
+        }) {
             habit.done = true;
             return;
         }
@@ -170,6 +202,7 @@ impl Habits {
             with,
             part,
             strength: 0.0,
+            place,
             done: true,
         };
         if self.list.len() < rules.kept {
@@ -202,10 +235,44 @@ impl Habits {
 
     /// How strong the habit is, 0 if the mind has none such.
     pub fn strength(&self, act: AffordanceId, with: Entity, part: DayPart) -> f32 {
+        self.strength_at(act, with, part, None)
+    }
+
+    fn strength_at(
+        &self,
+        act: AffordanceId,
+        with: Entity,
+        part: DayPart,
+        place: Option<RegionId>,
+    ) -> f32 {
         self.list
             .iter()
-            .find(|habit| habit.act == act && habit.with == with && habit.part == part)
+            .find(|habit| {
+                habit.act == act && habit.with == with && habit.part == part && habit.place == place
+            })
             .map_or(0.0, |habit| habit.strength)
+    }
+
+    /// How hard the habit pulls (routines build 7): its strength times the section's `pull`.
+    pub fn pull(
+        &self,
+        act: AffordanceId,
+        with: Entity,
+        part: DayPart,
+        place: Option<RegionId>,
+        rules: &HabitSettings,
+    ) -> f32 {
+        rules.pull * self.strength_at(act, with, part, place)
+    }
+
+    /// The place of its strongest habit of `act` done at a place, whatever the part of the day:
+    /// for sleeping out, its favourite spot ("Where it has slept most"). Nothing if it has none.
+    pub fn favourite_place(&self, act: AffordanceId) -> Option<RegionId> {
+        self.list
+            .iter()
+            .filter(|habit| habit.act == act && habit.place.is_some() && habit.strength > 0.0)
+            .max_by(|a, b| a.strength.total_cmp(&b.strength))
+            .and_then(|habit| habit.place)
     }
 
     /// How many habits it keeps.

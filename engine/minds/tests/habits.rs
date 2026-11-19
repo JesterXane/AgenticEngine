@@ -231,3 +231,230 @@ fn villagers_form_habits_as_they_live() {
         assert!(strongest >= 0.15, "{}: {strongest}", mind.name);
     }
 }
+
+// --- build 7: habits in the choice (`DECISIONS.md`, Nov 18, "routines build 7") ---
+
+/// The section's `pull` (0.5 in the village), optional: without it habits pull nothing.
+#[test]
+fn a_habits_pull_is_its_strength_times_the_pull() {
+    assert_eq!(settings().pull, 0.0, "no pull written, none");
+    let with = FEELINGS.replace(r#""kept": 16 }"#, r#""kept": 16, "pull": 0.5 }"#);
+    let rules = FeelingsSchema::parse(&with).unwrap().habits().unwrap();
+    assert_eq!(rules.pull, 0.5);
+    let bad = FEELINGS.replace(r#""kept": 16 }"#, r#""kept": 16, "pull": -1 }"#);
+    let errors = FeelingsSchema::parse(&bad).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error.path == "habits.pull"),
+        "{errors:#?}"
+    );
+    let mut habits = Habits::default();
+    let (eat, bakery) = (AffordanceId(0), Entity::from_bits(7));
+    for _ in 0..18 {
+        habits.did(eat, bakery, DayPart::Evening, &rules);
+        habits.close(DayPart::Evening, &rules);
+    }
+    let strength = habits.strength(eat, bakery, DayPart::Evening);
+    let pull = habits.pull(eat, bakery, DayPart::Evening, None, &rules);
+    assert!((pull - 0.5 * strength).abs() < 1.0e-6, "{pull}");
+    assert_eq!(
+        habits.pull(eat, bakery, DayPart::Morning, None, &rules),
+        0.0
+    );
+}
+
+/// Sleeping out, a habit is kept for the place slept at; the favourite spot is the strongest.
+#[test]
+fn a_favourite_spot_is_where_it_has_slept_most() {
+    use engine_minds::geography::RegionId;
+    let rules = settings();
+    let mut habits = Habits::default();
+    let (sleep, me) = (AffordanceId(4), Entity::from_bits(3));
+    assert_eq!(habits.favourite_place(sleep), None);
+    for night in 0..6 {
+        let place = if night < 4 { RegionId(1) } else { RegionId(0) };
+        habits.did_at(sleep, me, DayPart::Night, Some(place), &rules);
+        habits.close(DayPart::Night, &rules);
+    }
+    assert_eq!(habits.favourite_place(sleep), Some(RegionId(1)));
+    for _ in 0..12 {
+        habits.did_at(sleep, me, DayPart::Night, Some(RegionId(0)), &rules);
+        habits.close(DayPart::Night, &rules);
+    }
+    assert_eq!(
+        habits.favourite_place(sleep),
+        Some(RegionId(0)),
+        "it drifts"
+    );
+}
+
+/// The hamlet with an overwhelming pull (5, so one habit outweighs everything else), its
+/// villagers awake from dawn.
+fn hamlet_pulled() -> Built {
+    let feelings = FEELINGS.replace(r#""kept": 16 }"#, r#""kept": 16, "pull": 5 }"#);
+    let feelings: &'static str = Box::leak(feelings.into_boxed_str());
+    Loaded::parse(&hamlet(feelings, START, AFFORDANCES))
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap()
+}
+
+fn entity_named(world: &engine_ecs::world::World, name: &str) -> Entity {
+    let number = world
+        .resource::<engine_minds::known::EntityNumbers>()
+        .unwrap()
+        .named(name)
+        .unwrap();
+    world
+        .resource::<engine_minds::senses::Census>()
+        .unwrap()
+        .entity_of(number)
+        .unwrap()
+}
+
+/// Gives a mind a settled habit (twenty occasions) of `act` with `with` in the morning.
+fn settle_habit(
+    world: &mut engine_ecs::world::World,
+    mind: Entity,
+    act: AffordanceId,
+    with: Entity,
+) {
+    let rules = world
+        .resource::<FeelingsSchema>()
+        .unwrap()
+        .habits()
+        .unwrap();
+    let habits = world.get_mut::<Habits>(mind).unwrap();
+    for _ in 0..20 {
+        habits.did(act, with, DayPart::Morning, &rules);
+        habits.close(DayPart::Morning, &rules);
+    }
+}
+
+/// The first choice a mind makes, its likeliest as the trace records it.
+fn first_likeliest(
+    world: &mut engine_ecs::world::World,
+    schedule: &mut Schedule,
+    mind: Entity,
+    from: u32,
+) -> engine_minds::decisions::Choice {
+    use engine_minds::trace::ChoiceTrace;
+    for step in from..from + 400 {
+        world.resource_mut::<GameTime>().unwrap().seconds = f64::from(step) / 4.0;
+        schedule.run(world);
+        if let Some(chosen) = world.get::<ChoiceTrace>(mind).unwrap().iter().last() {
+            return chosen.likeliest[0].choice;
+        }
+    }
+    panic!("no choice");
+}
+
+/// A habit tips the choice of what is at hand: Alice, at the farm, with a settled habit of resting
+/// at the farmhouse in the morning, has that as her likeliest choice.
+#[test]
+fn a_habit_tips_what_is_at_hand() {
+    use engine_minds::decisions::Choice;
+    let Built { mut world, minds } = hamlet_pulled();
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    world.resource_mut::<GameTime>().unwrap().seconds = 0.25;
+    schedule.run(&mut world);
+    let alice = minds
+        .iter()
+        .find(|mind| mind.name == "alice")
+        .unwrap()
+        .entity;
+    let farmhouse = entity_named(&world, "farmhouse");
+    let rest = AffordanceId(1);
+    settle_habit(&mut world, alice, rest, farmhouse);
+    *world
+        .get_mut::<engine_minds::trace::ChoiceTrace>(alice)
+        .unwrap() = engine_minds::trace::ChoiceTrace::default();
+    *world
+        .get_mut::<engine_minds::decisions::Intent>(alice)
+        .unwrap() = engine_minds::decisions::Intent::default();
+    let choice = first_likeliest(&mut world, &mut schedule, alice, 2);
+    assert_eq!(
+        choice,
+        Choice::Do {
+            affordance: rest,
+            target: farmhouse
+        }
+    );
+}
+
+/// A habit pulls trips too ("It pulls trips too"): Alice, at the farm, with a settled habit of
+/// eating at the bakery in the market, has the way toward the market as her likeliest choice.
+#[test]
+fn a_habit_pulls_a_trip() {
+    use engine_minds::decisions::Choice;
+    let Built { mut world, minds } = hamlet_pulled();
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    world.resource_mut::<GameTime>().unwrap().seconds = 0.25;
+    schedule.run(&mut world);
+    let alice = minds
+        .iter()
+        .find(|mind| mind.name == "alice")
+        .unwrap()
+        .entity;
+    let bakery = entity_named(&world, "bakery");
+    settle_habit(&mut world, alice, AffordanceId(0), bakery);
+    *world
+        .get_mut::<engine_minds::trace::ChoiceTrace>(alice)
+        .unwrap() = engine_minds::trace::ChoiceTrace::default();
+    *world
+        .get_mut::<engine_minds::decisions::Intent>(alice)
+        .unwrap() = engine_minds::decisions::Intent::default();
+    let choice = first_likeliest(&mut world, &mut schedule, alice, 2);
+    let market = engine_minds::geography::RegionId(0);
+    assert!(
+        matches!(choice, Choice::Go { to, .. } if to == market),
+        "{choice:?}"
+    );
+}
+
+/// The homeless sleep at their favourite spot: Anne, usually at the mill, who has slept out at the
+/// market night after night, walks there to sleep.
+#[test]
+fn the_homeless_sleep_at_their_favourite_spot() {
+    use engine_minds::geography::RegionId;
+    use engine_minds::places::Whereabouts;
+    use engine_minds::sleep::Sleep;
+    let Built { mut world, minds } = hamlet_pulled();
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    let anne = minds
+        .iter()
+        .find(|mind| mind.name == "anne")
+        .unwrap()
+        .entity;
+    let rules = world
+        .resource::<FeelingsSchema>()
+        .unwrap()
+        .habits()
+        .unwrap();
+    let sleep_act = AffordanceId(4);
+    {
+        let habits = world.get_mut::<Habits>(anne).unwrap();
+        for _ in 0..10 {
+            habits.did_at(sleep_act, anne, DayPart::Night, Some(RegionId(0)), &rules);
+            habits.close(DayPart::Night, &rules);
+        }
+    }
+    for step in 1..=(3600 * 4) {
+        world.resource_mut::<GameTime>().unwrap().seconds = f64::from(step) / 4.0;
+        schedule.run(&mut world);
+        if world.get::<Sleep>(anne).unwrap().asleep() {
+            assert_eq!(
+                world.get::<Whereabouts>(anne).unwrap().0,
+                RegionId(0),
+                "at the market"
+            );
+            return;
+        }
+    }
+    panic!("anne never slept");
+}

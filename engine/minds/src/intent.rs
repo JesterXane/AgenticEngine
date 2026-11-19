@@ -268,12 +268,14 @@ type Decider<'a> = (
         // What it believes of the others, which it acts on in place of what they show.
         Option<&'a Beliefs>,
     ),
-    // Where it sleeps, and its sleep (routines build 4); what it was last turned away from.
+    // Where it sleeps, and its sleep (routines build 4); what it was last turned away from; its
+    // habits (routines build 7).
     (
         Entity,
         Option<&'a Home>,
         Option<&'a Sleep>,
         Option<&'a TurnedAway>,
+        Option<&'a Habits>,
     ),
 );
 
@@ -357,6 +359,10 @@ pub fn decide(
     // Sleep: the act, the sun, and where each thing stands, for the houses.
     let sleep_act = affordances.sleep_act();
     let sleep_rules = *affordances.sleep_rules();
+    // Habits (routines build 7): the part of the day, and how hard a habit pulls.
+    let habit_rules = affordances.habit_rules();
+    let part = crate::habits::part_at(&affordances, now);
+    let counted = |act: AffordanceId| affordances.get(act).map_or(act, |done| done.counted_as);
     let mut regions: Vec<(Entity, RegionId)> = match (sleep_act, sleep_rules.settings) {
         (Some(_), Some(_)) => census
             .all()
@@ -375,7 +381,17 @@ pub fn decide(
 
     npcs.for_each(
         |((intent, stream, whereabouts, percepts, trace, standing), feelings, others, bed)| {
-            let (me, home, sleep, turned_away) = bed;
+            let (me, home, sleep, turned_away, habits) = bed;
+            // The pull of its habit of an act with a thing (at a place, for an act done by
+            // itself) in this part of the day.
+            let habit_pull = |act: AffordanceId, with: Entity, place: Option<RegionId>| -> f32 {
+                match (habits, habit_rules.as_ref(), part) {
+                    (Some(habits), Some(rules), Some(part)) => {
+                        habits.pull(counted(act), with, part, place, rules)
+                    }
+                    _ => 0.0,
+                }
+            };
             // Asleep, it chooses nothing until it wakes.
             if sleep.is_some_and(Sleep::asleep) {
                 return;
@@ -600,6 +616,7 @@ pub fn decide(
                                     next: way.next,
                                 },
                                 score: score
+                                    + habit_pull(act, target, (target == me).then_some(region))
                                     - settings.travel * way.cost
                                     - settings.travel_per_tile * walked,
                             });
@@ -626,6 +643,7 @@ pub fn decide(
                     believed: beliefs.is_some().then_some(&believed),
                     walks: (ground.is_some() && standing.is_some())
                         .then_some(&walks as &dyn Fn(RegionId) -> Option<f32>),
+                    habit: Some(&|act: AffordanceId, with: Entity| habit_pull(act, with, None)),
                 };
                 let mut ways = journeys(&traveller, &doer, &surroundings, &entity_of, &settings);
                 // Setting off is joined as an act is: every way out of here gains the pull of
@@ -639,6 +657,14 @@ pub fn decide(
                     }
                 }
                 candidates.extend(ways);
+            }
+            // Each act with a thing at hand gains its habit's pull in this part of the day
+            // (routines build 7); one done by itself, as sleeping out is, its habit at this place.
+            for candidate in &mut candidates {
+                if let Choice::Do { affordance, target } = candidate.choice {
+                    candidate.score +=
+                        habit_pull(affordance, target, (target == me).then_some(here));
+                }
             }
             // What it was turned away from a moment ago is no choice for a while (decided Nov
             // 18, "Turn away a while").
@@ -848,8 +874,10 @@ type Actor<'a> = (
         Option<&'a Temperament>,
         Option<&'a Standing>,
         Option<&'a mut TurnedAway>,
-        // Its habits, which note each act done (routines build 6).
+        // Its habits, which note each act done (routines build 6), and where it is, for an act
+        // done by itself (routines build 7).
         Option<&'a mut Habits>,
+        Option<&'a Whereabouts>,
     ),
 );
 
@@ -886,7 +914,7 @@ pub fn act(
             settled,
             drives,
             moods,
-            (pace, temperament, standing, mut turned, mut habits),
+            (pace, temperament, standing, mut turned, mut habits, whereabouts),
         )| {
             match intent.doing {
                 Doing::Undecided => {}
@@ -919,7 +947,11 @@ pub fn act(
                                 part,
                                 affordances.get(affordance),
                             ) {
-                                habits.did(done.counted_as, target, part, rules);
+                                // Done by itself, as sleeping out is: at the place it is.
+                                let place = whereabouts
+                                    .filter(|_| target == entity)
+                                    .map(|whereabouts| whereabouts.0);
+                                habits.did_at(done.counted_as, target, part, place, rules);
                             }
                             if affordances
                                 .get(affordance)

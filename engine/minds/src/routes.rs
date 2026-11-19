@@ -15,7 +15,7 @@
 use engine_behavior::path::{Graph, astar};
 use engine_ecs::entity::Entity;
 
-use crate::affordances::Affordances;
+use crate::affordances::{AffordanceId, Affordances};
 use crate::choice::{Candidate, Choice, Doer, score_seeing};
 use crate::decisions::DecisionSettings;
 use crate::geography::{Geography, RegionId};
@@ -134,6 +134,10 @@ pub struct Traveller<'a> {
     /// On a map, how far it would walk to each place, in tiles, or nothing where no way leads
     /// (decided Nov 15, `DECISIONS.md`, "what a trip costs on a map").
     pub walks: Option<&'a dyn Fn(RegionId) -> Option<f32>>,
+    /// The pull of its habit of an act (as it is counted) with a thing in this part of the day,
+    /// if it keeps habits (routines build 7, "It pulls trips too"): added to what a trip is
+    /// hoped to be worth.
+    pub habit: Option<&'a dyn Fn(AffordanceId, Entity) -> f32>,
 }
 
 /// The best score the NPC would get in `region` now, among the affordances offered by named
@@ -162,13 +166,13 @@ fn hope(
             if !affordance.requires.is_empty() || affordance.sleep.is_some() {
                 continue;
             }
-            best = best.max(score_seeing(
-                affordance,
-                doer,
-                target,
-                believed.as_ref(),
-                settings,
-            ));
+            // Its habit of doing it with them, at this time of day.
+            let habit = match (traveller.habit, target) {
+                (Some(habit), Some(target)) => habit(affordance.counted_as, target),
+                _ => 0.0,
+            };
+            best = best
+                .max(score_seeing(affordance, doer, target, believed.as_ref(), settings) + habit);
         }
     }
     best
