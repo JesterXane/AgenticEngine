@@ -33,7 +33,7 @@ use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, adva
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, hear, witness};
 use crate::feelings::{Drives, GameTime, Moods, Traits, newborn, settle_feelings, shelter};
-use crate::gatherings::{Gatherings, keep_gatherings};
+use crate::gatherings::{Gatherings, KnownGatherings, keep_gatherings, tell_gatherings};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
 use crate::habits::{Habits, keep_habits};
@@ -612,6 +612,10 @@ impl Loaded {
                 if self.feelings.habits().is_some() {
                     world.insert(entity, Habits::default());
                 }
+                // The gatherings it knows of, where the world has gatherings (routines build 8a).
+                if self.events.gatherings().is_some() {
+                    world.insert(entity, KnownGatherings::default());
+                }
                 minds.push(Mind {
                     name: name.clone(),
                     kind: kind_id,
@@ -781,7 +785,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 32] = [
+pub const SYSTEMS: [&str; 33] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -803,6 +807,7 @@ pub const SYSTEMS: [&str; 32] = [
     "believe",
     "socialize",
     "share_beliefs",
+    "tell_gatherings",
     "tell_news",
     "act",
     "keep_habits",
@@ -893,10 +898,16 @@ pub fn add_systems(schedule: &mut Schedule) {
             .in_set(Part::Gossip.set_name())
             .after("socialize"),
     );
+    // And word of gatherings (routines build 8a), every step: no tick rates.
+    schedule.add(
+        tell_gatherings
+            .in_set(Part::Gossip.set_name())
+            .after("share_beliefs"),
+    );
     schedule.add(
         tell_news
             .in_set(Part::Gossip.set_name())
-            .after("share_beliefs"),
+            .after("tell_gatherings"),
     );
     schedule.add(
         act.in_set(decisions)

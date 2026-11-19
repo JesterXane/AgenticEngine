@@ -3025,7 +3025,19 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Not yet:** knowing of gatherings, telling and invitations; villagers planning one; going to one and what being there does; the village's celebration. Each is a later step of 8a.
 
-**Tests:** `tests/gatherings.rs` (5, written first and seen failing to build): the section read and its places found; nineteen kinds of problem refused, with a world without a day; each part's window agreeing with `day_part` through the year; a calendar gathering every second day posted three days ahead, running through its evening and gone after, with the next posted; a day of the year coming round again a year later. `tests/setup.rs` counts thirty-two systems (restated: every system after `keep_habits` one place later).
+**Tests:** `tests/gatherings.rs` (5, written first and seen failing to build): the section read and its places found; fourteen kinds of problem refused, and a world without a day; each part's window agreeing with `day_part` through the year; a calendar gathering every second day posted three days ahead, running through its evening and gone after, with the next posted; a day of the year coming round again a year later. `tests/setup.rs` counts thirty-two systems (restated: every system after `keep_habits` one place later).
+
+## Routines build 8a, second step: knowing of gatherings, word and invitations (`gatherings`, `setup`)
+
+**Decided** Nov 19 (`DECISIONS.md`): "option 1, but other privat events option 3" (the calendar's known to all, a villager's public one by word, a private one by the host's invitation only); "Each tells what it knows" (a mind knows up to 4 coming gatherings); "Those it likes most, up to a number" (each invited when the host next talks with it).
+
+- **`KnownGatherings`**, a component every mind has where the events document has a `gatherings` section: up to `KNOWN` (4) `Knowing { id, starts, invited }`. `learn(id, starts, invited)` takes in a gathering, or an invitation to one known; with four known it forgets the one furthest off if the new one is sooner, and otherwise does not take it in (mine). `get`, `knows`, `iter`, `len`.
+- **`keep_gatherings`** now also tells every mind of each calendar gathering as it is posted, and makes every mind forget gatherings that are over.
+- **`Gatherings::schedule(kind, region, host, public, (starts, ends), invitees)`** sets a gathering a villager hosts and returns its number; a public one keeps no invitees. Whatever schedules it tells the host (the next step). `Gathering` gains `invitees` and is no longer `Copy`.
+- **`tell_gatherings`**, a new system in the gossip set after `share_beliefs` and before `tell_news` (which takes the note of who chatted), every step: for each chat of the step (`GossipTally::met`), each side tells the other the public gatherings it knows of, and a host invites the other to its private one if the other is on its list. The invited pass nothing of a private one on. Thirty-three systems.
+- **Mine, not asked (say if any should be otherwise):** word passing in the gossip chats `socialize` starts (120 an hour in the village) rather than in the `talk` act; public gatherings having no invitations; which of four known is forgotten.
+
+**Tests:** `tests/gatherings.rs` (4 more, written first and seen failing to build): everyone knows a calendar gathering once posted and forgets it once over; a mind keeps four, forgetting the furthest off for a sooner one and taking an invitation to one it knows; word of a public gathering passing from the host to one it chats with and on; a private one reaching only the invited, who pass it on to nobody. `tests/setup.rs` counts thirty-three systems (restated: every system from `tell_news` on one place later). The first step's note corrected: its test refuses fourteen kinds of problem and a world without a day, not nineteen.
 
 ## Open
 

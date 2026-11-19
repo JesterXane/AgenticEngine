@@ -5,7 +5,7 @@
 //! (a day of the year, or every N days). Calendar gatherings are posted three game-days ahead,
 //! run through their part of the day, and are gone when it ends.
 
-use engine_ecs::schedule::Schedule;
+use engine_ecs::schedule::{IntoSystem, Schedule};
 use engine_ecs::world::World;
 use engine_minds::day::Day;
 use engine_minds::entropy::FixedEntropy;
@@ -58,7 +58,8 @@ fn documents(world: &'static str, events: &'static str) -> Documents<'static> {
         tiers: r#"{ "near_within": 10, "mid_within": 10, "near_max": 50, "mid_max": 200,
             "without_a_player": "near" }"#,
         episodes: r#"{ "half_life_seconds": 900, "consolidation": 0.5 }"#,
-        start: r#"{ "entities": { "villager": ["alice"] }, "homes": { "alice": "farm" },
+        start: r#"{ "entities": { "villager": ["alice", "agnes", "barnaby", "anne"] },
+            "homes": { "alice": "farm", "agnes": "farm", "barnaby": "green", "anne": "market" },
             "knows": { "villager": ["farm", "green", "market"] } }"#,
     }
 }
@@ -356,4 +357,144 @@ fn a_day_of_the_year_comes_round_each_year() {
         market_days(&world),
         vec![part_window(&day, 370, DayPart::Morning).0]
     );
+}
+
+// Step 2: knowing of gatherings, word of them and invitations (Nov 19, "option 1, but other
+// privat events option 3", "Each tells what it knows", "Those it likes most, up to a number").
+
+use engine_ecs::entity::Entity;
+use engine_minds::gatherings::{KNOWN, KnownGatherings, keep_gatherings, tell_gatherings};
+use engine_minds::gossip::GossipTally;
+
+/// The hamlet's world with its four villagers by name, and a schedule of the two systems that
+/// keep gatherings and pass word of them.
+fn hamlet_of_four() -> (World, Schedule, [Entity; 4]) {
+    let Built { mut world, minds } =
+        Loaded::parse(&documents(world_with_day(), events_with(GATHERINGS)))
+            .unwrap_or_else(|errors| panic!("{errors:#?}"))
+            .build(FixedEntropy::new(1), &WorldSettings::default())
+            .unwrap();
+    let named = |name: &str| minds.iter().find(|mind| mind.name == name).unwrap().entity;
+    let people = [
+        named("alice"),
+        named("agnes"),
+        named("barnaby"),
+        named("anne"),
+    ];
+    let mut schedule = Schedule::new();
+    schedule.add(keep_gatherings);
+    schedule.add(tell_gatherings.after("keep_gatherings"));
+    schedule.build(&mut world).unwrap();
+    (world, schedule, people)
+}
+
+fn known(world: &World, who: Entity) -> Vec<(u32, bool)> {
+    world
+        .get::<KnownGatherings>(who)
+        .unwrap()
+        .iter()
+        .map(|knowing| (knowing.id, knowing.invited))
+        .collect()
+}
+
+/// "Calendar known": everyone knows a calendar gathering once it is posted, and forgets it once
+/// it is over.
+#[test]
+fn everyone_knows_the_calendars_gatherings() {
+    let (mut world, mut schedule, people) = hamlet_of_four();
+    run_to(&mut world, &mut schedule, 10.0);
+    let posted = world.resource::<Gatherings>().unwrap().planned()[0].id;
+    for who in people {
+        assert_eq!(known(&world, who), vec![(posted, false)]);
+    }
+    run_to(&mut world, &mut schedule, 2.0 * 3600.0);
+    for who in people {
+        assert!(!known(&world, who).iter().any(|(id, _)| *id == posted));
+    }
+}
+
+/// A mind knows up to four coming gatherings; told of a fifth, it forgets the one furthest off
+/// if the new one is sooner, and otherwise does not take it in.
+#[test]
+fn a_mind_knows_up_to_four_coming_gatherings() {
+    assert_eq!(KNOWN, 4);
+    let mut known = KnownGatherings::default();
+    for id in 0..4u32 {
+        assert!(known.learn(id, 1000.0 * f64::from(id + 1), false));
+    }
+    assert!(!known.learn(9, 9000.0, false));
+    assert!(known.learn(8, 500.0, false));
+    let ids: Vec<u32> = known.iter().map(|knowing| knowing.id).collect();
+    assert_eq!(ids.len(), 4);
+    assert!(ids.contains(&8) && !ids.contains(&3), "{ids:?}");
+    // Told again with an invitation, it is now invited.
+    assert!(known.learn(8, 500.0, true));
+    assert!(known.get(8).unwrap().invited);
+    assert!(!known.learn(8, 500.0, false));
+    assert!(known.get(8).unwrap().invited);
+}
+
+/// A public gathering a villager hosts passes by word: from the host to whoever it chats with,
+/// and from them on.
+#[test]
+fn word_of_a_public_gathering_passes_in_chats() {
+    let (mut world, mut schedule, [alice, agnes, barnaby, anne]) = hamlet_of_four();
+    let id = world.resource_mut::<Gatherings>().unwrap().schedule(
+        0,
+        RegionId(1),
+        alice,
+        true,
+        (20_000.0, 21_000.0),
+        Vec::new(),
+    );
+    let starts = 20_000.0;
+    world
+        .get_mut::<KnownGatherings>(alice)
+        .unwrap()
+        .learn(id, starts, false);
+    world
+        .resource_mut::<GossipTally>()
+        .unwrap()
+        .record(alice, agnes);
+    run_to(&mut world, &mut schedule, 10.0);
+    assert!(known(&world, agnes).contains(&(id, false)));
+    assert!(!known(&world, barnaby).iter().any(|(held, _)| *held == id));
+    world
+        .resource_mut::<GossipTally>()
+        .unwrap()
+        .record(barnaby, agnes);
+    run_to(&mut world, &mut schedule, 20.0);
+    assert!(known(&world, barnaby).contains(&(id, false)));
+    assert!(!known(&world, anne).iter().any(|(held, _)| *held == id));
+}
+
+/// A private one goes by invitation only: the host invites those on its list as it chats with
+/// them, nobody else hears of it from the host, and the invited don't pass it on.
+#[test]
+fn a_private_gathering_goes_by_invitation_only() {
+    let (mut world, mut schedule, [alice, agnes, barnaby, anne]) = hamlet_of_four();
+    let id = world.resource_mut::<Gatherings>().unwrap().schedule(
+        0,
+        RegionId(1),
+        alice,
+        false,
+        (20_000.0, 21_000.0),
+        vec![barnaby],
+    );
+    world
+        .get_mut::<KnownGatherings>(alice)
+        .unwrap()
+        .learn(id, 20_000.0, false);
+    let chat = |world: &mut World, a: Entity, b: Entity| {
+        world.resource_mut::<GossipTally>().unwrap().record(a, b);
+    };
+    chat(&mut world, alice, agnes);
+    run_to(&mut world, &mut schedule, 10.0);
+    assert!(!known(&world, agnes).iter().any(|(held, _)| *held == id));
+    chat(&mut world, barnaby, alice);
+    run_to(&mut world, &mut schedule, 20.0);
+    assert!(known(&world, barnaby).contains(&(id, true)));
+    chat(&mut world, barnaby, anne);
+    run_to(&mut world, &mut schedule, 30.0);
+    assert!(!known(&world, anne).iter().any(|(held, _)| *held == id));
 }

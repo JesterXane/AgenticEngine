@@ -34,7 +34,9 @@
 //! The world needs a day. Details: `docs/spec/minds.md`.
 
 use engine_core::json::Json;
+use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
+use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
 
 use crate::data::{DataError, Report, join, member, number};
@@ -42,6 +44,7 @@ use crate::day::Day;
 use crate::events::{EventKindId, EventKinds};
 use crate::feelings::GameTime;
 use crate::geography::{Geography, RegionId};
+use crate::gossip::GossipTally;
 use crate::habits::DayPart;
 
 /// A kind of gathering as the events document says it, its places still names.
@@ -381,7 +384,7 @@ struct Entry {
 }
 
 /// A gathering planned or running.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Gathering {
     /// Its number, unique in the world.
     pub id: u32,
@@ -396,6 +399,9 @@ pub struct Gathering {
     /// When it starts and ends, in game seconds.
     pub starts: f64,
     pub ends: f64,
+    /// For a private one, those its host means to invite, each when it next chats with them
+    /// ("Those it likes most, up to a number"). Empty for a public one.
+    pub invitees: Vec<Entity>,
 }
 
 impl Gathering {
@@ -566,21 +572,47 @@ impl Gatherings {
     }
 
     /// Sets a gathering, giving it its number.
-    pub(crate) fn set(&mut self, mut gathering: Gathering) -> u32 {
-        gathering.id = self.next_id;
+    fn set(&mut self, mut gathering: Gathering) -> u32 {
+        let id = self.next_id;
+        gathering.id = id;
         self.next_id += 1;
         self.planned.push(gathering);
-        gathering.id
+        id
+    }
+
+    /// Sets a gathering a villager hosts: of `kind`, in `region`, public or private, from
+    /// `when.0` to `when.1`, with those it means to invite to a private one. Returns its number.
+    /// The host is not told of it here: whatever schedules it gives the host's
+    /// [`KnownGatherings`] the news.
+    pub fn schedule(
+        &mut self,
+        kind: usize,
+        region: RegionId,
+        host: Entity,
+        public: bool,
+        when: (f64, f64),
+        invitees: Vec<Entity>,
+    ) -> u32 {
+        self.set(Gathering {
+            id: 0,
+            kind,
+            region,
+            host: Some(host),
+            public,
+            starts: when.0,
+            ends: when.1,
+            invitees: if public { Vec::new() } else { invitees },
+        })
     }
 
     /// Moves the gatherings on to `now`: those ended are gone, and the calendar's whose start is
-    /// `ahead_days` off or nearer are posted.
-    fn keep(&mut self, now: f64) {
+    /// `ahead_days` off or nearer are posted. Returns the number and start of each posted.
+    fn keep(&mut self, now: f64) -> Vec<(u32, f64)> {
         let (Some(day), Some(settings)) = (self.day, &self.settings) else {
-            return;
+            return Vec::new();
         };
         if !now.is_finite() {
-            return;
+            return Vec::new();
         }
         let mut ended = None::<f64>;
         self.planned.retain(|gathering| {
@@ -611,6 +643,7 @@ impl Gatherings {
                         public: true,
                         starts,
                         ends,
+                        invitees: Vec::new(),
                     });
                 }
                 entry.next += match entry.when {
@@ -619,9 +652,102 @@ impl Gatherings {
                 };
             }
         }
-        for gathering in posted {
-            self.set(gathering);
+        posted
+            .into_iter()
+            .map(|gathering| {
+                let starts = gathering.starts;
+                (self.set(gathering), starts)
+            })
+            .collect()
+    }
+}
+
+/// How many coming gatherings a mind knows of ("a mind knows up to 4", Nov 19).
+pub const KNOWN: usize = 4;
+
+/// A gathering a mind knows of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Knowing {
+    /// The gathering's number.
+    pub id: u32,
+    /// When it starts.
+    pub starts: f64,
+    /// Whether the mind was invited to it.
+    pub invited: bool,
+}
+
+/// The coming gatherings a mind knows of, up to [`KNOWN`]. A component, which every mind has
+/// where the events document has a `gatherings` section.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KnownGatherings {
+    list: Vec<Knowing>,
+}
+
+impl Component for KnownGatherings {}
+
+impl KnownGatherings {
+    /// Learns of a gathering, or of being invited to one it knows. With [`KNOWN`] already
+    /// known, it forgets the one furthest off if this one is sooner, and otherwise does not
+    /// take it in (mine). Returns whether it learned anything.
+    pub fn learn(&mut self, id: u32, starts: f64, invited: bool) -> bool {
+        if let Some(knowing) = self.list.iter_mut().find(|knowing| knowing.id == id) {
+            let news = invited && !knowing.invited;
+            knowing.invited |= invited;
+            return news;
         }
+        let new = Knowing {
+            id,
+            starts,
+            invited,
+        };
+        if self.list.len() < KNOWN {
+            self.list.push(new);
+            return true;
+        }
+        let furthest = self
+            .list
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.starts.total_cmp(&b.1.starts))
+            .map(|(at, knowing)| (at, knowing.starts));
+        match furthest {
+            Some((at, latest)) if starts < latest => {
+                self.list[at] = new;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What it knows of a gathering, by its number.
+    pub fn get(&self, id: u32) -> Option<Knowing> {
+        self.list.iter().copied().find(|knowing| knowing.id == id)
+    }
+
+    /// Whether it knows of a gathering.
+    pub fn knows(&self, id: u32) -> bool {
+        self.get(id).is_some()
+    }
+
+    /// The gatherings it knows of, in the order it learned of them.
+    pub fn iter(&self) -> impl Iterator<Item = &Knowing> {
+        self.list.iter()
+    }
+
+    /// How many it knows of.
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// Whether it knows of none.
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Forgets the gatherings that are no longer planned.
+    fn forget_gone(&mut self, gatherings: &Gatherings) {
+        self.list
+            .retain(|knowing| gatherings.get(knowing.id).is_some());
     }
 }
 
@@ -648,6 +774,58 @@ pub fn part_window(day: &Day, game_day: u64, part: DayPart) -> (f64, f64) {
 /// A game adds it to a step phase, in the decisions set, after `keep_habits`, **without tick
 /// rates**. It needs the [`GameTime`] and [`Gatherings`] resources, and does nothing in a world
 /// with no `gatherings` section.
-pub fn keep_gatherings(time: Res<GameTime>, mut gatherings: ResMut<Gatherings>) {
-    gatherings.keep(time.seconds);
+pub fn keep_gatherings(
+    time: Res<GameTime>,
+    mut gatherings: ResMut<Gatherings>,
+    mut minds: Query<&mut KnownGatherings>,
+) {
+    if gatherings.settings.is_none() {
+        return;
+    }
+    let posted = gatherings.keep(time.seconds);
+    let gatherings = &*gatherings;
+    // Everyone knows the calendar's ("Calendar known"); a gathering over is forgotten.
+    minds.for_each(|known| {
+        known.forget_gone(gatherings);
+        for &(id, starts) in &posted {
+            known.learn(id, starts, false);
+        }
+    });
+}
+
+/// Passes word of gatherings between those who chatted this step ("Each tells what it knows"):
+/// each tells the other the public gatherings it knows of, and a host invites the other to its
+/// private one if the other is on its list. The invited pass nothing on of a private one.
+///
+/// A game adds it to a step phase, in the gossip set, after `share_beliefs` and before
+/// `tell_news`, which takes the note of who chatted, **without tick rates**. It needs the
+/// [`GossipTally`] and [`Gatherings`] resources.
+pub fn tell_gatherings(
+    tally: Res<GossipTally>,
+    gatherings: Res<Gatherings>,
+    mut minds: Query<&mut KnownGatherings>,
+) {
+    if gatherings.settings.is_none() {
+        return;
+    }
+    for &(starter, partner) in tally.met() {
+        for (teller, hearer) in [(starter, partner), (partner, starter)] {
+            let Some(told) = minds.get_mut(teller).map(|known| known.list.clone()) else {
+                continue;
+            };
+            let Some(hearer_known) = minds.get_mut(hearer) else {
+                continue;
+            };
+            for knowing in told {
+                let Some(gathering) = gatherings.get(knowing.id) else {
+                    continue;
+                };
+                if gathering.public {
+                    hearer_known.learn(gathering.id, gathering.starts, false);
+                } else if gathering.host == Some(teller) && gathering.invitees.contains(&hearer) {
+                    hearer_known.learn(gathering.id, gathering.starts, true);
+                }
+            }
+        }
+    }
 }
