@@ -72,6 +72,15 @@ Tests, run natively and on WebAssembly in Node on 2026-11-18, all passing:
 
 Tests: engine-cutout `tests/cutout.rs` (20, one new: a rig's names, its pictures added by name, its skin's ids from the registry in draw order, and a missing name named). Run natively on 2026-11-18, all passing.
 
-## Still to build
+## Step 4, lanternfold's half: no hand-numbered ids
 
-- **P4:** lanternfold on names.
+lanternfold 12d5cb1 (`DECISIONS.md`, 2026-11-18, "Track P step 4, lanternfold on names"):
+- **Textures:** every texture has a `kind/name`, numbered from 1000 in sorted name order (`src/textures.rs`).
+    - Rig pictures are `<rig>/<part>`, plus `-rim` and `-shadow`; backdrop pieces are named for their art; then `book/...`, `effect/ring` and the cards.
+    - The atlas loads through `NamedAtlas` and is checked against the registry. Rims and shadows are found by name.
+- **Sound:** the bed's reserved buffer takes its id from a one-entry registry, `music/bed`.
+- **Data files:** five, through `DataFiles`.
+- **Parity goldens re-recorded:** before and after, the frames hash identically with every texture id blanked, so only the ids changed.
+- **Its new test** checks that only `src/textures.rs` makes a `TextureId`.
+
+The done-when "lanternfold loads with no hand-numbered ids" is met. Hot reload of art, the recipes and the models are the rest of track P, later in the order.
