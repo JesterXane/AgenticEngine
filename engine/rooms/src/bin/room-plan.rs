@@ -2,9 +2,9 @@
 //! assistant's room plans out, and draws them small on one sheet for the owner to choose from
 //! (`DECISIONS.md`, 2026-11-19, "Track E step 6, room plans").
 //!
-//! For a plan `glade-a.toml` it writes `glade-a.room.toml`, the room, and `glade-a.png`, its
-//! picture; and for them all `sheet.png`, the pictures side by side in the order given. A plan
-//! with a problem is reported with every problem at its step and nothing is written.
+//! For a plan `glade-a.toml` (or `glade-a.plan.toml`) it writes `glade-a.room.toml`, the room,
+//! and `glade-a.png`, its picture; and for them all `sheet.png`, the pictures side by side in the
+//! order given. A plan with a problem is reported with every problem at its step and nothing is written.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -59,6 +59,7 @@ fn main() -> std::process::ExitCode {
         .and_then(|()| {
             for (plan, (text, room)) in &laid {
                 let stem = plan.file_stem().unwrap_or_default().to_string_lossy();
+                let stem = stem.strip_suffix(".plan").unwrap_or(&stem);
                 let small = picture(room, SCALE);
                 write(format!("{stem}.room.toml"), text.as_bytes())?;
                 write(format!("{stem}.png"), &small.encode_png()?)?;
