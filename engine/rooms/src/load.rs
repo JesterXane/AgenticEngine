@@ -134,13 +134,7 @@ pub fn add_cards(
             transform.scale = (-1.0, 1.0);
         }
         let layer = layer_of(card.depth);
-        let node = scene.add(
-            Pass::World,
-            None,
-            layer,
-            Visual::Sprite(sprite),
-            transform,
-        );
+        let node = scene.add(Pass::World, None, layer, Visual::Sprite(sprite), transform);
         out.push(Placed {
             node,
             layer,

@@ -25,6 +25,8 @@ use engine_agent::doc::{self, Entry, Item, Table};
 mod lint;
 use engine_assets::Name;
 pub use lint::{Finding, lint_room, lint_rooms};
+mod chapter;
+pub use chapter::{Chapter, camera, chapter_solids};
 mod load;
 pub use load::{Placed, Spawner, Spawners, add_cards, solids};
 

@@ -63,9 +63,25 @@ Tests: `tests/lint.rs` (3): a clean room; an overlap, an entity outside and miss
 
 Tests: `tests/load.rs` (3): solids moved by the offset, with slope tiles and a ground line; cards as sprites (layer, texture by name, size, hinge anchor, mirror, crop, and a missing size); spawners, an unknown kind and a spawner's error. Run natively and on WebAssembly in Node on 2026-11-19, all passing.
 
+## Step 4: chapters
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track E step 4, chapters"):
+- **`Chapter::read(text, read_file)`** reads `[chapter]` with `name`, `first` and `rooms` (files read through the game's `read_file`).
+    - It places the first room at (0, 0) and walks matching exits to place the rest (right: beside; left: before; bottom: below; top: above).
+    - A room placed two ways, a room no exit reaches, or a missing file is an error.
+- **`chapter_solids(chapter)`** builds one `Solids` for the chapter:
+    - every room's boxes and ground lines, offset into place;
+    - solid tiles as boxes, each row's run merged;
+    - slope tiles as two-point ground lines along their top edge.
+- **`camera(chapter)`** gives the union of the rooms' camera bounds (a room's size where it gives none), and every room's regions, offset into place.
+- **Loading whole:** the whole chapter is loaded at once, by the owner's choice. Cards and entities are loaded per room with E3's functions, at each room's offset.
+
+**My own judgment, as built:** an exit to a room not in the chapter is skipped when placing (the lint reports it).
+
+Tests: `tests/chapter.rs` (3): placement by exits, with an unreached room and a missing file refused; one `Solids` with tiles as boxes and a slope as a line; the camera's union and an offset region. Run natively and on WebAssembly in Node on 2026-11-19, all passing.
+
 ## Still to build
 
-- **E4:** chapters.
 - **E5:** lanternfold's room 1 as data.
 - **E6:** the plan form.
 - Then the demo.
