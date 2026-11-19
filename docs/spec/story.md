@@ -71,7 +71,16 @@ Tests: `tests/page.rs`, 4, native and wasm.
 
 Tests: `tests/glyph.rs`, 3, and `tests/page.rs`, 5 (one new), native and wasm.
 
+## Step 3: device changes
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track L step 3, device changes"). `Page::follow` takes the step's `InputFrame::last_device`, and a function giving the button for a device (usually `button_for` on the game's map and action):
+- **A keyboard or a pad used last:** its glyph shows at once, through `show_button`. The fallback shape comes back when there is one to load.
+- **The mouse, a pen or touch:** the glyph showing stays.
+- **Before any input:** the keyboard's glyph shows.
+- **While the device stays the same:** nothing changes and nothing comes back.
+
+Track L's done-when, "the tutorial page shows the right glyph when the device changes", is `tests/device.rs`. It drives real input events through an `ActionMap` and checks four things: the keyboard's picture before input, the pad's cap once a pad button is pressed, the pad's cap still after the mouse moves and clicks, and the keyboard again after a key.
+
 ## Still to build
 
-- **Step 3:** device changes. The glyph follows the input's last device.
 - **Step 4:** lanternfold's lost page for one power uses the page. Then the demo document.

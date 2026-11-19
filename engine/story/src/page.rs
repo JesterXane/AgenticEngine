@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use engine_agent::doc::{self, Entry, Item, Table};
 use engine_assets::{Name, Registry, Texture};
 use engine_cutout::figure::Figure;
-use engine_platform::input::Button;
+use engine_platform::input::{Button, Device};
 
 use crate::glyph::{fallback, glyph_name};
 use engine_render::color::Color;
@@ -221,6 +221,8 @@ pub struct Page {
     /// The glyph's node and the button it shows.
     glyph: Option<NodeId>,
     button: Option<Button>,
+    /// The device whose glyph [`Page::follow`] shows, once it has.
+    device: Option<Device>,
     open: bool,
 }
 
@@ -315,6 +317,7 @@ impl Page {
             unfolded: 0.0,
             glyph: None,
             button: None,
+            device: None,
             open: false,
         })
     }
@@ -347,6 +350,31 @@ impl Page {
     /// Its node in the scene.
     pub fn root(&self) -> NodeId {
         self.root
+    }
+
+    /// Follows the input's last device (track L step 3; `DECISIONS.md`, 2026-11-19, "Track L step
+    /// 3, device changes"): when a keyboard or a pad was used last and its glyph isn't showing,
+    /// shows `button_of` that device's glyph at once, as [`Page::show_button`] does, giving back a
+    /// fallback shape to load. The mouse, a pen or touch keep the glyph showing; before any input
+    /// the keyboard's shows. Nothing changes, and nothing is given back, while the device stays.
+    pub fn follow(
+        &mut self,
+        scene: &mut Scene,
+        last: Option<Device>,
+        button_of: impl Fn(Device) -> Option<Button>,
+        textures: &Registry<Texture>,
+        sizes: impl Fn(&str) -> Option<(f64, f64)>,
+        mesh: MeshId,
+    ) -> Option<Shape> {
+        let wanted = match last {
+            Some(d @ (Device::Keyboard | Device::Gamepad)) => d,
+            _ => self.device.unwrap_or(Device::Keyboard),
+        };
+        if self.device == Some(wanted) {
+            return None;
+        }
+        self.device = Some(wanted);
+        self.show_button(scene, button_of(wanted), textures, sizes, mesh)
     }
 
     /// The button whose glyph shows, if any.
