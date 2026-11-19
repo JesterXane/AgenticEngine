@@ -695,6 +695,16 @@ impl<A: Copy + Ord> ActionMap<A> {
         self.buttons.push((action, source));
     }
 
+    /// The buttons bound to `action`, in the order they were bound (for button prompts; track L
+    /// step 2, `DECISIONS.md`, 2026-11-19, "Track L step 2, glyphs").
+    pub fn buttons_of(&self, action: A) -> Vec<Button> {
+        self.buttons
+            .iter()
+            .filter(|(a, _)| *a == action)
+            .map(|(_, b)| *b)
+            .collect()
+    }
+
     /// Adds `source` to the axis action `action`.
     pub fn bind_axis(&mut self, action: A, source: AxisSource) {
         if let AxisSource::Pad { dead_zone, .. } = source {

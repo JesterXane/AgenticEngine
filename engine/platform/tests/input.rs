@@ -1500,3 +1500,23 @@ fn a_scripted_name_replays_to_the_same_frames() {
     };
     assert_eq!(script(&mut meat_grinder()), script(&mut meat_grinder()));
 }
+
+/// Track L step 2 (`DECISIONS.md`, 2026-11-19, "Track L step 2, glyphs"): the buttons bound to an
+/// action, in bound order, for a button prompt to show.
+#[test]
+fn an_actions_buttons_are_read_back_in_bound_order() {
+    let mut map: ActionMap<Act> = ActionMap::new();
+    map.bind_button(Act::Jump, Button::Key(Key::Space));
+    map.bind_button(Act::Pause, Button::Key(Key::Escape));
+    map.bind_button(Act::Jump, Button::Pad(PadSlot::Any, PadButton::South));
+    map.bind_button(Act::Jump, Button::Key(Key::KeyW));
+    assert_eq!(
+        map.buttons_of(Act::Jump),
+        [
+            Button::Key(Key::Space),
+            Button::Pad(PadSlot::Any, PadButton::South),
+            Button::Key(Key::KeyW),
+        ]
+    );
+    assert_eq!(map.buttons_of(Act::Mute), []);
+}
