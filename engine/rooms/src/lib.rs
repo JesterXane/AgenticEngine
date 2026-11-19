@@ -28,7 +28,9 @@ pub use lint::{Finding, lint_room, lint_rooms};
 mod chapter;
 pub use chapter::{Chapter, camera, chapter_solids};
 mod load;
+mod plan;
 pub use load::{Placed, Spawner, Spawners, add_cards, solids};
+pub use plan::{lay_out, picture, sheet, write_room};
 
 type Read<T> = Result<T, String>;
 
