@@ -36,21 +36,28 @@
 use engine_core::json::Json;
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
-use engine_ecs::message::MessageReader;
+use engine_ecs::message::{MessageReader, MessageWriter};
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
 
 use crate::affordances::{AffordanceId, Affordances};
-use crate::data::{DataError, Report, join, member, number};
+use crate::data::{
+    DataError, FeelingsSchema, MAX_DRIVES, MAX_MOODS, MAX_TRAITS, Report, join, member, number,
+    read_named,
+};
 use crate::day::Day;
+use crate::episodes::Lived;
 use crate::events::{EventKindId, EventKinds};
 use crate::feelings::GameTime;
+use crate::feelings::{Drives, SettledAt, settle_to};
 use crate::feelings::{Moods, Traits};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::GossipTally;
 use crate::habits::DayPart;
+use crate::pace::Pace;
 use crate::places::PlaceFeelings;
-use crate::relationships::Relationships;
+use crate::places::Whereabouts;
+use crate::relationships::{Regard, Relationships};
 use crate::senses::Census;
 
 /// A kind of gathering as the events document says it, its places still names.
@@ -64,6 +71,58 @@ pub struct KindData {
     pub places: Vec<String>,
     /// What it is remembered as, an event kind, by name.
     pub remember: Option<String>,
+    /// How it pulls those who know of it while it runs.
+    pub pull: GatheringPull,
+    /// What being there does, each second.
+    pub there: There,
+}
+
+/// How a kind of gathering pulls a mind that knows of it while it runs ("A pull while it
+/// runs"): `base`, plus each mood and trait times its weight, `host` times its affection for
+/// the host, `invited` if it was invited, and `memories` times how strong its memories of the
+/// kind are; never below 0. The kind's `pull` section; nothing pulls if it is left out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GatheringPull {
+    pub base: f32,
+    pub moods: [f32; MAX_MOODS],
+    pub traits: [f32; MAX_TRAITS],
+    pub host: f32,
+    pub invited: f32,
+    pub memories: f32,
+}
+
+impl GatheringPull {
+    /// The pull on a mind with these moods and traits, this affection for the host, invited or
+    /// not, with memories of the kind this strong in all.
+    pub fn of(
+        &self,
+        moods: Option<&Moods>,
+        traits: Option<&Traits>,
+        host_affection: f32,
+        invited: bool,
+        memories: f32,
+    ) -> f32 {
+        let dot = |weights: &[f32], values: &[f32]| -> f32 {
+            weights.iter().zip(values).map(|(w, v)| w * v).sum()
+        };
+        let pull = self.base
+            + moods.map_or(0.0, |moods| dot(&self.moods, moods.values()))
+            + traits.map_or(0.0, |traits| dot(&self.traits, traits.values()))
+            + self.host * host_affection
+            + if invited { self.invited } else { 0.0 }
+            + self.memories * memories;
+        pull.max(0.0)
+    }
+}
+
+/// What being at a gathering while it runs does, each game second ("Cheer, company, regard, a
+/// memory"): the change to each drive and mood, and to its affection for each of the others
+/// there. The kind's `there` section; nothing if it is left out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct There {
+    pub drives: [f32; MAX_DRIVES],
+    pub moods: [f32; MAX_MOODS],
+    pub affection: f32,
 }
 
 /// When a calendar gathering comes round.
@@ -110,7 +169,11 @@ const PARTS: [(&str, DayPart); 4] = [
 
 /// Reads the events document's `gatherings` section, reporting every problem in it. The event
 /// kinds a kind is remembered as are checked by the caller, once all are read.
-pub(crate) fn read_gatherings(report: &mut Report, value: &Json) -> Option<GatheringSettings> {
+pub(crate) fn read_gatherings(
+    report: &mut Report,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<GatheringSettings> {
     let path = "gatherings";
     let written = report.object(path, value)?;
     report.keys(
@@ -162,7 +225,13 @@ pub(crate) fn read_gatherings(report: &mut Report, value: &Json) -> Option<Gathe
     let mut kinds_read = true;
     if let Some(items) = report.array(path, written, "kinds") {
         for (index, item) in items.iter().enumerate() {
-            match read_kind(report, &format!("{path}.kinds[{index}]"), item, &mut taken) {
+            match read_kind(
+                report,
+                &format!("{path}.kinds[{index}]"),
+                item,
+                &mut taken,
+                feelings,
+            ) {
                 Some(kind) => kinds.push(kind),
                 None => kinds_read = false,
             }
@@ -201,9 +270,16 @@ fn read_kind(
     path: &str,
     item: &Json,
     taken: &mut Vec<(String, String)>,
+    feelings: &FeelingsSchema,
 ) -> Option<KindData> {
     let entry = report.object(path, item)?;
-    report.keys(path, entry, &["name", "part", "where", "remember"]);
+    report.keys(
+        path,
+        entry,
+        &["name", "part", "where", "remember", "pull", "there"],
+    );
+    let pull = read_pull(report, path, entry, feelings);
+    let there = read_there(report, path, entry, feelings);
     let name = report
         .required(path, entry, "name")
         .and_then(|value| report.name(join(path, "name"), value, taken));
@@ -260,6 +336,112 @@ fn read_kind(
         part: part?,
         places: places?,
         remember: remember?,
+        pull: pull?,
+        there: there?,
+    })
+}
+
+/// A plain number at `key` of a section, 0 if it is left out.
+fn plain(report: &mut Report, path: &str, section: &[(String, Json)], key: &str) -> Option<f32> {
+    match member(section, key) {
+        None => Some(0.0),
+        Some(value) => {
+            let given = number(value).map(|given| given as f32);
+            if given.is_none() {
+                report.error(
+                    join(path, key),
+                    format!("has to be a number, and is {}", value.to_text()),
+                );
+            }
+            given
+        }
+    }
+}
+
+fn read_pull(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+    feelings: &FeelingsSchema,
+) -> Option<GatheringPull> {
+    let Some(value) = member(entry, "pull") else {
+        return Some(GatheringPull::default());
+    };
+    let at = join(path, "pull");
+    let section = report.object(&at, value)?;
+    report.keys(
+        &at,
+        section,
+        &["base", "moods", "traits", "host", "invited", "memories"],
+    );
+    let base = plain(report, &at, section, "base");
+    let host = plain(report, &at, section, "host");
+    let invited = plain(report, &at, section, "invited");
+    let memories = plain(report, &at, section, "memories");
+    let moods = read_named(
+        report,
+        &at,
+        section,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        None,
+    );
+    let traits = read_named(
+        report,
+        &at,
+        section,
+        "traits",
+        "trait",
+        &feelings.trait_names(),
+        None,
+    );
+    Some(GatheringPull {
+        base: base?,
+        moods: moods?,
+        traits: traits?,
+        host: host?,
+        invited: invited?,
+        memories: memories?,
+    })
+}
+
+fn read_there(
+    report: &mut Report,
+    path: &str,
+    entry: &[(String, Json)],
+    feelings: &FeelingsSchema,
+) -> Option<There> {
+    let Some(value) = member(entry, "there") else {
+        return Some(There::default());
+    };
+    let at = join(path, "there");
+    let section = report.object(&at, value)?;
+    report.keys(&at, section, &["drives", "moods", "affection"]);
+    let unit = Some((-1.0, 1.0));
+    let drives = read_named(
+        report,
+        &at,
+        section,
+        "drives",
+        "drive",
+        &feelings.drive_names(),
+        unit,
+    );
+    let moods = read_named(
+        report,
+        &at,
+        section,
+        "moods",
+        "mood",
+        &feelings.mood_names(),
+        unit,
+    );
+    let affection = plain(report, &at, section, "affection");
+    Some(There {
+        drives: drives?,
+        moods: moods?,
+        affection: affection?,
     })
 }
 
@@ -377,6 +559,10 @@ pub struct GatheringKind {
     pub regions: Vec<RegionId>,
     /// What it is remembered as.
     pub remember: Option<EventKindId>,
+    /// How it pulls those who know of it while it runs.
+    pub pull: GatheringPull,
+    /// What being there does, each second.
+    pub there: There,
 }
 
 /// A calendar entry, its kind and place found.
@@ -427,6 +613,8 @@ pub struct Gatherings {
     planned: Vec<Gathering>,
     last_ended: Option<f64>,
     next_id: u32,
+    /// The game time [`attend_gatherings`] last ran, for how long those there have been there.
+    attended_at: Option<f64>,
 }
 
 impl Gatherings {
@@ -480,6 +668,8 @@ impl Gatherings {
                 part: kind.part,
                 regions,
                 remember: kind.remember.as_deref().and_then(|name| events.kind(name)),
+                pull: kind.pull,
+                there: kind.there,
             });
         }
         let mut calendar = Vec::new();
@@ -536,6 +726,7 @@ impl Gatherings {
             planned: Vec::new(),
             last_ended: None,
             next_id: 0,
+            attended_at: None,
         })
     }
 
@@ -714,6 +905,8 @@ pub struct Knowing {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KnownGatherings {
     list: Vec<Knowing>,
+    /// The gatherings it has been at, while they are planned or running: each remembered once.
+    been: Vec<u32>,
 }
 
 impl Component for KnownGatherings {}
@@ -777,10 +970,16 @@ impl KnownGatherings {
         self.list.is_empty()
     }
 
+    /// Whether it has been at a gathering while it ran.
+    pub fn been(&self, id: u32) -> bool {
+        self.been.contains(&id)
+    }
+
     /// Forgets the gatherings that are no longer planned.
     fn forget_gone(&mut self, gatherings: &Gatherings) {
         self.list
             .retain(|knowing| gatherings.get(knowing.id).is_some());
+        self.been.retain(|id| gatherings.get(*id).is_some());
     }
 }
 
@@ -817,6 +1016,18 @@ pub fn keep_gatherings(
     }
     let posted = gatherings.keep(time.seconds);
     census.set_planning_open(gatherings.planning_open(time.seconds));
+    // Those running, for `decide` to pull minds toward.
+    let running = gatherings
+        .running(time.seconds)
+        .map(|gathering| Running {
+            id: gathering.id,
+            region: gathering.region,
+            host: gathering.host,
+            pull: gatherings.kinds[gathering.kind].pull,
+            remember: gatherings.kinds[gathering.kind].remember,
+        })
+        .collect();
+    census.set_running_gatherings(running);
     let gatherings = &*gatherings;
     // Everyone knows the calendar's ("Calendar known"); a gathering over is forgotten.
     minds.for_each(|known| {
@@ -825,6 +1036,142 @@ pub fn keep_gatherings(
             known.learn(id, starts, false);
         }
     });
+}
+
+/// A gathering running, as `decide` reads it from the census: what it pulls minds that know of
+/// it with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Running {
+    pub id: u32,
+    pub region: RegionId,
+    pub host: Option<Entity>,
+    pub pull: GatheringPull,
+    pub remember: Option<EventKindId>,
+}
+
+/// A mind as [`attend_gatherings`] changes it.
+type Attendee<'a> = (
+    Entity,
+    &'a Whereabouts,
+    (
+        Option<&'a mut SettledAt>,
+        Option<&'a Pace>,
+        Option<&'a mut Drives>,
+        Option<&'a mut Moods>,
+    ),
+    Option<&'a mut Relationships>,
+    Option<&'a mut KnownGatherings>,
+);
+
+/// What being at a gathering while it runs does ("Cheer, company, regard, a memory"): every
+/// mind awake in its region takes the kind's `there` changes to its drives and moods for each
+/// game second since the step last ran, its affection for each of the others there grows by the
+/// kind's `affection` a second, and the first time it is there it remembers it as the kind's
+/// `remember`. Anyone there counts, whether it knew of it or not (mine).
+///
+/// A game adds it to a step phase, in the decisions set, after [`keep_gatherings`] and before
+/// `remember_acts`, which lays the memory down, **without tick rates**. It needs the
+/// [`GameTime`], [`Census`], [`FeelingsSchema`] and [`Gatherings`] resources.
+pub fn attend_gatherings(
+    (time, census): (Res<GameTime>, Res<Census>),
+    schema: Res<FeelingsSchema>,
+    mut gatherings: ResMut<Gatherings>,
+    mut lived: MessageWriter<Lived>,
+    mut minds: Query<Attendee<'_>>,
+) {
+    let now = time.seconds;
+    if gatherings.settings.is_none() || !now.is_finite() {
+        return;
+    }
+    let since = gatherings.attended_at.replace(now);
+    let seconds = since.map_or(0.0, |since| (now - since).max(0.0)) as f32;
+    let running: Vec<(u32, RegionId, There, Option<EventKindId>)> = gatherings
+        .running(now)
+        .map(|gathering| {
+            let kind = &gatherings.kinds[gathering.kind];
+            (gathering.id, gathering.region, kind.there, kind.remember)
+        })
+        .collect();
+    if running.is_empty() {
+        return;
+    }
+    // Who is at each, awake.
+    let mut there: Vec<(usize, Entity)> = Vec::new();
+    minds.for_each(|(entity, whereabouts, ..)| {
+        if census.sleeping(entity) {
+            return;
+        }
+        for (at, (_, region, ..)) in running.iter().enumerate() {
+            if whereabouts.0 == *region {
+                there.push((at, entity));
+            }
+        }
+    });
+    for &(at, entity) in &there {
+        let (id, region, effects, remember) = running[at];
+        let Some((_, _, (settled, pace, drives, moods), relationships, known)) =
+            minds.get_mut(entity)
+        else {
+            continue;
+        };
+        let (mut drives, mut moods) = (drives, moods);
+        if seconds > 0.0 {
+            if let Some(settled) = settled {
+                settle_to(
+                    now,
+                    &schema,
+                    pace.copied().unwrap_or_default(),
+                    settled,
+                    drives.as_deref_mut(),
+                    moods.as_deref_mut(),
+                );
+            }
+            if let Some(drives) = drives.as_deref_mut() {
+                for (index, rate) in effects.drives.iter().enumerate() {
+                    if *rate != 0.0 {
+                        drives.add(index, rate * seconds);
+                    }
+                }
+            }
+            if let Some(moods) = moods.as_deref_mut() {
+                for (index, rate) in effects.moods.iter().enumerate() {
+                    if *rate != 0.0 {
+                        moods.add(index, rate * seconds);
+                    }
+                }
+            }
+            if let Some(relationships) = relationships
+                && effects.affection != 0.0
+            {
+                for &(other_at, other) in &there {
+                    if other_at == at && other != entity {
+                        relationships.adjust(
+                            other,
+                            Regard {
+                                trust: 0.0,
+                                affection: effects.affection * seconds,
+                                fear: 0.0,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(known) = known
+            && !known.been(id)
+        {
+            known.been.push(id);
+            if let Some(what) = remember {
+                lived.send(Lived {
+                    by: entity,
+                    what,
+                    place: region,
+                    who: None,
+                    share: 1.0,
+                });
+            }
+        }
+    }
 }
 
 /// A villager has finished planning a gathering: [`act`](crate::decisions::act) sends this, and

@@ -218,6 +218,8 @@ pub struct Census {
     /// Whether a villager may plan a gathering now (routines build 8a, "One a game-week"), as
     /// [`keep_gatherings`](crate::gatherings::keep_gatherings) last found.
     planning_open: bool,
+    /// The gatherings running, as `keep_gatherings` last found (routines build 8a).
+    running_gatherings: Vec<crate::gatherings::Running>,
 }
 
 /// What the minds awake in one region are doing (decided Nov 14, `DECISIONS.md`, "organic
@@ -575,6 +577,16 @@ impl Census {
     /// Sets whether a villager may plan a gathering now.
     pub(crate) fn set_planning_open(&mut self, open: bool) {
         self.planning_open = open;
+    }
+
+    /// The gatherings running (routines build 8a): what `decide` pulls minds toward.
+    pub fn running_gatherings(&self) -> &[crate::gatherings::Running] {
+        &self.running_gatherings
+    }
+
+    /// Sets the gatherings running.
+    pub(crate) fn set_running_gatherings(&mut self, running: Vec<crate::gatherings::Running>) {
+        self.running_gatherings = running;
     }
 
     /// Sets how beliefs change with time.

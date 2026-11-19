@@ -72,7 +72,7 @@ fn world_with_day() -> &'static str {
 
 fn events_with(gatherings: &str) -> &'static str {
     Box::leak(
-        format!(r#"{{ "events": [ {{ "name": "gathered", "moods": {{ "cheerful": 0.2 }} }} ], {gatherings} }}"#)
+        format!(r#"{{ "events": [ {{ "name": "gathered", "moods": {{ "cheerful": 0.2 }}, "salience": 0.5 }} ], {gatherings} }}"#)
             .into_boxed_str(),
     )
 }
@@ -772,4 +772,201 @@ fn decide_offers_planning_while_it_is_open() {
         .filter(|gathering| gathering.host.is_some())
         .count();
     assert_eq!(hosted, 1);
+}
+
+// Step 4: going, and being there (Nov 19, "A pull while it runs"; Nov 18, "Cheer, company,
+// regard, a memory").
+
+use engine_minds::episodes::Episodes;
+use engine_minds::feelings::Drives;
+use engine_minds::gatherings::attend_gatherings;
+use engine_minds::places::Whereabouts;
+
+const ATTENDING_GATHERINGS: &str = r#""gatherings": {
+    "between_days": 7, "ahead_days": 3, "invite": 6,
+    "kinds": [
+        { "name": "celebration", "part": "evening", "where": ["green", "trade"],
+          "remember": "gathered",
+          "pull": { "base": 0.2, "moods": { "cheerful": 0.5 }, "traits": { "sociable": 0.4 },
+                    "host": 0.6, "invited": 0.3, "memories": 0.5 },
+          "there": { "drives": { "company": 0.01 }, "moods": { "cheerful": 0.004 },
+                     "affection": 0.001 } }
+    ]
+}"#;
+
+fn attending_documents(pull_base: &str) -> Documents<'static> {
+    let mut documents = documents(
+        world_with_day(),
+        events_with(Box::leak(
+            ATTENDING_GATHERINGS
+                .replace(r#""base": 0.2"#, &format!(r#""base": {pull_base}"#))
+                .into_boxed_str(),
+        )),
+    );
+    documents.feelings = PLANNING_FEELINGS;
+    documents
+}
+
+#[test]
+fn a_kind_says_how_it_pulls_and_what_being_there_does() {
+    let loaded =
+        Loaded::parse(&attending_documents("0.2")).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let kind = &loaded.gatherings.kinds()[0];
+    assert_eq!(kind.pull.base, 0.2);
+    assert_eq!(kind.pull.moods[0], 0.5);
+    assert_eq!(kind.pull.traits[0], 0.4);
+    assert_eq!(kind.pull.host, 0.6);
+    assert_eq!(kind.pull.invited, 0.3);
+    assert_eq!(kind.pull.memories, 0.5);
+    assert_eq!(kind.there.drives[0], 0.01);
+    assert_eq!(kind.there.moods[0], 0.004);
+    assert_eq!(kind.there.affection, 0.001);
+    // Left out, a kind pulls nobody and does nothing to those there.
+    let plain = Loaded::parse(&planning_documents(-1.0)).unwrap();
+    assert_eq!(plain.gatherings.kinds()[0].pull.base, 0.0);
+    assert_eq!(plain.gatherings.kinds()[0].there.affection, 0.0);
+    let mut wrong = attending_documents("0.2");
+    wrong.events = Box::leak(
+        wrong
+            .events
+            .replace(r#""host": 0.6"#, r#""hots": 0.6"#)
+            .into_boxed_str(),
+    );
+    let errors = Loaded::parse(&wrong).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.path == "gatherings.kinds[0].pull.hots"),
+        "{errors:#?}"
+    );
+}
+
+/// The hamlet with a celebration on the green running from 100 to 3,000 seconds, hosted by
+/// alice; the schedule keeps it and lands what being there does.
+fn celebrating(pull_base: &str) -> (World, Schedule, [Entity; 4], u32) {
+    let Built { mut world, minds } = Loaded::parse(&attending_documents(pull_base))
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let named = |name: &str| minds.iter().find(|mind| mind.name == name).unwrap().entity;
+    let people = [
+        named("alice"),
+        named("agnes"),
+        named("barnaby"),
+        named("anne"),
+    ];
+    let id = world.resource_mut::<Gatherings>().unwrap().schedule(
+        0,
+        RegionId(1),
+        people[0],
+        true,
+        (100.0, 3000.0),
+        Vec::new(),
+    );
+    let mut schedule = Schedule::new();
+    schedule.add(engine_minds::senses::take_census);
+    schedule.add(keep_gatherings.after("take_census"));
+    schedule.add(attend_gatherings.after("keep_gatherings"));
+    schedule.add(engine_minds::episodes::remember_acts.after("attend_gatherings"));
+    schedule.build(&mut world).unwrap();
+    (world, schedule, people, id)
+}
+
+/// Being there while it runs meets company, raises cheer and warms each one's affection for the
+/// others there; those elsewhere, and those there before it starts, take nothing. Each there
+/// remembers it, once.
+#[test]
+fn being_at_a_gathering_cheers_warms_and_is_remembered() {
+    let (mut world, mut schedule, [alice, agnes, barnaby, anne], _) = celebrating("0.2");
+    // Barnaby lives on the green; alice and agnes come; anne stays at the market.
+    for who in [alice, agnes] {
+        world.get_mut::<Whereabouts>(who).unwrap().0 = RegionId(1);
+    }
+    for who in [alice, agnes, barnaby, anne] {
+        world.get_mut::<Drives>(who).unwrap().set(0, 0.2);
+    }
+    let gathered = world
+        .resource::<engine_minds::events::EventKinds>()
+        .unwrap()
+        .kind("gathered")
+        .unwrap();
+    let remembers = |world: &World, who: Entity| {
+        world
+            .get::<Episodes>(who)
+            .unwrap()
+            .as_of(world.resource::<GameTime>().unwrap().seconds)
+            .iter()
+            .filter(|held| held.what == Some(gathered))
+            .count()
+    };
+    run_to(&mut world, &mut schedule, 50.0);
+    run_to(&mut world, &mut schedule, 99.0);
+    // Not yet begun: nothing taken.
+    assert!(world.get::<Drives>(barnaby).unwrap().get(0) < 0.2 + 1.0e-6);
+    for step in 0..=20u32 {
+        run_to(&mut world, &mut schedule, 100.0 + 10.0 * f64::from(step));
+    }
+    for who in [alice, agnes, barnaby] {
+        let company = world.get::<Drives>(who).unwrap().get(0);
+        // 0.01 a second for 200 seconds fills it, fading a little.
+        assert!(company > 0.9, "{company}");
+        assert_eq!(remembers(&world, who), 1);
+    }
+    assert!(world.get::<Drives>(anne).unwrap().get(0) <= 0.2 + 1.0e-6);
+    assert_eq!(remembers(&world, anne), 0);
+    let affection = |who: Entity, of: Entity| {
+        world
+            .get::<Relationships>(who)
+            .unwrap()
+            .toward(of)
+            .map_or(0.0, |regard| regard.affection)
+    };
+    // From nothing, 200 seconds there at 0.001 a second add about 0.2.
+    assert!(
+        affection(alice, agnes) > 0.15,
+        "{}",
+        affection(alice, agnes)
+    );
+    assert!(affection(barnaby, alice) > 0.15);
+    assert!(affection(anne, alice) < 0.01);
+}
+
+/// A villager that knows of a gathering running elsewhere sets off for it, pulled harder by its
+/// cheer, its sociability, its affection for the host, an invitation and memories of gatherings
+/// past; one that doesn't know of it doesn't.
+#[test]
+fn a_running_gathering_pulls_those_who_know_of_it() {
+    let (mut world, _, [alice, agnes, barnaby, anne], id) = celebrating("50");
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    for who in [agnes, anne] {
+        world.get_mut::<Whereabouts>(who).unwrap().0 = RegionId(2);
+    }
+    world
+        .get_mut::<KnownGatherings>(agnes)
+        .unwrap()
+        .learn(id, 100.0, false);
+    for step in 400..=1200u32 {
+        run_to(&mut world, &mut schedule, f64::from(step) / 4.0);
+    }
+    assert_eq!(world.get::<Whereabouts>(agnes).unwrap().0, RegionId(1));
+    assert_eq!(world.get::<Whereabouts>(anne).unwrap().0, RegionId(2));
+    let _ = (alice, barnaby);
+}
+
+/// The pull: the kind's base, plus its weights on the mind's moods and traits, its affection
+/// for the host, being invited, and how strong its memories of the kind are; never below 0.
+#[test]
+fn the_pull_of_a_gathering_adds_its_parts() {
+    let loaded = Loaded::parse(&attending_documents("0.2")).unwrap();
+    let pull = loaded.gatherings.kinds()[0].pull;
+    let mut moods = Moods::default();
+    moods.set(0, 0.5);
+    let traits = engine_minds::feelings::Traits::default();
+    let at = pull.of(Some(&moods), Some(&traits), 0.5, true, 0.4);
+    assert!((at - (0.2 + 0.25 + 0.3 + 0.3 + 0.2)).abs() < 1.0e-6, "{at}");
+    let mut cold = pull;
+    cold.base = -5.0;
+    assert_eq!(cold.of(None, None, 0.0, false, 0.0), 0.0);
 }

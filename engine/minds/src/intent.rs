@@ -31,7 +31,7 @@ use crate::entropy::{Entropy, NpcStream};
 use crate::episodes::{Episodes, Lived};
 use crate::events::{EventKindId, Happened};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
-use crate::gatherings::Planned;
+use crate::gatherings::{KnownGatherings, Planned};
 use crate::geography::{Geography, RegionId};
 use crate::habits::Habits;
 use crate::homes::Home;
@@ -277,6 +277,8 @@ type Decider<'a> = (
         Option<&'a Sleep>,
         Option<&'a TurnedAway>,
         Option<&'a Habits>,
+        // The gatherings it knows of (routines build 8a).
+        Option<&'a KnownGatherings>,
     ),
 );
 
@@ -382,7 +384,7 @@ pub fn decide(
 
     npcs.for_each(
         |((intent, stream, whereabouts, percepts, trace, standing), feelings, others, bed)| {
-            let (me, home, sleep, turned_away, habits) = bed;
+            let (me, home, sleep, turned_away, habits, known_gatherings) = bed;
             // The pull of its habit of an act with a thing (at a place, for an act done by
             // itself) in this part of the day.
             let habit_pull = |act: AffordanceId, with: Entity, place: Option<RegionId>| -> f32 {
@@ -676,6 +678,80 @@ pub fn decide(
                     }
                 }
                 candidates.extend(ways);
+            }
+            // A gathering it knows of, running (routines build 8a, "A pull while it runs"):
+            // there, all that keeps it there gains the pull; elsewhere, the way there.
+            if let Some(known_gatherings) = known_gatherings {
+                for running in census.running_gatherings() {
+                    let Some(knowing) = known_gatherings.get(running.id) else {
+                        continue;
+                    };
+                    let affection = match (running.host, relationships) {
+                        (Some(host), Some(relationships)) => relationships
+                            .toward(host)
+                            .map_or(0.0, |regard| regard.affection),
+                        _ => 0.0,
+                    };
+                    let memories: f32 = match (running.remember, episodes) {
+                        (Some(kind), Some(episodes)) => episodes
+                            .as_of(now)
+                            .iter()
+                            .filter(|held| held.what == Some(kind))
+                            .map(|held| held.intensity)
+                            .sum(),
+                        _ => 0.0,
+                    };
+                    let pull = running
+                        .pull
+                        .of(moods, traits, affection, knowing.invited, memories);
+                    if pull <= 0.0 {
+                        continue;
+                    }
+                    if running.region == here {
+                        for candidate in &mut candidates {
+                            if matches!(candidate.choice, Choice::Idle | Choice::Do { .. }) {
+                                candidate.score += pull;
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some(trip) = candidates.iter_mut().find(
+                        |candidate| matches!(candidate.choice, Choice::Go { to, .. } if to == running.region),
+                    ) {
+                        trip.score += pull;
+                        continue;
+                    }
+                    if intent.held {
+                        continue;
+                    }
+                    let Some(way) = crate::routes::route(
+                        &geography,
+                        places,
+                        surroundings.time,
+                        settings.fear_detour,
+                        here,
+                        running.region,
+                    ) else {
+                        continue;
+                    };
+                    let walked = match standing {
+                        Some(standing) if census.ground_of(standing.map()).is_some() => {
+                            census.walk_to(standing, running.region)
+                        }
+                        _ => Some(0.0),
+                    };
+                    if let Some(walked) = walked {
+                        candidates.push(Candidate {
+                            choice: Choice::Go {
+                                to: running.region,
+                                next: way.next,
+                            },
+                            score: pull
+                                - settings.travel * way.cost
+                                - settings.travel_per_tile * walked,
+                        });
+                    }
+                }
             }
             // Each act with a thing at hand gains its habit's pull in this part of the day
             // (routines build 7); one done by itself, as sleeping out is, its habit at this place.

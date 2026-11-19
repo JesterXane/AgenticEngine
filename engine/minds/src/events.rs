@@ -191,7 +191,7 @@ impl EventKinds {
             }
             // Gatherings (routines build 8a), each kind remembered as one of the event kinds.
             if let Some(value) = member(&members, "gatherings") {
-                gatherings = read_gatherings(&mut report, value);
+                gatherings = read_gatherings(&mut report, value, feelings);
                 for (index, kind) in gatherings
                     .iter()
                     .flat_map(|held| held.kinds.iter().enumerate())
