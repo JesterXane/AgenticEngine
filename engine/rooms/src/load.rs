@@ -138,7 +138,7 @@ pub fn add_cards(
             Pass::World,
             None,
             layer,
-            Visual::Sprite(sprite.clone()),
+            Visual::Sprite(sprite),
             transform,
         );
         out.push(Placed {
