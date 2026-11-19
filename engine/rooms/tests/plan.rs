@@ -127,6 +127,9 @@ fn a_room_is_drawn_small_and_set_on_a_sheet() {
     let sky = at(20, 20);
     assert_ne!(ground, sky, "the floor is drawn");
     assert_eq!(at(100, 90), sky, "the gap is open");
+    // The beetle at (1400, 600) is a red mark five pixels across, readable at a glance.
+    assert_eq!(at(142, 60), [200, 40, 40], "the entity's mark");
+    assert_eq!(at(138, 58), [200, 40, 40], "the entity's mark");
     let two = sheet(&[small.clone(), small], 4);
     assert_eq!(two.size(), (404, 100));
 }

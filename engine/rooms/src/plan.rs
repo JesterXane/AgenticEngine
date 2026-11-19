@@ -503,7 +503,8 @@ fn step_of_line(steps: &[&Table], text: &str, line: usize) -> Option<String> {
 }
 
 /// A room drawn small, `scale` world units a pixel: sky, solids, the ground lines, each card as a
-/// tick at its foot coloured by depth, entities as red marks and exits as green bars.
+/// tick at its foot in blue (paler the nearer), entities as red marks five pixels across and exits as
+/// green bars.
 pub fn picture(room: &Room, scale: f64) -> Image {
     let w = (room.size.0 * scale).round().max(1.0) as u32;
     let h = (room.size.1 * scale).round().max(1.0) as u32;
@@ -550,13 +551,13 @@ pub fn picture(room: &Room, scale: f64) -> Image {
         let shade = (255.0 - (c.depth.clamp(-1000.0, 3000.0) + 1000.0) / 4000.0 * 180.0) as u8;
         let (x, y) = (px(c.hinge.unwrap_or(c.at).0), px(c.hinge.unwrap_or(c.at).1));
         for k in 0..4 {
-            put(x, y - k, [40, shade, 70]);
+            put(x, y - k, [50, 60, shade]);
         }
     }
     for e in &room.entities {
         let (x, y) = (px(e.at.0), px(e.at.1));
-        for dy in -1..=1 {
-            for dx in -1..=1 {
+        for dy in -2..=2 {
+            for dx in -2..=2 {
                 put(x + dx, y + dy, [200, 40, 40]);
             }
         }
