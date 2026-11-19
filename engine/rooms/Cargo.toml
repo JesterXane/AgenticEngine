@@ -1,0 +1,16 @@
+[package]
+name = "engine-rooms"
+version = "0.1.0"
+description = "Side-on rooms and chapters as data: the room format, its lint and its loader (track E)."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# A new crate of the engine's own (`DECISIONS.md`, 2026-11-18, "Track E, side-on rooms as data"):
+# rooms are TOML read with engine-agent's reader; names follow engine-assets' rules.
+[dependencies]
+engine-agent = { path = "../agent" }
+engine-assets = { path = "../assets" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

@@ -3159,6 +3159,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-rooms"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-assets",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-testkit"
 version = "0.1.0"
 dependencies = [
