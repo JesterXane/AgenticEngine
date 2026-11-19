@@ -40,7 +40,27 @@ Tests:
 - engine-render `tests/packed.rs` (9, one new): names round-trip through the layout text, and a nameless layout writes no `name` lines.
 - All run natively on 2026-11-18, all passing, along with the 71 pack tests.
 
+## Step 3: names at runtime
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track P step 3, names at runtime"): collect, then number. Each named builder rejects a duplicate as it is added. `finish` sorts the names, numbers them, and hands each item to the existing id API, which stays for code still using numbers.
+- **engine-assets:**
+    - `RegistryBuilder::finish_at(base)` numbers from a base, and `Registry::base()` reports it.
+    - `DataFiles` holds data files by name: `builder().add(name, origin, text)`, then `finish()`, `get(name)`, `text(handle)` and `registry()`.
+- **engine-render** (`named`):
+    - `NamedAtlas::new(base)`, with `add` and `add_lit`, then `finish(&mut AtlasBuilder)`. That returns the registry, or refuses a named id already numbered in the atlas (naming it), adding nothing.
+    - `NamedShapes::new(base)`, with `add`, then `finish(taken)`. That returns the registry and each `(MeshId, Shape)` for `Renderer::add_shape`, refusing a taken id.
+    - New for the clash checks: `AtlasBuilder::has(id)` and `Renderer::has_shape(id)`.
+- **engine-audio** (`named`): `NamedSounds`, with `add` and `add_stereo`, then `finish(&mut Graph)`. That adds each sound to the graph in sorted name order and gives a `SoundBank`: `get(name)` or `pcm(handle)` returns the graph's `PcmId`.
+
+**My own judgments, as built:**
+- **Sounds have no base:** the graph numbers its own buffers, so the sound registry is numbered from 0 and maps to them.
+- **Shapes come back for the renderer to add,** so `finish` doesn't hold the renderer twice.
+
+Tests, run natively and on WebAssembly in Node on 2026-11-18, all passing:
+- engine-assets `tests/runtime.rs` (2): a base, and data files by name;
+- engine-render `tests/named.rs` (3): an atlas by name, a clash refused with nothing added, and shapes by name;
+- engine-audio `tests/named.rs` (1): sounds by name, in sorted order.
+
 ## Still to build
 
-- **P3:** registration by name at runtime (atlases, shapes, sounds, data files).
 - **P4:** lanternfold on names.

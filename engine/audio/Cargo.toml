@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 # Seeded noise (Pcg32), snapshot curves (Ease) and hashing (xxh3).
 engine-core = { path = "../core" }
+# Sounds by name (track P step 3; `DECISIONS.md`, 2026-11-18).
+engine-assets = { path = "../assets" }
 # DSP maths, pinned like engine-core's: rendered-sample hashes are goldens, so a bump is a
 # golden change (DECISIONS.md, 2026-11-09, "Track G, M3 audio part A").
 libm = "=0.2.16"

@@ -241,6 +241,12 @@ impl AtlasBuilder {
         builder
     }
 
+    /// Whether an image with `id` has been added (track P step 3: a named id may not clash with
+    /// a numbered one).
+    pub fn has(&self, id: TextureId) -> bool {
+        self.images.iter().any(|(i, _, _)| *i == id)
+    }
+
     pub fn add(&mut self, id: TextureId, image: Image) {
         self.images.push((id, image, None));
     }

@@ -2907,6 +2907,7 @@ dependencies = [
 name = "engine-audio"
 version = "0.1.0"
 dependencies = [
+ "engine-assets",
  "engine-core",
  "engine-testkit",
  "libm",
@@ -3142,6 +3143,7 @@ name = "engine-render"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "engine-assets",
  "engine-core",
  "engine-platform",
  "engine-testkit",

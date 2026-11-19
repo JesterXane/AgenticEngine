@@ -9227,6 +9227,11 @@ impl Renderer {
         self.luts.remove(&id).is_some()
     }
 
+    /// Whether a shape with `id` has been added (track P step 3: a named id may not clash).
+    pub fn has_shape(&self, id: MeshId) -> bool {
+        self.shapes.contains_key(&id)
+    }
+
     /// Registers a shape for the scene's `Mesh` visuals. Fails if it doesn't validate or
     /// tessellate, or if `id` is taken.
     pub fn add_shape(&mut self, gpu: &Gpu, id: MeshId, shape: Shape) -> Result<(), String> {

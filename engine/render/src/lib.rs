@@ -31,6 +31,7 @@ pub mod light;
 pub mod lint;
 pub mod lut;
 pub mod motion;
+pub mod named;
 pub mod packed;
 pub mod particles;
 pub mod pen;

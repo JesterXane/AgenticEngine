@@ -221,10 +221,24 @@ impl<K: Kind> RegistryBuilder<K> {
         Ok(())
     }
 
-    /// The registry: ids in sorted name order.
+    /// The registry: ids from 0 in sorted name order.
     pub fn finish(self) -> Registry<K> {
+        self.finish_at(0)
+    }
+
+    /// The registry: ids from `base` in sorted name order (track P step 3), clear of ids a game
+    /// still numbers by hand. Panics if they would pass `u32::MAX`.
+    pub fn finish_at(self, base: u32) -> Registry<K> {
+        let names: Vec<Name> = self.names.into_keys().collect();
+        assert!(
+            u32::try_from(names.len()).is_ok_and(|n| base.checked_add(n).is_some()),
+            "{} {} names from {base} pass u32::MAX",
+            names.len(),
+            K::LABEL
+        );
         Registry {
-            names: self.names.into_keys().collect(),
+            names,
+            base,
             kind: PhantomData,
         }
     }
@@ -233,8 +247,9 @@ impl<K: Kind> RegistryBuilder<K> {
 /// One kind's assets by name.
 #[derive(Clone, Debug)]
 pub struct Registry<K> {
-    /// Sorted: a name's place is its id.
+    /// Sorted: a name's place, plus the base, is its id.
     names: Vec<Name>,
+    base: u32,
     kind: PhantomData<fn() -> K>,
 }
 
@@ -275,7 +290,7 @@ impl<K: Kind> Registry<K> {
     pub fn get(&self, name: &str) -> Result<Handle<K>, Missing> {
         if let Ok(i) = self.names.binary_search_by(|n| n.as_str().cmp(name)) {
             return Ok(Handle {
-                id: i as u32,
+                id: self.base + i as u32,
                 kind: PhantomData,
             });
         }
@@ -301,7 +316,12 @@ impl<K: Kind> Registry<K> {
 
     /// The name of `handle`.
     pub fn name(&self, handle: Handle<K>) -> &Name {
-        &self.names[handle.id as usize]
+        &self.names[(handle.id - self.base) as usize]
+    }
+
+    /// The first id.
+    pub fn base(&self) -> u32 {
+        self.base
     }
 
     pub fn len(&self) -> usize {
@@ -317,11 +337,64 @@ impl<K: Kind> Registry<K> {
         self.names.iter().enumerate().map(|(i, n)| {
             (
                 Handle {
-                    id: i as u32,
+                    id: self.base + i as u32,
                     kind: PhantomData,
                 },
                 n,
             )
         })
+    }
+}
+
+/// Data files (TOML: a tuning, a combat file, a room) by name (track P step 3).
+#[derive(Clone, Debug)]
+pub struct DataFiles {
+    registry: Registry<Data>,
+    texts: Vec<String>,
+}
+
+/// Collects data files by name, rejecting a duplicate as it is added.
+#[derive(Clone, Debug, Default)]
+pub struct DataFilesBuilder {
+    names: RegistryBuilder<Data>,
+    texts: BTreeMap<String, String>,
+}
+
+impl DataFilesBuilder {
+    /// Adds the file `name`, read from `origin`, holding `text`.
+    pub fn add(&mut self, name: &str, origin: &str, text: &str) -> Result<(), RegistryError> {
+        self.names.add(name, origin)?;
+        self.texts.insert(name.to_string(), text.to_string());
+        Ok(())
+    }
+
+    pub fn finish(self) -> DataFiles {
+        let registry = self.names.finish();
+        let mut texts = self.texts;
+        let texts = registry
+            .iter()
+            .map(|(_, n)| texts.remove(n.as_str()).expect("added with its name"))
+            .collect();
+        DataFiles { registry, texts }
+    }
+}
+
+impl DataFiles {
+    pub fn builder() -> DataFilesBuilder {
+        DataFilesBuilder::default()
+    }
+
+    /// The text of the file named `name`, or the near names.
+    pub fn get(&self, name: &str) -> Result<&str, Missing> {
+        self.registry.get(name).map(|h| self.text(h))
+    }
+
+    /// The text of `handle`'s file.
+    pub fn text(&self, handle: Handle<Data>) -> &str {
+        &self.texts[handle.id() as usize]
+    }
+
+    pub fn registry(&self) -> &Registry<Data> {
+        &self.registry
     }
 }

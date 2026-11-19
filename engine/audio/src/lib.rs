@@ -20,6 +20,7 @@ pub mod graph;
 pub mod lifecycle;
 pub mod lowpass;
 pub mod music;
+pub mod named;
 pub mod pan;
 pub mod patch;
 pub mod pcm;

@@ -16,6 +16,8 @@ debug-view = []
 
 [dependencies]
 engine-core = { path = "../core" }
+# Atlas images and shapes by name (track P step 3; `DECISIONS.md`, 2026-11-18).
+engine-assets = { path = "../assets" }
 # The Clock that CPU timing reads.
 engine-platform = { path = "../platform" }
 # Sprite images (DECISIONS.md, "Sprites and atlases").
