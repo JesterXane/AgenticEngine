@@ -215,6 +215,9 @@ pub struct Census {
     /// How beliefs change with time, as the game's feelings document has it. Nothing fades and
     /// nothing is put right until [`believe`](crate::beliefs::believe) has run.
     belief_rates: BeliefRates,
+    /// Whether a villager may plan a gathering now (routines build 8a, "One a game-week"), as
+    /// [`keep_gatherings`](crate::gatherings::keep_gatherings) last found.
+    planning_open: bool,
 }
 
 /// What the minds awake in one region are doing (decided Nov 14, `DECISIONS.md`, "organic
@@ -561,6 +564,17 @@ impl Census {
     /// How beliefs change with time: what a mind's beliefs are read with.
     pub fn belief_rates(&self) -> BeliefRates {
         self.belief_rates
+    }
+
+    /// Whether a villager may plan a gathering now (routines build 8a): what `decide` offers
+    /// planning by.
+    pub fn planning_open(&self) -> bool {
+        self.planning_open
+    }
+
+    /// Sets whether a villager may plan a gathering now.
+    pub(crate) fn set_planning_open(&mut self, open: bool) {
+        self.planning_open = open;
     }
 
     /// Sets how beliefs change with time.

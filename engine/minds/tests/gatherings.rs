@@ -498,3 +498,278 @@ fn a_private_gathering_goes_by_invitation_only() {
     run_to(&mut world, &mut schedule, 30.0);
     assert!(!known(&world, anne).iter().any(|(held, _)| *held == id));
 }
+
+// Step 3: a villager plans one (Nov 19, "An act it chooses", "Cheerful, needs met, wants
+// company", "One a game-week", "Some days ahead", "The host chooses", "Those it likes most, up
+// to a number").
+
+use engine_minds::decisions::{Doing, Intent, Outcome, act};
+use engine_minds::feelings::Moods;
+use engine_minds::gatherings::plan_gatherings;
+use engine_minds::places::PlaceFeelings;
+use engine_minds::relationships::{Regard, Relationships};
+use engine_minds::senses::Census;
+
+const PLANNING_FEELINGS: &str = r#"{
+    "drives": [ { "name": "company", "half_life_seconds": 1200 } ],
+    "moods": [ { "name": "cheerful", "half_life_seconds": 120 },
+               { "name": "private", "half_life_seconds": 180 } ],
+    "traits": ["sociable"]
+}"#;
+
+/// The act of planning a celebration. Private when the host's want of privacy outweighs its
+/// liking for company: `base` −0.3, the private mood +1, the sociable trait −1.
+fn planning_affordances(base: f32) -> &'static str {
+    Box::leak(
+        format!(
+            r#"{{ "affordances": [
+        {{ "action": "plan_celebration", "offered_by": "villager", "seconds": 10,
+          "gathering": {{ "kind": "celebration",
+                          "private": {{ "base": -0.3, "moods": {{ "private": 1 }},
+                                       "traits": {{ "sociable": -1 }} }} }},
+          "appeal": {{ "base": {base}, "moods": {{ "cheerful": 1 }} }} }}
+    ] }}"#
+        )
+        .into_boxed_str(),
+    )
+}
+
+fn planning_documents(base: f32) -> Documents<'static> {
+    let mut documents = documents(world_with_day(), events_with(GATHERINGS));
+    documents.feelings = PLANNING_FEELINGS;
+    documents.affordances = planning_affordances(base);
+    documents
+}
+
+#[test]
+fn an_act_of_planning_names_its_kind_and_when_it_is_private() {
+    let loaded =
+        Loaded::parse(&planning_documents(-1.0)).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let plan = &loaded.affordances.all()[0];
+    let planning = plan.gathering.as_ref().expect("a gathering section");
+    assert_eq!(planning.kind, Some(0));
+    assert_eq!(planning.private.base, -0.3);
+    assert_eq!(planning.private.moods[1], 1.0);
+    assert_eq!(planning.private.traits[0], -1.0);
+    // Offered by `decide` alone.
+    assert!(!plan.possible(&Default::default()));
+    let refused = |documents: Documents<'static>, wanted: &str| {
+        let errors: Vec<String> = Loaded::parse(&documents)
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|error| format!("{} {}: {}", error.document, error.path, error.message))
+            .collect();
+        assert!(
+            errors.iter().any(|error| error.contains(wanted)),
+            "{wanted} in {errors:#?}"
+        );
+    };
+    let mut parade = planning_documents(-1.0);
+    parade.affordances = Box::leak(
+        parade
+            .affordances
+            .replace(r#""kind": "celebration""#, r#""kind": "parade""#)
+            .into_boxed_str(),
+    );
+    refused(
+        parade,
+        "affordances affordances[0].gathering.kind: no kind of gathering is named `parade`",
+    );
+    let mut nowhere = planning_documents(-1.0);
+    nowhere.events = r#"{ "events": [] }"#;
+    refused(
+        nowhere,
+        "affordances affordances[0].gathering: needs the events document's gatherings section",
+    );
+}
+
+/// The hamlet for planning, its four villagers by name, and a schedule that ends acts and then
+/// sets and keeps gatherings.
+fn planning_hamlet(base: f32) -> (World, Schedule, [Entity; 4]) {
+    let Built { mut world, minds } = Loaded::parse(&planning_documents(base))
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let named = |name: &str| minds.iter().find(|mind| mind.name == name).unwrap().entity;
+    let people = [
+        named("alice"),
+        named("agnes"),
+        named("barnaby"),
+        named("anne"),
+    ];
+    let mut schedule = Schedule::new();
+    schedule.add(act);
+    schedule.add(plan_gatherings.after("act"));
+    schedule.add(keep_gatherings.after("plan_gatherings"));
+    schedule.build(&mut world).unwrap();
+    (world, schedule, people)
+}
+
+/// Has `who` finish planning at `now`.
+fn plans(world: &mut World, schedule: &mut Schedule, who: Entity, now: f64) {
+    let plan = engine_minds::affordances::AffordanceId(0);
+    let mut intent = Intent::new(Doing::Acting {
+        affordance: plan,
+        target: who,
+        since: now - 10.0,
+    });
+    intent.report(Outcome::Done);
+    *world.get_mut::<Intent>(who).unwrap() = intent;
+    run_to(world, schedule, now);
+}
+
+fn liking(world: &mut World, who: Entity, of: Entity, affection: f32) {
+    world.get_mut::<Relationships>(who).unwrap().set(
+        of,
+        Regard {
+            trust: 0.5,
+            affection,
+            fear: 0.0,
+        },
+    );
+}
+
+/// Planning sets a celebration three game-days ahead in its evening, at the place of the kind's
+/// the host likes most; private when its want of privacy says so, inviting those it likes most;
+/// and the host knows of it.
+#[test]
+fn a_villager_plans_a_gathering_three_days_ahead_where_it_likes() {
+    let (mut world, mut schedule, [alice, agnes, barnaby, anne]) = planning_hamlet(-1.0);
+    // Early, before its want of privacy fades: the mood halves in 180 seconds.
+    let now = 10.0;
+    {
+        let at = world
+            .resource::<engine_minds::geography::Geography>()
+            .unwrap()
+            .at(now);
+        let feelings = world.get_mut::<PlaceFeelings>(alice).unwrap();
+        feelings.set(RegionId(1), 0.1, at);
+        feelings.set(RegionId(2), 0.5, at);
+    }
+    // Wanting privacy, sociable 0.5: −0.3 + 0.96 − 0.5 = 0.16, so private.
+    world.get_mut::<Moods>(alice).unwrap().set(1, 1.0);
+    liking(&mut world, alice, agnes, 0.6);
+    liking(&mut world, alice, barnaby, 0.3);
+    liking(&mut world, alice, anne, -0.2);
+    plans(&mut world, &mut schedule, alice, now);
+    let gatherings = world.resource::<Gatherings>().unwrap();
+    let planned: Vec<_> = gatherings
+        .planned()
+        .iter()
+        .filter(|gathering| gathering.host.is_some())
+        .collect();
+    assert_eq!(planned.len(), 1);
+    let planned = planned[0];
+    assert_eq!(planned.host, Some(alice));
+    assert_eq!(planned.kind, 0);
+    assert_eq!(planned.region, RegionId(2));
+    let day = Day {
+        seconds: 3600.0,
+        year_days: 365.0,
+        midsummer: 0.6667,
+        midwinter: 0.3333,
+    };
+    assert_eq!(
+        (planned.starts, planned.ends),
+        part_window(&day, 3, DayPart::Evening)
+    );
+    assert!(!planned.public);
+    // Those it likes, the most liked first; not one it dislikes.
+    assert_eq!(planned.invitees, vec![agnes, barnaby]);
+    let id = planned.id;
+    assert!(world.get::<KnownGatherings>(alice).unwrap().knows(id));
+    assert!(!world.get::<KnownGatherings>(agnes).unwrap().knows(id));
+    assert_eq!(
+        world.get::<Intent>(alice).unwrap().doing(),
+        Doing::Undecided
+    );
+}
+
+#[test]
+fn a_host_with_no_want_of_privacy_plans_a_public_one() {
+    let (mut world, mut schedule, [alice, agnes, ..]) = planning_hamlet(-1.0);
+    world.get_mut::<Moods>(alice).unwrap().set(1, 0.0);
+    liking(&mut world, alice, agnes, 0.6);
+    plans(&mut world, &mut schedule, alice, 1000.0);
+    let gatherings = world.resource::<Gatherings>().unwrap();
+    let planned = gatherings
+        .planned()
+        .iter()
+        .find(|gathering| gathering.host == Some(alice))
+        .unwrap();
+    assert!(planned.public);
+    assert!(planned.invitees.is_empty());
+}
+
+/// One a game-week: while one a villager set is planned nobody sets another, and after the last
+/// gathering ends nobody sets one for seven game-days. The census says whether planning is
+/// open, for `decide`.
+#[test]
+fn villagers_plan_one_a_game_week() {
+    let (mut world, mut schedule, [alice, agnes, ..]) = planning_hamlet(-1.0);
+    run_to(&mut world, &mut schedule, 10.0);
+    assert!(world.resource::<Census>().unwrap().planning_open());
+    plans(&mut world, &mut schedule, alice, 1000.0);
+    assert!(!world.resource::<Census>().unwrap().planning_open());
+    plans(&mut world, &mut schedule, agnes, 1100.0);
+    let hosted = |world: &World| {
+        world
+            .resource::<Gatherings>()
+            .unwrap()
+            .planned()
+            .iter()
+            .filter(|gathering| gathering.host.is_some())
+            .count()
+    };
+    assert_eq!(hosted(&world), 1);
+    let ends = world
+        .resource::<Gatherings>()
+        .unwrap()
+        .planned()
+        .iter()
+        .find(|gathering| gathering.host == Some(alice))
+        .unwrap()
+        .ends;
+    // Over, but within the week after the last gathering ended.
+    run_to(&mut world, &mut schedule, ends + 1.0);
+    assert!(!world.resource::<Census>().unwrap().planning_open());
+    let last = world
+        .resource::<Gatherings>()
+        .unwrap()
+        .last_ended()
+        .unwrap();
+    assert!(last >= ends);
+    run_to(&mut world, &mut schedule, last + 7.0 * 3600.0 - 1.0);
+    assert!(!world.resource::<Census>().unwrap().planning_open());
+    run_to(&mut world, &mut schedule, last + 7.0 * 3600.0 + 1.0);
+    let open = world
+        .resource::<Gatherings>()
+        .unwrap()
+        .planning_open(last + 7.0 * 3600.0 + 1.0);
+    assert_eq!(world.resource::<Census>().unwrap().planning_open(), open);
+}
+
+/// `decide` offers planning, to the planner itself, only while planning is open: with its
+/// appeal far above anything else, the hamlet plans one gathering, and only one.
+#[test]
+fn decide_offers_planning_while_it_is_open() {
+    let Built { mut world, .. } = Loaded::parse(&planning_documents(50.0))
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let mut schedule = Schedule::new();
+    add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    for step in 1..=240u32 {
+        run_to(&mut world, &mut schedule, f64::from(step) / 4.0);
+    }
+    let hosted = world
+        .resource::<Gatherings>()
+        .unwrap()
+        .planned()
+        .iter()
+        .filter(|gathering| gathering.host.is_some())
+        .count();
+    assert_eq!(hosted, 1);
+}

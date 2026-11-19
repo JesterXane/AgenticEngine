@@ -518,8 +518,9 @@ fn the_systems_are_listed_in_the_order_they_run() {
     // Thirty since Nov 18, with `sleep` after `finish_on_time` (routines build 4); thirty-one
     // with `keep_habits` after `act` (routines build 6).
     // Thirty-two since Nov 19, with `keep_gatherings` after `keep_habits` (routines build 8a);
-    // thirty-three with `tell_gatherings` after `share_beliefs`.
-    assert_eq!(SYSTEMS.len(), 33);
+    // thirty-three with `tell_gatherings` after `share_beliefs`; thirty-four with
+    // `plan_gatherings` after `keep_habits`.
+    assert_eq!(SYSTEMS.len(), 34);
     assert_eq!(SYSTEMS[0], "advance_entropy");
     assert_eq!(SYSTEMS[2], "hold");
     assert_eq!(SYSTEMS[3], "walk");
@@ -536,12 +537,13 @@ fn the_systems_are_listed_in_the_order_they_run() {
     assert_eq!(SYSTEMS[21], "tell_gatherings");
     assert_eq!(SYSTEMS[22], "tell_news");
     assert_eq!(SYSTEMS[24], "keep_habits");
-    assert_eq!(SYSTEMS[25], "keep_gatherings");
-    assert_eq!(SYSTEMS[26], "land_acts");
-    assert_eq!(SYSTEMS[27], "onlook");
-    assert_eq!(SYSTEMS[28], "remember_acts");
-    assert_eq!(SYSTEMS[29], "show_doings");
-    assert_eq!(SYSTEMS[32], "survey_place_feelings");
+    assert_eq!(SYSTEMS[25], "plan_gatherings");
+    assert_eq!(SYSTEMS[26], "keep_gatherings");
+    assert_eq!(SYSTEMS[27], "land_acts");
+    assert_eq!(SYSTEMS[28], "onlook");
+    assert_eq!(SYSTEMS[29], "remember_acts");
+    assert_eq!(SYSTEMS[30], "show_doings");
+    assert_eq!(SYSTEMS[33], "survey_place_feelings");
     let mut schedule = Schedule::new();
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);

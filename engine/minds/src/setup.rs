@@ -33,7 +33,9 @@ use crate::entropy::{Entropy, EntropyError, EntropySettings, EntropySource, adva
 use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, hear, witness};
 use crate::feelings::{Drives, GameTime, Moods, Traits, newborn, settle_feelings, shelter};
-use crate::gatherings::{Gatherings, KnownGatherings, keep_gatherings, tell_gatherings};
+use crate::gatherings::{
+    Gatherings, KnownGatherings, keep_gatherings, plan_gatherings, tell_gatherings,
+};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
 use crate::habits::{Habits, keep_habits};
@@ -785,7 +787,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 33] = [
+pub const SYSTEMS: [&str; 34] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -811,6 +813,7 @@ pub const SYSTEMS: [&str; 33] = [
     "tell_news",
     "act",
     "keep_habits",
+    "plan_gatherings",
     "keep_gatherings",
     "land_acts",
     "onlook",
@@ -920,7 +923,9 @@ pub fn add_systems(schedule: &mut Schedule) {
     // Acts done to another villager land on both, whatever band either is in.
     // Gatherings ended go and the calendar's are posted ahead (routines build 8a), every step:
     // no tick rates.
-    schedule.add(keep_gatherings.in_set(decisions).after("keep_habits"));
+    // The gatherings villagers finished planning are set (routines build 8a), every step.
+    schedule.add(plan_gatherings.in_set(decisions).after("keep_habits"));
+    schedule.add(keep_gatherings.in_set(decisions).after("plan_gatherings"));
     schedule.add(land_acts.in_set(decisions).after("keep_gatherings"));
     // And on those who were there to see them.
     schedule.add(onlook.in_set(decisions).after("land_acts"));

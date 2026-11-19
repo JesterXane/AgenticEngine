@@ -232,6 +232,10 @@ pub struct Affordance {
     /// mark. Such an act lasts until the sleeper wakes, and is chosen only as
     /// [`sleep`](crate::sleep) says.
     pub sleep: Option<f32>,
+    /// For an act of planning a gathering (routines build 8a, "An act it chooses"): the kind it
+    /// plans, and when the host makes it private. Offered by `decide` alone, to the planner
+    /// itself, while planning is open.
+    pub gathering: Option<Planning>,
     /// What doing it is counted as, for joining: the first affordance in the document with
     /// this action, whichever kind offers it. So work at the field and work at the forge are
     /// one act.
@@ -244,6 +248,47 @@ pub struct Affordance {
     pub appeal_any_memories: Vec<(Named, f32)>,
     /// What pulls an NPC toward doing it, beyond what it does for unmet drives.
     pub appeal: Appeal,
+}
+
+/// An affordance's `gathering` section: the act of planning one (routines build 8a).
+///
+/// ```json
+/// "gathering": { "kind": "celebration",
+///                "private": { "base": -0.3, "moods": { "private": 1 }, "traits": { "sociable": -1 } } }
+/// ```
+///
+/// `kind` names a kind of the events document's `gatherings` section and is required. The
+/// host makes it private when `private`'s base plus each of its moods and traits times its
+/// weight comes to more than 0 ("The host chooses"); with no `private`, it is public.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Planning {
+    /// The kind it plans, by name.
+    pub kind_name: String,
+    /// The kind, by its place among the gatherings' kinds, once found
+    /// ([`Affordances::link`]).
+    pub kind: Option<usize>,
+    /// When the host makes it private.
+    pub private: Leaning,
+}
+
+/// A lean one way, from a mind's state: `base` plus each mood and trait times its weight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Leaning {
+    pub base: f32,
+    pub moods: [f32; MAX_MOODS],
+    pub traits: [f32; MAX_TRAITS],
+}
+
+impl Leaning {
+    /// How far a mind with these moods and traits leans.
+    pub fn of(&self, moods: Option<&Moods>, traits: Option<&Traits>) -> f32 {
+        let dot = |weights: &[f32], values: &[f32]| -> f32 {
+            weights.iter().zip(values).map(|(w, v)| w * v).sum()
+        };
+        self.base
+            + moods.map_or(0.0, |moods| dot(&self.moods, moods.values()))
+            + traits.map_or(0.0, |traits| dot(&self.traits, traits.values()))
+    }
 }
 
 /// What pulls an NPC toward an affordance, or away from it: the reference mind's weights. Each is
@@ -451,8 +496,9 @@ impl Affordance {
     /// for an act that requires nothing, and otherwise only while it holds one of the memories
     /// the act requires, of that one, not faded to nothing.
     pub fn possible(&self, known: &Knowledge) -> bool {
-        // Sleep is offered by `decide` alone, at the sleeper's own bed (routines build 4).
-        if self.sleep.is_some() {
+        // Sleep is offered by `decide` alone, at the sleeper's own bed (routines build 4), and
+        // planning a gathering, to the planner itself (routines build 8a).
+        if self.sleep.is_some() || self.gathering.is_some() {
             return false;
         }
         // An act on a door only where it would change it: opening a closed one, closing an open
@@ -624,6 +670,33 @@ impl Affordances {
                 let at = format!("{path}.appeal.memories.{}", named.name);
                 find(named, at);
             }
+            // The kind of gathering an act of planning plans (routines build 8a).
+            if let Some(planning) = &mut affordance.gathering {
+                let at = format!("{path}.gathering");
+                match kinds.gatherings() {
+                    None => errors.push(DataError {
+                        document: "affordances",
+                        path: at,
+                        message: "needs the events document's gatherings section".into(),
+                    }),
+                    Some(gatherings) => {
+                        planning.kind = gatherings
+                            .kinds
+                            .iter()
+                            .position(|kind| kind.name == planning.kind_name);
+                        if planning.kind.is_none() {
+                            errors.push(DataError {
+                                document: "affordances",
+                                path: format!("{at}.kind"),
+                                message: format!(
+                                    "no kind of gathering is named `{}`",
+                                    planning.kind_name
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
         }
         if errors.is_empty() {
             Ok(())
@@ -654,6 +727,15 @@ impl Affordances {
     /// has anything to do.
     pub fn holds(&self) -> bool {
         self.list.iter().any(|affordance| affordance.holds)
+    }
+
+    /// The acts of planning a gathering (routines build 8a), each with its id.
+    pub fn plan_acts(&self) -> impl Iterator<Item = (AffordanceId, &Affordance)> {
+        self.list
+            .iter()
+            .enumerate()
+            .filter(|(_, affordance)| affordance.gathering.is_some())
+            .map(|(index, affordance)| (AffordanceId(index as u16), affordance))
     }
 
     /// The act of sleeping: the first affordance with a `sleep` section, if any has one.
@@ -733,6 +815,7 @@ fn read_affordance(
             "joining",
             "appeal",
             "sleep",
+            "gathering",
         ],
     );
     let action = report.required(path, entry, "action").and_then(|value| {
@@ -759,6 +842,10 @@ fn read_affordance(
             }
             kind
         });
+    let gathering = match member(entry, "gathering") {
+        None => Some(None),
+        Some(value) => read_planning(report, &join(path, "gathering"), value, feelings).map(Some),
+    };
     let sleep = match member(entry, "sleep") {
         None => Some(None),
         Some(value) => read_sleep_act(report, &join(path, "sleep"), value, feelings).map(Some),
@@ -904,6 +991,7 @@ fn read_affordance(
         seen: seen?,
         joining: joining?,
         sleep: sleep?,
+        gathering: gathering?,
         // `Affordances::parse` finds it, once it has the affordances before this one.
         counted_as: AffordanceId(0),
         appeal_memories: appeal_memories?,
@@ -918,6 +1006,84 @@ fn read_affordance(
         return None;
     }
     Some(affordance)
+}
+
+/// An affordance's `gathering` section (routines build 8a). The kind is found by
+/// [`Affordances::link`], with the events document.
+fn read_planning(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<Planning> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["kind", "private"]);
+    let kind_name = report.required(path, written, "kind").and_then(|value| {
+        let name = value.as_str().filter(|name| !name.is_empty());
+        if name.is_none() {
+            report.error(
+                join(path, "kind"),
+                format!(
+                    "has to be a kind of gathering's name, and is {}",
+                    value.to_text()
+                ),
+            );
+        }
+        name.map(str::to_string)
+    });
+    let private = match member(written, "private") {
+        None => Some(Leaning {
+            base: -1.0,
+            ..Leaning::default()
+        }),
+        Some(value) => {
+            let at = join(path, "private");
+            report.object(&at, value).and_then(|section| {
+                report.keys(&at, section, &["base", "moods", "traits"]);
+                let base = match member(section, "base") {
+                    None => Some(0.0),
+                    Some(value) => {
+                        let base = number(value).map(|base| base as f32);
+                        if base.is_none() {
+                            report.error(
+                                join(&at, "base"),
+                                format!("has to be a number, and is {}", value.to_text()),
+                            );
+                        }
+                        base
+                    }
+                };
+                let moods = read_named(
+                    report,
+                    &at,
+                    section,
+                    "moods",
+                    "mood",
+                    &feelings.mood_names(),
+                    None,
+                );
+                let traits = read_named(
+                    report,
+                    &at,
+                    section,
+                    "traits",
+                    "trait",
+                    &feelings.trait_names(),
+                    None,
+                );
+                Some(Leaning {
+                    base: base?,
+                    moods: moods?,
+                    traits: traits?,
+                })
+            })
+        }
+    };
+    Some(Planning {
+        kind_name: kind_name?,
+        kind: None,
+        private: private?,
+    })
 }
 
 /// An affordance's `sleep` section: `{ "pull": 3 }`, the pull of sleep past the mark. It needs

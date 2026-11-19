@@ -36,16 +36,22 @@
 use engine_core::json::Json;
 use engine_ecs::component::Component;
 use engine_ecs::entity::Entity;
+use engine_ecs::message::MessageReader;
 use engine_ecs::query::Query;
 use engine_ecs::schedule::{Res, ResMut};
 
+use crate::affordances::{AffordanceId, Affordances};
 use crate::data::{DataError, Report, join, member, number};
 use crate::day::Day;
 use crate::events::{EventKindId, EventKinds};
 use crate::feelings::GameTime;
+use crate::feelings::{Moods, Traits};
 use crate::geography::{Geography, RegionId};
 use crate::gossip::GossipTally;
 use crate::habits::DayPart;
+use crate::places::PlaceFeelings;
+use crate::relationships::Relationships;
+use crate::senses::Census;
 
 /// A kind of gathering as the events document says it, its places still names.
 #[derive(Clone, Debug, PartialEq)]
@@ -571,6 +577,33 @@ impl Gatherings {
         self.last_ended
     }
 
+    /// Whether a villager may plan a gathering at `now` ("One a game-week"): the world has
+    /// gatherings and a day, none a villager set is planned or running, and `between_days` have
+    /// passed since the last gathering ended, if one has (mine: from the start of the world
+    /// one may be planned at once).
+    pub fn planning_open(&self, now: f64) -> bool {
+        let (Some(day), Some(settings)) = (self.day, &self.settings) else {
+            return false;
+        };
+        if self
+            .planned
+            .iter()
+            .any(|gathering| gathering.host.is_some())
+        {
+            return false;
+        }
+        self.last_ended
+            .is_none_or(|ended| now >= ended + settings.between_days * day.seconds)
+    }
+
+    /// When a gathering of `kind` set at `now` would be: its part of the day, `ahead_days`
+    /// game-days on ("Some days ahead").
+    pub fn ahead(&self, kind: usize, now: f64) -> Option<(f64, f64)> {
+        let (day, settings, kind) = (self.day?, self.settings.as_ref()?, self.kinds.get(kind)?);
+        let on = day.at(now).day + settings.ahead_days.round().max(0.0) as u64;
+        Some(part_window(&day, on, kind.part))
+    }
+
     /// Sets a gathering, giving it its number.
     fn set(&mut self, mut gathering: Gathering) -> u32 {
         let id = self.next_id;
@@ -775,7 +808,7 @@ pub fn part_window(day: &Day, game_day: u64, part: DayPart) -> (f64, f64) {
 /// rates**. It needs the [`GameTime`] and [`Gatherings`] resources, and does nothing in a world
 /// with no `gatherings` section.
 pub fn keep_gatherings(
-    time: Res<GameTime>,
+    (time, mut census): (Res<GameTime>, ResMut<Census>),
     mut gatherings: ResMut<Gatherings>,
     mut minds: Query<&mut KnownGatherings>,
 ) {
@@ -783,6 +816,7 @@ pub fn keep_gatherings(
         return;
     }
     let posted = gatherings.keep(time.seconds);
+    census.set_planning_open(gatherings.planning_open(time.seconds));
     let gatherings = &*gatherings;
     // Everyone knows the calendar's ("Calendar known"); a gathering over is forgotten.
     minds.for_each(|known| {
@@ -791,6 +825,114 @@ pub fn keep_gatherings(
             known.learn(id, starts, false);
         }
     });
+}
+
+/// A villager has finished planning a gathering: [`act`](crate::decisions::act) sends this, and
+/// [`plan_gatherings`] sets the gathering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Planned {
+    /// Who planned it.
+    pub host: Entity,
+    /// The act of planning it was.
+    pub affordance: AffordanceId,
+}
+
+/// A mind as [`plan_gatherings`] reads it.
+type Planner<'a> = (
+    Option<&'a PlaceFeelings>,
+    Option<&'a Relationships>,
+    Option<&'a Moods>,
+    Option<&'a Traits>,
+    Option<&'a mut KnownGatherings>,
+);
+
+/// Sets the gathering each villager that finished planning one has planned, while planning is
+/// open, the first first (routines build 8a):
+///
+/// - **its kind,** the act's; **its time,** that kind's part of the day `ahead_days` game-days
+///   on ("Some days ahead");
+/// - **its place,** the one of the kind's the host feels best about, the first among equals ("a
+///   place it likes");
+/// - **public or private,** private if the act's `private` leaning comes to more than 0 ("The
+///   host chooses");
+/// - **for a private one, whom it invites:** those it holds the most affection for, above
+///   none, up to `invite`, the first among equals (mine: nobody it feels nothing for or
+///   dislikes);
+/// - **and the host knows of it.**
+///
+/// A game adds it to a step phase, in the decisions set, after `act` and before
+/// [`keep_gatherings`], **without tick rates**. It needs the [`GameTime`], [`Affordances`], [`Geography`] and
+/// [`Gatherings`] resources.
+pub fn plan_gatherings(
+    time: Res<GameTime>,
+    affordances: Res<Affordances>,
+    geography: Res<Geography>,
+    mut gatherings: ResMut<Gatherings>,
+    mut planned: MessageReader<Planned>,
+    mut minds: Query<Planner<'_>>,
+) {
+    let now = time.seconds;
+    let Some(invite) = gatherings.settings.as_ref().map(|settings| settings.invite) else {
+        return;
+    };
+    let finished: Vec<Planned> = planned.read().copied().collect();
+    for done in finished {
+        if !gatherings.planning_open(now) {
+            continue;
+        }
+        let Some(planning) = affordances
+            .get(done.affordance)
+            .and_then(|act| act.gathering.as_ref())
+        else {
+            continue;
+        };
+        let Some(kind) = planning.kind else {
+            continue;
+        };
+        let (Some(when), Some(regions)) = (
+            gatherings.ahead(kind, now),
+            gatherings
+                .kinds()
+                .get(kind)
+                .map(|kind| kind.regions.clone()),
+        ) else {
+            continue;
+        };
+        let Some((places, relationships, moods, traits, known)) = minds.get_mut(done.host) else {
+            continue;
+        };
+        let at = geography.at(now);
+        let feeling = |region: RegionId| places.map_or(0.0, |places| places.feeling(region, at));
+        let mut region = None::<(RegionId, f32)>;
+        for candidate in regions {
+            let feels = feeling(candidate);
+            if region.is_none_or(|(_, best)| feels > best) {
+                region = Some((candidate, feels));
+            }
+        }
+        let Some((region, _)) = region else {
+            continue;
+        };
+        let public = planning.private.of(moods, traits) <= 0.0;
+        let mut invitees = Vec::new();
+        if !public && let Some(relationships) = relationships {
+            let mut liked: Vec<(Entity, f32)> = relationships
+                .iter()
+                .filter(|(other, regard)| *other != done.host && regard.affection > 0.0)
+                .map(|(other, regard)| (other, regard.affection))
+                .collect();
+            liked.sort_by(|a, b| b.1.total_cmp(&a.1));
+            invitees = liked
+                .into_iter()
+                .take(invite)
+                .map(|(other, _)| other)
+                .collect();
+        }
+        let id = gatherings.schedule(kind, region, done.host, public, when, invitees);
+        if let Some(known) = known {
+            known.learn(id, when.0, false);
+        }
+    }
 }
 
 /// Passes word of gatherings between those who chatted this step ("Each tells what it knows"):

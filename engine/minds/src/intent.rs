@@ -31,6 +31,7 @@ use crate::entropy::{Entropy, NpcStream};
 use crate::episodes::{Episodes, Lived};
 use crate::events::{EventKindId, Happened};
 use crate::feelings::{Drives, GameTime, Moods, SettledAt, Traits, settle_to};
+use crate::gatherings::Planned;
 use crate::geography::{Geography, RegionId};
 use crate::habits::Habits;
 use crate::homes::Home;
@@ -624,6 +625,24 @@ pub fn decide(
                     }
                 }
             }
+            // Planning a gathering, while one may be planned (routines build 8a, "An act it
+            // chooses"): to itself, scored as any act is.
+            if census.planning_open() {
+                for (id, plan) in affordances.plan_acts() {
+                    let knowing = Knowledge {
+                        anyone: anyone.clone(),
+                        shares: shares.clone(),
+                        ..Knowledge::default()
+                    };
+                    candidates.push(Candidate {
+                        choice: Choice::Do {
+                            affordance: id,
+                            target: me,
+                        },
+                        score: score_knowing(plan, &doer, None, &knowing, &settings),
+                    });
+                }
+            }
             // Someone held by an act being done to it does not set off.
             if let Some(known) = known.filter(|_| !intent.held) {
                 // What it believes of someone it would travel to, if it holds beliefs.
@@ -898,6 +917,7 @@ pub fn act(
     schema: Res<FeelingsSchema>,
     alive: Query<(Entity, Has<Asleep>)>,
     mut acted: MessageWriter<Acted>,
+    mut planned: MessageWriter<Planned>,
     mut npcs: Query<Actor<'_>>,
 ) {
     let now = time.seconds;
@@ -955,6 +975,17 @@ pub fn act(
                                     .filter(|_| target == entity)
                                     .map(|whereabouts| whereabouts.0);
                                 habits.did_at(done.counted_as, target, part, place, rules);
+                            }
+                            // A gathering planned, for `plan_gatherings` to set (routines
+                            // build 8a).
+                            if affordances
+                                .get(affordance)
+                                .is_some_and(|done| done.gathering.is_some())
+                            {
+                                planned.send(Planned {
+                                    host: entity,
+                                    affordance,
+                                });
                             }
                             if affordances
                                 .get(affordance)
