@@ -106,7 +106,29 @@ The file holds 41 cards (each with its own `layer` and `anchor`), the walls, the
 
 Both carry over from the room as it was.
 
+## Step 6: room plans
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track E step 6, room plans"); built in 8d43069 (`src/plan.rs`, `src/bin/room-plan.rs`).
+
+A plan is the assistant's working file; the room is what it lays out. It is TOML: `[plan]` with `name`, `chapter`, `size` and `seed`, then `[[step]]`s laid in order, each one of:
+- `floor = [x0, x1]`, `at`, optional `depth` (200): a solid box.
+- `gap = [x0, x1]`: cuts the floors laid so far.
+- `ledge = [x, y]`, `width`, optional `thick` (20): a solid box.
+- `wall = x`, `from`, `to`, optional `thick` (20): a solid box.
+- `slope = [[x, y], ...]`: a ground line.
+- `row = [pictures]`, `depth`, `span`, `feet`, `spacing`, optional `scale` (1), `layer`, `folds`: cards every `spacing` from half a spacing in, the pictures in turn, anchored at their bottom middle on `feet`, each mirrored or not by the seed (the same for the same seed).
+- `place = kind`, `at`, and any other keys as the entity's properties.
+- `exit = room`, `edge`, `span`.
+
+**What it gives:**
+- `lay_out(plan)`: the room's text, or every problem at its step.
+- `write_room(room)`: any room as text; it reads back the same, and writing again is a fixed point.
+- `picture(room, scale)`: the room drawn small (solids, ground lines, cards as ticks shaded by depth, entities red, exits green).
+- `sheet(pictures, gap)`: pictures side by side.
+- **`cargo run -p engine-rooms --bin room-plan -- <out> <plan.toml>...`** writes `<name>.room.toml`, `<name>.png` and `sheet.png`, or reports every problem and writes nothing.
+
+**Mine, not asked:** the defaults above, a row starting half a spacing in, and the picture's colours.
+
 ## Still to build
 
-- **E6:** the plan form.
-- Then the demo.
+- The track E demo.
