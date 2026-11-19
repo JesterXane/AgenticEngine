@@ -378,7 +378,8 @@ impl Room {
                 "a card",
                 line,
                 &[
-                    "picture", "depth", "at", "scale", "mirror", "crop", "hinge", "folds",
+                    "picture", "depth", "at", "scale", "mirror", "crop", "hinge", "folds", "layer",
+                    "size", "tint",
                 ],
             )?;
             cards.push(Card {
