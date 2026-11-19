@@ -3164,6 +3164,9 @@ version = "0.1.0"
 dependencies = [
  "engine-agent",
  "engine-assets",
+ "engine-core",
+ "engine-physics",
+ "engine-render",
  "wasm-bindgen-test",
 ]
 

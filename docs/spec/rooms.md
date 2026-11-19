@@ -45,9 +45,26 @@ Tests: `tests/format.rs` (2): a room with every section, and the errors, each na
 
 Tests: `tests/lint.rs` (3): a clean room; an overlap, an entity outside and missing art; matched, mismatched and missing exits. Run natively and on WebAssembly in Node on 2026-11-19, all passing.
 
+## Step 3: the loader
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track E step 3, the room loader"). engine-rooms depends on engine-physics and engine-render (default features off). Each function moves what it loads by the room's offset.
+- **`solids(room, offset)`** builds the physics' `Solids`: boxes, a `TileMap` (`#` solid, the slope letters as slope tiles) and ground lines.
+- **`add_cards(room, scene, textures, sizes, layer_of, offset)`** adds each card as a world sprite. It returns what it placed (`Placed`).
+    - The texture comes by name from the registry; its size in texels comes from the game's `sizes`; the scene layer comes from the game's `layer_of(depth)`.
+    - The sprite is cropped if given, scaled, and mirrored by the transform.
+    - A card with a hinge sits at the hinge, anchored there; one without sits at its corner.
+    - A picture missing from either source is an error naming the line.
+- **`Spawners<C>`** maps an entity kind to `fn(&mut C, &Entity, offset) -> Result`. `spawn(room, ctx, offset)` spawns in file order. A kind with no spawner, or a spawner's error, is an error naming the line.
+
+**My own judgments, as built:**
+- **`at` is the card's top-left;** the hinge is a point in the room.
+- **The physics grid's cell** is 64.
+- **Tiles go on layer 1.**
+
+Tests: `tests/load.rs` (3): solids moved by the offset, with slope tiles and a ground line; cards as sprites (layer, texture by name, size, hinge anchor, mirror, crop, and a missing size); spawners, an unknown kind and a spawner's error. Run natively and on WebAssembly in Node on 2026-11-19, all passing.
+
 ## Still to build
 
-- **E3:** the loader.
 - **E4:** chapters.
 - **E5:** lanternfold's room 1 as data.
 - **E6:** the plan form.

@@ -25,6 +25,8 @@ use engine_agent::doc::{self, Entry, Item, Table};
 mod lint;
 use engine_assets::Name;
 pub use lint::{Finding, lint_room, lint_rooms};
+mod load;
+pub use load::{Placed, Spawner, Spawners, add_cards, solids};
 
 type Read<T> = Result<T, String>;
 

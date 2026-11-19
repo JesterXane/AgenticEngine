@@ -11,6 +11,11 @@ publish.workspace = true
 [dependencies]
 engine-agent = { path = "../agent" }
 engine-assets = { path = "../assets" }
+# The loader builds the physics' solids and the scene's cards (`DECISIONS.md`, 2026-11-19, "Track E
+# step 3, the room loader").
+engine-core = { path = "../core" }
+engine-physics = { path = "../physics" }
+engine-render = { path = "../render", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"
