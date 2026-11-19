@@ -56,6 +56,11 @@ Tests: `tests/lint.rs` (3): a clean room; an overlap, an entity outside and miss
     - A picture missing from either source is an error naming the line.
 - **`Spawners<C>`** maps an entity kind to `fn(&mut C, &Entity, offset) -> Result`. `spawn(room, ctx, offset)` spawns in file order. A kind with no spawner, or a spawner's error, is an error naming the line.
 
+**Two card keys** (`DECISIONS.md`, 2026-11-19, "Track E step 5, two card keys"), found moving lanternfold's room 1:
+- **`layer`:** an optional whole number, the scene layer, overriding the game's depth function.
+- **`size = [w, h]`:** optional; it overrides crop times scale, so a card can stretch.
+- **`tint = [r, g, b, a]`:** optional, linear; white when left out.
+
 **My own judgments, as built:**
 - **`at` is the card's top-left;** the hinge is a point in the room.
 - **The physics grid's cell** is 64.

@@ -157,3 +157,22 @@ fn entities_go_to_their_kinds_spawners_and_an_unknown_kind_is_named() {
         .unwrap_err();
     assert!(e.contains("line") && e.contains("no"), "{e}");
 }
+
+/// Track E step 5 (`DECISIONS.md`, 2026-11-19, "Track E step 5, two card keys"): a card's own
+/// `layer` overrides the depth's, `size` stretches it in place of `scale`, and `tint` colours it.
+#[test]
+fn a_card_can_name_its_layer_stretch_and_tint() {
+    let room = Room::read(
+        "[room]\nname = \"c/a\"\nchapter = \"c\"\nsize = [100, 100]\n\
+         [[card]]\npicture = \"backdrop/sky\"\ndepth = 0.0\nat = [0, 0]\nlayer = -3\n\
+         crop = [1, 1, 2, 2]\nsize = [500, 40]\ntint = [0.2, 0.1, 0.05, 1.0]\n",
+    )
+    .unwrap();
+    assert_eq!(room.cards[0].layer, Some(-3));
+    let mut scene = Scene::default();
+    let placed = add_cards(&room, &mut scene, &art(), sizes, |_| 99, (0.0, 0.0)).unwrap();
+    assert_eq!(placed[0].layer, -3, "its own layer, not the depth's");
+    assert_eq!(placed[0].sprite.size, (500.0, 40.0));
+    let t = placed[0].sprite.tint;
+    assert_eq!((t.r, t.g, t.b, t.a), (0.2, 0.1, 0.05, 1.0));
+}

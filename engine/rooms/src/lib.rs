@@ -181,6 +181,12 @@ pub struct Card {
     pub hinge: Option<(f64, f64)>,
     /// Whether it folds up into view.
     pub folds: bool,
+    /// Its scene layer, when given, in place of the depth's (track E step 5).
+    pub layer: Option<i32>,
+    /// Its size in world units, when given, in place of its crop times `scale`: it stretches.
+    pub size: Option<(f64, f64)>,
+    /// Its tint, linear RGBA; white when not given.
+    pub tint: Option<[f64; 4]>,
     pub line: usize,
 }
 
@@ -396,6 +402,12 @@ impl Room {
                     .map(|e| flag(e, "folds"))
                     .transpose()?
                     .unwrap_or(false),
+                layer: f.may("layer").map(|e| whole(e, "layer")).transpose()?,
+                size: f.may("size").map(|e| pair(e, "size")).transpose()?,
+                tint: f
+                    .may("tint")
+                    .map(|e| numbers(e, "tint", 4).map(|v| [v[0], v[1], v[2], v[3]]))
+                    .transpose()?,
                 line,
             });
         }

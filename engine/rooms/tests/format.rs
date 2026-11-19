@@ -86,11 +86,17 @@ fn a_room_reads_every_section() {
     assert_eq!(room.sound.music.as_deref(), Some("music/forest"));
     let trunk = &room.cards[0];
     assert_eq!(trunk.picture.as_str(), "backdrop/bt-ink-trunk-1");
-    assert_eq!((trunk.depth, trunk.at, trunk.scale), (800.0, (420.0, 1040.0), 0.6));
+    assert_eq!(
+        (trunk.depth, trunk.at, trunk.scale),
+        (800.0, (420.0, 1040.0), 0.6)
+    );
     assert!(trunk.mirror && trunk.folds);
     assert_eq!(trunk.hinge, Some((420.0, 1040.0)));
     let sky = &room.cards[1];
-    assert_eq!((sky.scale, sky.mirror, sky.folds, sky.hinge), (1.0, false, false, None));
+    assert_eq!(
+        (sky.scale, sky.mirror, sky.folds, sky.hinge),
+        (1.0, false, false, None)
+    );
     assert_eq!(sky.crop, Some((100.0, 90.0, 1144.0, 570.0)));
     assert_eq!(room.solids[0].rect, (-200, -1000, 200, 2000));
     assert_eq!(room.grounds[0].points.len(), 4);
@@ -101,10 +107,16 @@ fn a_room_reads_every_section() {
     assert_eq!(beetle.kind.as_str(), "creature/thorn-beetle");
     assert_eq!(beetle.at, (1500.0, 900.0));
     assert!(beetle.props.get("patrol").is_some() && beetle.props.get("facing").is_some());
-    assert!(beetle.props.get("kind").is_none(), "kind and at aren't properties");
+    assert!(
+        beetle.props.get("kind").is_none(),
+        "kind and at aren't properties"
+    );
     assert!(matches!(room.triggers[0].shape, Shape::Circle { r, .. } if r == 120.0));
     let exit = &room.exits[0];
-    assert_eq!((exit.to.as_str(), exit.edge, exit.span), ("chapter-1/hollow", Edge::Right, (600.0, 1000.0)));
+    assert_eq!(
+        (exit.to.as_str(), exit.edge, exit.span),
+        ("chapter-1/hollow", Edge::Right, (600.0, 1000.0))
+    );
     // Each item keeps its line, for the lint and the spawners' errors.
     assert!(beetle.line > 0 && exit.line > beetle.line);
 }
@@ -113,19 +125,27 @@ fn a_room_reads_every_section() {
 fn errors_name_the_line_and_what_is_wrong() {
     let err = |text: &str| Room::read(text).unwrap_err();
     let base = "[room]\nname = \"c/r\"\nchapter = \"c\"\nsize = [10, 10]\n";
-    let e = err(&format!("{base}[[card]]\npicture = \"Bad Name\"\ndepth = 1.0\nat = [0, 0]\n"));
+    let e = err(&format!(
+        "{base}[[card]]\npicture = \"Bad Name\"\ndepth = 1.0\nat = [0, 0]\n"
+    ));
     assert!(e.contains("line 6") && e.contains("Bad Name"), "{e}");
     let e = err(&format!("{base}[[solid]]\nbox = [0, 0, 5]\n"));
     assert!(e.contains("line 6") && e.contains("box"), "{e}");
-    let e = err(&format!("{base}[[card]]\npicture = \"a/b\"\ndepth = 1.0\nat = [0, 0]\nwobble = 3\n"));
+    let e = err(&format!(
+        "{base}[[card]]\npicture = \"a/b\"\ndepth = 1.0\nat = [0, 0]\nwobble = 3\n"
+    ));
     assert!(e.contains("wobble"), "{e}");
-    let e = err(&format!("{base}[[exit]]\nto = \"c/s\"\nedge = \"up\"\nspan = [0, 1]\n"));
+    let e = err(&format!(
+        "{base}[[exit]]\nto = \"c/s\"\nedge = \"up\"\nspan = [0, 1]\n"
+    ));
     assert!(e.contains("up") && e.contains("left"), "{e}");
     let e = err("[room]\nname = \"c/r\"\nsize = [10, 10]\n");
     assert!(e.contains("chapter"), "{e}");
     let e = err(&format!("{base}[[entity]]\nat = [0, 0]\n"));
     assert!(e.contains("kind"), "{e}");
-    let e = err(&format!("{base}[tiles]\norigin = [0, 0]\ntile = [8, 8]\nrows = [\"#?\"]\n"));
+    let e = err(&format!(
+        "{base}[tiles]\norigin = [0, 0]\ntile = [8, 8]\nrows = [\"#?\"]\n"
+    ));
     assert!(e.contains('?'), "{e}");
     let e = err(&format!("{base}[weather]\nrain = true\n"));
     assert!(e.contains("weather"), "{e}");

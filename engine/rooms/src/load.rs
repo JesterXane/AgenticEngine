@@ -109,7 +109,7 @@ pub fn add_cards(
         let texture = textures.get(name).map_err(|e| at_line(e.to_string()))?;
         let (w, h) = sizes(name).ok_or_else(|| at_line(format!("no size for `{name}`")))?;
         let (sx, sy, sw, sh) = card.crop.unwrap_or((0.0, 0.0, w, h));
-        let size = (sw * card.scale, sh * card.scale);
+        let size = card.size.unwrap_or((sw * card.scale, sh * card.scale));
         let (anchor, place) = match card.hinge {
             Some((hx, hy)) => (
                 ((hx - card.at.0) / size.0, (hy - card.at.1) / size.1),
@@ -127,13 +127,15 @@ pub fn add_cards(
             },
             size,
             anchor,
-            tint: Color::WHITE,
+            tint: card.tint.map_or(Color::WHITE, |[r, g, b, a]| {
+                Color::linear(r as f32, g as f32, b as f32, a as f32)
+            }),
         };
         let mut transform = Transform::at(place.0 + offset.0, place.1 + offset.1);
         if card.mirror {
             transform.scale = (-1.0, 1.0);
         }
-        let layer = layer_of(card.depth);
+        let layer = card.layer.unwrap_or_else(|| layer_of(card.depth));
         let node = scene.add(Pass::World, None, layer, Visual::Sprite(sprite), transform);
         out.push(Placed {
             node,
