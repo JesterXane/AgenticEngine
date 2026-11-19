@@ -3074,6 +3074,16 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** minds-village `tests/routines_script.rs` restated as above; everything else in minds-village passes unchanged.
 
+## Routines build 8b, first step: acts during a gathering, and acts while another acts (`affordances`, `choice`, `intent`, `gatherings`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "routines build 8b, the market"): "An act at the market" (keeping a stall is an act offered while a market runs, its appeal raised for the host); "Buy meets fed, sell meets busy" (buying is an act on one keeping a stall). Two general pieces, so the market is data.
+
+- **`during`**, an affordance's section `{ "kind": "market", "host": 1.0 }`: the act is offered by `decide` alone (`possible` is false), to the doer itself, only while a gathering of that kind runs in the doer's region (`Census::running_gatherings()`, whose `Running` now carries its `kind`); `host` (0 if left out) is added to its score for that gathering's host. The kind is found by `Affordances::link`, refused without the events document's gatherings or for a kind they lack. `Affordance::during: Option<During>`; `Affordances::during_acts()`.
+- **`while_they`**, an affordance's key naming an action: the act is possible on a target only while that target is doing that act (as the first affordance with the action, which is what the census counts it as). `Knowledge` gains `target_doing`, which `decide` fills from `Census::activity`; `Affordances::reads_doings()` is now also true for such an act, so what each is doing is counted. Refused for an action no affordance does.
+- **Mine, not asked (say if any should be otherwise):** the key names; a during act scored with no target, as planning is.
+
+**Tests:** `tests/markets.rs` (3, written first and seen failing to build): both read and refused for an unknown kind and an unknown action, `possible` only on one doing the act; keeping a stall never chosen with no market however it appeals, and chosen, by the keeper itself, once one runs there; a villager buying from the one keeping a stall. `tests/mediate.rs` and `tests/reasons.rs`, whose `Knowledge` lists every field, gain `target_doing: None`.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

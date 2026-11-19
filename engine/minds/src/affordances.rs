@@ -236,6 +236,15 @@ pub struct Affordance {
     /// plans, and when the host makes it private. Offered by `decide` alone, to the planner
     /// itself, while planning is open.
     pub gathering: Option<Planning>,
+    /// For an act done while a gathering runs where the doer is, such as keeping a stall at a
+    /// market (routines build 8b, "An act at the market"): offered by `decide` alone, to the doer
+    /// itself.
+    pub during: Option<During>,
+    /// For an act on someone possible only while they are doing an act (routines build 8b,
+    /// buying from one keeping a stall): that act, as the first affordance with its action.
+    pub while_they: Option<AffordanceId>,
+    /// The action `while_they` names, until [`Affordances::parse`] finds it.
+    pub(crate) while_they_action: Option<String>,
     /// What doing it is counted as, for joining: the first affordance in the document with
     /// this action, whichever kind offers it. So work at the field and work at the forge are
     /// one act.
@@ -248,6 +257,19 @@ pub struct Affordance {
     pub appeal_any_memories: Vec<(Named, f32)>,
     /// What pulls an NPC toward doing it, beyond what it does for unmet drives.
     pub appeal: Appeal,
+}
+
+/// An affordance's `during` section (routines build 8b): `{ "kind": "market", "host": 1.0 }`.
+/// The act is offered only while a gathering of `kind` runs where the doer is, and `host` is
+/// added to its score for the gathering's host (0 if left out).
+#[derive(Clone, Debug, PartialEq)]
+pub struct During {
+    /// The kind, by name.
+    pub kind_name: String,
+    /// The kind, by its place among the gatherings' kinds, once found.
+    pub kind: Option<usize>,
+    /// What being the host adds to its score.
+    pub host: f32,
 }
 
 /// An affordance's `gathering` section: the act of planning one (routines build 8a).
@@ -498,7 +520,13 @@ impl Affordance {
     pub fn possible(&self, known: &Knowledge) -> bool {
         // Sleep is offered by `decide` alone, at the sleeper's own bed (routines build 4), and
         // planning a gathering, to the planner itself (routines build 8a).
-        if self.sleep.is_some() || self.gathering.is_some() {
+        if self.sleep.is_some() || self.gathering.is_some() || self.during.is_some() {
+            return false;
+        }
+        // Done to someone only while they are doing an act (routines build 8b).
+        if let Some(wanted) = self.while_they
+            && known.target_doing != Some(wanted)
+        {
             return false;
         }
         // An act on a door only where it would change it: opening a closed one, closing an open
@@ -577,6 +605,20 @@ impl Affordances {
                         .unwrap_or(list.len());
                     affordance.counted_as = AffordanceId(first as u16);
                     list.push(affordance);
+                }
+                // An act done while another is being done names it by action (routines build
+                // 8b): the first affordance with that action, once all are read.
+                for index in 0..list.len() {
+                    let Some(action) = list[index].while_they_action.clone() else {
+                        continue;
+                    };
+                    match list.iter().position(|other| other.action == action) {
+                        Some(found) => list[index].while_they = Some(AffordanceId(found as u16)),
+                        None => report.error(
+                            format!("affordances[{index}].while_they"),
+                            format!("no affordance does `{action}`"),
+                        ),
+                    }
                 }
             }
         }
@@ -670,6 +712,33 @@ impl Affordances {
                 let at = format!("{path}.appeal.memories.{}", named.name);
                 find(named, at);
             }
+            // The kind of gathering an act done during one goes with (routines build 8b).
+            if let Some(during) = &mut affordance.during {
+                let at = format!("{path}.during");
+                match kinds.gatherings() {
+                    None => errors.push(DataError {
+                        document: "affordances",
+                        path: at,
+                        message: "needs the events document's gatherings section".into(),
+                    }),
+                    Some(gatherings) => {
+                        during.kind = gatherings
+                            .kinds
+                            .iter()
+                            .position(|kind| kind.name == during.kind_name);
+                        if during.kind.is_none() {
+                            errors.push(DataError {
+                                document: "affordances",
+                                path: format!("{at}.kind"),
+                                message: format!(
+                                    "no kind of gathering is named `{}`",
+                                    during.kind_name
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
             // The kind of gathering an act of planning plans (routines build 8a).
             if let Some(planning) = &mut affordance.gathering {
                 let at = format!("{path}.gathering");
@@ -729,6 +798,15 @@ impl Affordances {
         self.list.iter().any(|affordance| affordance.holds)
     }
 
+    /// The acts done while a gathering runs (routines build 8b), each with its id.
+    pub fn during_acts(&self) -> impl Iterator<Item = (AffordanceId, &Affordance)> {
+        self.list
+            .iter()
+            .enumerate()
+            .filter(|(_, affordance)| affordance.during.is_some())
+            .map(|(index, affordance)| (AffordanceId(index as u16), affordance))
+    }
+
     /// The acts of planning a gathering (routines build 8a), each with its id.
     pub fn plan_acts(&self) -> impl Iterator<Item = (AffordanceId, &Affordance)> {
         self.list
@@ -750,7 +828,7 @@ impl Affordances {
     pub fn reads_doings(&self) -> bool {
         self.list
             .iter()
-            .any(|affordance| affordance.joining.is_some())
+            .any(|affordance| affordance.joining.is_some() || affordance.while_they.is_some())
     }
 
     /// Whether any affordance's appeal reads the doer's memories of the one it is done to.
@@ -816,6 +894,8 @@ fn read_affordance(
             "appeal",
             "sleep",
             "gathering",
+            "during",
+            "while_they",
         ],
     );
     let action = report.required(path, entry, "action").and_then(|value| {
@@ -842,6 +922,23 @@ fn read_affordance(
             }
             kind
         });
+    let during = match member(entry, "during") {
+        None => Some(None),
+        Some(value) => read_during(report, &join(path, "during"), value).map(Some),
+    };
+    let while_they_action = match member(entry, "while_they") {
+        None => Some(None),
+        Some(value) => {
+            let action = value.as_str().filter(|action| !action.is_empty());
+            if action.is_none() {
+                report.error(
+                    join(path, "while_they"),
+                    format!("has to be an action's name, and is {}", value.to_text()),
+                );
+            }
+            action.map(|action| Some(action.to_string()))
+        }
+    };
     let gathering = match member(entry, "gathering") {
         None => Some(None),
         Some(value) => read_planning(report, &join(path, "gathering"), value, feelings).map(Some),
@@ -992,6 +1089,9 @@ fn read_affordance(
         joining: joining?,
         sleep: sleep?,
         gathering: gathering?,
+        during: during?,
+        while_they: None,
+        while_they_action: while_they_action?,
         // `Affordances::parse` finds it, once it has the affordances before this one.
         counted_as: AffordanceId(0),
         appeal_memories: appeal_memories?,
@@ -1006,6 +1106,44 @@ fn read_affordance(
         return None;
     }
     Some(affordance)
+}
+
+/// An affordance's `during` section (routines build 8b). The kind is found by
+/// [`Affordances::link`], with the events document.
+fn read_during(report: &mut Report, path: &str, value: &Json) -> Option<During> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["kind", "host"]);
+    let kind_name = report.required(path, written, "kind").and_then(|value| {
+        let name = value.as_str().filter(|name| !name.is_empty());
+        if name.is_none() {
+            report.error(
+                join(path, "kind"),
+                format!(
+                    "has to be a kind of gathering's name, and is {}",
+                    value.to_text()
+                ),
+            );
+        }
+        name.map(str::to_string)
+    });
+    let host = match member(written, "host") {
+        None => Some(0.0),
+        Some(value) => {
+            let host = number(value).map(|host| host as f32);
+            if host.is_none() {
+                report.error(
+                    join(path, "host"),
+                    format!("has to be a number, and is {}", value.to_text()),
+                );
+            }
+            host
+        }
+    };
+    Some(During {
+        kind_name: kind_name?,
+        kind: None,
+        host: host?,
+    })
 }
 
 /// An affordance's `gathering` section (routines build 8a). The kind is found by

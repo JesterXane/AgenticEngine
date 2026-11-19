@@ -505,6 +505,12 @@ pub fn decide(
             };
             let know = |percept: &Percept| Knowledge {
                 door_open: census.door_open(percept.entity),
+                // What it is doing, for an act done only while they do another (routines
+                // build 8b).
+                target_doing: match census.activity(percept.entity) {
+                    Some(crate::senses::Activity::Doing(act)) => Some(act),
+                    _ => None,
+                },
                 shares: shares.clone(),
                 anyone: anyone.clone(),
                 shown: seen_as(percept),
@@ -626,6 +632,36 @@ pub fn decide(
                         }
                     }
                 }
+            }
+            // What is done while a gathering of its kind runs here, such as keeping a stall at
+            // a market (routines build 8b): to itself, scored as any act is, and more for the
+            // host.
+            for (id, act) in affordances.during_acts() {
+                let Some(during) = act.during.as_ref() else {
+                    continue;
+                };
+                let Some(running) = census.running_gatherings().iter().find(|running| {
+                    running.region == here && Some(running.kind) == during.kind
+                }) else {
+                    continue;
+                };
+                let knowing = Knowledge {
+                    anyone: anyone.clone(),
+                    shares: shares.clone(),
+                    ..Knowledge::default()
+                };
+                let host = if running.host == Some(me) {
+                    during.host
+                } else {
+                    0.0
+                };
+                candidates.push(Candidate {
+                    choice: Choice::Do {
+                        affordance: id,
+                        target: me,
+                    },
+                    score: score_knowing(act, &doer, None, &knowing, &settings) + host,
+                });
             }
             // Planning a gathering, while one may be planned (routines build 8a, "An act it
             // chooses"): to itself, scored as any act is.

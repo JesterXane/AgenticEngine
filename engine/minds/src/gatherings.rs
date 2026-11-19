@@ -1021,6 +1021,7 @@ pub fn keep_gatherings(
         .running(time.seconds)
         .map(|gathering| Running {
             id: gathering.id,
+            kind: gathering.kind,
             region: gathering.region,
             host: gathering.host,
             pull: gatherings.kinds[gathering.kind].pull,
@@ -1043,6 +1044,7 @@ pub fn keep_gatherings(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Running {
     pub id: u32,
+    pub kind: usize,
     pub region: RegionId,
     pub host: Option<Entity>,
     pub pull: GatheringPull,

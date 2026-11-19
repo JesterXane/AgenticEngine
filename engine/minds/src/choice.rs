@@ -139,6 +139,9 @@ pub struct Knowledge {
     pub shares: Vec<(AffordanceId, f32)>,
     /// For a door, whether it is open (map build 5); nothing for anything else.
     pub door_open: Option<bool>,
+    /// What the target is doing, as the act it is counted as, if it is a mind doing one
+    /// (routines build 8b): for an act done only while they are doing another.
+    pub target_doing: Option<AffordanceId>,
 }
 
 /// [`score_seeing`], with what the doer remembers of the target added: for each kind of memory
