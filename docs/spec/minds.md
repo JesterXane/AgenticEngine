@@ -2994,6 +2994,8 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** engine-minds `tests/habits.rs` (10: the pull, the favourite spot, a habit tipping what is at hand and pulling a trip, both failing with no pull, and the homeless sleeping at their favourite); `habit: None` added to the tests' travellers.
 
+**After the churn was measured** (Nov 18, "New ones count first", "No habits of doors"): a habit formed in this part of the day is not forgotten before its part closes (the weakest of those that have counted goes, and if all are new nothing new is formed), and opening or shutting a door forms no habit. Twelve game-days on the maps since: 9.6 habits forgotten a villager a game-day (12.1 before), 127 of the 800 places at 0.5 or more (121), the usual stall 66% of meals, hearth 64% of rests, place 63% of work, fireside 59% of warming up, friend 16% of talks. The fast-forward wash test reads the quietest of hours 3 to 6 ("The quietest of hours 3 to 6"). Tests: `tests/habits.rs` `a_new_habit_is_not_forgotten_before_it_counts`; minds-village `on_the_maps_no_villager_keeps_a_habit_of_a_door` (both failed first); `show.rs` `under_fast_forward_the_red_fades_from_the_map` restated.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

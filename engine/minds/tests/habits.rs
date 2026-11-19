@@ -458,3 +458,62 @@ fn the_homeless_sleep_at_their_favourite_spot() {
     }
     panic!("anne never slept");
 }
+
+/// New habits count first ("New ones count first", Nov 18): one formed in this part of the day is
+/// not forgotten before its part closes; the weakest of the others goes, and if all are new,
+/// nothing new is formed.
+#[test]
+fn a_new_habit_is_not_forgotten_before_it_counts() {
+    let rules = settings();
+    let eat = AffordanceId(0);
+    // Sixteen settled habits in the afternoon, the first the weakest.
+    let mut habits = Habits::default();
+    for n in 0..16u32 {
+        for _ in 0..=n {
+            habits.did(
+                eat,
+                Entity::from_bits(u64::from(n)),
+                DayPart::Afternoon,
+                &rules,
+            );
+            habits.close(DayPart::Afternoon, &rules);
+        }
+    }
+    // In the evening a new one forgets the weakest; a second new one forgets the next weakest,
+    // not the first new one, which has not counted yet.
+    habits.did(eat, Entity::from_bits(100), DayPart::Evening, &rules);
+    habits.did(eat, Entity::from_bits(101), DayPart::Evening, &rules);
+    assert_eq!(habits.len(), 16);
+    assert!(
+        habits
+            .iter()
+            .any(|habit| habit.with == Entity::from_bits(100))
+    );
+    assert!(
+        habits
+            .iter()
+            .any(|habit| habit.with == Entity::from_bits(101))
+    );
+    assert_eq!(
+        habits.strength(eat, Entity::from_bits(1), DayPart::Afternoon),
+        0.0
+    );
+    habits.close(DayPart::Evening, &rules);
+    assert!((habits.strength(eat, Entity::from_bits(100), DayPart::Evening) - 0.15).abs() < 1e-6);
+    // Sixteen all new: a seventeenth is not formed.
+    let mut fresh = Habits::default();
+    for n in 0..17u32 {
+        fresh.did(
+            eat,
+            Entity::from_bits(u64::from(n)),
+            DayPart::Morning,
+            &rules,
+        );
+    }
+    assert_eq!(fresh.len(), 16);
+    assert!(
+        !fresh
+            .iter()
+            .any(|habit| habit.with == Entity::from_bits(16))
+    );
+}

@@ -397,20 +397,27 @@ fn under_fast_forward_the_red_fades_from_the_map() {
     steps(&mut showcase, 2 * 60 * 60 / 8);
     showcase.act(Control::Speed);
     assert_eq!(showcase.village().speed(), 120);
-    // Four game hours.
-    steps(&mut showcase, 4 * 3600 * 60 / 120);
-    showcase.sync();
-    // The wolf's red is gone: nobody fears the mill (below), and the wash is no stronger than
-    // quarrels there alone leave it. The wash is not steady after the wolf, since quarrels at
-    // the mill sour it again: measured hour by hour before sleep, 0.06 at most from hour 4 on
-    // (`DECISIONS.md`, Nov 18, "the fast-forward wash test: Wolf's fear gone").
-    let wash = mill_wash(&drawn(showcase.scene()));
-    assert!(wash.is_none_or(|wash| wash[3] < 0.07), "{wash:?}");
-    assert!(
-        showcase.status().contains("0 of 50 fear the mill"),
-        "{}",
-        showcase.status()
-    );
+    // The wolf's red is gone: nobody fears the mill at hour 4, and the wash is near nothing at
+    // least once in hours 3 to 6. The wash is not steady after the wolf, since quarrels at the
+    // mill sour it again for a while (`DECISIONS.md`, Nov 18, "the quietest of hours 3 to 6").
+    let mut washes = Vec::new();
+    for hour in 1..=6 {
+        steps(&mut showcase, 3600 * 60 / 120);
+        showcase.sync();
+        if hour >= 3 {
+            let wash = mill_wash(&drawn(showcase.scene())).map_or(0.0, |wash| wash[3]);
+            washes.push(wash);
+        }
+        if hour == 4 {
+            assert!(
+                showcase.status().contains("0 of 50 fear the mill"),
+                "{}",
+                showcase.status()
+            );
+        }
+    }
+    let quietest = washes.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(quietest <= 0.02, "hours 3 to 6: {washes:?}");
 }
 
 /// The status line wraps inside its column, not off the edge of the screen. Found on the first

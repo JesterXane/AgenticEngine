@@ -940,12 +940,15 @@ pub fn act(
                             intent.start(Doing::Undecided);
                         }
                         Some(Outcome::Done) => {
-                            // Done: a habit noted, the act as it is counted, with what, now.
+                            // Done: a habit noted, the act as it is counted, with what, now;
+                            // a door opened or shut is no habit ("No habits of doors").
                             if let (Some(habits), Some(rules), Some(part), Some(done)) = (
                                 habits.as_deref_mut(),
                                 habit_rules.as_ref(),
                                 part,
-                                affordances.get(affordance),
+                                affordances
+                                    .get(affordance)
+                                    .filter(|done| done.door.is_none()),
                             ) {
                                 // Done by itself, as sleeping out is: at the place it is.
                                 let place = whereabouts

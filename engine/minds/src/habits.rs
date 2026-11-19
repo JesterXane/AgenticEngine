@@ -16,7 +16,8 @@
 //!   occasion), doing it strengthens the habit by `gain` of what is left, and not doing it weakens
 //!   it by `fade` of itself. Done several times in one occasion counts once.
 //! - **How many** ("Sixteen"): a mind keeps up to `kept`; forming a new one past that forgets the
-//!   weakest.
+//!   weakest of those that have counted; one formed in this part of the day is not forgotten
+//!   before its part closes ("New ones count first"). Doors form no habits ("No habits of doors").
 //!
 //! [`act`](crate::decisions::act) notes each act done in the mind's [`Habits`]; [`keep_habits`]
 //! closes each part of the day as it passes. Nothing chooses by habit yet: that is build 7.
@@ -162,6 +163,9 @@ pub struct Habit {
     pub place: Option<RegionId>,
     /// Whether it was done in this occasion of its part of the day.
     done: bool,
+    /// Whether it was formed in this occasion and has not yet counted: then it is not forgotten
+    /// ("New ones count first", decided Nov 18).
+    fresh: bool,
 }
 
 /// A mind's habits. A component, which every mind has where the feelings document has a
@@ -177,7 +181,8 @@ impl Component for Habits {}
 
 impl Habits {
     /// Notes that the act was done with `with` in `part`: the habit is marked done for this
-    /// occasion, or formed, forgetting the weakest if the mind keeps as many as it can.
+    /// occasion, or formed, forgetting the weakest of those that have counted if the mind keeps as
+    /// many as it can (and, if none has, forming nothing).
     pub fn did(&mut self, act: AffordanceId, with: Entity, part: DayPart, rules: &HabitSettings) {
         self.did_at(act, with, part, None, rules);
     }
@@ -204,16 +209,19 @@ impl Habits {
             strength: 0.0,
             place,
             done: true,
+            fresh: true,
         };
         if self.list.len() < rules.kept {
             self.list.push(new);
             return;
         }
-        // The weakest, the first among equals.
+        // The weakest of those that have counted, the first among equals; with none, nothing
+        // new is formed.
         if let Some(weakest) = self
             .list
             .iter()
             .enumerate()
+            .filter(|(_, habit)| !habit.fresh)
             .min_by(|a, b| a.1.strength.total_cmp(&b.1.strength))
             .map(|(at, _)| at)
         {
@@ -230,6 +238,7 @@ impl Habits {
                 habit.strength -= rules.fade * habit.strength;
             }
             habit.done = false;
+            habit.fresh = false;
         }
     }
 

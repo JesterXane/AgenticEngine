@@ -1134,3 +1134,26 @@ fn every_villager_keeps_habits() {
         }
     }
 }
+
+/// No habits of doors (`DECISIONS.md`, Nov 18): opening and shutting a door is incidental to
+/// going somewhere, so after a game-day on the maps no villager keeps a habit of a door.
+#[test]
+fn on_the_maps_no_villager_keeps_a_habit_of_a_door() {
+    use engine_minds::affordances::Affordances;
+    use engine_minds::habits::Habits;
+    let mut village = Village::on_maps(1);
+    village.set_speed(8);
+    run(&mut village, 3600.0);
+    let world = village.world();
+    let affordances = world.resource::<Affordances>().unwrap();
+    for villager in village.villagers() {
+        for habit in world.get::<Habits>(villager.entity).unwrap().iter() {
+            assert!(
+                affordances.get(habit.act).unwrap().door.is_none(),
+                "{} keeps a habit of {}",
+                villager.name,
+                affordances.get(habit.act).unwrap().action
+            );
+        }
+    }
+}
