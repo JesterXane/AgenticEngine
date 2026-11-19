@@ -131,4 +131,4 @@ A plan is the assistant's working file; the room is what it lays out. It is TOML
 
 ## Still to build
 
-- The track E demo.
+- Nothing: track E is done (demo document linked in `ROADMAP.md`).
