@@ -2956,6 +2956,7 @@ name = "engine-cutout"
 version = "0.1.0"
 dependencies = [
  "engine-agent",
+ "engine-assets",
  "engine-core",
  "engine-render",
 ]

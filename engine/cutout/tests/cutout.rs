@@ -627,3 +627,46 @@ fn a_figure_needs_the_same_clips_in_every_view() {
     assert!(Figure::new(vec![view(0, 2.0)], "run").is_err());
     assert!(Figure::new(Vec::new(), "stand").is_err());
 }
+
+/// Track P step 4 (`DECISIONS.md`, 2026-11-18, "Track P step 4, rigs and derived textures by
+/// name"): a rig's pictures by name, `<rig>/<part>` (an alternate `<rig>/<slot>-<name>`), and its
+/// skin's textures from the registry instead of a numeric base.
+#[test]
+fn a_rigs_textures_go_by_name() {
+    use engine_render::named::NamedAtlas;
+    let mut rig = raised().unwrap();
+    assert_eq!(
+        rig.texture_names(),
+        [
+            "beast/body",
+            "beast/neck",
+            "beast/head",
+            "beast/head-raised"
+        ]
+    );
+    let mut named = NamedAtlas::new(500);
+    rig.add_named(&mut named).unwrap();
+    let mut atlas = engine_render::atlas::AtlasBuilder::default();
+    let registry = named.finish(&mut atlas).unwrap();
+    rig.use_names(&registry).unwrap();
+    let textures: Vec<u32> = rig
+        .skin()
+        .entries
+        .iter()
+        .map(|e| match &e.visual {
+            engine_render::scene::Visual::Sprite(s) => s.texture.0,
+            _ => panic!("a sprite"),
+        })
+        .collect();
+    // Sorted: beast/body 500, beast/head 501, beast/head-raised 502, beast/neck 503; the skin is in
+    // draw order, then the alternate.
+    let id = |n: &str| registry.get(n).unwrap().id();
+    let mut want: Vec<u32> = rig.draw.iter().map(|p| id(&format!("beast/{p}"))).collect();
+    want.push(id("beast/head-raised"));
+    assert_eq!(textures, want);
+    assert_eq!(id("beast/body"), 500);
+    let mut unnamed = raised().unwrap();
+    let empty = engine_assets::Registry::<engine_assets::Texture>::build([]).unwrap();
+    let missing = unnamed.use_names(&empty).unwrap_err().to_string();
+    assert!(missing.contains("beast/body"), "{missing}");
+}

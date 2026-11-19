@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 engine-core = { path = "../core" }
+# Rigs' pictures by name (track P step 4; `DECISIONS.md`, 2026-11-18).
+engine-assets = { path = "../assets" }
 # The rig file and the parts' provenance logs are read with M15's TOML-subset reader
 # (DECISIONS.md, 2026-11-16, "Track G, the engine's cut-out rig: the details", 2).
 engine-agent = { path = "../agent" }

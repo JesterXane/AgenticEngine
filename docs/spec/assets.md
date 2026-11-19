@@ -61,6 +61,17 @@ Tests, run natively and on WebAssembly in Node on 2026-11-18, all passing:
 - engine-render `tests/named.rs` (3): an atlas by name, a clash refused with nothing added, and shapes by name;
 - engine-audio `tests/named.rs` (1): sounds by name, in sorted order.
 
+## Step 4, engine half: rigs by name
+
+**Decided** (`DECISIONS.md`, 2026-11-18, "Track P step 4, rigs and derived textures by name"):
+- **`Rig::texture_names()`** gives each picture's name, in add order: `<rig>/<part>` for the parts, then `<rig>/<slot>-<name>` for the alternates.
+- **`Rig::add_named(&mut NamedAtlas)`** adds the pictures by those names.
+- **`Rig::use_names(&Registry<Texture>)`** takes each picture's id from the registry. The skin and `add_to` then use those ids in place of the numeric base, or the call fails with the first missing name.
+- **Numbered rigs** (base plus place) work as before, for games not yet on names, such as bar-test.
+- **Derived textures** are named from their source, `<name>-rim` and `<name>-shadow`. Those are made by the game (lanternfold's paper cut-out), so they move to names with lanternfold.
+
+Tests: engine-cutout `tests/cutout.rs` (20, one new: a rig's names, its pictures added by name, its skin's ids from the registry in draw order, and a missing name named). Run natively on 2026-11-18, all passing.
+
 ## Still to build
 
 - **P4:** lanternfold on names.

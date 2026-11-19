@@ -151,6 +151,9 @@ pub struct Rig {
     pub alternates: Vec<Alternate>,
     /// The bones in skeleton order: (id, parent, pivot).
     bones: Vec<BoneEntry>,
+    /// Each picture's texture id by name (track P step 4, [`Rig::use_names`]), in add order; until
+    /// then, `textures` plus each picture's place.
+    named: Option<Vec<u32>>,
 }
 
 impl Rig {
@@ -208,6 +211,7 @@ impl Rig {
             scale: 1.0,
             alternates: Vec::new(),
             bones: Vec::new(),
+            named: None,
         };
         rig.bones = rig.order()?;
         Ok(rig)
@@ -422,7 +426,7 @@ impl Rig {
             SkinEntry {
                 slot,
                 name: id.clone(),
-                visual: Visual::Sprite(sprite(p, TextureId(self.textures + i as u32), self.scale)),
+                visual: Visual::Sprite(sprite(p, self.texture(i), self.scale)),
                 local: Transform::IDENTITY,
             }
         });
@@ -431,7 +435,7 @@ impl Rig {
             name: a.name.clone(),
             visual: Visual::Sprite(sprite(
                 &a.part,
-                TextureId(self.textures + (self.parts.len() + i) as u32),
+                self.texture(self.parts.len() + i),
                 self.scale,
             )),
             local: Transform::IDENTITY,
@@ -449,11 +453,64 @@ impl Rig {
             .iter()
             .chain(self.alternates.iter().map(|a| &a.part));
         for (i, part) in all.enumerate() {
-            atlas.add(
-                TextureId(self.textures + i as u32),
-                picture_at(part, self.scale)?,
-            );
+            atlas.add(self.texture(i), picture_at(part, self.scale)?);
         }
+        Ok(())
+    }
+
+    /// The texture of the picture at `i` in add order (the parts, then the alternates).
+    fn texture(&self, i: usize) -> TextureId {
+        match &self.named {
+            Some(ids) => TextureId(ids[i]),
+            None => TextureId(self.textures + i as u32),
+        }
+    }
+
+    /// Each picture's name, in add order (track P step 4; `DECISIONS.md`, 2026-11-18, "Track P
+    /// step 4, rigs and derived textures by name"): `<rig>/<part>` for the parts, then
+    /// `<rig>/<slot>-<name>` for the alternates.
+    pub fn texture_names(&self) -> Vec<String> {
+        self.parts
+            .iter()
+            .map(|p| format!("{}/{}", self.name, p.id))
+            .chain(
+                self.alternates
+                    .iter()
+                    .map(|a| format!("{}/{}-{}", self.name, a.slot, a.name)),
+            )
+            .collect()
+    }
+
+    /// Adds the pictures to `atlas` by name ([`Rig::texture_names`]).
+    pub fn add_named(&self, atlas: &mut engine_render::named::NamedAtlas) -> Result<(), String> {
+        let all = self
+            .parts
+            .iter()
+            .chain(self.alternates.iter().map(|a| &a.part));
+        for (name, part) in self.texture_names().iter().zip(all) {
+            atlas
+                .add(
+                    name,
+                    &format!("rig {}", self.name),
+                    picture_at(part, self.scale)?,
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Takes each picture's texture id from `registry` by name, in place of the numeric base;
+    /// or the first name it lacks.
+    pub fn use_names(
+        &mut self,
+        registry: &engine_assets::Registry<engine_assets::Texture>,
+    ) -> Result<(), engine_assets::Missing> {
+        let ids = self
+            .texture_names()
+            .iter()
+            .map(|n| registry.get(n).map(|h| h.id()))
+            .collect::<Result<Vec<u32>, _>>()?;
+        self.named = Some(ids);
         Ok(())
     }
 
