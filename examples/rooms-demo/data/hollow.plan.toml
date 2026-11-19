@@ -1,0 +1,65 @@
+# The hollow: the assistant's plan (track E step 6). `hollow.room.toml` is this laid out:
+# `cargo run -p engine-rooms --bin room-plan -- <out> examples/rooms-demo/data/hollow.plan.toml`.
+
+[plan]
+name = "demo/hollow"
+chapter = "demo"
+size = [2000, 1080]
+seed = 4
+
+[[step]]
+row = ["backdrop/sky"]
+depth = 0.0
+span = [0, 2000]
+feet = 1080
+spacing = 2000
+scale = 10.0
+layer = -400
+
+[[step]]
+floor = [0, 2000]
+at = 900
+depth = 180
+
+[[step]]
+gap = [1000, 1200]
+
+[[step]]
+ledge = [1450, 660]
+width = 220
+
+[[step]]
+slope = [[200, 900], [400, 840], [600, 900]]
+
+[[step]]
+row = ["backdrop/tree", "backdrop/tree"]
+depth = 800.0
+span = [0, 2000]
+feet = 900
+spacing = 500
+scale = 2.6
+folds = true
+
+[[step]]
+row = ["backdrop/bush"]
+depth = -300.0
+span = [300, 2100]
+feet = 905
+spacing = 900
+scale = 2.5
+layer = 150
+
+[[step]]
+place = "creature/beetle"
+at = [1560, 660]
+facing = "right"
+
+[[step]]
+exit = "demo/meadow"
+edge = "left"
+span = [500, 900]
+
+[[step]]
+exit = "demo/cave"
+edge = "right"
+span = [500, 900]

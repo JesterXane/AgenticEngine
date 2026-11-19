@@ -1,0 +1,6 @@
+# Track E's demo chapter: three rooms, placed by their exits.
+
+[chapter]
+name = "demo"
+first = "demo/meadow"
+rooms = ["meadow.room.toml", "hollow.room.toml", "cave.room.toml"]

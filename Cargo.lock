@@ -6705,6 +6705,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rooms-demo"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-assets",
+ "engine-core",
+ "engine-host",
+ "engine-physics",
+ "engine-platformer",
+ "engine-render",
+ "engine-rooms",
+ "engine-testkit",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"

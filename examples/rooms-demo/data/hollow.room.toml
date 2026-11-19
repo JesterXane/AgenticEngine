@@ -1,0 +1,106 @@
+# Laid out from a plan (engine-rooms `lay_out`): edit the plan, not this file.
+
+[room]
+name = "demo/hollow"
+chapter = "demo"
+size = [2000.0, 1080.0]
+
+[[card]]
+picture = "backdrop/sky"
+depth = 0.0
+at = [1000.0, 1080.0]
+anchor = [0.5, 1.0]
+hinge = [1000.0, 1080.0]
+scale = 10.0
+mirror = true
+folds = false
+layer = -400
+
+[[card]]
+picture = "backdrop/tree"
+depth = 800.0
+at = [250.0, 900.0]
+anchor = [0.5, 1.0]
+hinge = [250.0, 900.0]
+scale = 2.6
+mirror = true
+folds = true
+
+[[card]]
+picture = "backdrop/tree"
+depth = 800.0
+at = [750.0, 900.0]
+anchor = [0.5, 1.0]
+hinge = [750.0, 900.0]
+scale = 2.6
+mirror = false
+folds = true
+
+[[card]]
+picture = "backdrop/tree"
+depth = 800.0
+at = [1250.0, 900.0]
+anchor = [0.5, 1.0]
+hinge = [1250.0, 900.0]
+scale = 2.6
+mirror = true
+folds = true
+
+[[card]]
+picture = "backdrop/tree"
+depth = 800.0
+at = [1750.0, 900.0]
+anchor = [0.5, 1.0]
+hinge = [1750.0, 900.0]
+scale = 2.6
+mirror = false
+folds = true
+
+[[card]]
+picture = "backdrop/bush"
+depth = -300.0
+at = [750.0, 905.0]
+anchor = [0.5, 1.0]
+hinge = [750.0, 905.0]
+scale = 2.5
+mirror = true
+folds = false
+layer = 150
+
+[[card]]
+picture = "backdrop/bush"
+depth = -300.0
+at = [1650.0, 905.0]
+anchor = [0.5, 1.0]
+hinge = [1650.0, 905.0]
+scale = 2.5
+mirror = false
+folds = false
+layer = 150
+
+[[solid]]
+box = [0, 900, 1000, 180]
+
+[[solid]]
+box = [1200, 900, 800, 180]
+
+[[solid]]
+box = [1450, 660, 220, 20]
+
+[[ground]]
+points = [[200, 900], [400, 840], [600, 900]]
+
+[[entity]]
+kind = "creature/beetle"
+at = [1560.0, 660.0]
+facing = "right"
+
+[[exit]]
+to = "demo/meadow"
+edge = "left"
+span = [500.0, 900.0]
+
+[[exit]]
+to = "demo/cave"
+edge = "right"
+span = [500.0, 900.0]

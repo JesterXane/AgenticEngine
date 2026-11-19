@@ -1,0 +1,65 @@
+# The hollow, a second candidate (track E step 6): two short gaps and a high ledge in place of
+# the slope. Not kept: the first candidate, `hollow.plan.toml`, is the room.
+
+[plan]
+name = "demo/hollow"
+chapter = "demo"
+size = [2000, 1080]
+seed = 9
+
+[[step]]
+row = ["backdrop/sky"]
+depth = 0.0
+span = [0, 2000]
+feet = 1080
+spacing = 2000
+scale = 10.0
+layer = -400
+
+[[step]]
+floor = [0, 2000]
+at = 900
+depth = 180
+
+[[step]]
+gap = [700, 820]
+
+[[step]]
+gap = [1180, 1300]
+
+[[step]]
+ledge = [900, 600]
+width = 200
+
+[[step]]
+row = ["backdrop/tree", "backdrop/tree"]
+depth = 800.0
+span = [0, 2000]
+feet = 900
+spacing = 500
+scale = 2.6
+folds = true
+
+[[step]]
+row = ["backdrop/bush"]
+depth = -300.0
+span = [0, 2000]
+feet = 1080
+spacing = 900
+scale = 2.5
+layer = 150
+
+[[step]]
+place = "creature/beetle"
+at = [1000, 600]
+facing = "right"
+
+[[step]]
+exit = "demo/meadow"
+edge = "left"
+span = [500, 900]
+
+[[step]]
+exit = "demo/cave"
+edge = "right"
+span = [500, 900]

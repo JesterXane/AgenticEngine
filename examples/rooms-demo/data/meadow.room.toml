@@ -1,0 +1,106 @@
+# The meadow: a room written by hand (track E's demo). The hero starts here.
+
+[room]
+name = "demo/meadow"
+chapter = "demo"
+size = [2400, 1080]
+
+[sound]
+music = "music/meadow"
+
+# The sky, stretched over the room, behind everything.
+[[card]]
+picture = "backdrop/sky"
+depth = 0.0
+layer = -400
+at = [0, 0]
+size = [2400, 1080]
+
+# The far hills, a band across the room.
+[[card]]
+picture = "backdrop/hills"
+depth = 2500.0
+at = [0, 600]
+size = [2400, 320]
+
+# Trees on the mid card, standing on the floor, every other one mirrored.
+[[card]]
+picture = "backdrop/tree"
+depth = 800.0
+at = [420, 900]
+anchor = [0.5, 1.0]
+hinge = [420, 900]
+scale = 3.0
+folds = true
+
+[[card]]
+picture = "backdrop/tree"
+depth = 800.0
+at = [1250, 900]
+anchor = [0.5, 1.0]
+hinge = [1250, 900]
+scale = 2.4
+mirror = true
+folds = true
+
+[[card]]
+picture = "backdrop/tree"
+depth = 800.0
+at = [2050, 900]
+anchor = [0.5, 1.0]
+hinge = [2050, 900]
+scale = 3.2
+folds = true
+
+# Bushes in front of the play, standing on the floor, tinted darker.
+[[card]]
+picture = "backdrop/bush"
+depth = -300.0
+at = [600, 905]
+anchor = [0.5, 1.0]
+scale = 2.5
+tint = [0.55, 0.6, 0.55, 1.0]
+
+[[card]]
+picture = "backdrop/bush"
+depth = -300.0
+at = [1900, 905]
+anchor = [0.5, 1.0]
+scale = 3.0
+mirror = true
+tint = [0.55, 0.6, 0.55, 1.0]
+
+# The floor either side of the mound, the left wall and a ledge.
+[[solid]]
+box = [0, 900, 700, 180]
+
+[[solid]]
+box = [1100, 900, 1300, 180]
+
+[[solid]]
+box = [0, 0, 40, 900]
+
+[[solid]]
+box = [1500, 640, 260, 24]
+
+# The mound, walked as a slope.
+[[ground]]
+points = [[700, 900], [900, 800], [1100, 900]]
+
+[[entity]]
+kind = "hero/start"
+at = [160, 900]
+
+[[entity]]
+kind = "creature/beetle"
+at = [1630, 640]
+facing = "left"
+
+[[entity]]
+kind = "item/lantern"
+at = [1300, 900]
+
+[[exit]]
+to = "demo/hollow"
+edge = "right"
+span = [500, 900]

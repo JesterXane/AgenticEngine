@@ -1,0 +1,66 @@
+# The cave: a room written by hand, with tiles and a camera region of its own (track E's demo).
+
+[room]
+name = "demo/cave"
+chapter = "demo"
+size = [1600, 1080]
+
+# Inside the cave the camera keeps to the cave, blending over 0.6 s as it enters.
+[[region]]
+area = [0, 0, 1600, 1080]
+priority = 1
+bounds = [0, 0, 1600, 1080]
+focus_weight = 0.0
+blend_time = 0.6
+
+[sound]
+ambience = "ambience/drip"
+
+[[card]]
+picture = "backdrop/rock"
+depth = 0.0
+layer = -400
+at = [0, 0]
+size = [1600, 1080]
+
+[[card]]
+picture = "backdrop/crystal"
+depth = 800.0
+at = [500, 900]
+anchor = [0.5, 1.0]
+scale = 3.0
+
+[[card]]
+picture = "backdrop/crystal"
+depth = 800.0
+at = [1150, 900]
+anchor = [0.5, 1.0]
+scale = 4.0
+mirror = true
+
+# The ceiling, and the rock under the floor's tiles down to the room's bottom.
+[[solid]]
+box = [0, 0, 1600, 300]
+
+[[solid]]
+box = [0, 1050, 1600, 30]
+
+# The floor as tiles, 100 by 50: a bump to walk over (rise, top, fall), then solid rows.
+[tiles]
+origin = [0, 850]
+tile = [100, 50]
+rows = [
+    "......r##f......",
+    "################",
+    "################",
+    "################",
+]
+
+[[entity]]
+kind = "item/lantern"
+at = [1400, 900]
+
+[[exit]]
+to = "demo/hollow"
+edge = "left"
+span = [500, 900]
