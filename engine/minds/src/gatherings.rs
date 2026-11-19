@@ -46,6 +46,7 @@ use crate::data::{
     read_named,
 };
 use crate::day::Day;
+use crate::decisions::{Doing, Intent};
 use crate::episodes::Lived;
 use crate::events::{EventKindId, EventKinds};
 use crate::feelings::GameTime;
@@ -75,6 +76,81 @@ pub struct KindData {
     pub pull: GatheringPull,
     /// What being there does, each second.
     pub there: There,
+    /// The room it needs, in walkable tiles (routines build 8c): any place with that much
+    /// `space` may hold it.
+    pub room: Option<u32>,
+    /// For a contest (routines build 8c), how it is entered, decided and taken.
+    pub contest: Option<ContestData>,
+}
+
+/// A kind's `contest` section as the events document says it (routines build 8c, "At its end,
+/// best entrant wins", "Rested, fed and bold", "Everyone there at the end"):
+///
+/// ```json
+/// "contest": { "enter": "enter_contest",
+///              "suited": { "drives": { "rested": 1, "fed": 1 }, "traits": { "bold": 1 } },
+///              "winner": { "moods": { "cheerful": 0.3 } }, "losers": { "moods": { "cheerful": -0.1 } },
+///              "regard": { "trust": 0.03, "affection": 0.05 }, "won": "won_contest" }
+/// ```
+///
+/// `enter` (required) names the act that enters it; the rest are optional.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContestData {
+    pub enter: String,
+    pub suited: Suited,
+    pub winner: Change,
+    pub losers: Change,
+    pub regard: Regard,
+    pub won: Option<String>,
+}
+
+/// How well suited an entrant is: each drive's level and each trait's by its weight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Suited {
+    pub drives: [f32; MAX_DRIVES],
+    pub traits: [f32; MAX_TRAITS],
+}
+
+impl Suited {
+    /// How well suited a mind with these drives and traits is.
+    pub fn of(&self, drives: Option<&Drives>, traits: Option<&Traits>) -> f32 {
+        let dot = |weights: &[f32], values: &[f32]| -> f32 {
+            weights.iter().zip(values).map(|(w, v)| w * v).sum()
+        };
+        drives.map_or(0.0, |drives| dot(&self.drives, drives.values()))
+            + traits.map_or(0.0, |traits| dot(&self.traits, traits.values()))
+    }
+}
+
+/// A change to a mind's drives and moods, taken once.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Change {
+    pub drives: [f32; MAX_DRIVES],
+    pub moods: [f32; MAX_MOODS],
+}
+
+/// A kind's contest, its act and memory found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contest {
+    /// The act that enters it.
+    pub enter: Option<AffordanceId>,
+    pub suited: Suited,
+    pub winner: Change,
+    pub losers: Change,
+    pub regard: Regard,
+    /// What the winner remembers it as.
+    pub won: Option<EventKindId>,
+}
+
+/// How a contest came out: who entered, and who won.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContestResult {
+    /// The gathering's number.
+    pub id: u32,
+    /// Everyone that entered, in the order they did.
+    pub entrants: Vec<Entity>,
+    /// The winner, if an entrant was there at the end.
+    pub winner: Option<Entity>,
 }
 
 /// How a kind of gathering pulls a mind that knows of it while it runs ("A pull while it
@@ -276,8 +352,35 @@ fn read_kind(
     report.keys(
         path,
         entry,
-        &["name", "part", "where", "remember", "pull", "there"],
+        &[
+            "name", "part", "where", "remember", "pull", "there", "room", "contest",
+        ],
     );
+    let room = match member(entry, "room") {
+        None => Some(None),
+        Some(value) => {
+            let room = number(value)
+                .filter(|room| room.fract() == 0.0 && *room >= 0.0 && *room <= f64::from(u32::MAX))
+                .map(|room| room as u32);
+            if room.is_none() {
+                report.error(
+                    join(path, "room"),
+                    format!(
+                        "has to be a whole number, 0 or more, and is {}",
+                        value.to_text()
+                    ),
+                );
+            }
+            room.map(Some)
+        }
+    };
+    if member(entry, "where").is_none() && member(entry, "room").is_none() {
+        report.error(path, "needs where or room");
+    }
+    let contest = match member(entry, "contest") {
+        None => Some(None),
+        Some(value) => read_contest(report, &join(path, "contest"), value, feelings).map(Some),
+    };
     let pull = read_pull(report, path, entry, feelings);
     let there = read_there(report, path, entry, feelings);
     let name = report
@@ -299,25 +402,28 @@ fn read_kind(
         }
         part
     });
-    let places = report.array(path, entry, "where").and_then(|items| {
-        let mut places = Vec::new();
-        for (index, item) in items.iter().enumerate() {
-            match item.as_str().filter(|text| !text.is_empty()) {
-                Some(text) => places.push(text.to_string()),
-                None => report.error(
-                    format!("{path}.where[{index}]"),
-                    format!(
-                        "has to be a region's name or tag, and is {}",
-                        item.to_text()
+    let places = match member(entry, "where") {
+        None => Some(Vec::new()),
+        Some(_) => report.array(path, entry, "where").and_then(|items| {
+            let mut places = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                match item.as_str().filter(|text| !text.is_empty()) {
+                    Some(text) => places.push(text.to_string()),
+                    None => report.error(
+                        format!("{path}.where[{index}]"),
+                        format!(
+                            "has to be a region's name or tag, and is {}",
+                            item.to_text()
+                        ),
                     ),
-                ),
+                }
             }
-        }
-        if items.is_empty() {
-            report.error(join(path, "where"), "names no place");
-        }
-        (places.len() == items.len() && !items.is_empty()).then_some(places)
-    });
+            if items.is_empty() {
+                report.error(join(path, "where"), "names no place");
+            }
+            (places.len() == items.len() && !items.is_empty()).then_some(places)
+        }),
+    };
     let remember = match member(entry, "remember") {
         None => Some(None),
         Some(value) => match value.as_str() {
@@ -338,6 +444,103 @@ fn read_kind(
         remember: remember?,
         pull: pull?,
         there: there?,
+        room: room?,
+        contest: contest?,
+    })
+}
+
+fn read_contest(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<ContestData> {
+    let section = report.object(path, value)?;
+    report.keys(
+        path,
+        section,
+        &["enter", "suited", "winner", "losers", "regard", "won"],
+    );
+    let enter = report.required(path, section, "enter").and_then(|value| {
+        let name = value.as_str().filter(|name| !name.is_empty());
+        if name.is_none() {
+            report.error(
+                join(path, "enter"),
+                format!("has to be an action's name, and is {}", value.to_text()),
+            );
+        }
+        name.map(str::to_string)
+    });
+    let drive_names = feelings.drive_names();
+    let mood_names = feelings.mood_names();
+    let trait_names = feelings.trait_names();
+    let suited = match member(section, "suited") {
+        None => Some(Suited::default()),
+        Some(value) => {
+            let at = join(path, "suited");
+            report.object(&at, value).and_then(|inner| {
+                report.keys(&at, inner, &["drives", "traits"]);
+                let drives = read_named(report, &at, inner, "drives", "drive", &drive_names, None);
+                let traits = read_named(report, &at, inner, "traits", "trait", &trait_names, None);
+                Some(Suited {
+                    drives: drives?,
+                    traits: traits?,
+                })
+            })
+        }
+    };
+    let mut change = |key: &str| -> Option<Change> {
+        let Some(value) = member(section, key) else {
+            return Some(Change::default());
+        };
+        let at = join(path, key);
+        let inner = report.object(&at, value)?;
+        report.keys(&at, inner, &["drives", "moods"]);
+        let unit = Some((-1.0, 1.0));
+        let drives = read_named(report, &at, inner, "drives", "drive", &drive_names, unit);
+        let moods = read_named(report, &at, inner, "moods", "mood", &mood_names, unit);
+        Some(Change {
+            drives: drives?,
+            moods: moods?,
+        })
+    };
+    let (winner, losers) = (change("winner"), change("losers"));
+    let regard = match member(section, "regard") {
+        None => Some(Regard::default()),
+        Some(value) => {
+            let at = join(path, "regard");
+            report.object(&at, value).and_then(|inner| {
+                report.keys(&at, inner, &["trust", "affection"]);
+                let trust = plain(report, &at, inner, "trust");
+                let affection = plain(report, &at, inner, "affection");
+                Some(Regard {
+                    trust: trust?,
+                    affection: affection?,
+                    fear: 0.0,
+                })
+            })
+        }
+    };
+    let won = match member(section, "won") {
+        None => Some(None),
+        Some(value) => match value.as_str() {
+            Some(text) => Some(Some(text.to_string())),
+            None => {
+                report.error(
+                    join(path, "won"),
+                    format!("has to be an event kind's name, and is {}", value.to_text()),
+                );
+                None
+            }
+        },
+    };
+    Some(ContestData {
+        enter: enter?,
+        suited: suited?,
+        winner: winner?,
+        losers: losers?,
+        regard: regard?,
+        won: won?,
     })
 }
 
@@ -563,6 +766,8 @@ pub struct GatheringKind {
     pub pull: GatheringPull,
     /// What being there does, each second.
     pub there: There,
+    /// For a contest, how it is entered, decided and taken (routines build 8c).
+    pub contest: Option<Contest>,
 }
 
 /// A calendar entry, its kind and place found.
@@ -594,6 +799,8 @@ pub struct Gathering {
     /// For a private one, those its host means to invite, each when it next chats with them
     /// ("Those it likes most, up to a number"). Empty for a public one.
     pub invitees: Vec<Entity>,
+    /// For a contest, those who have entered it, in the order they did (routines build 8c).
+    pub entrants: Vec<Entity>,
 }
 
 impl Gathering {
@@ -615,6 +822,8 @@ pub struct Gatherings {
     next_id: u32,
     /// The game time [`attend_gatherings`] last ran, for how long those there have been there.
     attended_at: Option<f64>,
+    /// How the last contests came out, the newest last: up to sixteen (mine).
+    results: Vec<ContestResult>,
 }
 
 impl Gatherings {
@@ -624,6 +833,7 @@ impl Gatherings {
         events: &EventKinds,
         geography: &Geography,
         day: Option<Day>,
+        affordances: &Affordances,
     ) -> Result<Gatherings, Vec<DataError>> {
         let Some(settings) = events.gatherings() else {
             return Ok(Gatherings::default());
@@ -661,8 +871,62 @@ impl Gatherings {
                     );
                 }
             }
+            // With no `where`, any place; with a `room`, only those with that much space
+            // (routines build 8c).
+            if kind.places.is_empty() {
+                regions = (0..geography.regions().len())
+                    .map(|at| RegionId(at as u8))
+                    .collect();
+            }
+            if let Some(room) = kind.room {
+                regions.retain(|region| {
+                    geography.regions()[usize::from(region.0)]
+                        .space
+                        .is_some_and(|space| space >= room)
+                });
+                if regions.is_empty() {
+                    error(
+                        &mut errors,
+                        format!("gatherings.kinds[{index}]"),
+                        format!("no place has room for {room}"),
+                    );
+                }
+            }
             regions.sort_unstable();
             regions.dedup();
+            let contest = kind.contest.as_ref().map(|contest| {
+                let enter = affordances
+                    .all()
+                    .iter()
+                    .position(|act| act.action == contest.enter)
+                    .map(|at| AffordanceId(at as u16));
+                if enter.is_none() {
+                    error(
+                        &mut errors,
+                        format!("gatherings.kinds[{index}].contest.enter"),
+                        format!("no affordance does `{}`", contest.enter),
+                    );
+                }
+                let won = contest.won.as_deref().and_then(|name| events.kind(name));
+                if contest.won.is_some() && won.is_none() {
+                    error(
+                        &mut errors,
+                        format!("gatherings.kinds[{index}].contest.won"),
+                        format!(
+                            "no event kind is named `{}`",
+                            contest.won.as_deref().unwrap_or("")
+                        ),
+                    );
+                }
+                Contest {
+                    enter,
+                    suited: contest.suited,
+                    winner: contest.winner,
+                    losers: contest.losers,
+                    regard: contest.regard,
+                    won,
+                }
+            });
             kinds.push(GatheringKind {
                 name: kind.name.clone(),
                 part: kind.part,
@@ -670,6 +934,7 @@ impl Gatherings {
                 remember: kind.remember.as_deref().and_then(|name| events.kind(name)),
                 pull: kind.pull,
                 there: kind.there,
+                contest,
             });
         }
         let mut calendar = Vec::new();
@@ -727,6 +992,7 @@ impl Gatherings {
             last_ended: None,
             next_id: 0,
             attended_at: None,
+            results: Vec::new(),
         })
     }
 
@@ -761,6 +1027,11 @@ impl Gatherings {
     pub fn at(&self, region: RegionId, now: f64) -> impl Iterator<Item = &Gathering> + '_ {
         self.running(now)
             .filter(move |gathering| gathering.region == region)
+    }
+
+    /// How the last contests came out, the newest last (routines build 8c).
+    pub fn results(&self) -> &[ContestResult] {
+        &self.results
     }
 
     /// When the last gathering ended, if one has.
@@ -826,6 +1097,7 @@ impl Gatherings {
             starts: when.0,
             ends: when.1,
             invitees: if public { Vec::new() } else { invitees },
+            entrants: Vec::new(),
         })
     }
 
@@ -868,6 +1140,7 @@ impl Gatherings {
                         starts,
                         ends,
                         invitees: Vec::new(),
+                        entrants: Vec::new(),
                     });
                 }
                 entry.next += match entry.when {
@@ -1053,7 +1326,7 @@ pub struct Running {
 
 /// A mind as [`attend_gatherings`] changes it.
 type Attendee<'a> = (
-    Entity,
+    (Entity, Option<&'a Intent>),
     &'a Whereabouts,
     (
         Option<&'a mut SettledAt>,
@@ -1076,7 +1349,7 @@ type Attendee<'a> = (
 /// [`GameTime`], [`Census`], [`FeelingsSchema`] and [`Gatherings`] resources.
 pub fn attend_gatherings(
     (time, census): (Res<GameTime>, Res<Census>),
-    schema: Res<FeelingsSchema>,
+    (schema, affordances): (Res<FeelingsSchema>, Res<Affordances>),
     mut gatherings: ResMut<Gatherings>,
     mut lived: MessageWriter<Lived>,
     mut minds: Query<Attendee<'_>>,
@@ -1087,30 +1360,58 @@ pub fn attend_gatherings(
     }
     let since = gatherings.attended_at.replace(now);
     let seconds = since.map_or(0.0, |since| (now - since).max(0.0)) as f32;
-    let running: Vec<(u32, RegionId, There, Option<EventKindId>)> = gatherings
+    let running: Vec<(
+        u32,
+        RegionId,
+        There,
+        Option<EventKindId>,
+        Option<AffordanceId>,
+    )> = gatherings
         .running(now)
         .map(|gathering| {
             let kind = &gatherings.kinds[gathering.kind];
-            (gathering.id, gathering.region, kind.there, kind.remember)
+            let enter = kind.contest.and_then(|contest| contest.enter);
+            (
+                gathering.id,
+                gathering.region,
+                kind.there,
+                kind.remember,
+                enter,
+            )
         })
         .collect();
     if running.is_empty() {
         return;
     }
-    // Who is at each, awake.
+    // Who is at each, awake; and, at a contest, who is entering it (routines build 8c).
+    let counted = |act: AffordanceId| affordances.get(act).map_or(act, |done| done.counted_as);
     let mut there: Vec<(usize, Entity)> = Vec::new();
-    minds.for_each(|(entity, whereabouts, ..)| {
+    let mut entering: Vec<(u32, Entity)> = Vec::new();
+    minds.for_each(|((entity, intent), whereabouts, ..)| {
         if census.sleeping(entity) {
             return;
         }
-        for (at, (_, region, ..)) in running.iter().enumerate() {
+        for (at, (id, region, _, _, enter)) in running.iter().enumerate() {
             if whereabouts.0 == *region {
                 there.push((at, entity));
+                if let (Some(enter), Some(intent)) = (enter, intent)
+                    && let Doing::Acting { affordance, .. } = intent.doing()
+                    && counted(affordance) == counted(*enter)
+                {
+                    entering.push((*id, entity));
+                }
             }
         }
     });
+    for (id, entity) in entering {
+        if let Some(gathering) = gatherings.planned.iter_mut().find(|held| held.id == id)
+            && !gathering.entrants.contains(&entity)
+        {
+            gathering.entrants.push(entity);
+        }
+    }
     for &(at, entity) in &there {
-        let (id, region, effects, remember) = running[at];
+        let (id, region, effects, remember, _) = running[at];
         let Some((_, _, (settled, pace, drives, moods), relationships, known)) =
             minds.get_mut(entity)
         else {
@@ -1172,6 +1473,147 @@ pub fn attend_gatherings(
                     share: 1.0,
                 });
             }
+        }
+    }
+}
+
+/// A mind as [`settle_contests`] reads and changes it.
+type Contestant<'a> = (
+    Entity,
+    &'a Whereabouts,
+    (
+        Option<&'a mut SettledAt>,
+        Option<&'a Pace>,
+        Option<&'a mut Drives>,
+        Option<&'a mut Moods>,
+    ),
+    Option<&'a Traits>,
+    Option<&'a mut Relationships>,
+);
+
+/// Decides each contest as it ends (routines build 8c, "At its end, best entrant wins"): of its
+/// entrants still in its place and awake, the best suited by the kind's `suited` wins, the
+/// first among equals; the winner takes `winner` and remembers it as `won`, the other entrants
+/// take `losers`, and everyone awake there but the winner comes to regard the winner better by
+/// `regard` ("Everyone there at the end"). A contest nobody entered, or whose entrants have all
+/// gone, has no winner. The result is kept ([`Gatherings::results`]).
+///
+/// A game adds it to a step phase, in the decisions set, after `plan_gatherings` and before
+/// [`keep_gatherings`], which drops the gatherings over, **without tick rates**. It needs the
+/// [`GameTime`], [`Census`], [`FeelingsSchema`] and [`Gatherings`] resources.
+pub fn settle_contests(
+    (time, census): (Res<GameTime>, Res<Census>),
+    schema: Res<FeelingsSchema>,
+    mut gatherings: ResMut<Gatherings>,
+    mut lived: MessageWriter<Lived>,
+    mut minds: Query<Contestant<'_>>,
+) {
+    let now = time.seconds;
+    if gatherings.settings.is_none() || !now.is_finite() {
+        return;
+    }
+    let over: Vec<(u32, RegionId, Contest, Vec<Entity>)> = gatherings
+        .planned
+        .iter()
+        .filter(|gathering| gathering.ends <= now)
+        .filter(|gathering| {
+            !gatherings
+                .results
+                .iter()
+                .any(|done| done.id == gathering.id)
+        })
+        .filter_map(|gathering| {
+            gatherings.kinds[gathering.kind].contest.map(|contest| {
+                (
+                    gathering.id,
+                    gathering.region,
+                    contest,
+                    gathering.entrants.clone(),
+                )
+            })
+        })
+        .collect();
+    for (id, region, contest, entrants) in over {
+        // Those awake there now.
+        let mut there: Vec<Entity> = Vec::new();
+        minds.for_each(|(entity, whereabouts, ..)| {
+            if whereabouts.0 == region && !census.sleeping(entity) {
+                there.push(entity);
+            }
+        });
+        let mut winner = None::<(Entity, f32)>;
+        for &entrant in entrants.iter().filter(|entrant| there.contains(entrant)) {
+            let Some((_, _, (_, _, drives, _), traits, _)) = minds.get_mut(entrant) else {
+                continue;
+            };
+            let suited = contest.suited.of(drives.as_deref(), traits);
+            if winner.is_none_or(|(_, best)| suited > best) {
+                winner = Some((entrant, suited));
+            }
+        }
+        let winner = winner.map(|(entrant, _)| entrant);
+        for &who in &there {
+            let Some((_, _, (settled, pace, drives, moods), _, relationships)) = minds.get_mut(who)
+            else {
+                continue;
+            };
+            let change = if Some(who) == winner {
+                Some(contest.winner)
+            } else if entrants.contains(&who) {
+                Some(contest.losers)
+            } else {
+                None
+            };
+            let (mut drives, mut moods) = (drives, moods);
+            if let Some(change) = change {
+                if let Some(settled) = settled {
+                    settle_to(
+                        now,
+                        &schema,
+                        pace.copied().unwrap_or_default(),
+                        settled,
+                        drives.as_deref_mut(),
+                        moods.as_deref_mut(),
+                    );
+                }
+                if let Some(drives) = drives.as_deref_mut() {
+                    for (index, amount) in change.drives.iter().enumerate() {
+                        if *amount != 0.0 {
+                            drives.add(index, *amount);
+                        }
+                    }
+                }
+                if let Some(moods) = moods.as_deref_mut() {
+                    for (index, amount) in change.moods.iter().enumerate() {
+                        if *amount != 0.0 {
+                            moods.add(index, *amount);
+                        }
+                    }
+                }
+            }
+            if let (Some(winner), Some(relationships)) = (winner, relationships)
+                && who != winner
+                && contest.regard != Regard::default()
+            {
+                relationships.adjust(winner, contest.regard);
+            }
+        }
+        if let (Some(winner), Some(what)) = (winner, contest.won) {
+            lived.send(Lived {
+                by: winner,
+                what,
+                place: region,
+                who: None,
+                share: 1.0,
+            });
+        }
+        gatherings.results.push(ContestResult {
+            id,
+            entrants,
+            winner,
+        });
+        if gatherings.results.len() > 16 {
+            gatherings.results.remove(0);
         }
     }
 }

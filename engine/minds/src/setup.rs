@@ -35,7 +35,7 @@ use crate::events::{EventKinds, hear, witness};
 use crate::feelings::{Drives, GameTime, Moods, Traits, newborn, settle_feelings, shelter};
 use crate::gatherings::{
     Gatherings, KnownGatherings, attend_gatherings, keep_gatherings, plan_gatherings,
-    tell_gatherings,
+    settle_contests, tell_gatherings,
 };
 use crate::geography::{Geography, RegionId};
 use crate::gossip::{ChattedAt, GossipSettings, GossipTally, socialize, tell_news};
@@ -326,7 +326,7 @@ impl Loaded {
             }
         };
         // Where each kind of gathering and calendar entry is held rests on the geography.
-        let gatherings = match Gatherings::resolve(&events, &geography, world.day()) {
+        let gatherings = match Gatherings::resolve(&events, &geography, world.day(), &affordances) {
             Ok(gatherings) => Some(gatherings),
             Err(problems) => {
                 errors.extend(problems);
@@ -788,7 +788,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 35] = [
+pub const SYSTEMS: [&str; 36] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -815,6 +815,7 @@ pub const SYSTEMS: [&str; 35] = [
     "act",
     "keep_habits",
     "plan_gatherings",
+    "settle_contests",
     "keep_gatherings",
     "attend_gatherings",
     "land_acts",
@@ -927,7 +928,9 @@ pub fn add_systems(schedule: &mut Schedule) {
     // no tick rates.
     // The gatherings villagers finished planning are set (routines build 8a), every step.
     schedule.add(plan_gatherings.in_set(decisions).after("keep_habits"));
-    schedule.add(keep_gatherings.in_set(decisions).after("plan_gatherings"));
+    // Contests are decided as they end, before they are dropped (routines build 8c).
+    schedule.add(settle_contests.in_set(decisions).after("plan_gatherings"));
+    schedule.add(keep_gatherings.in_set(decisions).after("settle_contests"));
     // What being at a gathering does (routines build 8a), every step.
     schedule.add(attend_gatherings.in_set(decisions).after("keep_gatherings"));
     schedule.add(land_acts.in_set(decisions).after("attend_gatherings"));

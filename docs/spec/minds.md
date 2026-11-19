@@ -3096,6 +3096,19 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** minds-village `tests/map_data.rs`, the acts on another villager that hold them, gains `buy_from` (Nov 15, "The other stays to hear it"); `tests/routines_script.rs` restated as above.
 
+## Routines build 8c, first step: room, and contests decided as they end (`geography`, `gatherings`, `setup`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "routines build 8c, the contest": "At its end, best entrant wins", "Rested, fed and bold", "Everyone there at the end"; "what counts as having the space": "This will be a data point in world construction").
+
+- **A place's room:** a geography region may say `"space": 120`, a whole number of walkable tiles (mine: the unit), written when the world is built. `Region::space: Option<u32>`.
+- **A kind's `room`** (whole, optional): only places with at least that much space may hold it. `where` is now optional when `room` is given (a kind needs one or the other): with no `where`, any place. A `room` no place has is refused.
+- **A kind's `contest`** (optional): `enter` (required) names the act that enters it, which the game makes a `during` act of the kind; `suited` weights drives and traits (`Suited::of`); `winner` and `losers` are changes to drives and moods, taken once; `regard` (trust and affection) is what everyone there but the winner comes to feel more for the winner; `won` is what the winner remembers it as. `GatheringKind::contest: Option<Contest>`. `Gatherings::resolve` now takes the affordances, to find `enter`.
+- **Entrants:** `attend_gatherings` notes, each step, those awake in a running contest's place doing its `enter` act (as counted), in the order they first did; `Gathering::entrants`.
+- **`settle_contests`**, a new system in the decisions set after `plan_gatherings` and before `keep_gatherings`, every step: each contest whose end has come is decided once: of its entrants awake in its place, the best suited wins, the first among equals; the winner takes `winner` and remembers `won`, the other entrants there take `losers`, and everyone awake there but the winner takes `regard` toward the winner. None entered, or none still there: no winner. `Gatherings::results()` keeps the last sixteen (mine) as `ContestResult { id, entrants, winner }`. Thirty-six systems.
+- **Mine, not asked (say if any should be otherwise):** `space` in tiles; an entrant counted once it is seen doing the act there; a loser who left by the end taking nothing.
+
+**Tests:** `tests/contests.rs` (3, written first and seen failing to build): space and room read, a contest's places being those with room, its section read, and refused without `where` or `room`, for an unknown act and for a room no place has; the better rested and fed entrant winning, the winner cheered and the loser less so, everyone there regarding the winner better by 0.05 affection and 0.03 trust and one elsewhere not; an entrant who left unable to win, and a contest nobody entered having no winner. `tests/setup.rs` counts thirty-six systems (restated: every system from `keep_gatherings` on one place later).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

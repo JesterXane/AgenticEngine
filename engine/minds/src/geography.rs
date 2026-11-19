@@ -27,6 +27,10 @@ pub struct Region {
     pub name: String,
     /// The game's own tags for it, such as `work` or `river`.
     pub tags: Vec<String>,
+    /// How much room it has, in walkable tiles, if the world.s data says (routines build 8c,
+    /// "This will be a data point in world construction"): what a gathering.s `room` is
+    /// measured against.
+    pub space: Option<u32>,
 }
 
 /// A way out of a region: where it leads and what the trip costs.
@@ -157,14 +161,34 @@ fn read_regions(
             names.push(None);
             continue;
         };
-        report.keys(&path, entry, &["name", "tags"]);
+        report.keys(&path, entry, &["name", "tags", "space"]);
         let name = report
             .required(&path, entry, "name")
             .and_then(|value| report.name(join(&path, "name"), value, &mut taken));
         let tags = read_tags(report, &path, entry);
+        let space = match member(entry, "space") {
+            None => Some(None),
+            Some(value) => {
+                let space = crate::data::number(value)
+                    .filter(|space| {
+                        space.fract() == 0.0 && *space >= 0.0 && *space <= f64::from(u32::MAX)
+                    })
+                    .map(|space| space as u32);
+                if space.is_none() {
+                    report.error(
+                        join(&path, "space"),
+                        format!(
+                            "has to be a whole number, 0 or more, and is {}",
+                            value.to_text()
+                        ),
+                    );
+                }
+                space.map(Some)
+            }
+        };
         names.push(name.clone());
-        if let (Some(name), Some(tags)) = (name, tags) {
-            regions.push(Region { name, tags });
+        if let (Some(name), Some(tags), Some(space)) = (name, tags, space) {
+            regions.push(Region { name, tags, space });
         }
     }
     names
