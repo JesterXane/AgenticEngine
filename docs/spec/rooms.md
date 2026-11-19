@@ -86,8 +86,27 @@ Tests: `tests/load.rs` (3): solids moved by the offset, with slope tiles and a g
 
 Tests: `tests/chapter.rs` (3): placement by exits, with an unreached room and a missing file refused; one `Solids` with tiles as boxes and a slope as a line; the camera's union and an offset region. Run natively and on WebAssembly in Node on 2026-11-19, all passing.
 
+## Step 5: lanternfold's room 1 as data
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track E step 5, lanternfold's room 1 as data", "two card keys" and "a card's anchor"). lanternfold commits, in order:
+- **b48f845:** room 1's WARP pixel golden, recorded before anything moved.
+- **415a053:** the backdrop as placements.
+- **02cf8ea:** `data/rooms/room-1.room.toml`, dumped once from the code and checked to read back exactly.
+- **532951a and 7b15cfb:** room 1 loads from the file; the placing code is gone. 532951a by mistake held only the dump's removal; 7b15cfb holds the code.
+
+The file holds 41 cards (each with its own `layer` and `anchor`), the walls, the ceiling and the ground line, plus entities through lanternfold's spawners: the hero's start, the beetle, and the try-out folds and door.
+
+**The done-when holds:** the parity goldens are unchanged, and room 1's WARP picture is byte for byte the same.
+
+**My own judgment, as built:** the ground the creatures walk on stays traced from the mound's picture, a game rule; the file's ground line is that ground rounded every 8 units.
+
+**Known findings:** the lint, run over room 1, would report:
+- the walls overlapping the ceiling;
+- the try-out door starting at the ceiling, above the room's top.
+
+Both carry over from the room as it was.
+
 ## Still to build
 
-- **E5:** lanternfold's room 1 as data.
 - **E6:** the plan form.
 - Then the demo.
