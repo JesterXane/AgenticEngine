@@ -4,7 +4,7 @@
 
 use engine_assets::{Registry, Texture};
 
-use crate::{Edge, Room};
+use crate::{Edge, Room, WayEnd};
 
 /// One problem in a room.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +42,8 @@ fn solid_areas(room: &Room) -> Vec<((i64, i64, i64, i64), usize)> {
 }
 
 /// One room's findings: solid boxes (and solid tiles) that overlap, entities outside the room,
-/// and cards whose picture isn't in `textures` (with its near names).
+/// cards whose picture isn't in `textures` (with its near names), and ways from or to an area the
+/// room doesn't have or to an exit it doesn't have (track D step 2).
 pub fn lint_room(room: &Room, textures: &Registry<Texture>) -> Vec<Finding> {
     let name = room.name.as_str().to_string();
     let mut out = Vec::new();
@@ -83,6 +84,32 @@ pub fn lint_room(room: &Room, textures: &Registry<Texture>) -> Vec<Finding> {
     for c in &room.cards {
         if let Err(missing) = textures.get(c.picture.as_str()) {
             find(c.line, "missing art", missing.to_string());
+        }
+    }
+    // Track D step 2: every way between areas that are there, or to an exit the room has.
+    let areas: Vec<&str> = room.areas.iter().map(|a| a.name.as_str()).collect();
+    for w in &room.ways {
+        let to_area = match &w.to {
+            WayEnd::Area(a) => Some(a.as_str()),
+            WayEnd::Exit(_) => None,
+        };
+        for name in std::iter::once(w.from.as_str()).chain(to_area) {
+            if !areas.contains(&name) {
+                find(
+                    w.line,
+                    "unknown area",
+                    format!("no area `{name}` (the room has {areas:?})"),
+                );
+            }
+        }
+        if let WayEnd::Exit(to) = &w.to
+            && !room.exits.iter().any(|x| x.to.as_str() == to)
+        {
+            find(
+                w.line,
+                "unknown exit",
+                format!("the room has no exit to `{to}`"),
+            );
         }
     }
     out

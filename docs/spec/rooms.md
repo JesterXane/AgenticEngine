@@ -129,6 +129,18 @@ A plan is the assistant's working file; the room is what it lays out. It is TOML
 
 **Mine, not asked:** the defaults above, a row starting half a spacing in, and the picture's colours.
 
+## Track D: areas and ways
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track D's crate, gates and steps" and "Track D step 2, areas and ways"). Two more tables, for the reachability checker (`docs/spec/reach.md`):
+- **`[[area]]`:** `name` and `box = [x, y, w, h]`.
+- **`[[way]]`:** `from` (an area), `to` (an area, or an exit as `exit:<room>`), `needs` (move names) and an optional `with` (the moves already held when it is reached).
+
+`Room::read` reads them, refusing a bad `to` or a bad move list at its line. `write_room` writes them back.
+
+The lint reports a way from or to an area the room doesn't have (listing the areas it does), and a way to an exit the room doesn't have.
+
+Tests: `tests/ways.rs`, 4.
+
 ## Still to build
 
 - Nothing: track E is done (demo document linked in `ROADMAP.md`).

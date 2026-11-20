@@ -277,6 +277,33 @@ pub struct Exit {
     pub line: usize,
 }
 
+/// A named part of a room, for the ways between them (track D step 2; `DECISIONS.md`, 2026-11-19,
+/// "Track D step 2, areas and ways").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Area {
+    pub name: String,
+    pub rect: (f64, f64, f64, f64),
+    pub line: usize,
+}
+
+/// Where a way leads: an area, or an exit by the room it leads to (`exit:<room>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WayEnd {
+    Area(String),
+    Exit(String),
+}
+
+/// A way from an area to an area or an exit: the moves it needs, and the moves held by the time
+/// it is reached.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Way {
+    pub from: String,
+    pub to: WayEnd,
+    pub needs: Vec<String>,
+    pub with: Vec<String>,
+    pub line: usize,
+}
+
 /// A side-on room, as read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Room {
@@ -293,11 +320,13 @@ pub struct Room {
     pub entities: Vec<Entity>,
     pub triggers: Vec<Trigger>,
     pub exits: Vec<Exit>,
+    pub areas: Vec<Area>,
+    pub ways: Vec<Way>,
 }
 
-const SECTIONS: [&str; 11] = [
+const SECTIONS: [&str; 13] = [
     "room", "camera", "region", "sound", "card", "solid", "ground", "tiles", "entity", "trigger",
-    "exit",
+    "exit", "area", "way",
 ];
 
 /// The characters a tile row may hold.
@@ -576,6 +605,51 @@ impl Room {
                 line,
             });
         }
+        let mut areas = Vec::new();
+        for (t, line) in tables(&root, "area")? {
+            let f = Fields::new(t, "an area", line, &["name", "box"])?;
+            areas.push(Area {
+                name: text(f.need("name")?, "name")?.to_string(),
+                rect: quad(f.need("box")?, "box")?,
+                line,
+            });
+        }
+        let mut ways = Vec::new();
+        for (t, line) in tables(&root, "way")? {
+            let f = Fields::new(t, "a way", line, &["from", "to", "needs", "with"])?;
+            let to_entry = f.need("to")?;
+            let to = text(to_entry, "to")?;
+            let to = match to.strip_prefix("exit:") {
+                Some(room) => {
+                    Name::new(room).map_err(|e| at(to_entry.line, format!("`to`: {e}")))?;
+                    WayEnd::Exit(room.to_string())
+                }
+                None => WayEnd::Area(to.to_string()),
+            };
+            let list = |key: &str| -> Read<Vec<String>> {
+                match f.may(key) {
+                    None => Ok(Vec::new()),
+                    Some(e) => match &e.item {
+                        Item::Array(a) if !a.of_tables => a
+                            .items
+                            .iter()
+                            .map(|m| match &m.item {
+                                Item::Str(s) => Ok(s.clone()),
+                                _ => Err(at(e.line, format!("`{key}` must be move names"))),
+                            })
+                            .collect(),
+                        _ => Err(at(e.line, format!("`{key}` must be move names"))),
+                    },
+                }
+            };
+            ways.push(Way {
+                from: text(f.need("from")?, "from")?.to_string(),
+                to,
+                needs: list("needs")?,
+                with: list("with")?,
+                line,
+            });
+        }
         Ok(Room {
             name: name_,
             chapter,
@@ -590,6 +664,8 @@ impl Room {
             entities,
             triggers,
             exits,
+            areas,
+            ways,
         })
     }
 }

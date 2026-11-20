@@ -20,7 +20,7 @@
 use engine_agent::doc::{self, Entry, Item, Table};
 use engine_render::image::Image;
 
-use crate::{Card, Edge, Room, Shape};
+use crate::{Card, Edge, Room, Shape, WayEnd};
 
 fn num(e: &Entry) -> Option<f64> {
     match e.item {
@@ -187,6 +187,47 @@ pub fn write_room(room: &Room) -> String {
             doc::quote(x.to.as_str()),
             pair(x.span)
         );
+    }
+    for a in &room.areas {
+        out += &format!(
+            "
+[[area]]
+name = {}
+box = {}
+",
+            doc::quote(&a.name),
+            quad(a.rect)
+        );
+    }
+    for w in &room.ways {
+        let to = match &w.to {
+            WayEnd::Area(a) => a.clone(),
+            WayEnd::Exit(r) => format!("exit:{r}"),
+        };
+        let list = |v: &[String]| {
+            v.iter()
+                .map(|m| doc::quote(m))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        out += &format!(
+            "
+[[way]]
+from = {}
+to = {}
+needs = [{}]
+",
+            doc::quote(&w.from),
+            doc::quote(&to),
+            list(&w.needs)
+        );
+        if !w.with.is_empty() {
+            out += &format!(
+                "with = [{}]
+",
+                list(&w.with)
+            );
+        }
     }
     out
 }
