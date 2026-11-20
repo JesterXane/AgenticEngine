@@ -1,0 +1,17 @@
+[package]
+name = "engine-reach"
+version = "0.1.0"
+description = "Track D: which places a room's geometry lets the platformer controller reach, by search over its real physics."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# A new crate of the engine's own (`DECISIONS.md`, 2026-11-19, "Track D's crate, gates and steps"):
+# on engine-platformer (the controller and its tuning), engine-physics and engine-rooms.
+[dependencies]
+engine-core = { path = "../core" }
+engine-physics = { path = "../physics" }
+engine-platformer = { path = "../platformer" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
