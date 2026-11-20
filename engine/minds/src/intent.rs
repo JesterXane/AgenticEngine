@@ -871,6 +871,38 @@ pub fn decide(
     );
 }
 
+/// Sets a mind off toward `to` by its cheapest way, as a trip it chose there would begin (routines
+/// build 8d: a marcher moving on with its parade, "An act during it, following the host").
+/// Returns whether there was a way.
+pub(crate) fn set_off(
+    intent: &mut Intent,
+    to: RegionId,
+    now: f64,
+    here: RegionId,
+    geography: &Geography,
+    settings: &DecisionSettings,
+    places: Option<&PlaceFeelings>,
+) -> bool {
+    let Some(way) = crate::routes::route(
+        geography,
+        places,
+        geography.at(now),
+        settings.fear_detour,
+        here,
+        to,
+    ) else {
+        return false;
+    };
+    intent.start(begun(
+        Choice::Go { to, next: way.next },
+        now,
+        here,
+        geography,
+        settings,
+    ));
+    true
+}
+
 /// What a choice made at `now` in region `here` begins.
 fn begun(
     choice: Choice,

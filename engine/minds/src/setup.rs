@@ -34,7 +34,7 @@ use crate::episodes::{EpisodeSettings, Episodes, remember, remember_acts};
 use crate::events::{EventKinds, hear, witness};
 use crate::feelings::{Drives, GameTime, Moods, Traits, newborn, settle_feelings, shelter};
 use crate::gatherings::{
-    Gatherings, KnownGatherings, attend_gatherings, keep_gatherings, plan_gatherings,
+    Gatherings, KnownGatherings, attend_gatherings, keep_gatherings, lead_parades, plan_gatherings,
     settle_contests, tell_gatherings,
 };
 use crate::geography::{Geography, RegionId};
@@ -788,7 +788,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 36] = [
+pub const SYSTEMS: [&str; 37] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -817,6 +817,7 @@ pub const SYSTEMS: [&str; 36] = [
     "plan_gatherings",
     "settle_contests",
     "keep_gatherings",
+    "lead_parades",
     "attend_gatherings",
     "land_acts",
     "onlook",
@@ -932,7 +933,9 @@ pub fn add_systems(schedule: &mut Schedule) {
     schedule.add(settle_contests.in_set(decisions).after("plan_gatherings"));
     schedule.add(keep_gatherings.in_set(decisions).after("settle_contests"));
     // What being at a gathering does (routines build 8a), every step.
-    schedule.add(attend_gatherings.in_set(decisions).after("keep_gatherings"));
+    // Those marching in a parade move on with it (routines build 8d).
+    schedule.add(lead_parades.in_set(decisions).after("keep_gatherings"));
+    schedule.add(attend_gatherings.in_set(decisions).after("lead_parades"));
     schedule.add(land_acts.in_set(decisions).after("attend_gatherings"));
     // And on those who were there to see them.
     schedule.add(onlook.in_set(decisions).after("land_acts"));

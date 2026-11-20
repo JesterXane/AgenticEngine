@@ -3121,6 +3121,19 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** minds-village `tests/routines_script.rs` restated as above. The minds-village suite is 190 tests: the 191 counted in the commits since 8a step 5 included a leftover probe of mine in the worktree, since removed.
 
+## Routines build 8d, first step: parades (`gatherings`, `intent`, `setup`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "routines build 8d, the parade": "Places it likes, in walking order", "Even stops along its time", "An act during it, following the host", "Like the other kinds").
+
+- **A kind's `parade`** (optional): `{ "stops": 4, "march": "march", "marched": "marched" }`. `stops` (whole, 1 to 16; the cap mine) and `march` (an act, which the game makes a `during` act of the kind) are required; `marched` (an event kind) is what a marcher remembers. Refused for an unknown act or event kind. `GatheringKind::parade: Option<Parade>`.
+- **The route:** when a villager plans one, `plan_gatherings` takes the host's `stops` best-liked places among the kind's (by place feeling, the first among equals), and orders them as the shortest walk round them from the best liked and back to it, by the geography's costs (`routes::route` with no fear): every order tried for up to seven stops, the first of equals kept; past that, the nearest next each time (mine). The route ends at its first place again. `Gathering::route`; `Gatherings::set_route(id, route)`.
+- **Moving:** `keep_gatherings` puts each gathering with a route at its stop for the time: the route's places in turn, each for an even share of its time; its `region` is where it is now, so watching, the pull and `Census::running_gatherings` follow it. Each move is noted for the step.
+- **`lead_parades`**, a new system in the decisions set after `keep_gatherings`, every step: those doing the kind's `march` act, as counted, at the stop a parade has just left are set off for the stop it is at now, as a trip chosen there would begin (`intent::set_off`). Those watching stay. Thirty-seven systems.
+- **Marching:** `attend_gatherings` notes those marching where the parade is, as it notes a contest's entrants (`Gathering::entrants`), and each remembers `marched` once; everyone there remembers the kind's `remember`, as at any gathering.
+- **Mine, not asked (say if any should be otherwise):** the route back to its start counted as one more stop; a calendar entry of a parade kind staying at its one place (no route).
+
+**Tests:** `tests/parades.rs` (4, written first and seen failing to build): the section read and an unknown act refused; a host's route its three best-liked places with room, in walking order, back to the first; the parade at each stop for an even share; a marcher at the stop it leaves set off for the next, one who left the march and one watching staying, a marcher remembering marching once and everyone there watching. `tests/setup.rs` counts thirty-seven systems (restated: every system from `attend_gatherings` on one place later).
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

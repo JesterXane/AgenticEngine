@@ -46,7 +46,7 @@ use crate::data::{
     read_named,
 };
 use crate::day::Day;
-use crate::decisions::{Doing, Intent};
+use crate::decisions::{DecisionSettings, Doing, Intent};
 use crate::episodes::Lived;
 use crate::events::{EventKindId, EventKinds};
 use crate::feelings::GameTime;
@@ -81,6 +81,30 @@ pub struct KindData {
     pub room: Option<u32>,
     /// For a contest (routines build 8c), how it is entered, decided and taken.
     pub contest: Option<ContestData>,
+    /// For a parade (routines build 8d), its stops, the act that marches and what marchers
+    /// remember.
+    pub parade: Option<ParadeData>,
+}
+
+/// A kind's `parade` section as the events document says it (routines build 8d): `{ "stops": 4,
+/// "march": "march", "marched": "marched" }`. `stops` (whole, 1 or more) and `march` are
+/// required.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParadeData {
+    pub stops: u32,
+    pub march: String,
+    pub marched: Option<String>,
+}
+
+/// A kind's parade, its act and memory found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parade {
+    /// How many places its host's route takes in.
+    pub stops: u32,
+    /// The act that marches in it.
+    pub march: Option<AffordanceId>,
+    /// What a marcher remembers it as.
+    pub marched: Option<EventKindId>,
 }
 
 /// A kind's `contest` section as the events document says it (routines build 8c, "At its end,
@@ -353,9 +377,13 @@ fn read_kind(
         path,
         entry,
         &[
-            "name", "part", "where", "remember", "pull", "there", "room", "contest",
+            "name", "part", "where", "remember", "pull", "there", "room", "contest", "parade",
         ],
     );
+    let parade = match member(entry, "parade") {
+        None => Some(None),
+        Some(value) => read_parade(report, &join(path, "parade"), value).map(Some),
+    };
     let room = match member(entry, "room") {
         None => Some(None),
         Some(value) => {
@@ -446,6 +474,51 @@ fn read_kind(
         there: there?,
         room: room?,
         contest: contest?,
+        parade: parade?,
+    })
+}
+
+fn read_parade(report: &mut Report, path: &str, value: &Json) -> Option<ParadeData> {
+    let section = report.object(path, value)?;
+    report.keys(path, section, &["stops", "march", "marched"]);
+    let stops = report.required(path, section, "stops").and_then(|value| {
+        let stops = number(value)
+            .filter(|stops| stops.fract() == 0.0 && (1.0..=16.0).contains(stops))
+            .map(|stops| stops as u32);
+        if stops.is_none() {
+            report.error(
+                join(path, "stops"),
+                format!(
+                    "has to be a whole number from 1 to 16, and is {}",
+                    value.to_text()
+                ),
+            );
+        }
+        stops
+    });
+    let mut name = |key: &str, required: bool| -> Option<Option<String>> {
+        let Some(value) = member(section, key) else {
+            if required {
+                report.error(join(path, key), "is missing");
+                return None;
+            }
+            return Some(None);
+        };
+        let text = value.as_str().filter(|text| !text.is_empty());
+        if text.is_none() {
+            report.error(
+                join(path, key),
+                format!("has to be a name, and is {}", value.to_text()),
+            );
+        }
+        text.map(|text| Some(text.to_string()))
+    };
+    let march = name("march", true);
+    let marched = name("marched", false);
+    Some(ParadeData {
+        stops: stops?,
+        march: march??,
+        marched: marched?,
     })
 }
 
@@ -768,6 +841,8 @@ pub struct GatheringKind {
     pub there: There,
     /// For a contest, how it is entered, decided and taken (routines build 8c).
     pub contest: Option<Contest>,
+    /// For a parade, its stops, march and memory (routines build 8d).
+    pub parade: Option<Parade>,
 }
 
 /// A calendar entry, its kind and place found.
@@ -799,8 +874,12 @@ pub struct Gathering {
     /// For a private one, those its host means to invite, each when it next chats with them
     /// ("Those it likes most, up to a number"). Empty for a public one.
     pub invitees: Vec<Entity>,
-    /// For a contest, those who have entered it, in the order they did (routines build 8c).
+    /// For a contest, those who have entered it, in the order they did (routines build 8c);
+    /// for a parade, those who have marched in it (routines build 8d).
     pub entrants: Vec<Entity>,
+    /// For a parade, its route: the places it is at in turn, each for an even share of its
+    /// time (routines build 8d). Empty for any other gathering, which stays where it is.
+    pub route: Vec<RegionId>,
 }
 
 impl Gathering {
@@ -824,6 +903,9 @@ pub struct Gatherings {
     attended_at: Option<f64>,
     /// How the last contests came out, the newest last: up to sixteen (mine).
     results: Vec<ContestResult>,
+    /// The parades that moved on this step, each with the stop it left and the one it is at
+    /// now (routines build 8d), for [`lead_parades`].
+    moved: Vec<(u32, RegionId, RegionId)>,
 }
 
 impl Gatherings {
@@ -894,6 +976,36 @@ impl Gatherings {
             }
             regions.sort_unstable();
             regions.dedup();
+            let parade = kind.parade.as_ref().map(|parade| {
+                let march = affordances
+                    .all()
+                    .iter()
+                    .position(|act| act.action == parade.march)
+                    .map(|at| AffordanceId(at as u16));
+                if march.is_none() {
+                    error(
+                        &mut errors,
+                        format!("gatherings.kinds[{index}].parade.march"),
+                        format!("no affordance does `{}`", parade.march),
+                    );
+                }
+                let marched = parade.marched.as_deref().and_then(|name| events.kind(name));
+                if parade.marched.is_some() && marched.is_none() {
+                    error(
+                        &mut errors,
+                        format!("gatherings.kinds[{index}].parade.marched"),
+                        format!(
+                            "no event kind is named `{}`",
+                            parade.marched.as_deref().unwrap_or("")
+                        ),
+                    );
+                }
+                Parade {
+                    stops: parade.stops,
+                    march,
+                    marched,
+                }
+            });
             let contest = kind.contest.as_ref().map(|contest| {
                 let enter = affordances
                     .all()
@@ -935,6 +1047,7 @@ impl Gatherings {
                 pull: kind.pull,
                 there: kind.there,
                 contest,
+                parade,
             });
         }
         let mut calendar = Vec::new();
@@ -993,6 +1106,7 @@ impl Gatherings {
             next_id: 0,
             attended_at: None,
             results: Vec::new(),
+            moved: Vec::new(),
         })
     }
 
@@ -1027,6 +1141,17 @@ impl Gatherings {
     pub fn at(&self, region: RegionId, now: f64) -> impl Iterator<Item = &Gathering> + '_ {
         self.running(now)
             .filter(move |gathering| gathering.region == region)
+    }
+
+    /// Gives a gathering its route (routines build 8d): it is at each place in turn, from the
+    /// first, for an even share of its time.
+    pub fn set_route(&mut self, id: u32, route: Vec<RegionId>) {
+        if let Some(gathering) = self.planned.iter_mut().find(|held| held.id == id)
+            && let Some(&first) = route.first()
+        {
+            gathering.region = first;
+            gathering.route = route;
+        }
     }
 
     /// How the last contests came out, the newest last (routines build 8c).
@@ -1098,6 +1223,7 @@ impl Gatherings {
             ends: when.1,
             invitees: if public { Vec::new() } else { invitees },
             entrants: Vec::new(),
+            route: Vec::new(),
         })
     }
 
@@ -1121,6 +1247,22 @@ impl Gatherings {
         if let Some(ended) = ended {
             self.last_ended = Some(self.last_ended.map_or(ended, |was| was.max(ended)));
         }
+        // A parade is at each stop of its route for an even share of its time (routines build
+        // 8d, "Even stops along its time").
+        self.moved.clear();
+        for gathering in &mut self.planned {
+            if gathering.route.is_empty() {
+                continue;
+            }
+            let stops = gathering.route.len();
+            let share = ((now - gathering.starts) / (gathering.ends - gathering.starts)).max(0.0);
+            let stop = ((share * stops as f64).floor() as usize).min(stops - 1);
+            let at = gathering.route[stop];
+            if at != gathering.region {
+                self.moved.push((gathering.id, gathering.region, at));
+                gathering.region = at;
+            }
+        }
         let ahead = settings.ahead_days * day.seconds;
         let mut posted = Vec::new();
         for entry in &mut self.calendar {
@@ -1141,6 +1283,7 @@ impl Gatherings {
                         ends,
                         invitees: Vec::new(),
                         entrants: Vec::new(),
+                        route: Vec::new(),
                     });
                 }
                 entry.next += match entry.when {
@@ -1370,7 +1513,11 @@ pub fn attend_gatherings(
         .running(now)
         .map(|gathering| {
             let kind = &gatherings.kinds[gathering.kind];
-            let enter = kind.contest.and_then(|contest| contest.enter);
+            // What takes part: entering a contest, or marching in a parade.
+            let enter = kind
+                .contest
+                .and_then(|contest| contest.enter)
+                .or_else(|| kind.parade.and_then(|parade| parade.march));
             (
                 gathering.id,
                 gathering.region,
@@ -1404,10 +1551,26 @@ pub fn attend_gatherings(
         }
     });
     for (id, entity) in entering {
-        if let Some(gathering) = gatherings.planned.iter_mut().find(|held| held.id == id)
-            && !gathering.entrants.contains(&entity)
+        let Some(gathering) = gatherings.planned.iter_mut().find(|held| held.id == id) else {
+            continue;
+        };
+        if gathering.entrants.contains(&entity) {
+            continue;
+        }
+        gathering.entrants.push(entity);
+        // A marcher remembers marching, once (routines build 8d).
+        let (kind, region) = (gathering.kind, gathering.region);
+        if let Some(what) = gatherings.kinds[kind]
+            .parade
+            .and_then(|parade| parade.marched)
         {
-            gathering.entrants.push(entity);
+            lived.send(Lived {
+                by: entity,
+                what,
+                place: region,
+                who: None,
+                share: 1.0,
+            });
         }
     }
     for &(at, entity) in &there {
@@ -1704,6 +1867,27 @@ pub fn plan_gatherings(
         let Some((region, _)) = region else {
             continue;
         };
+        // A parade's route: its best-liked places with room, the shortest walk round them from
+        // the best liked, back to it (routines build 8d, "Places it likes, in walking order").
+        let route = match gatherings.kinds().get(kind).and_then(|kind| kind.parade) {
+            None => Vec::new(),
+            Some(parade) => {
+                let mut liked: Vec<(RegionId, f32)> = gatherings.kinds()[kind]
+                    .regions
+                    .iter()
+                    .map(|&candidate| (candidate, feeling(candidate)))
+                    .collect();
+                // The best liked first, the first among equals.
+                liked.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let stops: Vec<RegionId> = liked
+                    .into_iter()
+                    .take(parade.stops as usize)
+                    .map(|(stop, _)| stop)
+                    .collect();
+                walking_order(&geography, now, &stops)
+            }
+        };
+        let region = route.first().copied().unwrap_or(region);
         let public = planning.private.of(moods, traits) <= 0.0;
         let mut invitees = Vec::new();
         if !public && let Some(relationships) = relationships {
@@ -1720,10 +1904,135 @@ pub fn plan_gatherings(
                 .collect();
         }
         let id = gatherings.schedule(kind, region, done.host, public, when, invitees);
+        if !route.is_empty() {
+            gatherings.set_route(id, route);
+        }
         if let Some(known) = known {
             known.learn(id, when.0, false);
         }
     }
+}
+
+/// The shortest walk round `stops` from the first, back to it, by the geography's costs: every
+/// order tried for up to seven stops, the first of equals kept; past that, each time the
+/// nearest not yet visited (mine). One stop is a route of one.
+fn walking_order(geography: &Geography, now: f64, stops: &[RegionId]) -> Vec<RegionId> {
+    let Some((&first, rest)) = stops.split_first() else {
+        return Vec::new();
+    };
+    if rest.is_empty() {
+        return vec![first];
+    }
+    let at = geography.at(now);
+    let cost = |from: RegionId, to: RegionId| -> f32 {
+        if from == to {
+            return 0.0;
+        }
+        crate::routes::route(geography, None, at, 0.0, from, to)
+            .map_or(f32::INFINITY, |way| way.cost)
+    };
+    let tour = |order: &[RegionId]| -> f32 {
+        let mut total = 0.0;
+        let mut here = first;
+        for &next in order {
+            total += cost(here, next);
+            here = next;
+        }
+        total + cost(here, first)
+    };
+    let mut best: Vec<RegionId> = rest.to_vec();
+    if rest.len() <= 6 {
+        // Every order, in the lexicographic order of the stops' places in `rest`.
+        let mut indices: Vec<usize> = (0..rest.len()).collect();
+        let mut best_cost = tour(&best);
+        while next_permutation(&mut indices) {
+            let order: Vec<RegionId> = indices.iter().map(|&at| rest[at]).collect();
+            let cost = tour(&order);
+            if cost < best_cost {
+                best_cost = cost;
+                best = order;
+            }
+        }
+    } else {
+        let mut left = rest.to_vec();
+        let mut here = first;
+        best.clear();
+        while !left.is_empty() {
+            let (at, _) = left
+                .iter()
+                .enumerate()
+                .map(|(at, &next)| (at, cost(here, next)))
+                .fold((0, f32::INFINITY), |held, next| {
+                    if next.1 < held.1 { next } else { held }
+                });
+            here = left.remove(at);
+            best.push(here);
+        }
+    }
+    let mut route = vec![first];
+    route.extend(best);
+    route.push(first);
+    route
+}
+
+/// The next permutation of `items` in lexicographic order, or false at the last.
+fn next_permutation(items: &mut [usize]) -> bool {
+    let Some(pivot) = (1..items.len()).rev().find(|&at| items[at - 1] < items[at]) else {
+        return false;
+    };
+    let pivot = pivot - 1;
+    let swap = (pivot + 1..items.len())
+        .rev()
+        .find(|&at| items[at] > items[pivot])
+        .unwrap_or(pivot);
+    items.swap(pivot, swap);
+    items[pivot + 1..].reverse();
+    true
+}
+
+/// A mind as [`lead_parades`] moves it.
+type Marcher<'a> = (&'a mut Intent, &'a Whereabouts, Option<&'a PlaceFeelings>);
+
+/// Sets on their way those marching in a parade at the stop it has just left, to the stop it is
+/// at now (routines build 8d, "An act during it, following the host"): every mind there doing
+/// the kind's `march` act, as counted. Those watching stay.
+///
+/// A game adds it to a step phase, in the decisions set, after [`keep_gatherings`], which moves
+/// the parades on, **without tick rates**. It needs the [`GameTime`], [`Geography`],
+/// [`DecisionSettings`], [`Affordances`] and [`Gatherings`] resources.
+pub fn lead_parades(
+    (time, geography): (Res<GameTime>, Res<Geography>),
+    settings: Res<DecisionSettings>,
+    affordances: Res<Affordances>,
+    gatherings: Res<Gatherings>,
+    mut minds: Query<Marcher<'_>>,
+) {
+    let now = time.seconds;
+    if gatherings.moved.is_empty() {
+        return;
+    }
+    let counted = |act: AffordanceId| affordances.get(act).map_or(act, |done| done.counted_as);
+    let moves: Vec<(RegionId, RegionId, AffordanceId)> = gatherings
+        .moved
+        .iter()
+        .filter_map(|&(id, from, to)| {
+            let gathering = gatherings.get(id)?;
+            let march = gatherings.kinds[gathering.kind].parade?.march?;
+            Some((from, to, counted(march)))
+        })
+        .collect();
+    minds.for_each(|(intent, whereabouts, places)| {
+        for &(from, to, march) in &moves {
+            if whereabouts.0 != from {
+                continue;
+            }
+            if let Doing::Acting { affordance, .. } = intent.doing()
+                && counted(affordance) == march
+            {
+                crate::intent::set_off(intent, to, now, from, &geography, &settings, places);
+            }
+        }
+    });
 }
 
 /// Passes word of gatherings between those who chatted this step ("Each tells what it knows"):
