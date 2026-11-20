@@ -89,11 +89,20 @@ fn the_fallback_is_a_paper_cap_sized_to_its_label() {
     // A face button: four circles in a diamond, its own filled; each position draws differently.
     let (south, south_size) = fallback(pad(PadButton::South), 56.0).unwrap();
     let (east, _) = fallback(pad(PadButton::East), 56.0).unwrap();
+    // On a paper cap, so it reads on a dark board and on a cream card alike: the cap, its edge,
+    // then each circle's fill and ring.
+    assert_eq!(south.parts.len(), 2 + 8);
+    assert_eq!(
+        south.parts[..2],
+        a.parts[..2],
+        "the same cap as a one-letter key"
+    );
     assert_eq!(south_size, (56.0, 56.0));
     assert_ne!(south, east);
     // The d-pad: a cross with its arm filled.
     let (up, _) = fallback(pad(PadButton::DPadUp), 56.0).unwrap();
     let (down, _) = fallback(pad(PadButton::DPadDown), 56.0).unwrap();
+    assert_eq!(up.parts.len(), 2 + 3, "the cross on a cap too");
     assert_ne!(up, down);
     // Shoulders and the rest: a labelled cap.
     assert!(fallback(pad(PadButton::LeftShoulder), 56.0).is_some());

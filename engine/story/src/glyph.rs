@@ -6,8 +6,8 @@
 //! Gamepad position the same way (`South` → `south`, `DPadUp` → `d-pad-up`). Of an action's
 //! bindings, the first bound on the device shows. Where the game has no picture, [`fallback`]
 //! draws a paper cap: a key's name in the engine's cut-paper capitals, arrows as arrows; a face
-//! button as a diamond of four circles with its own filled; the d-pad as a cross with its arm
-//! filled; other pad buttons as a labelled cap.
+//! button a diamond of four circles with its own filled and the d-pad a cross with its arm filled,
+//! each on the cap; other pad buttons a labelled cap.
 
 use engine_platform::input::{ActionMap, Button, Device, Key, PadButton};
 use engine_render::color::Color;
@@ -157,12 +157,13 @@ fn arrow(dir: (f64, f64), size: f64) -> (Shape, (f64, f64)) {
     )
 }
 
-/// Four circles in a diamond, the one at `which` (0 south, 1 east, 2 west, 3 north) filled.
+/// Four circles in a diamond on a paper cap, the one at `which` (0 south, 1 east, 2 west, 3 north)
+/// filled.
 fn diamond(which: usize, size: f64) -> (Shape, (f64, f64)) {
-    let r = size * 0.17;
-    let d = size * 0.3;
+    let r = size * 0.13;
+    let d = size * 0.25;
     let at = [(0.0, d), (d, 0.0), (-d, 0.0), (0.0, -d)];
-    let mut parts = Vec::new();
+    let mut parts = Vec::from(cap(size, size, size));
     for (i, &(x, y)) in at.iter().enumerate() {
         let path = || Path::circle(x as f32, y as f32, r as f32);
         parts.push(Part::fill(
@@ -174,10 +175,10 @@ fn diamond(which: usize, size: f64) -> (Shape, (f64, f64)) {
     (Shape { parts, pen: None }, (size, size))
 }
 
-/// A d-pad cross with the arm toward `dir` filled.
+/// A d-pad cross on a paper cap, with the arm toward `dir` filled.
 fn cross(dir: (f64, f64), size: f64) -> (Shape, (f64, f64)) {
-    let a = size * 0.16;
-    let l = size * 0.46;
+    let a = size * 0.13;
+    let l = size * 0.38;
     let plus: Vec<(f32, f32)> = [
         (-a, -l),
         (a, -l),
@@ -210,9 +211,12 @@ fn cross(dir: (f64, f64), size: f64) -> (Shape, (f64, f64)) {
         (-a, a)
     };
     let arm = Path::rect(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32);
+    let [fill, rim] = cap(size, size, size);
     (
         Shape {
             parts: vec![
+                fill,
+                rim,
                 Part::fill(Path::polygon(&plus), Paint::Solid(paper())),
                 Part::fill(arm, Paint::Solid(ink())),
                 Part::stroke(Path::polygon(&plus), edge(size), Paint::Solid(ink())),

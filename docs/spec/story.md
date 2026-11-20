@@ -57,7 +57,7 @@ Tests: `tests/page.rs`, 4, native and wasm.
 **Decided** (`DECISIONS.md`, 2026-11-19, "Track L step 2, glyphs"). `engine_story::glyph`:
 - **`glyph_name(button)`:** `glyph/keyboard/<key>` or `glyph/pad/<button>`, made from the key's W3C code or the Standard Gamepad position, with a dash before each capital after the first. So `space`, `key-a`, `arrow-left`, `digit1`, `south` and `d-pad-up`. Every key's name is a valid asset name (tested).
 - **`button_for(map, action, device)`:** of the action's bindings, the first bound on the device. It reads engine-platform's new `ActionMap::buttons_of`, the buttons in bound order.
-- **`fallback(button, size)`:** the engine's paper cap, centred, with its width and height. A key gets its name in cut-paper capitals, the cap widening to fit; arrows get arrow shapes. A face button is a diamond of four circles with its own filled; the d-pad a cross with its arm filled; other pad buttons a labelled cap. Mouse, touch and virtual buttons have none.
+- **`fallback(button, size)`:** the engine's paper cap, centred, with its width and height. A key gets its name in cut-paper capitals, the cap widening to fit; arrows get arrow shapes. A face button is a diamond of four circles with its own filled, and the d-pad a cross with its arm filled, each on the same cap (so they read on a dark board and on a cream card alike; added after track L's demo review, mine); other pad buttons a labelled cap. Mouse, touch and virtual buttons have none.
 
 `Page::show_button` puts a button's glyph at the page's glyph place, replacing any before:
 - **the game's picture,** when its registry and sizes have the name, `size` tall at its own aspect;
