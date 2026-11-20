@@ -3142,6 +3142,15 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/parades.rs` gains one (written first and seen failing: the mind two places off walked to it): from the ford, next to the green, a mind goes to watch; from the yard, two places off, one stays.
 
+## Routines build 8d, third step: watchers drawn once (`intent`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "watchers drawn once": "Drawn once, then only where they are"). Measured first: with one hop alone, 29 to 39 of about 46 were at two or more of a hand-set parade's stops, its stops being next to each other.
+
+- In `decide`, a roaming gathering a mind has been at (`KnownGatherings::been`) pulls it only while it is at the mind's own place; one it has not yet been at still pulls from the next place over. Marchers move on with it as before.
+- **Measured again** (seeds 1 to 3, the same hand-set parade): 29 to 33 of 45 to 47 at two or more stops, 6 to 12 of them marchers; with no parade at all, 14 to 33 villagers are at two or more of those places at those times anyway, so watchers now follow it no more than the village's own comings and goings.
+
+**Tests:** `tests/parades.rs` gains one (written first and seen failing: she followed it to the ford): a mind that watched the parade on the green does not follow it to the ford next door.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
