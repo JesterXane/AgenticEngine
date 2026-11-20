@@ -36,7 +36,7 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "02-the-plan-at-night",
-        caption: "Thirty game minutes later, at night: the dots of the 38 villagers asleep are greyed. Most sleep at the farm and the green, where most of the houses are, and the insides have all but emptied.",
+        caption: "Thirty game minutes later, at night: the dots of the 34 villagers asleep are greyed. Most sleep at the farm and the green, where most of the houses are, and the insides have all but emptied.",
         parts: &[Part {
             acts: &[],
             steps: 900,
@@ -44,14 +44,14 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "03-a-sleepers-mind",
-        caption: "On the map before John's house on the green (house 7), John's mind opened: his panel says he is sleeping in house_7, since 2,880 game seconds. Asleep in his house he is not drawn.",
+        caption: "On the map before John's house on the green (house 7), where John's household sleeps: Judith's mind opened, the panel saying Judith is sleeping in house_7, since 2,576 game seconds. Asleep in the house, Judith is not drawn.",
         parts: &[
             Part {
                 acts: &[MapAct::Plan, MapAct::WalkTo(BY_JOHNS_HOUSE)],
                 steps: 90,
             },
             Part {
-                acts: &[MapAct::Open("john")],
+                acts: &[MapAct::Open("judith")],
                 steps: 2,
             },
         ],
@@ -66,7 +66,7 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "05-the-mill-asleep",
-        caption: "Tab shows the plan again: at the mill Tabitha and Walter are asleep, greyed, and Oliver and Susan awake.",
+        caption: "Tab shows the plan again: at the mill Tabitha and Walter are asleep, greyed, and Edmund, Ellen, John and Thomas awake.",
         parts: &[Part {
             acts: &[MapAct::Plan],
             steps: 1,
@@ -74,7 +74,7 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "06-the-wolf-wakes-the-mill",
-        caption: "The wolf at the mill: everyone there takes fright, Tabitha and Walter in their sleep, and the event wakes them; sixteen game seconds on, all four are awake and red with fear (4 of 50 fear the mill).",
+        caption: "The wolf at the mill: everyone there takes fright, Tabitha and Walter in their sleep, and the event wakes them; sixteen game seconds on, the four still at the mill are awake and red with fear, and 8 of 50 fear the mill.",
         parts: &[Part {
             acts: &[MapAct::Press(Control::Wolf)],
             steps: 8,
@@ -82,14 +82,14 @@ pub const ROUTINES_STAGES: [MapStage; 7] = [
     },
     MapStage {
         name: "07-breakfast",
-        caption: "The next morning, just after dawn at the hour: on the grocer's doorstep; Will's mind opened, the panel saying Will is eating at the grocer.",
+        caption: "The next morning, just after dawn at the hour: on the grocer's doorstep, the bakery a few steps west; Isaac's mind opened, the panel saying Isaac is eating at the bakery.",
         parts: &[
             Part {
                 acts: &[MapAct::Plan, MapAct::WalkTo(AT_THE_GROCER)],
                 steps: 180,
             },
             Part {
-                acts: &[MapAct::Open("will")],
+                acts: &[MapAct::Open("isaac")],
                 steps: 2,
             },
         ],

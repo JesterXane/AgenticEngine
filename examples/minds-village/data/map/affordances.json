@@ -115,7 +115,18 @@
     { "action": "enter_contest", "offered_by": "villager", "seconds": 300,
       "during": { "kind": "contest", "host": 0.5 },
       "drives": { "busy": 0.2 },
-      "appeal": { "base": -1.0, "moods": { "cheerful": 0.3 }, "traits": { "bold": 1.2 } } }
+      "appeal": { "base": -1.0, "moods": { "cheerful": 0.3 }, "traits": { "bold": 1.2 } } },
+    { "action": "plan_parade", "offered_by": "villager", "seconds": 20,
+      "gathering": { "kind": "parade",
+                     "private": { "base": -0.3, "moods": { "private": 1 },
+                                  "traits": { "sociable": -1 } } },
+      "appeal": { "base": -0.5, "moods": { "cheerful": 0.6 },
+                  "needs": { "company": 0.5, "fed": -0.3, "rested": -0.5 },
+                  "traits": { "sociable": 0.5 } } },
+    { "action": "march", "offered_by": "villager", "seconds": 300,
+      "during": { "kind": "parade", "host": 1.0 },
+      "appeal": { "base": -0.8, "moods": { "cheerful": 0.4 },
+                  "traits": { "bold": 0.5, "sociable": 0.5 } } }
   ],
   "envy": { "mood": "cheerful", "cost": 0.02,
             "drives": { "fed": 1, "rested": 1 }, "moods": { "cheerful": 1 } }

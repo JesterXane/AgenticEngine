@@ -3151,6 +3151,17 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/parades.rs` gains one (written first and seen failing: she followed it to the ford): a mind that watched the parade on the green does not follow it to the ford next door.
 
+## Routines build 8d, fourth step: the map village's parade (`examples/minds-village/data/map`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "routines build 8d, the parade"; "the map village's parade, watchers and marchers": "About a fifth"; "watchers drawn once"). **The numbers are mine,** measured and put to the owner.
+
+- **`events.json`:** `watched_parade` (place feeling 0.2, cheerful +0.1, salience 0.4) and `marched` (0.3, +0.2, 0.5); the kind `parade`, afternoons, `room` 800, four stops, remembered as `watched_parade`, its marchers remembering `marched`, its pull base 0.3, cheerful 0.4, sociable 0.3, host 0.4, invited 0.4, memories 0.4, and `there` company +0.001, cheerful +0.001 and affection +0.0001 a second.
+- **`affordances.json`:** `plan_parade` (20 s; private as the others; appeal base −0.5, cheerful 0.6, the needs of company +0.5, fed −0.3 and rested −0.5, sociable 0.5) and `march` (300 s, `during` the parade, +1 for the host; appeal base −0.8, cheerful 0.4, bold 0.5, sociable 0.5).
+- **Measured** on a parade set by hand (the green, market, chapel, mill and green, day 1's afternoon, known to all, seeds 1 to 3): marching at base −1.0 gave 1 to 7 marchers; at −0.8, 8 to 14 of 45 to 47, about a fifth, kept. Over 35 game-days on seed 1 all four kinds came of themselves: Simon's parade (day 3, 48 came), the calendar's celebration (day 10), Cicely's market (day 13), Cicely's contest at the ford (day 23, 31 came, 5 entered, Isabel won) and Jacob's market (day 33).
+- **The routines demo restated again**, on the timeline with parades: 34 asleep at night; still 3 opens Judith asleep in house 7 since 2,576 seconds (John is up, at work in the orchard); at the mill Tabitha and Walter asleep, Edmund, Ellen, John and Thomas awake; after the wolf the four still at the mill awake and 8 of 50 fearing it; the breakfast still opens Isaac eating at the bakery, a few steps west of the grocer's doorstep.
+
+**Tests:** minds-village `tests/routines_script.rs` restated as above.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
