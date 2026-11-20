@@ -743,6 +743,14 @@ pub fn decide(
                     if pull <= 0.0 {
                         continue;
                     }
+                    // A parade is watched as it passes: it pulls only from its place or the next
+                    // one over ("Watch where they are, or one hop", routines build 8d).
+                    if running.roams
+                        && running.region != here
+                        && !geography.links(here).iter().any(|link| link.to == running.region)
+                    {
+                        continue;
+                    }
                     if running.region == here {
                         for candidate in &mut candidates {
                             if matches!(candidate.choice, Choice::Idle | Choice::Do { .. }) {

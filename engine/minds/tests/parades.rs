@@ -242,3 +242,46 @@ fn marchers_move_on_with_the_parade() {
     }
     let _ = id;
 }
+
+/// A parade pulls a mind only while it is at the mind's place or the next place over ("Watch
+/// where they are, or one hop", Nov 19): from the ford, next to the green, Alice goes to watch;
+/// from the yard, two places off, Agnes stays.
+#[test]
+fn a_parade_pulls_only_from_one_place_off() {
+    let events: &'static str = Box::leak(
+        EVENTS
+            .replace(
+                r#""remember": "watched_parade","#,
+                r#""remember": "watched_parade", "pull": { "base": 50 },"#,
+            )
+            .into_boxed_str(),
+    );
+    let Built { mut world, minds } = Loaded::parse(&documents(events))
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let named = |name: &str| minds.iter().find(|mind| mind.name == name).unwrap().entity;
+    let (alice, agnes, barnaby) = (named("alice"), named("agnes"), named("barnaby"));
+    let mut schedule = Schedule::new();
+    engine_minds::setup::add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    let id = {
+        let gatherings = world.resource_mut::<Gatherings>().unwrap();
+        let id = gatherings.schedule(0, RegionId(1), barnaby, true, (0.0, 3000.0), Vec::new());
+        gatherings.set_route(id, vec![RegionId(1)]);
+        id
+    };
+    world.get_mut::<Whereabouts>(alice).unwrap().0 = RegionId(2);
+    world.get_mut::<Whereabouts>(agnes).unwrap().0 = RegionId(5);
+    for who in [alice, agnes] {
+        world
+            .get_mut::<engine_minds::gatherings::KnownGatherings>(who)
+            .unwrap()
+            .learn(id, 0.0, false);
+    }
+    for step in 1..=400u32 {
+        run_to(&mut world, &mut schedule, f64::from(step) / 4.0);
+    }
+    assert_eq!(world.get::<Whereabouts>(alice).unwrap().0, RegionId(1));
+    assert_eq!(world.get::<Whereabouts>(agnes).unwrap().0, RegionId(5));
+}

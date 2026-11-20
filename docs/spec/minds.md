@@ -3134,6 +3134,14 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/parades.rs` (4, written first and seen failing to build): the section read and an unknown act refused; a host's route its three best-liked places with room, in walking order, back to the first; the parade at each stop for an even share; a marcher at the stop it leaves set off for the next, one who left the march and one watching staying, a marcher remembering marching once and everyone there watching. `tests/setup.rs` counts thirty-seven systems (restated: every system from `attend_gatherings` on one place later).
 
+## Routines build 8d, second step: a parade is watched as it passes (`gatherings`, `intent`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "the map village's parade, watchers and marchers": "Watch where they are, or one hop"). Measured first on a parade set by hand in the map village: 43 to 46 of the 47 to 49 who came were at two or more of its stops, the pull drawing every mind that knew of it to wherever it was.
+
+- **`Running::roams`**, true for a gathering with a route. In `decide`, a roaming gathering's pull applies only while it is at the mind's place or at a place linked to it; from further off a mind is not drawn to it. Marchers still move on with it (`lead_parades`). A gathering without a route pulls from anywhere, as before.
+
+**Tests:** `tests/parades.rs` gains one (written first and seen failing: the mind two places off walked to it): from the ford, next to the green, a mind goes to watch; from the yard, two places off, one stays.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

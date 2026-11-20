@@ -1438,6 +1438,7 @@ pub fn keep_gatherings(
         .map(|gathering| Running {
             id: gathering.id,
             kind: gathering.kind,
+            roams: !gathering.route.is_empty(),
             region: gathering.region,
             host: gathering.host,
             pull: gatherings.kinds[gathering.kind].pull,
@@ -1461,6 +1462,9 @@ pub fn keep_gatherings(
 pub struct Running {
     pub id: u32,
     pub kind: usize,
+    /// Whether it moves along a route, as a parade does (routines build 8d): then it pulls only
+    /// those at its place or the next place over.
+    pub roams: bool,
     pub region: RegionId,
     pub host: Option<Entity>,
     pub pull: GatheringPull,
