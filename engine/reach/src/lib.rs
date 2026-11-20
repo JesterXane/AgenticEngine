@@ -15,6 +15,9 @@
 //! bounds it is noted (the top middle of its box, or the side it left by, a unit of slack allowed
 //! at the sides for a body pressed into a wall at the edge).
 
+mod check;
+pub use check::{Problem, check_room, check_room_bounds};
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use engine_physics::Solids;
@@ -56,14 +59,30 @@ pub struct Spot {
     pub y: i32,
 }
 
+/// A side of the room's bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Side {
+    Top,
+    Left,
+    Right,
+    Bottom,
+}
+
+/// Where the body left the room's bounds: by the top, the top middle of its box; by a side, the
+/// middle of the side it crossed; by the bottom (falling out), its feet's x at the bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Escape {
+    pub at: (f64, f64),
+    pub side: Side,
+}
+
 /// What a search reached.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reach {
     /// Every standing spot reached, in order.
     pub spots: Vec<Spot>,
-    /// Where the body left the room's bounds: the top middle of its box, or the middle of the
-    /// side it crossed, one per spot left from.
-    pub escaped: Vec<(f64, f64)>,
+    /// Where the body left the room's bounds, one per spot left from and side left by.
+    pub escaped: Vec<Escape>,
     /// The controller steps run.
     pub steps: u64,
     /// Whether the budget ran out before the grid and the samples were done.
@@ -200,7 +219,7 @@ fn sample(rng: &mut Rng, powers: Powers) -> Sequence {
 /// the bounds, if it did.
 struct Ran {
     landed: Option<(f64, f64)>,
-    escaped: Option<(f64, f64)>,
+    escaped: Vec<Escape>,
     steps: u32,
 }
 
@@ -208,7 +227,12 @@ fn run(setup: &Setup, from: (f64, f64), seq: &Sequence) -> Ran {
     let (w, h) = setup.body;
     let mut body = Body::new((from.0 - w / 2.0, from.1 - h), (w, h));
     let (bx, by, bw, bh) = setup.bounds;
-    let mut escaped = None;
+    let mut escaped: Vec<Escape> = Vec::new();
+    let mut leave = |side: Side, at: (f64, f64)| {
+        if !escaped.iter().any(|e| e.side == side) {
+            escaped.push(Escape { at, side });
+        }
+    };
     let mut airborne = false;
     for step in 0..MAX_STEPS {
         body.step(
@@ -220,20 +244,26 @@ fn run(setup: &Setup, from: (f64, f64), seq: &Sequence) -> Ran {
         );
         let (x, y) = body.pos();
         let feet = (x + w / 2.0, y + h);
-        if escaped.is_none() {
-            if y < by {
-                escaped = Some((feet.0, y));
-            } else if x < bx - 1.0 {
-                escaped = Some((x, y + h / 2.0));
-            } else if x + w > bx + bw + 1.0 {
-                escaped = Some((x + w, y + h / 2.0));
-            }
+        // Above or below counts only within the room's width: beyond it, the body has already left
+        // by a side.
+        let within = feet.0 >= bx && feet.0 <= bx + bw;
+        if y < by && within {
+            leave(Side::Top, (feet.0, y));
+        }
+        if x < bx - 1.0 {
+            leave(Side::Left, (x, y + h / 2.0));
+        }
+        if x + w > bx + bw + 1.0 {
+            leave(Side::Right, (x + w, y + h / 2.0));
         }
         if y > by + bh + h {
             // Fell out of the room.
+            if within {
+                leave(Side::Bottom, (feet.0, by + bh));
+            }
             return Ran {
                 landed: None,
-                escaped: escaped.or(Some((feet.0, y))),
+                escaped,
                 steps: step + 1,
             };
         }
@@ -273,7 +303,7 @@ pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
     let grid = grid(setup.powers);
     let mut at: BTreeMap<Spot, (f64, f64)> = BTreeMap::new();
     let mut order: Vec<Spot> = Vec::new();
-    let mut escaped_from: BTreeSet<Spot> = BTreeSet::new();
+    let mut escaped_from: BTreeSet<(Spot, Side)> = BTreeSet::new();
     let mut reach = Reach {
         spots: Vec::new(),
         escaped: Vec::new(),
@@ -297,10 +327,10 @@ pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
                    from: Spot,
                    ran: Ran| {
         reach.steps += u64::from(ran.steps);
-        if let Some(e) = ran.escaped
-            && escaped_from.insert(from)
-        {
-            reach.escaped.push(e);
+        for e in ran.escaped {
+            if escaped_from.insert((from, e.side)) {
+                reach.escaped.push(e);
+            }
         }
         if let Some(feet) = ran.landed {
             let spot = spot_of(feet);

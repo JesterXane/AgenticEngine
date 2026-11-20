@@ -3139,6 +3139,7 @@ dependencies = [
  "engine-core",
  "engine-physics",
  "engine-platformer",
+ "engine-rooms",
  "wasm-bindgen-test",
 ]
 

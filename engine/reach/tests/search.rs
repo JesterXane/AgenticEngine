@@ -5,7 +5,7 @@
 use engine_core::vec::IVec2;
 use engine_physics::{Aabb, SolidBox, Solids};
 use engine_platformer::{Powers, Tuning, reach, read_tuning};
-use engine_reach::{Setup, Spot, search};
+use engine_reach::{Setup, Side, Spot, search};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -151,5 +151,11 @@ fn reach_out_of_bounds_is_reported() {
     s.bounds = (0.0, FLOOR as f64 - 200.0, 3000.0, 400.0);
     let r = search(&s, &[(300.0, FLOOR as f64)]);
     assert!(!r.escaped.is_empty());
-    assert!(r.escaped.iter().all(|&(_, y)| y < FLOOR as f64 - 200.0), "{:?}", r.escaped);
+    assert!(
+        r.escaped
+            .iter()
+            .all(|e| e.side == Side::Top && e.at.1 < FLOOR as f64 - 200.0),
+        "{:?}",
+        r.escaped
+    );
 }

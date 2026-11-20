@@ -44,9 +44,33 @@ Tests: `tests/search.rs`, 5, native and wasm:
 - a small budget stops the search and says so;
 - leaving the bounds is reported.
 
+## Step 2: areas, ways and the reports
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track D step 2, areas and ways"). The room format's `[[area]]` and `[[way]]` are in `docs/spec/rooms.md`. `check_room(room, solids, tuning, body, budget)` proves each way, in the room's own bounds; `check_room_bounds` takes others. It finds:
+- **`Softlock`:** the way can't be crossed with its `with` and `needs`.
+- **`Break { without }`:** it can be crossed without one of its needs. A need also in `with` isn't taken away.
+- **`Escape { at, side }`:** the body left the bounds other than by an exit's span, one a cell and side.
+- **`UnknownMove`:** a move name the controller has no power for.
+- **`NoStart`:** the from-area has no standing spot.
+- **`Capped`:** a search ran out of its share of the budget.
+
+**How a way is crossed.** Starts are the standing spots a body settles on, dropped every cell along the from-area's top, with the whole body inside the area's width. The way is crossed when a reached spot stands inside the to-area, or when the body leaves by the exit's span on its edge.
+
+**Budget and seed.** The room's budget is shared evenly between its searches. The seed is the room name's hash.
+
+**The search records escapes per side,** so a crossing by an exit isn't hidden behind an earlier escape out of the top. Above or below counts only within the room's width; beyond it, the body has already left by a side.
+
+**Mine, not asked:**
+- dropping starts along the area's top;
+- one report per cell and side;
+- the even budget split;
+- the seed;
+- escapes counted only within the room's width.
+
+Tests: `tests/check.rs`, 6, native and wasm.
+
 ## Still to build
 
-- **Step 2:** areas, ways and the reports.
 - **Step 3:** lanternfold's checks.
 - **Step 4:** the xtask reach report.
 - **Step 5:** Q's play tool.
