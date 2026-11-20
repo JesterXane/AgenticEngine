@@ -83,6 +83,24 @@ The fallback is drawn as mesh `mesh_of(device)`, a mesh id per device, so a game
 
 Track L's done-when, "the tutorial page shows the right glyph when the device changes", is `tests/device.rs`. It drives real input events through an `ActionMap` and checks four things: the keyboard's picture before input, the pad's cap once a pad button is pressed, the pad's cap still after the mouse moves and clicks, and the keyboard again after a key.
 
+## Step 4: lanternfold's first page
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track L step 4, lanternfold's first page"); lanternfold 32f0a2d, `src/pages.rs`. It is the double jump's page:
+- **The page file:** `data/pages/double-jump.page.toml`.
+- **The card:** painted in code as `page/paper`.
+- **The figure:** the wanderer, looping a double jump.
+- **The button:** jump's, as the engine's caps. Both are loaded at load as their own meshes, through `follow`'s per-device mesh.
+
+With every power on, the page folds up at room 1's start and folds away at the first double jump.
+
+**The clip:** the live wanderer has no clips, so lanternfold samples its own per-step pose through a real double jump (the engine's controller, the game's tuning, the clothes swinging) into a looping bone clip. Its rise is lowered to fit the card.
+
+**Goldens:** the card renumbered lanternfold's textures and repacked its atlas, so its parity and room-pixel goldens were re-recorded:
+- the walk changed only in texture ids, shown by hashing with the ids blanked;
+- room 1's picture moved one pixel by one level.
+
 ## Still to build
 
-- **Step 4:** lanternfold's lost page for one power uses the page. Then the demo document.
+- The track L demo document (native and web).
+- **Later, asked when IM Fell is baked:** lanternfold's painted blank buttons with the label in its font, as a glyph style.
+- **Later in the track order:** L's cutscene sequencer.
