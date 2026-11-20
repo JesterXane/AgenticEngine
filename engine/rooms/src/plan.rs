@@ -190,11 +190,7 @@ pub fn write_room(room: &Room) -> String {
     }
     for a in &room.areas {
         out += &format!(
-            "
-[[area]]
-name = {}
-box = {}
-",
+            "\n[[area]]\nname = {}\nbox = {}\n",
             doc::quote(&a.name),
             quad(a.rect)
         );
@@ -211,22 +207,16 @@ box = {}
                 .join(", ")
         };
         out += &format!(
-            "
-[[way]]
-from = {}
-to = {}
-needs = [{}]
-",
+            "\n[[way]]\nfrom = {}\nto = {}\nneeds = [{}]\n",
             doc::quote(&w.from),
             doc::quote(&to),
             list(&w.needs)
         );
         if !w.with.is_empty() {
-            out += &format!(
-                "with = [{}]
-",
-                list(&w.with)
-            );
+            out += &format!("with = [{}]\n", list(&w.with));
+        }
+        if w.held {
+            out += "held = true\n";
         }
     }
     out
