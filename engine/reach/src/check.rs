@@ -1,16 +1,20 @@
-//! A room's ways proved (track D step 2; `DECISIONS.md`, 2026-11-19, "Track D step 2, areas and
-//! ways"). For each `[[way]]`:
-//! - **the crossing:** searched with the powers it is reached with (`with`) and the ones it needs
+//! A room's ways proved (track D steps 2 and 3; `DECISIONS.md`, 2026-11-19, "Track D step 2, areas
+//! and ways" and "Track D step 3, lanternfold's checks"). For each `[[way]]`:
+//! - **the crossing:** searched with the moves it is reached with (`with`) and the ones it needs
 //!   (`needs`), from every standing spot in its from-area; it must reach a standing spot in its
 //!   to-area, or leave by its exit's span, else it is a [`Problem::Softlock`];
+//! - **tapped:** searched again with tapped jumps only; if only held jumps cross it, it is
+//!   [`Problem::HeldOnly`], unless the way says `held = true`;
 //! - **each need:** searched again without that one; reaching the other side is a
 //!   [`Problem::Break`].
 //!
-//! The crossings' searches also report where the body leaves the room's bounds other than by an
-//! exit's span ([`Problem::Escape`]). A move name the controller doesn't know, a from-area with no
-//! standing spot, and a room whose searches ran out of budget are reported too. The budget is the
-//! room's, shared evenly between its searches; the seed is the room's name's hash, so a room
-//! always checks the same.
+//! A move is a controller power (`double-jump`, `wall-jump`, `dash`, `glide`) or one of the game's
+//! own ([`Pieces::knows`]), which opens or unfolds pieces: each search runs over
+//! [`Pieces::solids`] for the game's moves it holds. The crossings' searches also report where the
+//! body leaves the room's bounds other than by an exit's span ([`Problem::Escape`]). A move
+//! neither knows, a from-area with no standing spot, and a room whose searches ran out of budget
+//! are reported too. The budget is the room's, shared evenly between its searches; the seed is the
+//! room's name's hash, so a room always checks the same.
 
 use engine_physics::Solids;
 use engine_platformer::{Powers, Tuning};
@@ -18,11 +22,38 @@ use engine_rooms::{Edge, Room, WayEnd};
 
 use crate::{CELL, Escape, Reach, Sequence, Setup, Side, run, search};
 
+/// A room's pieces as the game's own moves leave them (track D step 3): lanternfold's flare opens
+/// its light-sealed doors, its paper power unfolds its folds.
+pub trait Pieces {
+    /// Whether `name` is one of the game's own moves.
+    fn knows(&self, name: &str) -> bool;
+    /// The room's solids with the game's moves `held`: their pieces opened or unfolded, the rest
+    /// shut or folded.
+    fn solids(&self, held: &[String]) -> Solids;
+}
+
+/// Fixed solids: no moves of the game's own.
+impl Pieces for Solids {
+    fn knows(&self, _: &str) -> bool {
+        false
+    }
+
+    fn solids(&self, _: &[String]) -> Solids {
+        self.clone()
+    }
+}
+
 /// One problem a room's check found.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Problem {
     /// The way can't be crossed with what it needs and what is held by then.
     Softlock {
+        line: usize,
+        from: String,
+        to: String,
+    },
+    /// Only a held jump crosses the way: a player who taps can't.
+    HeldOnly {
         line: usize,
         from: String,
         to: String,
@@ -36,7 +67,7 @@ pub enum Problem {
     },
     /// The body left the room's bounds other than by an exit.
     Escape { at: (f64, f64), side: Side },
-    /// A move name the controller has no power for.
+    /// A move name neither the controller nor the game knows.
     UnknownMove { line: usize, name: String },
     /// The way's from-area has no standing spot to start from.
     NoStart { line: usize, area: String },
@@ -44,7 +75,7 @@ pub enum Problem {
     Capped { steps: u64 },
 }
 
-/// The power for a move's name, as the room file gives it.
+/// Adds the power for a move's name, if it is a controller power.
 fn add_power(powers: &mut Powers, name: &str) -> bool {
     match name {
         "double-jump" => powers.double_jump = true,
@@ -56,6 +87,18 @@ fn add_power(powers: &mut Powers, name: &str) -> bool {
     true
 }
 
+/// A set of moves split into the controller's powers and the game's own.
+fn split(moves: &[&String]) -> (Powers, Vec<String>) {
+    let mut powers = Powers::default();
+    let mut own = Vec::new();
+    for m in moves {
+        if !add_power(&mut powers, m) {
+            own.push((*m).clone());
+        }
+    }
+    (powers, own)
+}
+
 /// FNV-1a of `text`, the room's seed.
 fn seed_of(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
@@ -63,7 +106,9 @@ fn seed_of(text: &str) -> u64 {
     })
 }
 
-/// The standing spots in `rect` a body dropped along its top settles on (every [`CELL`] across).
+/// The standing spots in `rect` a body dropped along its top settles on (every [`CELL`] across,
+/// the body wholly inside the area's width so no start overlaps a wall at its edge, and none begun
+/// inside a solid).
 fn starts_in(setup: &Setup, rect: (f64, f64, f64, f64)) -> Vec<(f64, f64)> {
     let (x, y, w, h) = rect;
     let still = Sequence {
@@ -74,11 +119,21 @@ fn starts_in(setup: &Setup, rect: (f64, f64, f64, f64)) -> Vec<(f64, f64)> {
         second: None,
         dash: None,
     };
-    let mut out = Vec::new();
-    // The body wholly inside the area's width, so no start overlaps a wall at its edge.
     let half = setup.body.0 / 2.0;
+    let mut out = Vec::new();
     let mut at = x + half + 1.0;
     while at <= x + w - half - 1.0 {
+        // A body that would begin inside a solid (the area overlapping a wall or a door) isn't a
+        // start.
+        let (bw, bh) = setup.body;
+        let placed = engine_physics::Aabb::new(
+            engine_core::vec::IVec2::new((at - half).floor() as i32, (y - bh).floor() as i32),
+            engine_core::vec::IVec2::new(bw as i32, bh as i32),
+        );
+        if setup.solids.collides(&placed, u32::MAX) {
+            at += CELL as f64;
+            continue;
+        }
         let ran = run(setup, (at, y), &still);
         if let Some(feet) = ran.landed
             && feet.1 >= y
@@ -99,7 +154,7 @@ fn inside(rect: (f64, f64, f64, f64), reach: &Reach) -> bool {
     })
 }
 
-/// Whether `e` is the body leaving by `exit`'s span on its edge.
+/// Whether `e` is the body leaving by an exit's `span` on its `edge`.
 fn by_exit(e: &Escape, edge: Edge, span: (f64, f64)) -> bool {
     let (along, side) = match edge {
         Edge::Left => (e.at.1, Side::Left),
@@ -110,56 +165,47 @@ fn by_exit(e: &Escape, edge: Edge, span: (f64, f64)) -> bool {
     e.side == side && along >= span.0 && along <= span.1
 }
 
-/// Checks `room`'s ways over `solids` with `tuning` and a body of `body`, in the room's own bounds,
-/// within `budget` steps: every problem found.
+/// Checks `room`'s ways over `pieces` with `tuning` and a body of `body`, in the room's own
+/// bounds, within `budget` steps: every problem found.
 pub fn check_room(
     room: &Room,
-    solids: &Solids,
+    pieces: &dyn Pieces,
     tuning: &Tuning,
     body: (f64, f64),
     budget: u64,
 ) -> Vec<Problem> {
     let bounds = (0.0, 0.0, room.size.0, room.size.1);
-    check_room_bounds(room, solids, tuning, body, bounds, budget)
+    check_room_bounds(room, pieces, tuning, body, bounds, budget)
 }
 
 /// [`check_room`] in `bounds` (x, y, width, height) rather than the room's own.
 pub fn check_room_bounds(
     room: &Room,
-    solids: &Solids,
+    pieces: &dyn Pieces,
     tuning: &Tuning,
     body: (f64, f64),
     bounds: (f64, f64, f64, f64),
     budget: u64,
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
-    let searches: usize = room.ways.iter().map(|w| 1 + w.needs.len()).sum();
+    let searches: usize = room.ways.iter().map(|w| 2 + w.needs.len()).sum();
     let share = budget / searches.max(1) as u64;
     let seed = seed_of(room.name.as_str());
     let mut escapes: Vec<Escape> = Vec::new();
     let mut capped = 0;
     for way in &room.ways {
-        // The powers held and needed, by name.
-        let (mut with, mut all) = (Powers::default(), Powers::default());
-        let mut known = true;
-        for n in way.with.iter().chain(&way.needs) {
-            if !add_power(&mut Powers::default(), n) {
-                known = false;
-                problems.push(Problem::UnknownMove {
-                    line: way.line,
-                    name: n.clone(),
-                });
-            }
-        }
-        if !known {
+        let unknown: Vec<&String> = way
+            .with
+            .iter()
+            .chain(&way.needs)
+            .filter(|n| !add_power(&mut Powers::default(), n) && !pieces.knows(n))
+            .collect();
+        if !unknown.is_empty() {
+            problems.extend(unknown.into_iter().map(|n| Problem::UnknownMove {
+                line: way.line,
+                name: n.clone(),
+            }));
             continue;
-        }
-        for n in &way.with {
-            add_power(&mut with, n);
-            add_power(&mut all, n);
-        }
-        for n in &way.needs {
-            add_power(&mut all, n);
         }
         let Some(from) = room.areas.iter().find(|a| a.name == way.from) else {
             continue;
@@ -180,26 +226,36 @@ pub fn check_room_bounds(
                 .filter(|x| x.to.as_str() == to)
                 .any(|x| reach.escaped.iter().any(|e| by_exit(e, x.edge, x.span))),
         };
-        let setup = |powers: Powers| Setup {
-            solids,
-            tuning,
-            powers,
-            body,
-            bounds,
-            budget: share,
-            seed,
+        // One search: with `moves` held, tapped only or not.
+        let mut look = |moves: &[&String], taps: bool| -> Option<Reach> {
+            let (powers, own) = split(moves);
+            let solids = pieces.solids(&own);
+            let setup = Setup {
+                solids: &solids,
+                tuning,
+                powers,
+                body,
+                bounds,
+                budget: share,
+                seed,
+                taps,
+            };
+            let starts = starts_in(&setup, from.rect);
+            if starts.is_empty() {
+                return None;
+            }
+            let reach = search(&setup, &starts);
+            capped += u64::from(reach.capped) * reach.steps;
+            Some(reach)
         };
-        let starts = starts_in(&setup(all), from.rect);
-        if starts.is_empty() {
+        let all: Vec<&String> = way.with.iter().chain(&way.needs).collect();
+        let Some(reach) = look(&all, false) else {
             problems.push(Problem::NoStart {
                 line: way.line,
                 area: way.from.clone(),
             });
             continue;
-        }
-        // The crossing with everything it is meant to have.
-        let reach = search(&setup(all), &starts);
-        capped += u64::from(reach.capped) * reach.steps;
+        };
         escapes.extend(reach.escaped.iter().copied());
         if !crossed(&reach) {
             problems.push(Problem::Softlock {
@@ -207,22 +263,17 @@ pub fn check_room_bounds(
                 from: way.from.clone(),
                 to: to_name.clone(),
             });
+        } else if !way.held && !look(&all, true).is_some_and(|r| crossed(&r)) {
+            problems.push(Problem::HeldOnly {
+                line: way.line,
+                from: way.from.clone(),
+                to: to_name.clone(),
+            });
         }
-        // Without each need in turn.
-        for (i, need) in way.needs.iter().enumerate() {
-            let mut fewer = with;
-            for (j, n) in way.needs.iter().enumerate() {
-                if j != i {
-                    add_power(&mut fewer, n);
-                }
-            }
-            // A need also held already (in `with`) can't be taken away.
-            if way.with.contains(need) {
-                continue;
-            }
-            let reach = search(&setup(fewer), &starts);
-            capped += u64::from(reach.capped) * reach.steps;
-            if crossed(&reach) {
+        // Without each need in turn (a need also held already can't be taken away).
+        for need in way.needs.iter().filter(|n| !way.with.contains(n)) {
+            let fewer: Vec<&String> = all.iter().copied().filter(|m| *m != need).collect();
+            if look(&fewer, false).is_some_and(|r| crossed(&r)) {
                 problems.push(Problem::Break {
                     line: way.line,
                     from: way.from.clone(),

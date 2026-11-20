@@ -69,9 +69,29 @@ Tests: `tests/search.rs`, 5, native and wasm:
 
 Tests: `tests/check.rs`, 6, native and wasm.
 
+## Step 3, in the engine: game moves and held-only ways
+
+**Decided** (`DECISIONS.md`, 2026-11-19, "Track D step 3, lanternfold's checks").
+
+**Game moves.** `check_room` takes a `Pieces`: the game's own moves (`knows`), and the room's solids with those moves held (`solids`), their pieces opened or unfolded. Each search runs over the solids for the game's moves it holds. A fixed `Solids` is a `Pieces` with no moves of its own.
+
+**Held-only ways.** Each crossed way is searched again with tapped jumps only (`Setup::taps`: holds of at most `TAP`, 4 steps, in the grid and the samples). If only held jumps cross it, the check reports `HeldOnly`, unless the way says `held = true`. A way now takes 2 searches plus one per need.
+
+**Starts.** A start whose body would begin inside a solid is skipped, so an area drawn over a wall or a door doesn't start inside it.
+
+**Mine, not asked:**
+- a tap is held at most 4 steps;
+- a second press is held as long as the first, up to 12 steps;
+- starts inside solids are skipped.
+
+Tests: `tests/check.rs`, now 9:
+- **The flare:** with the door sealed floor to ceiling, the way needs the flare; with it 300 high in open sky (the try-out before Nov 17), the check reports a break without the flare.
+- **The 150-high step:** with lanternfold's tuning before Nov 17 it is held-only. With today's tuning and today's 120-high step it is clean. Marked `held = true`, it is accepted.
+- **No start:** an area inside a solid has none.
+
 ## Still to build
 
-- **Step 3:** lanternfold's checks.
+- **Step 3 in lanternfold:** its room 1 checks and `map.rs`.
 - **Step 4:** the xtask reach report.
 - **Step 5:** Q's play tool.
 - **Step 6:** the MCP tools and the say-what's-rough report.

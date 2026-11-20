@@ -16,7 +16,7 @@
 //! at the sides for a body pressed into a wall at the edge).
 
 mod check;
-pub use check::{Problem, check_room, check_room_bounds};
+pub use check::{Pieces, Problem, check_room, check_room_bounds};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -30,6 +30,8 @@ use engine_platformer::{Body, Controls, Powers, Tuning};
 pub const ROOM_BUDGET: u64 = 6_000_000;
 /// A spot's column width, in world units (mine).
 pub const CELL: i32 = 32;
+/// The longest a tapped jump is held, in steps (mine).
+pub const TAP: u32 = 4;
 /// Random sequences tried from each spot after the grid (mine).
 pub const SAMPLES_PER_SPOT: usize = 24;
 /// The longest a sequence runs before it is given up, in steps (4 s at 60 a second).
@@ -50,6 +52,8 @@ pub struct Setup<'a> {
     pub budget: u64,
     /// The random samples' seed.
     pub seed: u64,
+    /// Tapped jumps only: held at most [`TAP`] steps (track D step 3, the held-only check).
+    pub taps: bool,
 }
 
 /// A standing spot: its feet's column (x rounded down to [`CELL`]) and the ground's y.
@@ -115,7 +119,7 @@ impl Sequence {
         let second_held = self
             .jump
             .zip(self.second)
-            .is_some_and(|(j, s)| step >= j + s && step < j + s + 12);
+            .is_some_and(|(j, s)| step >= j + s && step < j + s + self.hold.min(12));
         Controls {
             run,
             jump_pressed: self.jump == Some(step) || second,
@@ -128,9 +132,11 @@ impl Sequence {
 
 /// The coarse grid's sequences for `powers` (mine): walks either way of 8, 24 and 64 steps; then
 /// jumps running left, standing or running right, at once or 10 steps in, tapped (4 steps) or
-/// held (24), with no second press or one 8 or 20 steps after (with a double or wall jump), and
+/// held (24; tapped only, with `taps`), with no second press or one 8 or 20 steps after (with a
+/// double or wall jump), held as long as the first up to 12 steps, and
 /// with no dash or one 12 steps after (with the dash).
-pub fn grid(powers: Powers) -> Vec<Sequence> {
+pub fn grid(powers: Powers, taps: bool) -> Vec<Sequence> {
+    let holds: &[u32] = if taps { &[TAP] } else { &[TAP, 24] };
     let mut out = Vec::new();
     for run in [-1.0, 1.0] {
         for walk in [8, 24, 64] {
@@ -156,7 +162,7 @@ pub fn grid(powers: Powers) -> Vec<Sequence> {
     };
     for run in [-1.0, 0.0, 1.0] {
         for jump in [0, 10] {
-            for hold in [4, 24] {
+            for &hold in holds {
                 for &second in seconds {
                     for &dash in dashes {
                         out.push(Sequence {
@@ -195,7 +201,7 @@ impl Rng {
     }
 }
 
-fn sample(rng: &mut Rng, powers: Powers) -> Sequence {
+fn sample(rng: &mut Rng, powers: Powers, taps: bool) -> Sequence {
     let run = [-1.0, 0.0, 1.0][rng.below(3) as usize];
     let jump = Some(rng.below(30));
     let second = (powers.double_jump || powers.wall_jump)
@@ -209,7 +215,7 @@ fn sample(rng: &mut Rng, powers: Powers) -> Sequence {
         run,
         walk: None,
         jump,
-        hold: 1 + rng.below(30),
+        hold: 1 + rng.below(if taps { TAP } else { 30 }),
         second,
         dash,
     }
@@ -300,7 +306,7 @@ fn spot_of((x, y): (f64, f64)) -> Spot {
 /// The standing spots `setup` lets a body reach from `starts` (feet positions): see the module's
 /// notes.
 pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
-    let grid = grid(setup.powers);
+    let grid = grid(setup.powers, setup.taps);
     let mut at: BTreeMap<Spot, (f64, f64)> = BTreeMap::new();
     let mut order: Vec<Spot> = Vec::new();
     let mut escaped_from: BTreeSet<(Spot, Side)> = BTreeSet::new();
@@ -372,7 +378,7 @@ pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
                 reach.capped = true;
                 break 'search;
             }
-            let seq = sample(&mut rng, setup.powers);
+            let seq = sample(&mut rng, setup.powers, setup.taps);
             let ran = run(setup, from, &seq);
             add(&mut reach, &mut queue, &mut at, &mut order, spot, ran);
         }

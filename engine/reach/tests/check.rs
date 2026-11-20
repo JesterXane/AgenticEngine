@@ -72,9 +72,10 @@ fn mid() -> i32 {
 
 #[test]
 fn a_way_that_needs_what_it_says_is_clean() {
+    // A full double jump, held: accepted held-only.
     let r = room(
         mid(),
-        "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = [\"double-jump\"]\n",
+        "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = [\"double-jump\"]\nheld = true\n",
     );
     assert_eq!(run(&r), []);
 }
@@ -99,7 +100,7 @@ fn a_way_crossable_without_a_need_is_a_sequence_break() {
     let low = (reach(&tuning()).jump * 0.6) as i32;
     let r = room(
         low,
-        "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = [\"double-jump\"]\n",
+        "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = [\"double-jump\"]\nheld = true\n",
     );
     let found = run(&r);
     assert!(
@@ -111,7 +112,7 @@ fn a_way_crossable_without_a_need_is_a_sequence_break() {
     // Held already by then, the dash doesn't count against it, but still doesn't make it need less.
     let r = room(
         low,
-        "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = []\nwith = [\"dash\"]\n",
+        "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = []\nwith = [\"dash\"]\nheld = true\n",
     );
     assert_eq!(run(&r), []);
 }
@@ -141,6 +142,7 @@ fn leaving_the_room_but_by_an_exit_is_reported() {
 from = \"floor\"
 to = \"ledge\"
 needs = [\"double-jump\"]
+held = true
 ",
     );
     let found = check_room_bounds(
@@ -176,6 +178,132 @@ fn a_move_the_controller_doesnt_know_is_reported() {
         found
             .iter()
             .any(|p| matches!(p, Problem::UnknownMove { name, .. } if name == "fly")),
+        "{found:#?}"
+    );
+}
+
+// ---- Track D step 3 (`DECISIONS.md`, 2026-11-19, "Track D step 3, lanternfold's checks"). ----
+
+use engine_reach::Pieces;
+
+/// A door from the floor to a ceiling at x 1720 (between the floor's area and the ledge), shut
+/// unless the game's "flare" is held.
+struct Door {
+    room: Room,
+}
+
+impl Pieces for Door {
+    fn knows(&self, name: &str) -> bool {
+        name == "flare"
+    }
+
+    fn solids(&self, moves: &[String]) -> Solids {
+        let mut room = self.room.clone();
+        if !moves.iter().any(|m| m == "flare") {
+            // Sealed from the floor to a ceiling over the room, as lanternfold's door is since Nov 17:
+            // its controller climbs one wall face without limit by wall jumps, so a door with open
+            // sky above it is climbed over (a real break).
+            for rect in [(1720, 0, 70, 1000), (-40, -40, 3080, 40)] {
+                room.solids.push(engine_rooms::Solid {
+                    rect,
+                    layer: 1,
+                    line: 0,
+                });
+            }
+        }
+        solids(&room, (0, 0))
+    }
+}
+
+#[test]
+fn a_game_move_opens_its_pieces() {
+    let ways = "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = [\"flare\"]\nwith = [\"double-jump\", \"wall-jump\"]\nheld = true\n";
+    // A ledge a jump reaches, past the door: only the flare opens the way.
+    let door = Door {
+        room: room(200, ways),
+    };
+    let found = check_room(&door.room, &door, &tuning(), (56.0, 120.0), 6_000_000);
+    assert_eq!(found, [], "{found:#?}");
+    // A door 300 tall in open sky (the try-out's before Nov 17): passed over without the flare.
+    struct Low(Room);
+    impl Pieces for Low {
+        fn knows(&self, name: &str) -> bool {
+            name == "flare"
+        }
+        fn solids(&self, moves: &[String]) -> Solids {
+            let mut room = self.0.clone();
+            if !moves.iter().any(|m| m == "flare") {
+                room.solids.push(engine_rooms::Solid {
+                    rect: (1720, 700, 70, 300),
+                    layer: 1,
+                    line: 0,
+                });
+            }
+            solids(&room, (0, 0))
+        }
+    }
+    let low = Low(room(200, ways));
+    let found = check_room(&low.0, &low, &tuning(), (56.0, 120.0), 6_000_000);
+    assert!(
+        found
+            .iter()
+            .any(|p| matches!(p, Problem::Break { without, .. } if without == "flare")),
+        "{found:#?}"
+    );
+}
+
+/// lanternfold's tuning before Nov 17: a released jump cut at once to 0.3 of its speed.
+fn before_nov_17() -> Tuning {
+    read_tuning(
+        &include_str!("../../platformer/tests/data/movement.toml")
+            .replace("jump_cut = 0.4", "jump_cut = 0.3")
+            .replace("tap_time = 0.11", "tap_time = 0.0"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_step_only_a_held_jump_clears_is_reported_held_only() {
+    let ways = "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = []\n";
+    // The first paper step before Nov 17: 150 high.
+    let r = room(150, ways);
+    let s = solids(&r, (0, 0));
+    let found = check_room(&r, &s, &before_nov_17(), (56.0, 120.0), 6_000_000);
+    assert!(
+        found
+            .iter()
+            .any(|p| matches!(p, Problem::HeldOnly { line: 34, .. })),
+        "{found:#?}"
+    );
+    // Today's tuning and step (lowered to 120 by the same fix): a tap clears it.
+    let r = room(120, ways);
+    let found = check_room(&r, &solids(&r, (0, 0)), &tuning(), (56.0, 120.0), 6_000_000);
+    assert_eq!(found, [], "{found:#?}");
+    // Accepted held-only: not reported.
+    let r = room(150, &format!("{ways}held = true\n"));
+    let found = check_room(
+        &r,
+        &solids(&r, (0, 0)),
+        &before_nov_17(),
+        (56.0, 120.0),
+        6_000_000,
+    );
+    assert_eq!(found, [], "{found:#?}");
+}
+
+#[test]
+fn an_area_inside_a_solid_has_no_start() {
+    // An area drawn inside the ledge's block: no body can begin there.
+    let mut r = room(
+        400,
+        "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = []\nheld = true\n",
+    );
+    r.areas[0].rect = (1850.0, 700.0, 300.0, 250.0);
+    let found = run(&r);
+    assert!(
+        found
+            .iter()
+            .any(|p| matches!(p, Problem::NoStart { area, .. } if area == "floor")),
         "{found:#?}"
     );
 }

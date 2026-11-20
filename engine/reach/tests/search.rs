@@ -48,6 +48,7 @@ fn setup<'a>(solids: &'a Solids, tuning: &'a Tuning, powers: Powers) -> Setup<'a
         bounds: (0.0, -2000.0, 3000.0, 3200.0),
         budget: 400_000,
         seed: 7,
+        taps: false,
     }
 }
 
