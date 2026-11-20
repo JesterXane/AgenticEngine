@@ -8,10 +8,10 @@ use engine_core::bone_clip::BoneClip;
 use engine_cutout::figure::{Figure, View, ViewClip};
 use engine_cutout::{PartArt, Rig, RigFile};
 use engine_platform::input::{
-    ActionMap, Button, InputEvent, Key, MouseButton, PadButton, PadSlot, PointerKind,
+    ActionMap, Button, Device, InputEvent, Key, MouseButton, PadButton, PadSlot, PointerKind,
 };
 use engine_render::image::Image;
-use engine_render::scene::{MeshId, Scene};
+use engine_render::scene::{MeshId, Scene, Visual};
 use engine_story::glyph::{button_for, fallback};
 use engine_story::{Figures, Page, PageDoc};
 #[cfg(target_arch = "wasm32")]
@@ -117,7 +117,10 @@ fn the_page_shows_the_right_glyph_when_the_device_changes() {
         10,
     )
     .unwrap();
-    let mesh = MeshId(77);
+    let mesh_of = |device: Device| match device {
+        Device::Gamepad => MeshId(78),
+        _ => MeshId(77),
+    };
     let space = Some(Button::Key(Key::Space));
     let south = Button::Pad(PadSlot::Any, PadButton::South);
     let follow = |page: &mut Page, scene: &mut Scene, map: &mut ActionMap<Act>| {
@@ -128,7 +131,7 @@ fn the_page_shows_the_right_glyph_when_the_device_changes() {
             |device| button_for(map, Act::Jump, device),
             &textures,
             sizes,
-            mesh,
+            mesh_of,
         )
     };
 
@@ -143,6 +146,21 @@ fn the_page_shows_the_right_glyph_when_the_device_changes() {
     let shape = follow(&mut page, &mut scene, &mut map);
     assert_eq!(page.button(), Some(south));
     assert_eq!(shape, Some(fallback(south, 56.0).unwrap().0));
+    // Drawn as the pad's own mesh, so a game can load each device's shape once, at load.
+    page.open();
+    scene.begin_step();
+    page.step(&mut scene, 1.0);
+    let meshes: Vec<MeshId> = scene
+        .frame(1.0, (1920.0, 1080.0))
+        .screen
+        .items
+        .iter()
+        .filter_map(|i| match i.visual {
+            Visual::Mesh { mesh, .. } => Some(mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(meshes, [MeshId(78)]);
     // Nothing new: no change, nothing to load again.
     assert_eq!(follow(&mut page, &mut scene, &mut map), None);
     assert_eq!(page.button(), Some(south));

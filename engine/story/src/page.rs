@@ -355,7 +355,8 @@ impl Page {
     /// Follows the input's last device (track L step 3; `DECISIONS.md`, 2026-11-19, "Track L step
     /// 3, device changes"): when a keyboard or a pad was used last and its glyph isn't showing,
     /// shows `button_of` that device's glyph at once, as [`Page::show_button`] does, giving back a
-    /// fallback shape to load. The mouse, a pen or touch keep the glyph showing; before any input
+    /// fallback shape to load, drawn as mesh `mesh_of` that device (so a game can load each device's
+    /// shape once, at load). The mouse, a pen or touch keep the glyph showing; before any input
     /// the keyboard's shows. Nothing changes, and nothing is given back, while the device stays.
     pub fn follow(
         &mut self,
@@ -364,7 +365,7 @@ impl Page {
         button_of: impl Fn(Device) -> Option<Button>,
         textures: &Registry<Texture>,
         sizes: impl Fn(&str) -> Option<(f64, f64)>,
-        mesh: MeshId,
+        mesh_of: impl Fn(Device) -> MeshId,
     ) -> Option<Shape> {
         let wanted = match last {
             Some(d @ (Device::Keyboard | Device::Gamepad)) => d,
@@ -374,7 +375,7 @@ impl Page {
             return None;
         }
         self.device = Some(wanted);
-        self.show_button(scene, button_of(wanted), textures, sizes, mesh)
+        self.show_button(scene, button_of(wanted), textures, sizes, mesh_of(wanted))
     }
 
     /// The button whose glyph shows, if any.

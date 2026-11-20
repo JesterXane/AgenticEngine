@@ -79,6 +79,8 @@ Tests: `tests/glyph.rs`, 3, and `tests/page.rs`, 5 (one new), native and wasm.
 - **Before any input:** the keyboard's glyph shows.
 - **While the device stays the same:** nothing changes and nothing comes back.
 
+The fallback is drawn as mesh `mesh_of(device)`, a mesh id per device, so a game can load each device's shape once, at load (mine, from lanternfold's integration: its renderer is reached only at load).
+
 Track L's done-when, "the tutorial page shows the right glyph when the device changes", is `tests/device.rs`. It drives real input events through an `ActionMap` and checks four things: the keyboard's picture before input, the pad's cap once a pad button is pressed, the pad's cap still after the mouse moves and clicks, and the keyboard again after a key.
 
 ## Still to build
