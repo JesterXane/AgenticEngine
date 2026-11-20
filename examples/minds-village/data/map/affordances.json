@@ -104,7 +104,18 @@
       "drives": { "fed": 0.5 }, "moods": { "cheerful": 0.1 },
       "to_them": { "drives": { "busy": 0.15 } },
       "regard": { "theirs": { "affection": 0.02 } },
-      "appeal": { "base": -0.6, "needs": { "fed": 1.0 } } }
+      "appeal": { "base": -0.6, "needs": { "fed": 1.0 } } },
+    { "action": "plan_contest", "offered_by": "villager", "seconds": 20,
+      "gathering": { "kind": "contest",
+                     "private": { "base": -0.3, "moods": { "private": 1 },
+                                  "traits": { "sociable": -1 } } },
+      "appeal": { "base": -0.5, "moods": { "cheerful": 0.5 },
+                  "needs": { "fed": -0.3, "rested": -0.5 },
+                  "traits": { "bold": 0.6 } } },
+    { "action": "enter_contest", "offered_by": "villager", "seconds": 300,
+      "during": { "kind": "contest", "host": 0.5 },
+      "drives": { "busy": 0.2 },
+      "appeal": { "base": -1.0, "moods": { "cheerful": 0.3 }, "traits": { "bold": 1.2 } } }
   ],
   "envy": { "mood": "cheerful", "cost": 0.02,
             "drives": { "fed": 1, "rested": 1 }, "moods": { "cheerful": 1 } }

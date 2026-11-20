@@ -35,7 +35,9 @@
     { "name": "heard_kindness", "salience": 0.15, "told_as": "heard_kindness",
       "heard": { "regard": { "trust": 0.03, "affection": 0.02 } } },
     { "name": "gathered", "place_feeling": 0.3, "moods": { "cheerful": 0.2 }, "salience": 0.5 },
-    { "name": "went_to_market", "place_feeling": 0.2, "moods": { "cheerful": 0.1 }, "salience": 0.4 }
+    { "name": "went_to_market", "place_feeling": 0.2, "moods": { "cheerful": 0.1 }, "salience": 0.4 },
+    { "name": "watched_contest", "place_feeling": 0.2, "moods": { "cheerful": 0.1 }, "salience": 0.4 },
+    { "name": "won_contest", "place_feeling": 0.4, "moods": { "cheerful": 0.2 }, "salience": 0.6 }
   ],
   "gatherings": {
     "between_days": 7, "ahead_days": 3, "invite": 6,
@@ -51,7 +53,19 @@
         "pull": { "base": 0.3, "moods": { "cheerful": 0.3 }, "traits": { "sociable": 0.2 },
                   "host": 0.4, "invited": 0.4, "memories": 0.4 },
         "there": { "drives": { "company": 0.001 }, "moods": { "cheerful": 0.0005 },
-                   "affection": 0.0001 } }
+                   "affection": 0.0001 } },
+      { "name": "contest", "part": "afternoon", "room": 800,
+        "remember": "watched_contest",
+        "pull": { "base": 0.3, "moods": { "cheerful": 0.3 }, "traits": { "bold": 0.3, "sociable": 0.2 },
+                  "host": 0.4, "invited": 0.4, "memories": 0.4 },
+        "there": { "drives": { "company": 0.001 }, "moods": { "cheerful": 0.0005 },
+                   "affection": 0.0001 },
+        "contest": { "enter": "enter_contest",
+                     "suited": { "drives": { "rested": 1, "fed": 1 }, "traits": { "bold": 1 } },
+                     "winner": { "moods": { "cheerful": 0.3 } },
+                     "losers": { "moods": { "cheerful": -0.1 } },
+                     "regard": { "trust": 0.03, "affection": 0.05 },
+                     "won": "won_contest" } }
     ],
     "calendar": [ { "kind": "celebration", "where": "green", "every_days": 30, "first_day": 10 } ]
   }

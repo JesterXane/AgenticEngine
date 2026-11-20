@@ -1,18 +1,18 @@
 {
   "regions": [
-    { "name": "market", "tags": ["trade"] },
-    { "name": "mill", "tags": ["work", "river"] },
-    { "name": "farm", "tags": ["work", "home"] },
-    { "name": "green", "tags": ["home"] },
-    { "name": "ford", "tags": ["river"] },
-    { "name": "smithy", "tags": ["work"] },
-    { "name": "chapel", "tags": ["home"] },
-    { "name": "orchard", "tags": ["work"] },
-    { "name": "wood", "tags": ["wild"] },
-    { "name": "taproom", "tags": ["home"] },
-    { "name": "kitchen", "tags": ["home"] },
-    { "name": "hall", "tags": ["home"] },
-    { "name": "workshop", "tags": ["work"] }
+    { "name": "market", "tags": ["trade"], "space": 2464 },
+    { "name": "mill", "tags": ["work", "river"], "space": 1448 },
+    { "name": "farm", "tags": ["work", "home"], "space": 2725 },
+    { "name": "green", "tags": ["home"], "space": 2032 },
+    { "name": "ford", "tags": ["river"], "space": 836 },
+    { "name": "smithy", "tags": ["work"], "space": 1314 },
+    { "name": "chapel", "tags": ["home"], "space": 1373 },
+    { "name": "orchard", "tags": ["work"], "space": 1663 },
+    { "name": "wood", "tags": ["wild"], "space": 1877 },
+    { "name": "taproom", "tags": ["home"], "space": 212 },
+    { "name": "kitchen", "tags": ["home"], "space": 120 },
+    { "name": "hall", "tags": ["home"], "space": 146 },
+    { "name": "workshop", "tags": ["work"], "space": 70 }
   ],
   "links": [
     { "between": ["farm", "mill"], "cost": 1 },

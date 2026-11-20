@@ -54,24 +54,21 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     assert!(near(showcase.village().seconds(), 1200.0));
     assert_eq!(asleep(showcase.village()), 0);
 
-    // 2: the plan at night, at 50:00, 40 asleep (39 before the gatherings came, Nov 19,
+    // 2: the plan at night, at 50:00, 38 asleep (39 before the gatherings came, Nov 19,
     // "Restate it on the new timeline").
     play_to(&mut showcase, &mut keys, 1);
     assert!(!showcase.showing_map());
     assert!(near(showcase.village().seconds(), 3000.0));
-    assert_eq!(asleep(showcase.village()), 40);
+    assert_eq!(asleep(showcase.village()), 38);
 
-    // 3: before John's house, house 7: Judith of his household asleep in it, and not drawn
-    // (John himself, since the market came, is up and on his way to it).
+    // 3: John's mind, asleep in his house, house 7, and not drawn.
     play_to(&mut showcase, &mut keys, 2);
     assert!(showcase.showing_map());
-    assert_eq!(showcase.opened(), Some("judith"));
+    assert_eq!(showcase.opened(), Some("john"));
     let village = showcase.village();
     let john = entity(village, "john");
-    let judith = entity(village, "judith");
-    assert_eq!(village.sleeping(judith), Some(Sleeping::InItsHouse));
+    assert_eq!(village.sleeping(john), Some(Sleeping::InItsHouse));
     let house = village.world().get::<Home>(john).unwrap().0.unwrap();
-    assert_eq!(village.world().get::<Home>(judith).unwrap().0, Some(house));
     let number = village.world().get::<WorldNumber>(house).unwrap().0;
     assert_eq!(
         village
@@ -84,13 +81,13 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     let at = village
         .villagers()
         .iter()
-        .position(|villager| villager.name == "judith")
+        .position(|villager| villager.name == "john")
         .unwrap();
-    assert!(doing(&mut showcase).starts_with("doing: sleeping in house_7, since 2380.0 s"));
+    assert!(doing(&mut showcase).starts_with("doing: sleeping in house_7, since 2880.0 s"));
     let shown = showcase.map_view().unwrap().figures_shown();
     assert!(
         !shown.iter().any(|(index, _)| *index == at),
-        "judith is drawn"
+        "john is drawn"
     );
 
     // 4: Walter sleeping out, drawn lying.
@@ -106,7 +103,7 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     showcase.sync();
     assert!(showcase.map_view().unwrap().lying_shown().contains(&at));
 
-    // 5: the plan; Thomas, Tabitha and Walter asleep at the mill, Bess and Oliver awake.
+    // 5: the plan; Tabitha and Walter asleep at the mill, Oliver and Susan awake.
     play_to(&mut showcase, &mut keys, 4);
     assert!(!showcase.showing_map());
     let village = showcase.village();
@@ -133,23 +130,21 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     assert_eq!(
         at_the_mill(village),
         named(&[
-            ("bess", false),
             ("oliver", false),
-            ("thomas", true),
+            ("susan", false),
             ("tabitha", true),
             ("walter", true)
         ])
     );
 
-    // 6: the wolf; all five awake, five fear the mill.
+    // 6: the wolf; all four awake, four fear the mill.
     play_to(&mut showcase, &mut keys, 5);
     let village = showcase.village();
     assert_eq!(
         at_the_mill(village),
         named(&[
-            ("bess", false),
             ("oliver", false),
-            ("thomas", false),
+            ("susan", false),
             ("tabitha", false),
             ("walter", false)
         ])
@@ -157,14 +152,13 @@ fn the_routines_script_reaches_each_still_its_caption_describes() {
     assert!(
         showcase
             .status()
-            .contains("5 of 50 fear the mill; 1 wolf attack")
+            .contains("4 of 50 fear the mill; 1 wolf attack")
     );
 
-    // 7: the next morning, from the grocer's doorstep, Lettice eating at the bakery (John was
-    // there before the gatherings came).
+    // 7: the next morning, on the grocer's doorstep, Will eating at the grocer.
     play_to(&mut showcase, &mut keys, 6);
     assert!(showcase.showing_map());
     assert!(showcase.village().seconds() > 3600.0);
-    assert_eq!(showcase.opened(), Some("lettice"));
-    assert!(doing(&mut showcase).starts_with("doing: eat with bakery"));
+    assert_eq!(showcase.opened(), Some("will"));
+    assert!(doing(&mut showcase).starts_with("doing: eat with grocer"));
 }

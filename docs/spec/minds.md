@@ -3109,6 +3109,18 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/contests.rs` (3, written first and seen failing to build): space and room read, a contest's places being those with room, its section read, and refused without `where` or `room`, for an unknown act and for a room no place has; the better rested and fed entrant winning, the winner cheered and the loser less so, everyone there regarding the winner better by 0.05 affection and 0.03 trust and one elsewhere not; an entrant who left unable to win, and a contest nobody entered having no winner. `tests/setup.rs` counts thirty-six systems (restated: every system from `keep_gatherings` on one place later).
 
+## Routines build 8c, second step: the map village's contest (`examples/minds-village/data`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "routines build 8c, the contest", "what counts as having the space", and "the map village's contest, measured": "Fewer entrants, more watchers", "800, any outdoor place"). **The numbers are mine,** measured and put to the owner.
+
+- **`geography.json`** (shared with the plan village, which has no gatherings): each place's `space`, counted once from the maps' walkable tiles: market 2,464, mill 1,448, farm 2,725, green 2,032, ford 836, smithy 1,314, chapel 1,373, orchard 1,663, wood 1,877, taproom 212, kitchen 120, hall 146, workshop 70.
+- **`map/events.json`:** `watched_contest` (place feeling 0.2, cheerful +0.1, salience 0.4) and `won_contest` (0.4, +0.2, 0.6); the kind `contest`, afternoons, `room` 800 (any outdoor place), remembered as `watched_contest`, its pull base 0.3, cheerful 0.3, bold 0.3, sociable 0.2, host 0.4, invited 0.4, memories 0.4, and `there` as the market's; its `contest`: `enter_contest`, suited by rested 1, fed 1 and bold 1, the winner cheerful +0.3, losers −0.1, everyone there trust +0.03 and affection +0.05 for the winner, the winner remembering `won_contest`.
+- **`map/affordances.json`:** `plan_contest` (20 s; private as the others; appeal base −0.5, cheerful 0.5, the needs of fed −0.3 and rested −0.5, bold 0.6) and `enter_contest` (300 s, `during` the contest, +0.5 for the host; busy +0.2; appeal base −1.0, cheerful 0.3, bold 1.2).
+- **Measured:** over 35 game-days with entering at base −0.8, seed 2's contest (Kit's, at the ford, day 23) drew 25, 11 entering, Francis winning; seed 3's (Oliver's, at the ford, day 30) drew 6, all entering, Mabel winning. Entering then measured on a contest set by hand on the green on day 1's afternoon, known to everyone, seeds 1 to 3: at −0.8, 25 or 26 of 40 to 49 entered; at −1.2, 5 to 7 of 44 or 45; at −1.0, 13 to 16 of 42 to 45, about a third, which is kept. With it, seeds 2 and 3 planned no contest in 35 game-days: contests come when a bold villager is the one to plan.
+- **The routines demo restated again**, on the final timeline: 38 asleep at night; John asleep in house 7 since 2,880 seconds (still 3 opens him again); at the mill Tabitha and Walter asleep, Oliver and Susan awake; the wolf frightening the four there; the breakfast still opens Will eating at the grocer.
+
+**Tests:** minds-village `tests/routines_script.rs` restated as above. The minds-village suite is 190 tests: the 191 counted in the commits since 8a step 5 included a leftover probe of mine in the worktree, since removed.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
