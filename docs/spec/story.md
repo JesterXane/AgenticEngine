@@ -101,6 +101,6 @@ With every power on, the page folds up at room 1's start and folds away at the f
 
 ## Still to build
 
-- The track L demo document (native and web).
+- Nothing for the tutorial page: its demo document is linked in `ROADMAP.md`.
 - **Later, asked when IM Fell is baked:** lanternfold's painted blank buttons with the label in its font, as a glyph style.
 - **Later in the track order:** L's cutscene sequencer.
