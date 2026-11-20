@@ -301,6 +301,9 @@ pub struct Way {
     pub to: WayEnd,
     pub needs: Vec<String>,
     pub with: Vec<String>,
+    /// Accepted as crossed only by a held jump (track D step 3, `DECISIONS.md`, 2026-11-19, "Track D
+    /// step 3, lanternfold's checks"): the checker doesn't report it held-only.
+    pub held: bool,
     pub line: usize,
 }
 
@@ -616,7 +619,7 @@ impl Room {
         }
         let mut ways = Vec::new();
         for (t, line) in tables(&root, "way")? {
-            let f = Fields::new(t, "a way", line, &["from", "to", "needs", "with"])?;
+            let f = Fields::new(t, "a way", line, &["from", "to", "needs", "with", "held"])?;
             let to_entry = f.need("to")?;
             let to = text(to_entry, "to")?;
             let to = match to.strip_prefix("exit:") {
@@ -647,6 +650,10 @@ impl Room {
                 to,
                 needs: list("needs")?,
                 with: list("with")?,
+                held: match f.may("held") {
+                    Some(e) => flag(e, "held")?,
+                    None => false,
+                },
                 line,
             });
         }

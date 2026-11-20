@@ -30,6 +30,7 @@ with = ["dash"]
 from = "ledge"
 to = "exit:demo/hollow"
 needs = []
+held = true
 
 [[exit]]
 to = "demo/hollow"
@@ -53,16 +54,21 @@ fn areas_and_ways_are_read() {
     assert_eq!(r.ways[0].with, ["dash"]);
     assert_eq!(r.ways[1].to, WayEnd::Exit("demo/hollow".into()));
     assert!(r.ways[1].needs.is_empty() && r.ways[1].with.is_empty());
+    // A way only a held jump crosses, accepted (track D step 3).
+    assert!(!r.ways[0].held && r.ways[1].held);
     assert_eq!(lint_room(&r, &art()), []);
 }
 
 #[test]
 fn bad_ways_are_refused_at_their_line() {
+    let e = Room::read(&ROOM.replace("held = true", "held = 1")).unwrap_err();
+    assert!(e.contains("line 24") && e.contains("held"), "{e}");
     let e = Room::read(&ROOM.replace("needs = []", "needs = [3]")).unwrap_err();
     assert!(e.contains("line 23") && e.contains("needs"), "{e}");
     let e = Room::read(&ROOM.replace("to = \"ledge\"\n", "")).unwrap_err();
     assert!(e.contains("`to`"), "{e}");
-    let e = Room::read(&ROOM.replace("to = \"exit:demo/hollow\"", "to = \"exit:Hollow\"")).unwrap_err();
+    let e =
+        Room::read(&ROOM.replace("to = \"exit:demo/hollow\"", "to = \"exit:Hollow\"")).unwrap_err();
     assert!(e.contains("line 22") && e.contains("Hollow"), "{e}");
 }
 
@@ -79,7 +85,11 @@ fn the_lint_finds_ways_to_nowhere() {
     let rules: Vec<(&str, usize)> = found.iter().map(|f| (f.rule, f.line)).collect();
     assert_eq!(
         rules,
-        [("unknown area", 14), ("unknown area", 20), ("unknown exit", 20)],
+        [
+            ("unknown area", 14),
+            ("unknown area", 20),
+            ("unknown exit", 20)
+        ],
         "{found:#?}"
     );
     assert!(found[0].message.contains("ledg") && found[0].message.contains("ledge"));
@@ -97,7 +107,15 @@ fn areas_and_ways_are_written_back() {
     let ways = |r: &Room| {
         r.ways
             .iter()
-            .map(|w| (w.from.clone(), w.to.clone(), w.needs.clone(), w.with.clone()))
+            .map(|w| {
+                (
+                    w.from.clone(),
+                    w.to.clone(),
+                    w.needs.clone(),
+                    w.with.clone(),
+                    w.held,
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(ways(&again), ways(&r));

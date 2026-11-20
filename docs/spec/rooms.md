@@ -133,7 +133,7 @@ A plan is the assistant's working file; the room is what it lays out. It is TOML
 
 **Decided** (`DECISIONS.md`, 2026-11-19, "Track D's crate, gates and steps" and "Track D step 2, areas and ways"). Two more tables, for the reachability checker (`docs/spec/reach.md`):
 - **`[[area]]`:** `name` and `box = [x, y, w, h]`.
-- **`[[way]]`:** `from` (an area), `to` (an area, or an exit as `exit:<room>`), `needs` (move names) and an optional `with` (the moves already held when it is reached).
+- **`[[way]]`:** `from` (an area), `to` (an area, or an exit as `exit:<room>`), `needs` (move names), an optional `with` (the moves already held when it is reached) and an optional `held = true` (accepted as crossed only by a held jump; track D step 3).
 
 `Room::read` reads them, refusing a bad `to` or a bad move list at its line. `write_room` writes them back.
 
