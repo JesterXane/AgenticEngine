@@ -13,9 +13,9 @@ use crate::color::Color;
 use crate::groups::{LayerGroup, split};
 use crate::image::Image;
 use crate::lint::Edges;
+use crate::scene::NodeId;
 use crate::scene::{DrawItem, Frame, MeshId, TextId, TextureId, Visual};
 use crate::transform::Affine;
-use crate::scene::NodeId;
 use std::ops::RangeInclusive;
 
 /// How finely to rasterize, and what counts as barely contributing.

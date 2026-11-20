@@ -905,7 +905,10 @@ mod tests {
             assert_eq!(bytes(PageFormat::Astc), bytes(PageFormat::Bc7));
             assert_eq!(bytes(PageFormat::Etc2), bytes(PageFormat::Bc7));
             let png = bytes(PageFormat::Png);
-            assert!(png <= 4 * bytes(PageFormat::Bc7) && png > 4 * b.page_texels, "{png}");
+            assert!(
+                png <= 4 * bytes(PageFormat::Bc7) && png > 4 * b.page_texels,
+                "{png}"
+            );
             let full = b.page_texels;
             assert!(bytes(PageFormat::Bc7) > full && bytes(PageFormat::Bc7) < full * 4 / 3 + 1);
         }

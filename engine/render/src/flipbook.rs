@@ -8,9 +8,9 @@
 //! blend between steps, so a frame drawn between two steps shows the current step's image.
 
 use crate::color::Color;
+use crate::scene::NodeId;
 use crate::scene::{Rect, Scene, Sprite, TextureId, Visual};
 use engine_core::animation::{Clip, Player};
-use crate::scene::NodeId;
 
 /// A flipbook frame's image: all of the atlas image `texture`, `texels` big, drawn `size` units
 /// big with `anchor` (0 to 1 in each axis) at the node's origin.
