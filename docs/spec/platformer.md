@@ -157,3 +157,29 @@ Tests: `tests/drop.rs`, 5:
 - a jump without down is a jump;
 - up through the ledge onto it;
 - a replay up and down through it, against its golden.
+
+## Corner correction and the ledge climb-up (track B5a)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan"): each assist is off by default.
+
+- Two optional tuning keys, `corner_correction` and `ledge_climb`, both in units and both 0 (off) when left out. `OPTIONAL` lists them, and every other key is still required.
+- **Corner correction:**
+  - A rising head stopped by a ceiling is nudged sideways by the smallest amount, up to `corner_correction`, that lets it rise a unit. It tries the facing side first, and the jump goes on.
+  - A dash stopped by a step is nudged up onto it, if the step is at most `corner_correction` high.
+- **Ledge climb-up:** in the air, pressing toward a wall that stops it, the body climbs on when the ledge's top is at most `ledge_climb` above its feet. It goes up that much and one unit on, and its rise ends.
+- engine-reach's search runs the same controller, so it sees the assists a tuning sets.
+
+**Mine, not asked:**
+- the keys being optional;
+- the nudge order;
+- the one-unit tests;
+- a climb ending the rise;
+- a dash nudged only upward.
+
+Tests: `tests/assists.rs`, 7:
+- off unless set;
+- a head nudged past a 4-unit corner, but not a 12-unit one;
+- a dash up a 6-high step;
+- a jump 12 short of a ledge climbs on;
+- not pressing toward the ledge doesn't climb;
+- a replay of both assists, against its golden.

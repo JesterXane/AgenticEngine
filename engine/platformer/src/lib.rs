@@ -26,7 +26,8 @@ mod reload;
 #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
 pub use reload::TuningFile;
 
-/// The movement's numbers: a game's tuning file, every key required.
+/// The movement's numbers: a game's tuning file, every key required but the assists' ([`OPTIONAL`]),
+/// which are 0, off, when left out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
     pub run: f64,
@@ -51,6 +52,12 @@ pub struct Tuning {
     pub glide_run: f64,
     pub slide_accel: f64,
     pub slide_max: f64,
+    /// Corner correction (track B5a): the most units a rising head is nudged sideways past a
+    /// ceiling's corner, or a dash nudged up past a low step; 0 is off.
+    pub corner_correction: f64,
+    /// The ledge climb-up (track B5a): the most units the feet may be below a ledge's top for a body
+    /// in the air, pressing toward it, to climb on; 0 is off.
+    pub ledge_climb: f64,
 }
 
 impl Tuning {
@@ -96,11 +103,18 @@ const KEYS: [&str; 22] = [
     "slide_max",
 ];
 
+/// The tuning keys that may be left out, each 0 then: the movement assists (track B5;
+/// `DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5": each off by default).
+pub const OPTIONAL: [&str; 2] = ["corner_correction", "ledge_climb"];
+
 /// Reads a tuning from its TOML: every key of [`Tuning`] at the top level. A missing, unknown or
 /// non-numeric key is an error naming it.
 pub fn read_tuning(text: &str) -> Result<Tuning, String> {
     let root = doc::parse(text).map_err(|e| format!("movement: {e}"))?;
-    if let Some((key, entry)) = root.iter().find(|(k, _)| !KEYS.contains(k)) {
+    if let Some((key, entry)) = root
+        .iter()
+        .find(|(k, _)| !KEYS.contains(k) && !OPTIONAL.contains(k))
+    {
         return Err(format!(
             "movement: line {}: no key `{key}` in a tuning",
             entry.line
@@ -111,6 +125,7 @@ pub fn read_tuning(text: &str) -> Result<Tuning, String> {
             Some(Item::Float(v)) => Ok(*v),
             Some(Item::Int(v)) => Ok(*v as f64),
             Some(_) => Err(format!("movement: {key} must be a number")),
+            None if OPTIONAL.contains(&key) => Ok(0.0),
             None => Err(format!("movement: missing {key}")),
         }
     };
@@ -137,6 +152,8 @@ pub fn read_tuning(text: &str) -> Result<Tuning, String> {
         glide_run: f("glide_run")?,
         slide_accel: f("slide_accel")?,
         slide_max: f("slide_max")?,
+        corner_correction: f("corner_correction")?,
+        ledge_climb: f("ledge_climb")?,
     })
 }
 
@@ -235,7 +252,66 @@ pub fn against_wall(actor: &Actor, side: f64, solids: &Solids) -> bool {
             .all(|&s| solids.slope(s).is_none_or(|d| !engine_physics::walkable(d)))
 }
 
+/// Whether `actor`'s box, moved by `by`, overlaps nothing it collides with.
+fn free(actor: &Actor, by: IVec2, solids: &Solids) -> bool {
+    !solids.collides(&actor.aabb().shifted(by), actor.mask)
+}
+
+/// Corner correction for a rising head stopped by a ceiling (track B5a; `DECISIONS.md`,
+/// 2026-11-30, "Track B2, B3 and B5"): the smallest sideways nudge, up to
+/// `Tuning::corner_correction` units, after which the head can rise a unit, toward the facing side
+/// first. Whether it nudged (mine: the order and the one-unit test).
+fn head_past_corner(actor: &mut Actor, t: &Tuning, solids: &Solids, facing: f64) -> bool {
+    let first = if facing < 0.0 { -1 } else { 1 };
+    for d in 1..=t.corner_correction.floor() as i32 {
+        for side in [first, -first] {
+            let by = IVec2::new(side * d, 0);
+            if free(actor, by, solids) && free(actor, by + IVec2::new(0, -1), solids) {
+                actor.pos.x += side * d;
+                return true;
+            }
+        }
+    }
+    false
+}
+
 impl Motion {
+    /// The sideways assists when a move along x is stopped (track B5a): a dash nudged up a step of
+    /// at most `Tuning::corner_correction`; or, in the air and pressing that way, the body climbed
+    /// onto a ledge whose top is at most `Tuning::ledge_climb` above its feet. Whether one helped.
+    fn assist_x(
+        &mut self,
+        actor: &mut Actor,
+        side: i32,
+        c: &Controls,
+        t: &Tuning,
+        solids: &Solids,
+        standing: bool,
+    ) -> bool {
+        let up_onto = |actor: &mut Actor, most: f64| {
+            for d in 1..=most.floor() as i32 {
+                if free(actor, IVec2::new(0, -d), solids)
+                    && free(actor, IVec2::new(side, -d), solids)
+                {
+                    actor.pos.y -= d;
+                    actor.pos.x += side;
+                    return true;
+                }
+            }
+            false
+        };
+        if self.dashing > 0.0 {
+            return up_onto(actor, t.corner_correction);
+        }
+        let pressing = c.run != 0.0 && c.run.signum() as i32 == side;
+        if !standing && pressing && up_onto(actor, t.ledge_climb) {
+            self.vel.1 = self.vel.1.max(0.0);
+            self.rising = false;
+            return true;
+        }
+        false
+    }
+
     /// Ends a drop once the feet are below the top it dropped from.
     fn end_drop(&mut self, actor: &mut Actor) {
         if self
@@ -441,11 +517,18 @@ impl Motion {
 
         // Move: walking slopes on the ground, plain moves in the air.
         let dx = self.vel.0 * dt;
-        let hit_x = if standing && self.vel.1 >= 0.0 {
+        let mut hit_x = if standing && self.vel.1 >= 0.0 {
             actor.walk_x(dx, solids)
         } else {
             actor.move_x(dx, solids)
         };
+        // The assists (track B5a): a dash nudged up a low step, a missed ledge climbed.
+        if hit_x.is_some()
+            && dx != 0.0
+            && self.assist_x(actor, dx.signum() as i32, c, t, solids, standing)
+        {
+            hit_x = None;
+        }
         if hit_x.is_some() {
             self.vel.0 = 0.0;
             actor.remainder.x = 0.0;
@@ -469,7 +552,12 @@ impl Motion {
             }
         }
         let falling = self.vel.1;
-        if actor.move_y(self.vel.1 * dt, solids).is_some() {
+        let mut hit_y = actor.move_y(self.vel.1 * dt, solids);
+        // Corner correction (track B5a): a rising head nudged sideways past a ceiling's corner.
+        if hit_y.is_some() && falling < 0.0 && head_past_corner(actor, t, solids, self.facing) {
+            hit_y = None;
+        }
+        if hit_y.is_some() {
             if self.sliding.is_some() {
                 // Meeting the slope it slides on: still sliding, its speed kept.
                 actor.remainder.y = 0.0;
