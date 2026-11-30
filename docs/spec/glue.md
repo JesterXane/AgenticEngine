@@ -619,3 +619,28 @@ Tests: `tests/agent.rs`, 2, with the feature:
 - reads answer at once;
 - writes change the game once approved;
 - bad arguments and the game's refusals are errors.
+
+## Moving solids in the ECS (track B3b)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan").
+
+- **`MovingSolid { target }`** on a `SolidBody` entity is the box's wanted top-left corner. `move_solids` moves the box there each step, to the whole units below the target, through `Solids::move_solid` (B3a). The fraction carries over to the next step.
+  - Every `Body` is carried or pushed, in entity order.
+  - The entity's `SolidBody` follows, so `sync_solids` leaves the box where it is.
+- **`Squishes`** lists each squeezed actor and its solid, as `(actor, solid)` entities. It is cleared each step.
+- **`SolidPath::new(points, speed, ping_pong)`** sets the target along waypoints, at `speed` units a second, through `follow_solid_paths`. It goes back and forth, or round from the last point to the first.
+- **Order in `Phase::PrePhysics`:** `sync_solids`, then `follow_solid_paths`, then `move_solids`, then the controllers.
+
+**Mine, not asked:**
+- a target rather than a velocity;
+- whole units by `floor`;
+- the path's two modes;
+- neither component saved yet;
+- `SolidBody` has no one-way flag yet, so one-way moving boxes need `Solids::set_one_way` by hand.
+
+Tests: `tests/moving_solids.rs`, 5:
+- a target reached, carrying a rider;
+- a squish named;
+- a path back and forth;
+- a closed path looping;
+- a replay of a lift on a path with a rider, against its golden.

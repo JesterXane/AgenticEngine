@@ -26,6 +26,7 @@ mod flipbooks;
 mod glow;
 mod keys;
 mod lifetimes;
+mod moving;
 mod maps;
 mod paths;
 mod platforms;
@@ -48,6 +49,7 @@ pub use awareness::{
     WindPlace, flip, send_calls, settle, wind,
 };
 pub use bodies::{Body, Crowd, Moved, Scenery, Velocity, crowd, move_bodies};
+pub use moving::{MovingSolid, SolidPath, Squishes, follow_solid_paths, move_solids};
 pub use brains::{Brain, Intent, Trees};
 pub use clock::{FixedDt, STEP_NOW, StepNow, step_now};
 pub use combat::{
