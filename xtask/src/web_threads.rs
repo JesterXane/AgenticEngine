@@ -910,6 +910,20 @@ const MINDS_VILLAGE_ROUTINES_STAGES: [(&str, u64); 7] = [
     ("07-breakfast", 182),
 ];
 
+/// Build 8's demo stills (`DECISIONS.md`, Nov 19, "build 8's demo document"): each stage of
+/// `examples/minds-village/src/gatherings_script.rs`, by name, and the steps all its parts play
+/// (a test checks they match). One pass, at `?gatherings_stage=<n>`.
+const MINDS_VILLAGE_GATHERINGS_STAGES: [(&str, u64); 8] = [
+    ("01-planning", 19),
+    ("02-word", 23),
+    ("03-market", 5439),
+    ("04-the-plan", 1),
+    ("05-celebration", 13718),
+    ("06-parade-on-the-green", 4721),
+    ("07-parade-at-the-chapel", 309),
+    ("08-contest", 752),
+];
+
 /// Builds the Living Minds showcase for the web and draws each still of its script: the page
 /// is asked for each stage in turn (`?stage=<n>`, or with `map` the map's script's
 /// `?map_stage=<n>`), plays the script to it by itself, and holds. The stills come from the
@@ -921,6 +935,7 @@ pub fn run_minds_village(
     folder: &Path,
     map: bool,
     routines: bool,
+    gatherings: bool,
 ) -> Result<(), String> {
     let out = build(cargo, root, toolchain, "minds-village")?;
     let (chrome, chromedriver) = web::chrome_paths(root, web::platform());
@@ -935,6 +950,17 @@ pub fn run_minds_village(
     )?;
     std::thread::sleep(Duration::from_secs(2));
     driver.fit_viewport(CROWD_VIEWPORT)?;
+    if gatherings {
+        let mut steps = 0;
+        for (index, (name, stage_steps)) in MINDS_VILLAGE_GATHERINGS_STAGES.iter().enumerate() {
+            steps += stage_steps;
+            let url = format!("http://127.0.0.1:{plain}/?gatherings_stage={}", index + 1);
+            let path = folder.join(format!("{name}.png"));
+            let (reached, text) = driver.screenshot_after_steps(&url, steps, &path)?;
+            eprintln!("{name}: drew step {reached}: {text}");
+        }
+        return Ok(());
+    }
     if routines {
         let mut steps = 0;
         for (index, (name, stage_steps)) in MINDS_VILLAGE_ROUTINES_STAGES.iter().enumerate() {
@@ -1449,6 +1475,39 @@ mod tests {
         assert!(named.windows(2).all(|pair| pair[0] < pair[1]), "in order");
         let end = compact.find("pubfnplayto").expect("the stages end");
         for (at, (name, steps)) in MINDS_VILLAGE_ROUTINES_STAGES.iter().enumerate() {
+            let stop = named.get(at + 1).copied().unwrap_or(end);
+            let total: u64 = compact[named[at]..stop]
+                .split("steps:")
+                .skip(1)
+                .map(|rest| rest[..rest.find(',').unwrap()].parse::<u64>().unwrap())
+                .sum();
+            assert_eq!(total, *steps, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_minds_village_gatherings_stills_are_its_gatherings_scripts_stages() {
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../examples/minds-village/src/gatherings_script.rs"),
+        )
+        .unwrap();
+        let compact: String = source
+            .split_whitespace()
+            .collect::<String>()
+            .replace('_', "");
+        assert!(compact.contains("pubconstGATHERINGSSTAGES:[MapStage;8]"));
+        let named: Vec<usize> = MINDS_VILLAGE_GATHERINGS_STAGES
+            .iter()
+            .map(|(name, _)| {
+                compact
+                    .find(&format!("name:\"{name}\","))
+                    .unwrap_or_else(|| panic!("{name} is a stage of the gatherings script"))
+            })
+            .collect();
+        assert!(named.windows(2).all(|pair| pair[0] < pair[1]), "in order");
+        let end = compact.find("pubfnplayto").expect("the stages end");
+        for (at, (name, steps)) in MINDS_VILLAGE_GATHERINGS_STAGES.iter().enumerate() {
             let stop = named.get(at + 1).copied().unwrap_or(end);
             let total: u64 = compact[named[at]..stop]
                 .split("steps:")
