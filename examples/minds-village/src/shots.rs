@@ -20,6 +20,7 @@ mod native {
     use engine_render::image::Image;
     use engine_render::renderer::Renderer;
     use engine_render::wgpu;
+    use minds_village::gatherings_script::GATHERINGS_STAGES;
     use minds_village::host::SEED;
     use minds_village::map_script::{self, MAP_STAGES, MapStage};
     use minds_village::plan::VIEWPORT;
@@ -62,7 +63,7 @@ mod native {
     /// The map's stills (the walkable village, map build 8): `minds-village-shots map
     /// [<folder>]` plays the map's script and writes a still at each stage, into
     /// `target/minds-village-map` by default.
-    fn run_map(folder: &str, routines: bool) -> Result<(), String> {
+    fn run_map(folder: &str, routines: bool, gatherings: bool) -> Result<(), String> {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         let gpu = device()?;
         println!("rendering on {}", gpu.adapter.get_info().name);
@@ -73,13 +74,18 @@ mod native {
         let mut showcase = Showcase::on_maps(SEED);
         let mut keys = map_script::keys();
         // The map's script, or the routines demo's (`minds-village-shots routines`).
-        let stages: &[MapStage] = if routines {
+        // Or build 8's demo's (`minds-village-shots gatherings`).
+        let stages: &[MapStage] = if gatherings {
+            &GATHERINGS_STAGES
+        } else if routines {
             &ROUTINES_STAGES
         } else {
             &MAP_STAGES
         };
         for (index, stage) in stages.iter().enumerate() {
-            if routines {
+            if gatherings {
+                map_script::play_stage(&mut showcase, &mut keys, stage);
+            } else if routines {
                 routines_script::play_to(&mut showcase, &mut keys, index);
             } else {
                 map_script::play_to(&mut showcase, &mut keys, index);
@@ -112,17 +118,20 @@ mod native {
 
     fn run() -> Result<(), String> {
         let routines = std::env::args().skip(1).any(|arg| arg == "routines");
+        let gatherings = std::env::args().skip(1).any(|arg| arg == "gatherings");
         let mut args = std::env::args()
             .skip(1)
-            .filter(|arg| arg != "map" && arg != "routines");
+            .filter(|arg| arg != "map" && arg != "routines" && arg != "gatherings");
         let folder = args.next().unwrap_or_else(|| {
-            if routines {
+            if gatherings {
+                "target/minds-village-gatherings".into()
+            } else if routines {
                 "target/minds-village-routines".into()
             } else {
                 "target/minds-village-map".into()
             }
         });
-        run_map(&folder, routines)
+        run_map(&folder, routines, gatherings)
     }
 
     pub fn main() -> std::process::ExitCode {

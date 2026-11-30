@@ -222,3 +222,34 @@ fn a_game_scripted_on_the_routines_script_plays_it_and_holds() {
         Some(ROUTINES_STAGES.len())
     );
 }
+
+/// Build 8's demo script (`DECISIONS.md`, Nov 19, "build 8's demo document") plays the same
+/// way: a game scripted to a stage reaches what playing the script reaches, and holds.
+#[test]
+fn a_game_scripted_on_the_gatherings_script_plays_it_and_holds() {
+    use engine_minds::standing::Standing;
+    use minds_village::gatherings_script::{self, GATHERINGS_STAGES};
+    let stage = 3;
+    let mut game = VillageGame::scripted_gatherings(SEED, stage);
+    assert_eq!(game.stage(), Some(stage));
+    run_until_held(&mut game);
+    let mut played = Showcase::on_maps(SEED);
+    let mut keys = minds_village::map_script::keys();
+    for index in 0..stage {
+        gatherings_script::play_to(&mut played, &mut keys, index);
+    }
+    assert_eq!(game.steps_run(), played.village().steps());
+    let standing = |showcase: &Showcase| {
+        *showcase
+            .village()
+            .world()
+            .get::<Standing>(showcase.village().player())
+            .unwrap()
+    };
+    assert_eq!(standing(game.showcase()), standing(&played));
+    assert_eq!(game.showcase().opened(), played.opened());
+    assert_eq!(
+        VillageGame::scripted_gatherings(SEED, 99).stage(),
+        Some(GATHERINGS_STAGES.len())
+    );
+}

@@ -2,6 +2,7 @@
 //! step 17"; `docs/spec/minds.md`, "The showcase").
 
 pub mod figures;
+pub mod gatherings_script;
 pub mod host;
 pub mod map_script;
 pub mod map_view;

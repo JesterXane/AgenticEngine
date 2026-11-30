@@ -14,6 +14,7 @@ use engine_render::color::Color;
 use engine_render::gpu::Target;
 use engine_render::scene::Scene;
 
+use crate::gatherings_script::GATHERINGS_STAGES;
 use crate::map_script::{self, MAP_STAGES, MapStage};
 use crate::plan::VIEWPORT;
 use crate::routines_script::ROUTINES_STAGES;
@@ -80,6 +81,14 @@ impl VillageGame {
     /// [`scripted_on_map`]: VillageGame::scripted_on_map
     pub fn scripted_routines(seed: u64, stages: usize) -> VillageGame {
         VillageGame::scripted(seed, &ROUTINES_STAGES, stages)
+    }
+
+    /// A game that plays build 8's demo script (`DECISIONS.md`, Nov 19, "build 8's demo
+    /// document") to its stage `stages` and then holds, as [`scripted_on_map`] does the map's.
+    ///
+    /// [`scripted_on_map`]: VillageGame::scripted_on_map
+    pub fn scripted_gatherings(seed: u64, stages: usize) -> VillageGame {
+        VillageGame::scripted(seed, &GATHERINGS_STAGES, stages)
     }
 
     fn scripted(seed: u64, list: &'static [MapStage], stages: usize) -> VillageGame {
@@ -273,12 +282,17 @@ pub fn start() {
             .find_map(|pair| pair.strip_prefix(key))
             .and_then(|number| number.parse::<usize>().ok())
     };
-    // The map's script with `?map_stage=<n>` (map build 8), and the routines demo's with
-    // `?routines_stage=<n>`.
-    let game = match (number("map_stage="), number("routines_stage=")) {
-        (Some(stages), _) => VillageGame::scripted_on_map(SEED, stages),
-        (None, Some(stages)) => VillageGame::scripted_routines(SEED, stages),
-        (None, None) => VillageGame::default(),
+    // The map's script with `?map_stage=<n>` (map build 8), the routines demo's with
+    // `?routines_stage=<n>`, and build 8's demo's with `?gatherings_stage=<n>`.
+    let game = match (
+        number("map_stage="),
+        number("routines_stage="),
+        number("gatherings_stage="),
+    ) {
+        (Some(stages), _, _) => VillageGame::scripted_on_map(SEED, stages),
+        (None, Some(stages), _) => VillageGame::scripted_routines(SEED, stages),
+        (None, None, Some(stages)) => VillageGame::scripted_gatherings(SEED, stages),
+        (None, None, None) => VillageGame::default(),
     };
     if let Err(error) = engine_host::run(game) {
         web_sys::console::error_1(&error.into());
