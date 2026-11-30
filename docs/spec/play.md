@@ -85,3 +85,31 @@ It draws on WARP, and its `play` feature turns on the overlay for that binary al
 ## Still to build
 
 - **`cargo xtask play`** for the engine's own examples (decided with step 5): it needs an example implementing `Playable`.
+
+## `cargo xtask play` and controller-demo's course
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track D+Q, `cargo xtask play`'s first example"): controller-demo is the first engine example with a play binary.
+
+- **The command:** `cargo xtask play <example> <script> [<out folder>]` runs `cargo run --release -p <example> --bin <example>-play -- <script> [<out folder>]`.
+  - Today, controller-demo is the only example with a play binary. Any other example is refused, and the error names the ones that have one.
+- **The course** (`examples/controller-demo/src/play.rs`):
+  - the real controller, with lanternfold's tuning, on a floor, a ledge 160 high from x 700, and a wall at the ledge's far end;
+  - actions `left`, `right`, `jump`, `dash`;
+  - conditions `blocked`, `on-ground`;
+  - the controller's events by name, with `landed` counted only on touch-down;
+  - powers `double-jump`, `wall-jump`, `dash`, `glide`.
+- **The play binary:** frames on WARP at 960 by 540. Scripts must leave out `room`, and must not set `debug`.
+- **Its script:** `data/play/course.play.toml` runs right, jumps when blocked and dashes at step 120. The run:
+  - blocked and jumps at step 77;
+  - lands on the ledge at step 100;
+  - dashes at step 120;
+  - ends with its feet at (1665, 840).
+
+**Mine, not asked:**
+- the course's shape and colours;
+- the command's form;
+- that xtask runs the example's binary through cargo rather than linking the example.
+
+Tests:
+- controller-demo `tests/play.rs` (4): the names; the script climbs the ledge and dashes; a power not given goes unused; an unknown power is refused.
+- xtask `play_runs_an_examples_play_binary`.

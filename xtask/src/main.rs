@@ -94,6 +94,13 @@ enum Task {
     Rough {
         game: String,
     },
+    /// An example's play binary on a play script ([`play_args`]; `DECISIONS.md`, 2026-11-30, "Track
+    /// D+Q step 5, the play tool" and "Track D+Q, `cargo xtask play`'s first example").
+    Play {
+        example: String,
+        script: String,
+        out: Option<String>,
+    },
     /// [`ecs_steps`]: the checks for a commit on the ECS track (`DECISIONS.md`, "ECS track scope").
     CheckEcs,
     /// The ECS crate's tests under Miri, which run at the end of a phase (`DECISIONS.md`, "ECS safety
@@ -226,7 +233,7 @@ enum Task {
     },
 }
 
-const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-minds-village <folder> [--map | --routines | --gatherings] | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask package-game <game folder> [--release] | cargo xtask upload-itch <zip> | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder> | cargo xtask asset-cut <art folder> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>] | cargo xtask asset-parts <art folder> <rig id> | cargo xtask asset-pick <art folder> <recipe id> <variant> --why <text>";
+const USAGE: &str = "usage: cargo xtask check | cargo xtask test [--jobs <n>] [<cargo test options>] [-- <filters>] | cargo xtask check-ecs | cargo xtask miri-ecs | cargo xtask loom-ecs | cargo xtask web-ecs | cargo xtask web-crowd <folder> | cargo xtask web-family <folder> | cargo xtask web-rewind <folder> | cargo xtask web-agent <folder> | cargo xtask web-hotreload <folder> | cargo xtask hotreload-libs | cargo xtask web-sample <folder> | cargo xtask web-minds-village <folder> [--map | --routines | --gatherings] | cargo xtask web-scale <folder> [--only threaded|single] [--no-1m] | cargo xtask bench-ecs-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] | cargo xtask fetch-tools | cargo xtask bench-ecs [--rounds <n>] [--save] [--check] [--device <name>] [--chunks] | cargo xtask bench-minds [--gpu] [--no-gpu] [--rounds <n>] [--steps <n>] [--save] [--check] [--device <name>] | cargo xtask bench-minds-web <folder> [--device <name>] [--rounds <n>] [--save] [--check] |                    cargo xtask bake-font [<font.ttf> <out-stem> [<chars.txt>]] |                      cargo xtask pack-atlas <manifest> <out dir> | cargo xtask frame-budget | cargo xtask gen-look-art | cargo xtask gen-pixel-art |                      cargo xtask bench [--floor desktop|deck|phone] [--device <key>]                      [--frames <warm-up> <measured>] [--runs <n>] [--save] [--compare <file>] |                      cargo xtask package-itch | cargo xtask package-game <game folder> [--release] | cargo xtask upload-itch <zip> | cargo xtask gi-reference [--only <name>] | cargo xtask asset-check <art folder> [--exemplars <folder>] | cargo xtask asset-run <art folder> <recipe id> [--comfy <url>] [--comfy-root <ComfyUI folder>] [--exemplars <folder>] | cargo xtask asset-sheet <art folder> [--port <n>] [--no-open] | cargo xtask asset-critic <art folder> [<recipe id>] | cargo xtask asset-calibrate <art folder> [--write] [--preview [<text>]] | cargo xtask asset-disclosure <art folder> [--write] | cargo xtask asset-ship-check <art folder> | cargo xtask asset-cut <art folder> <recipe id> [--bpm <n>] [--beats <n>] [--longest <ms>] | cargo xtask asset-parts <art folder> <rig id> | cargo xtask asset-pick <art folder> <recipe id> <variant> --why <text> | cargo xtask play <example> <script> [<out folder>]";
 
 /// The cargo arguments that run Living Minds' benchmarks: the `minds-bench` crate in release,
 /// with its `gpu` feature if asked, then the benchmark's own arguments.
@@ -315,6 +322,11 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         }
         [task, rest @ ..] if task == "reach" => reach::parse(rest).map(Task::Reach),
         [task, game] if task == "rough" => Ok(Task::Rough { game: game.clone() }),
+        [task, example, script, rest @ ..] if task == "play" && rest.len() <= 1 => Ok(Task::Play {
+            example: example.clone(),
+            script: script.clone(),
+            out: rest.first().cloned(),
+        }),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -667,6 +679,36 @@ fn root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
+/// The examples with a play binary, `<example>-play` (`DECISIONS.md`, 2026-11-30, "Track D+Q,
+/// `cargo xtask play`'s first example").
+const PLAYABLE: [&str; 1] = ["controller-demo"];
+
+/// The cargo arguments running `example`'s play binary on `script`, its frames written to `out` (the
+/// binary's default if none); an example without one is refused, naming those with one.
+fn play_args(example: &str, script: &str, out: Option<&str>) -> Result<Vec<String>, String> {
+    if !PLAYABLE.contains(&example) {
+        return Err(format!(
+            "{example} has no play binary (these do: {})",
+            PLAYABLE.join(", ")
+        ));
+    }
+    let bin = format!("{example}-play");
+    let mut args: Vec<String> = [
+        "run",
+        "--release",
+        "-p",
+        example,
+        "--bin",
+        &bin,
+        "--",
+        script,
+    ]
+    .map(String::from)
+    .to_vec();
+    args.extend(out.map(String::from));
+    Ok(args)
+}
+
 fn run_cargo(
     name: &str,
     cargo: &str,
@@ -811,6 +853,24 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
+        Ok(Task::Play {
+            example,
+            script,
+            out,
+        }) => {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let run = play_args(&example, &script, out.as_deref()).and_then(|args| {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                run_cargo("play", &cargo, &args, &[])
+            });
+            match run {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("FAILED: play: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Task::Rough { game }) => match rough::report(std::path::Path::new(&game)) {
             Ok(text) => {
                 print!("{text}");
@@ -1358,6 +1418,41 @@ mod tests {
         ));
         assert!(parse_task(&[]).is_err());
         assert!(parse_task(&["deploy".into()]).is_err());
+    }
+
+    /// `cargo xtask play` (`DECISIONS.md`, 2026-11-30, "Track D+Q step 5, the play tool" and "Track D+Q,
+    /// `cargo xtask play`'s first example"): an example's play binary on a script.
+    #[test]
+    fn play_runs_an_examples_play_binary() {
+        let args = |a: &[&str]| parse_task(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let task = args(&["play", "controller-demo", "s.play.toml"]);
+        assert_eq!(
+            task,
+            Ok(Task::Play {
+                example: "controller-demo".into(),
+                script: "s.play.toml".into(),
+                out: None,
+            })
+        );
+        assert_eq!(
+            play_args("controller-demo", "s.play.toml", Some("o")),
+            Ok([
+                "run",
+                "--release",
+                "-p",
+                "controller-demo",
+                "--bin",
+                "controller-demo-play",
+                "--",
+                "s.play.toml",
+                "o"
+            ]
+            .map(String::from)
+            .to_vec())
+        );
+        let refused = play_args("rooms-demo", "s.play.toml", None).unwrap_err();
+        assert!(refused.contains("controller-demo"), "{refused}");
+        assert!(args(&["play", "controller-demo"]).is_err());
     }
 
     #[test]

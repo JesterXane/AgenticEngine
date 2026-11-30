@@ -1,0 +1,35 @@
+# controller-demo's course on a play script (DECISIONS.md, 2026-11-30, "Track D+Q, `cargo xtask
+# play`'s first example"): run right, jump when blocked by the ledge, dash once on top.
+#
+# cargo xtask play examples/controller-demo/data/play/course.play.toml
+
+[play]
+steps = 200
+powers = ["double-jump", "wall-jump", "dash", "glide"]
+
+[[input]]
+at = 0
+hold = "right"
+
+[[input]]
+when = "blocked"
+press = "jump"
+for = 12
+
+[[input]]
+at = 120
+press = "dash"
+for = 2
+
+[[shot]]
+event = "jumped"
+
+[[shot]]
+event = "landed"
+every = true
+
+[[shot]]
+event = "dashed"
+
+[[shot]]
+at = 199

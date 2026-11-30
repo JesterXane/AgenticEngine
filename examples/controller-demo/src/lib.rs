@@ -10,6 +10,8 @@
 //! - **c9:** a takeover move in a water zone (the demo's own float move, not an engine one).
 //! - **c10:** one tuning's preview before and after a change to its jump.
 
+pub mod play;
+
 use engine_core::vec::IVec2;
 use engine_physics::{Aabb, Actor, GroundLine, SolidBox, Solids, TriggerShape};
 use engine_platformer::{

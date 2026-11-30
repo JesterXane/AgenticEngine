@@ -13,6 +13,12 @@ path = "src/lib.rs"
 name = "controller-demo-shots"
 path = "src/main.rs"
 
+# A play script over the course (`DECISIONS.md`, 2026-11-30, "Track D+Q, `cargo xtask play`'s first
+# example").
+[[bin]]
+name = "controller-demo-play"
+path = "src/play_main.rs"
+
 [dependencies]
 engine-platformer = { path = "../../engine/platformer" }
 engine-core = { path = "../../engine/core" }
@@ -20,6 +26,9 @@ engine-physics = { path = "../../engine/physics" }
 engine-host = { path = "../../engine/host" }
 engine-render = { path = "../../engine/render" }
 engine-testkit = { path = "../../engine/testkit" }
+# The course on the play tool (`DECISIONS.md`, 2026-11-30, "Track D+Q, `cargo xtask play`'s first
+# example").
+engine-play = { path = "../../engine/play" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

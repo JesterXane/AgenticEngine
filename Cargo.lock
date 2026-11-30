@@ -1437,6 +1437,7 @@ dependencies = [
  "engine-host",
  "engine-physics",
  "engine-platformer",
+ "engine-play",
  "engine-render",
  "engine-testkit",
  "wasm-bindgen-test",
