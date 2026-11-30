@@ -97,12 +97,25 @@ Tests: `tests/check.rs`, now 9:
 
 lanternfold's room 1 checks (`tests/reach.rs`, 3) took 47.3 s before these changes and 2.4 s after.
 
+## Step 3 in lanternfold
+
+- **lanternfold 5b5aa36** proves room 1's try-out, and finds both Nov 17 cases.
+- **lanternfold b1eca43** reads a map room's `file`. It reports any way between built rooms until how one is crossed is decided; none exist yet.
+
+## Step 4: the reach report
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track D step 4, the reach report").
+- **`check(...)`** gives a `RoomCheck`: the problems, the steps used and the budget. `check_room_bounds` returns its problems.
+- **`report(room, check)`** prints each way with "proved" or its problems in words, then the escapes and the steps used.
+- **`cargo xtask reach --tuning <file> --body <w>x<h> <room files>`** (`xtask/src/reach.rs`) checks rooms with only the controller's moves, prints the reports, and fails on a problem.
+- **lanternfold's `cargo run --release --bin reach`** prints room 1's try-out with its own moves. Today both ways are proved, in 1,154,631 steps of 6,000,000.
+
+**Mine, not asked:** the report's wording and layout.
+
+Tests: `tests/report.rs` (1) and xtask's reach tests (2, plus the task's parse).
+
 ## Still to build
 
-- Step 3 is done:
-    - lanternfold 5b5aa36 proves room 1's try-out, both Nov 17 cases found;
-    - lanternfold b1eca43 reads a map room's `file` and reports any way between built rooms until how one is crossed is decided (none exist yet).
-- **Step 4:** the xtask reach report.
 - **Step 5:** Q's play tool.
 - **Step 6:** the MCP tools and the say-what's-rough report.
 - **Step 7:** the demo.
