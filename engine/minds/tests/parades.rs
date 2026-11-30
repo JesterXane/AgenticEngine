@@ -338,3 +338,66 @@ fn a_watcher_is_not_drawn_after_a_parade_it_has_seen() {
     );
     assert_eq!(world.get::<Whereabouts>(alice).unwrap().0, RegionId(1));
 }
+
+/// Marchers keep the pull ("Marchers keep the pull", Nov 30): with the village's weighing every
+/// 5 seconds, Alice, marching on the green when the parade moves on to the ford, gets there
+/// rather than turning back, though she has been at it.
+#[test]
+fn a_marcher_keeps_on_to_the_next_stop() {
+    let events: &'static str = Box::leak(
+        EVENTS
+            .replace(
+                r#""remember": "watched_parade","#,
+                r#""remember": "watched_parade", "pull": { "base": 2 },"#,
+            )
+            .into_boxed_str(),
+    );
+    let mut written = documents(events);
+    written.decisions = Box::leak(
+        written
+            .decisions
+            .replace(
+                r#""seconds_per_cost": 12 }"#,
+                r#""seconds_per_cost": 12,
+                   "breaking_off": { "every_seconds": 5, "carry_on": 1.2, "at_most": 1.1 } }"#,
+            )
+            .into_boxed_str(),
+    );
+    written.affordances = Box::leak(
+        written
+            .affordances
+            .replace(
+                r#""during": { "kind": "parade" } }"#,
+                r#""during": { "kind": "parade" }, "appeal": { "base": -50 } }"#,
+            )
+            .into_boxed_str(),
+    );
+    let Built { mut world, minds } = Loaded::parse(&written)
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let named = |name: &str| minds.iter().find(|mind| mind.name == name).unwrap().entity;
+    let (alice, barnaby) = (named("alice"), named("barnaby"));
+    let mut schedule = Schedule::new();
+    engine_minds::setup::add_systems(&mut schedule);
+    schedule.build(&mut world).unwrap();
+    let id = {
+        let gatherings = world.resource_mut::<Gatherings>().unwrap();
+        let id = gatherings.schedule(0, RegionId(1), barnaby, true, (0.0, 200.0), Vec::new());
+        gatherings.set_route(id, vec![RegionId(1), RegionId(2)]);
+        id
+    };
+    world
+        .get_mut::<engine_minds::gatherings::KnownGatherings>(alice)
+        .unwrap()
+        .learn(id, 0.0, false);
+    *world.get_mut::<Intent>(alice).unwrap() = Intent::new(Doing::Acting {
+        affordance: MARCH,
+        target: alice,
+        since: 0.0,
+    });
+    for step in 1..=780u32 {
+        run_to(&mut world, &mut schedule, f64::from(step) / 4.0);
+    }
+    assert_eq!(world.get::<Whereabouts>(alice).unwrap().0, RegionId(2));
+}

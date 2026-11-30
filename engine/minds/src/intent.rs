@@ -745,8 +745,10 @@ pub fn decide(
                     }
                     // A parade is watched as it passes: it pulls only from its place or the next
                     // one over ("Watch where they are, or one hop", routines build 8d), and once
-                    // seen, only from its place ("Drawn once, then only where they are").
+                    // seen, only from its place ("Drawn once, then only where they are"); a
+                    // marcher keeps its pull wherever it goes ("Marchers keep the pull").
                     if running.roams
+                        && !known_gatherings.marched(running.id)
                         && running.region != here
                         && (known_gatherings.been(running.id)
                             || !geography.links(here).iter().any(|link| link.to == running.region))

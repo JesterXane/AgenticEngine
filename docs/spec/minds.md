@@ -3162,6 +3162,15 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** minds-village `tests/routines_script.rs` restated as above.
 
+## Routines build 8d, fifth step: marchers keep the pull (`gatherings`, `intent`)
+
+**Decided** Nov 30 (`DECISIONS.md`, "why marchers fell away, and the fix": "Marchers keep the pull"). Found following Ned's parade step by step in the showcase (seed 1): marchers set off for the next stop turned back within a few game seconds, because "drawn once" took the pull from anyone who had been at the parade, marchers too, and the map village's weighing every 5 seconds dropped the trip.
+
+- **`KnownGatherings::marched(id)`**: `attend_gatherings` notes each parade a mind marches in, as it notes the parade's entrants; forgotten with the parade.
+- In `decide`, a roaming gathering a mind has marched in pulls it wherever it is, with neither the one-hop nor the drawn-once limit. Watchers stay as decided.
+
+**Tests:** `tests/parades.rs` gains one (written first and seen failing: she stayed on the green): with weighing every 5 seconds, a mind marching on the green when the parade moves on reaches the ford.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

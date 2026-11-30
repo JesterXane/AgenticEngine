@@ -1323,6 +1323,9 @@ pub struct KnownGatherings {
     list: Vec<Knowing>,
     /// The gatherings it has been at, while they are planned or running: each remembered once.
     been: Vec<u32>,
+    /// The parades it has marched in, while they are planned or running: their pull keeps on it
+    /// wherever it goes ("Marchers keep the pull", Nov 30).
+    marched: Vec<u32>,
 }
 
 impl Component for KnownGatherings {}
@@ -1391,11 +1394,17 @@ impl KnownGatherings {
         self.been.contains(&id)
     }
 
+    /// Whether it has marched in a parade (routines build 8d).
+    pub fn marched(&self, id: u32) -> bool {
+        self.marched.contains(&id)
+    }
+
     /// Forgets the gatherings that are no longer planned.
     fn forget_gone(&mut self, gatherings: &Gatherings) {
         self.list
             .retain(|knowing| gatherings.get(knowing.id).is_some());
         self.been.retain(|id| gatherings.get(*id).is_some());
+        self.marched.retain(|id| gatherings.get(*id).is_some());
     }
 }
 
@@ -1562,8 +1571,15 @@ pub fn attend_gatherings(
             continue;
         }
         gathering.entrants.push(entity);
-        // A marcher remembers marching, once (routines build 8d).
+        // A marcher remembers marching, once (routines build 8d), and keeps the parade's pull
+        // ("Marchers keep the pull", Nov 30).
         let (kind, region) = (gathering.kind, gathering.region);
+        if gatherings.kinds[kind].parade.is_some()
+            && let Some((.., Some(known))) = minds.get_mut(entity)
+            && !known.marched.contains(&id)
+        {
+            known.marched.push(id);
+        }
         if let Some(what) = gatherings.kinds[kind]
             .parade
             .and_then(|parade| parade.marched)
