@@ -3147,6 +3147,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-popup"
+version = "0.1.0"
+dependencies = [
+ "engine-agent",
+ "engine-core",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "engine-reach"
 version = "0.1.0"
 dependencies = [
