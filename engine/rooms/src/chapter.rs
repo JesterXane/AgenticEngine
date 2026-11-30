@@ -126,9 +126,11 @@ fn slope_edge(c: char, x: i32, y: i32, w: i32, h: i32) -> Option<[(i32, i32); 2]
 }
 
 /// One `Solids` for the whole chapter: every room's boxes and ground lines, its solid tiles as
-/// boxes (each row's runs merged) and its slope tiles as two-point ground lines, offset into place.
+/// boxes (each row's runs merged), one-way boxes and `=` tiles staying one-way (track B2b), and its slope tiles as two-point ground lines, offset into place.
 pub fn chapter_solids(chapter: &Chapter) -> Solids {
     let mut boxes = Vec::new();
+    // Which boxes are one-way (track B2b), by slot.
+    let mut one_way = Vec::new();
     let mut lines = Vec::new();
     let solid = |x: i32, y: i32, w: i32, h: i32, layer: u32| SolidBox {
         aabb: Aabb::new(IVec2::new(x, y), IVec2::new(w, h)),
@@ -140,6 +142,7 @@ pub fn chapter_solids(chapter: &Chapter) -> Solids {
         for s in &room.solids {
             let (x, y, w, h) = s.rect;
             boxes.push(solid(x + dx, y + dy, w, h, s.layer));
+            one_way.push(s.one_way);
         }
         for g in &room.grounds {
             let points = g
@@ -157,9 +160,11 @@ pub fn chapter_solids(chapter: &Chapter) -> Solids {
                 let mut col = 0;
                 while col < chars.len() {
                     let x = t.origin.0 + dx + col as i32 * tw;
-                    if chars[col] == '#' {
-                        let run = chars[col..].iter().take_while(|&&c| c == '#').count();
+                    let c = chars[col];
+                    if c == '#' || c == '=' {
+                        let run = chars[col..].iter().take_while(|&&k| k == c).count();
                         boxes.push(solid(x, y, tw * run as i32, th, 1));
+                        one_way.push(c == '=');
                         col += run;
                         continue;
                     }
@@ -174,7 +179,13 @@ pub fn chapter_solids(chapter: &Chapter) -> Solids {
             }
         }
     }
-    Solids::new(boxes, None, 64).with_lines(lines)
+    let mut solids = Solids::new(boxes, None, 64).with_lines(lines);
+    for (i, &on) in one_way.iter().enumerate() {
+        if on && let Some(h) = solids.handle(engine_physics::SolidId(i as u32)) {
+            solids.set_one_way(h, true);
+        }
+    }
+    solids
 }
 
 /// The chapter's camera: the union of its rooms' bounds (a room's size where it gives none), and

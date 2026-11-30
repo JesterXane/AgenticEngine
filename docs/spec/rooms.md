@@ -144,3 +144,19 @@ Tests: `tests/ways.rs`, 4.
 ## Still to build
 
 - Nothing: track E is done (demo document linked in `ROADMAP.md`).
+
+## One-way solids in room files (track B2b)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan").
+
+- `one_way = true` on a `[[solid]]` makes it one-way (`Solid::one_way`; false by default). `write_room` writes it back.
+- `=` in a tile row is a one-way solid tile.
+- `solids()` and `chapter_solids()` both keep them one-way. In a chapter, `=` runs become one-way boxes.
+
+**Mine, not asked:** the `=` character.
+
+Tests: `tests/one_way.rs`, 4:
+- read and loaded;
+- written back;
+- a bad value refused, naming `one_way`;
+- a chapter keeps them.

@@ -159,8 +159,13 @@ impl Powers {
     };
 }
 
-/// One step's controls: the stick (−1 left to 1 right; `climb`, −1 up to 1 down, is read only by
-/// takeover moves such as a ladder), and the jump and dash buttons.
+/// How far down `Controls::climb` must be for a jump press to drop through a one-way platform (track
+/// B2b; mine).
+pub const DROP_DOWN: f64 = 0.5;
+
+/// One step's controls: the stick (−1 left to 1 right; `climb`, −1 up to 1 down, is read by
+/// takeover moves such as a ladder, and, at [`DROP_DOWN`] or more with a jump press, drops through a
+/// one-way platform), and the jump and dash buttons.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
     pub run: f64,
@@ -209,6 +214,8 @@ pub struct Motion {
     /// left the ground (the cut waits `tap_time`, so a tap still rises a useful height).
     rising: bool,
     rose: f64,
+    /// Dropping through a one-way platform (track B2b): its top, until the feet are below it.
+    dropping: Option<i32>,
 }
 
 impl Default for Motion {
@@ -229,6 +236,17 @@ pub fn against_wall(actor: &Actor, side: f64, solids: &Solids) -> bool {
 }
 
 impl Motion {
+    /// Ends a drop once the feet are below the top it dropped from.
+    fn end_drop(&mut self, actor: &mut Actor) {
+        if self
+            .dropping
+            .is_some_and(|top| actor.pos.y + actor.size.y > top)
+        {
+            self.dropping = None;
+            actor.drop_through = false;
+        }
+    }
+
     /// At rest, facing right.
     pub fn new() -> Motion {
         Motion {
@@ -246,6 +264,7 @@ impl Motion {
             wall_lock: 0.0,
             rising: false,
             rose: 0.0,
+            dropping: None,
         }
     }
 
@@ -260,8 +279,13 @@ impl Motion {
         dt: f64,
     ) -> Vec<Event> {
         let mut events = Vec::new();
-        let ground = actor.ground(solids).filter(|_| self.vel.1 >= 0.0);
-        let standing = ground.as_ref().is_some_and(|g| g.steep.is_none());
+        // A drop through a one-way platform (track B2b) lasts until the feet are below its top; till
+        // then nothing is ground.
+        self.end_drop(actor);
+        let ground = actor
+            .ground(solids)
+            .filter(|_| self.vel.1 >= 0.0 && self.dropping.is_none());
+        let mut standing = ground.as_ref().is_some_and(|g| g.steep.is_none());
         let steep = ground.as_ref().and_then(|g| g.steep);
         if standing {
             self.coyote = t.coyote;
@@ -312,6 +336,19 @@ impl Motion {
             self.dash_ready = false;
             self.rising = false;
             events.push(Event::Dashed);
+        }
+
+        // Down and jump on ground that is all one-way (track B2b; `DECISIONS.md`, 2026-11-30, "Track B2,
+        // B3 and B5"): a drop through it, not a jump.
+        let one_way = ground
+            .as_ref()
+            .is_some_and(|g| g.solids.iter().all(|&s| solids.is_one_way_at(s)));
+        if standing && one_way && c.jump_pressed && c.climb >= DROP_DOWN && self.dashing <= 0.0 {
+            self.dropping = Some(actor.pos.y + actor.size.y);
+            actor.drop_through = true;
+            standing = false;
+            self.buffer = 0.0;
+            self.coyote = 0.0;
         }
 
         // Jumps: from the ground (or just off it, or a steep slope), off a wall, or in the air.
@@ -445,9 +482,11 @@ impl Motion {
                 self.rising = false;
             }
         }
-        self.on_ground = actor
-            .ground(solids)
-            .is_some_and(|g| g.steep.is_none() && self.vel.1 >= 0.0);
+        self.end_drop(actor);
+        self.on_ground = self.dropping.is_none()
+            && actor
+                .ground(solids)
+                .is_some_and(|g| g.steep.is_none() && self.vel.1 >= 0.0);
         events
     }
 }

@@ -49,6 +49,11 @@ pub fn solids(room: &Room, offset: (i32, i32)) -> Solids {
                         map.set(col, row, true);
                         None
                     }
+                    '=' => {
+                        map.set(col, row, true);
+                        map.set_one_way(col, row, true);
+                        None
+                    }
                     'r' => Some(SlopeTile::Rise45),
                     'f' => Some(SlopeTile::Fall45),
                     'a' => Some(SlopeTile::Rise2Low),
@@ -77,7 +82,16 @@ pub fn solids(room: &Room, offset: (i32, i32)) -> Solids {
             )
         })
         .collect();
-    Solids::new(boxes, tiles, CELL).with_lines(lines)
+    let mut solids = Solids::new(boxes, tiles, CELL).with_lines(lines);
+    // One-way boxes (track B2b), by slot: a box's slot is its place in the room's list.
+    for (i, s) in room.solids.iter().enumerate() {
+        if s.one_way
+            && let Some(h) = solids.handle(engine_physics::SolidId(i as u32))
+        {
+            solids.set_one_way(h, true);
+        }
+    }
+    solids
 }
 
 /// A card as placed: its node, the layer it went on, its sprite and its transform.

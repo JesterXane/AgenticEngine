@@ -135,3 +135,25 @@ Tests: `tests/slide.rs` (1): with the stick released, the body stays on a 48° s
 ## Still to build (track C's steps)
 
 - Done: the demo, `examples/controller-demo`, linked in `ROADMAP.md`.
+
+## Dropping through one-way platforms (track B2b)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan").
+
+Standing on ground that is all one-way (B2a), a jump press with `Controls::climb` at `DROP_DOWN` (0.5) or more drops through instead of jumping.
+- The controller sets the actor's `drop_through`, and nothing counts as ground until the feet are below the top it dropped from. Then the flag clears.
+- On any two-way ground, down and jump is a jump as before.
+- A jump from below rises through a one-way platform and lands on it.
+
+**Mine, not asked:**
+- down read from `climb` rather than a new control;
+- the 0.5 threshold;
+- the drop's end at the feet passing the top;
+- no event for a drop.
+
+Tests: `tests/drop.rs`, 5:
+- a drop through the ledge onto the floor;
+- down and jump on two-way ground is a jump;
+- a jump without down is a jump;
+- up through the ledge onto it;
+- a replay up and down through it, against its golden.

@@ -9,9 +9,10 @@
 //! - `[sound]`: `music` and `ambience` (names), both optional;
 //! - `[[card]]`: `picture` (a texture name), `depth`, `at`, and optionally `scale` (1), `mirror`,
 //!   `crop = [x, y, w, h]`, and the pop-up fields `hinge = [x, y]` and `folds`;
-//! - `[[solid]]`: `box = [x, y, w, h]`, optional `layer` (1); `[[ground]]`: `points`, optional
+//! - `[[solid]]`: `box = [x, y, w, h]`, optional `layer` (1) and `one_way` (false); `[[ground]]`: `points`, optional
 //!   `layer`; `[tiles]`: `origin`, `tile`, `rows` (`.` empty, `#` solid, `r` `f` the 45° rise and
-//!   fall, `a` `b` the 1-in-2 rise's low and high tiles, `c` `d` the 1-in-2 fall's high and low);
+//!   fall, `a` `b` the 1-in-2 rise's low and high tiles, `c` `d` the 1-in-2 fall's high and low, `=` a
+//!   one-way solid tile);
 //! - `[[entity]]`: `kind` (a `kind/name`), `at`, and any other keys as its properties, kept as read
 //!   for the game's spawner;
 //! - `[[trigger]]`: `name`, and one of `box`, `circle = [x, y, r]` or `polygon = [[x, y], ...]`;
@@ -200,6 +201,8 @@ pub struct Card {
 pub struct Solid {
     pub rect: (i32, i32, i32, i32),
     pub layer: u32,
+    /// Solid from above only (track B2b; `one_way = true`).
+    pub one_way: bool,
     pub line: usize,
 }
 
@@ -333,7 +336,7 @@ const SECTIONS: [&str; 13] = [
 ];
 
 /// The characters a tile row may hold.
-pub const TILE_CHARS: &str = ".#rfabcd";
+pub const TILE_CHARS: &str = ".#rfabcd=";
 
 impl Room {
     /// Reads a room. Errors name their line.
@@ -461,11 +464,16 @@ impl Room {
         };
         let mut solids = Vec::new();
         for (t, line) in tables(&root, "solid")? {
-            let f = Fields::new(t, "a solid", line, &["box", "layer"])?;
+            let f = Fields::new(t, "a solid", line, &["box", "layer", "one_way"])?;
             let b = wholes(f.need("box")?, "box", 4)?;
             solids.push(Solid {
                 rect: (b[0], b[1], b[2], b[3]),
                 layer: layer(&f)?,
+                one_way: f
+                    .may("one_way")
+                    .map(|e| flag(e, "one_way"))
+                    .transpose()?
+                    .unwrap_or(false),
                 line,
             });
         }

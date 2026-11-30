@@ -207,6 +207,7 @@ impl Pieces for Door {
                 room.solids.push(engine_rooms::Solid {
                     rect,
                     layer: 1,
+                    one_way: false,
                     line: 0,
                 });
             }
@@ -236,6 +237,7 @@ fn a_game_move_opens_its_pieces() {
                 room.solids.push(engine_rooms::Solid {
                     rect: (1720, 700, 70, 300),
                     layer: 1,
+                    one_way: false,
                     line: 0,
                 });
             }

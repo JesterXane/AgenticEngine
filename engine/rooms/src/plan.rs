@@ -123,8 +123,9 @@ pub fn write_room(room: &Room) -> String {
     for s in &room.solids {
         let (x, y, w, h) = s.rect;
         out += &format!(
-            "\n[[solid]]\nbox = [{x}, {y}, {w}, {h}]\nlayer = {}\n",
-            s.layer
+            "\n[[solid]]\nbox = [{x}, {y}, {w}, {h}]\nlayer = {}\n{}",
+            s.layer,
+            if s.one_way { "one_way = true\n" } else { "" }
         );
     }
     for g in &room.grounds {

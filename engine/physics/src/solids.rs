@@ -570,6 +570,21 @@ impl Solids {
         }
     }
 
+    /// Whether a solid a query or move met is a one-way box or tile (track B2b, for the controller's
+    /// drop).
+    pub fn is_one_way_at(&self, solid: SolidRef) -> bool {
+        match solid {
+            SolidRef::Box(id) => self
+                .slots
+                .get(id.0 as usize)
+                .is_some_and(|s| s.live && s.one_way),
+            SolidRef::Tile { row, col } => {
+                self.tiles.as_ref().is_some_and(|m| m.is_one_way(col, row))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether `handle` names a live one-way box.
     pub fn is_one_way(&self, handle: SolidHandle) -> bool {
         self.is_live(handle) && self.slots[handle.id.0 as usize].one_way
