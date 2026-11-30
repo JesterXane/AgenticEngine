@@ -34,6 +34,8 @@ mod parts;
 mod pixel_art;
 // `reach`: room ways proved by engine-reach (track D step 4).
 mod reach;
+// `rough`: what is still rough in a game (track D+Q step 6a).
+mod rough;
 mod safari;
 // SHA-256 lives in engine-core (DECISIONS.md, 2026-11-12, "Track G, M15 where the code-drawn asset
 // helper lives"), so the tools and the asset helper share one copy.
@@ -87,6 +89,11 @@ enum Task {
     /// Rooms' ways proved and reported (track D step 4; `DECISIONS.md`, 2026-11-30, "Track D step
     /// 4, the reach report").
     Reach(reach::Args),
+    /// What is still rough in a game (track D+Q step 6a; `DECISIONS.md`, 2026-11-30, "Track D+Q
+    /// step 6, the agent tools and the rough report").
+    Rough {
+        game: String,
+    },
     /// [`ecs_steps`]: the checks for a commit on the ECS track (`DECISIONS.md`, "ECS track scope").
     CheckEcs,
     /// The ECS crate's tests under Miri, which run at the end of a phase (`DECISIONS.md`, "ECS safety
@@ -307,6 +314,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
             web_threads::BenchWeb::parse(rest).map(Task::BenchEcsWeb)
         }
         [task, rest @ ..] if task == "reach" => reach::parse(rest).map(Task::Reach),
+        [task, game] if task == "rough" => Ok(Task::Rough { game: game.clone() }),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -803,6 +811,16 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
+        Ok(Task::Rough { game }) => match rough::report(std::path::Path::new(&game)) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("FAILED: rough: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(Task::Reach(args)) => match reach::run(&args) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::FAILURE,
