@@ -82,12 +82,26 @@ fn sounds(list: &str) -> Result<Vec<(String, Vec<String>)>, String> {
 }
 
 /// The crate's name as code names it.
+/// The `[package]` table's `name`, its dashes as underscores. Read line by line, not through the TOML
+/// subset, which doesn't read a workspace member's dotted keys (`edition.workspace = true`) or quoted
+/// table names (`[target.'cfg(...)'.dependencies]`).
 fn crate_name(cargo: &str) -> Option<String> {
-    let root = doc::parse(cargo).ok()?;
-    match root.get("package").map(|e| &e.item) {
-        Some(Item::Table(p)) => text(p, "name").map(|n| n.replace('-', "_")),
-        _ => None,
+    let mut in_package = false;
+    for line in cargo.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+        } else if in_package
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "name"
+        {
+            let v = value.trim();
+            return v
+                .strip_prefix('"')
+                .and_then(|v| v.split_once('"'))
+                .map(|(name, _)| name.replace('-', "_"));
+        }
     }
+    None
 }
 
 /// The game folder's report.
@@ -190,5 +204,22 @@ mod tests {
                 .contains("sounds: no data/sounds.toml")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A workspace member's Cargo.toml has dotted keys and quoted table names, which the TOML subset
+    /// doesn't read; its package name is still found (the bug: "no Cargo.toml with a package name").
+    #[test]
+    fn a_workspace_members_package_name_is_found() {
+        let cargo = "[package]
+name = \"my-game\"
+edition.workspace = true
+
+\n                     [target.'cfg(target_arch = \"wasm32\")'.dev-dependencies]
+w = \"1\"
+";
+        assert_eq!(crate_name(cargo), Some("my_game".into()));
+        assert_eq!(crate_name("[dependencies]
+name = \"not-it\"
+"), None);
     }
 }
