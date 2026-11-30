@@ -29,6 +29,16 @@ pub enum MapAct {
     Hold(Key),
     /// Lets a held key go.
     Let(Key),
+    /// Sets a gathering by hand (build 8's demo, Nov 30, "Contest set by hand"): of `kind`, at
+    /// the place `at`, hosted by the villager `host`, starting `starts_in` game seconds on and
+    /// lasting `lasts`. It is public, and its host knows of it; word passes as for any other.
+    SetGathering {
+        kind: &'static str,
+        at: &'static str,
+        host: &'static str,
+        starts_in: u32,
+        lasts: u32,
+    },
 }
 
 /// Some acts, and then some steps.
@@ -128,6 +138,57 @@ pub fn perform(showcase: &mut Showcase, keys: &mut ActionMap<Action>, act: MapAc
         MapAct::Plan => showcase.press_plan(),
         MapAct::Hold(key) => keys.handle(InputEvent::KeyDown { key, repeat: false }),
         MapAct::Let(key) => keys.handle(InputEvent::KeyUp { key }),
+        MapAct::SetGathering {
+            kind,
+            at,
+            host,
+            starts_in,
+            lasts,
+        } => set_gathering(showcase, kind, at, host, starts_in, lasts),
+    }
+}
+
+/// Sets a gathering by hand, as [`MapAct::SetGathering`] says.
+fn set_gathering(
+    showcase: &mut Showcase,
+    kind: &str,
+    at: &str,
+    host: &str,
+    starts_in: u32,
+    lasts: u32,
+) {
+    use engine_minds::gatherings::{Gatherings, KnownGatherings};
+    let village = showcase.village_mut();
+    let now = village.seconds();
+    let region = village.region(at);
+    let host = village
+        .villagers()
+        .iter()
+        .find(|villager| villager.name == host)
+        .unwrap_or_else(|| {
+            panic!("the script sets a gathering hosted by {host}, who isn't in the village")
+        })
+        .entity;
+    let world = village.world_mut();
+    let gatherings = world
+        .resource_mut::<Gatherings>()
+        .expect("the village has gatherings");
+    let kind = gatherings
+        .kinds()
+        .iter()
+        .position(|known| known.name == kind)
+        .unwrap_or_else(|| panic!("the script sets a {kind}, which isn't a kind of gathering"));
+    let starts = now + f64::from(starts_in);
+    let id = gatherings.schedule(
+        kind,
+        region,
+        host,
+        true,
+        (starts, starts + f64::from(lasts)),
+        Vec::new(),
+    );
+    if let Some(known) = world.get_mut::<KnownGatherings>(host) {
+        known.learn(id, starts, false);
     }
 }
 
