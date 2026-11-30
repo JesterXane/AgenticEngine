@@ -143,7 +143,7 @@ fn the_gatherings_script_reaches_each_still_its_caption_describes() {
     play_to(&mut showcase, &mut keys, 3);
     assert!(!showcase.showing_map());
     assert_eq!(showcase.opened(), None);
-    assert_eq!(there(showcase.village(), "market").len(), 26);
+    assert_eq!(there(showcase.village(), "market").len(), 27);
 
     // 5: the calendar's celebration, 34 on the green.
     play_to(&mut showcase, &mut keys, 4);
@@ -210,5 +210,9 @@ fn the_gatherings_script_reaches_each_still_its_caption_describes() {
         ["patience", "barnaby", "wat"]
     );
     assert_eq!(named(village, &[result.winner.unwrap()]), ["barnaby"]);
-    assert_eq!(there(village, "green").len(), 19, "on the green as it ended");
+    assert_eq!(
+        there(village, "green").len(),
+        19,
+        "on the green as it ended"
+    );
 }

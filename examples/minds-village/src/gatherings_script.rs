@@ -16,7 +16,7 @@ use crate::show::{Action, Control, Showcase};
 pub const GATHERINGS_STAGES: [MapStage; 8] = [
     MapStage {
         name: "01-planning",
-        caption: "Thirty-six game seconds in, at 120 times speed, the plan: Ralph's mind opened, the panel saying Ralph is planning a market (plan_market). Luke is planning a parade at the same time, but Ralph finishes first, and with one planned nobody may plan another for now, so Luke's comes to nothing.",
+        caption: "Thirty-eight game seconds in, at 120 times speed, the plan: Ralph's mind opened, the panel saying Ralph is planning a market (plan_market). Luke is planning a parade at the same time, but Ralph finishes first, and with one planned nobody may plan another for now, so Luke's comes to nothing.",
         parts: &[
             Part {
                 acts: &[
@@ -28,7 +28,7 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
             },
             Part {
                 acts: &[MapAct::Open("ralph")],
-                steps: 1,
+                steps: 2,
             },
         ],
     },
@@ -38,11 +38,11 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
         parts: &[
             Part {
                 acts: &[MapAct::Press(Control::Close)],
-                steps: 22,
+                steps: 21,
             },
             Part {
                 acts: &[MapAct::Open("mabel")],
-                steps: 1,
+                steps: 2,
             },
         ],
     },
@@ -52,17 +52,17 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
         parts: &[
             Part {
                 acts: &[MapAct::Press(Control::Close)],
-                steps: 5438,
+                steps: 5437,
             },
             Part {
                 acts: &[MapAct::Open("peter")],
-                steps: 1,
+                steps: 2,
             },
         ],
     },
     MapStage {
         name: "04-the-plan",
-        caption: "The same moment with nobody open: the plan drawn to the market, where 26 of the 50 are.",
+        caption: "Two game seconds later, with nobody open: the plan drawn to the market, where 27 of the 50 are.",
         parts: &[Part {
             acts: &[MapAct::Press(Control::Close)],
             steps: 1,
@@ -73,7 +73,7 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
         caption: "Day 10's evening: the celebration on the village's calendar, every 30 game-days from day 10, on the green, with 34 villagers there.",
         parts: &[Part {
             acts: &[],
-            steps: 13719,
+            steps: 13718,
         }],
     },
     MapStage {
@@ -86,7 +86,7 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
             },
             Part {
                 acts: &[MapAct::Open("ned")],
-                steps: 1,
+                steps: 2,
             },
         ],
     },
@@ -95,7 +95,7 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
         caption: "The parade at its fourth stop, the chapel, with 16 there: Ned has marched it the whole way, and Winifred, who marched from the green, is here too. Its stops at the ford and the wood were thin, at most two and four there.",
         parts: &[Part {
             acts: &[],
-            steps: 310,
+            steps: 309,
         }],
     },
     MapStage {
@@ -113,11 +113,11 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
                         lasts: 900,
                     },
                 ],
-                steps: 751,
+                steps: 750,
             },
             Part {
                 acts: &[MapAct::Open("barnaby")],
-                steps: 1,
+                steps: 2,
             },
         ],
     },
