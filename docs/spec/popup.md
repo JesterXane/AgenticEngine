@@ -61,3 +61,20 @@ bar-test's stills are byte-identical before and after the move.
 - **`shadow_of(at, offset, card)`** gives its shadow's transform, moved by `CARD_SHADOW` (26, 18) or `FIGURE_SHADOW` (12, 8) screen pixels.
 
 Tests: `tests/fold.rs`, 2: standing and the poses, bit for bit against the games' arithmetic. bar-test's stills are byte-identical, and lanternfold's parity and pixel tests pass.
+
+## The book's pictures (step 4)
+
+`engine_popup::book`, moved unchanged out of both games' `vignette.rs`, makes the book's pictures at load:
+- `grain(size)`: the paper's grain, a fine tooth over a broad mottling, mostly clear;
+- `pages(width)`: the page edge, cream ruled with page lines;
+- `gutter()`: the gutter's shadow, deepening toward the crease;
+- `facing(paper)`: the facing page, rising out of the crease's dark.
+
+`GRAIN_SIZE`, `PAGE_EDGE` and `FACING_PAPER` are the games' values, and `noise` and `smooth` are the hashes the pictures use. Where each picture goes in the scene stays the game's.
+
+Tests: `tests/book.rs`, 5:
+- the grain is mostly clear;
+- the page edge is ruled;
+- the gutter deepens;
+- the facing page rises to its paper;
+- every picture's bytes against a golden.

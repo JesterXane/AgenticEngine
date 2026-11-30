@@ -1931,112 +1931,14 @@ const GRAIN_LAYER: i32 = 90;
 const GRAIN_SIZE: (u32, u32) = (1024, 576);
 const GRAIN_ALPHA: f32 = 0.05;
 
-/// A hash of `(x, y, seed)` to 0..1, for the paper's procedural pictures.
-fn noise(x: u32, y: u32, seed: u32) -> f64 {
-    let mut h = x
-        .wrapping_mul(0x8da6_b343)
-        .wrapping_add(y.wrapping_mul(0xd816_3841))
-        .wrapping_add(seed.wrapping_mul(0xcb1a_b31f));
-    h ^= h >> 13;
-    h = h.wrapping_mul(0x5bd1_e995);
-    h ^= h >> 15;
-    f64::from(h & 0xffff) / 65535.0
-}
-
-/// Smooth noise: `noise` at the corners of `cell`-pixel cells, eased between them.
-fn smooth(x: u32, y: u32, cell: u32, seed: u32) -> f64 {
-    let (cx, cy) = (x / cell, y / cell);
-    let (fx, fy) = (
-        ramp(f64::from(x % cell) / f64::from(cell)),
-        ramp(f64::from(y % cell) / f64::from(cell)),
-    );
-    let at = |i: u32, j: u32| noise(cx + i, cy + j, seed);
-    let top = at(0, 0) + (at(1, 0) - at(0, 0)) * fx;
-    let bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * fx;
-    top + (bottom - top) * fy
-}
-
-/// The paper's grain: a fine tooth over a broad mottling, light and dark, mostly clear.
-fn grain() -> Result<Image, String> {
-    let (w, h) = GRAIN_SIZE;
-    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let tooth = smooth(x, y, 2, 1) - 0.5;
-            let mottle = smooth(x, y, 24, 5) - 0.5;
-            let v = tooth * 0.9 + mottle * 0.25;
-            let (shade, a) = if v >= 0.0 {
-                (250u8, (v * 255.0).min(255.0) as u8)
-            } else {
-                (60u8, (-v * 255.0).min(255.0) as u8)
-            };
-            rgba.extend([shade, shade.saturating_sub(12), shade.saturating_sub(30), a]);
-        }
-    }
-    Image::new((w, h), rgba)
-}
-
-/// The stack of pages at the book's edge: cream, ruled with fine darker page lines, 8 wide.
-fn pages() -> Result<Image, String> {
-    let (w, h) = (PAGE_EDGE as u32, 8u32);
-    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-    for _ in 0..h {
-        for x in 0..w {
-            let line = x % 4 == 3 || noise(x, 0, 11) > 0.85;
-            let (r, g, b) = if line {
-                (170, 155, 128)
-            } else {
-                (236, 226, 200)
-            };
-            rgba.extend([r, g, b, 255]);
-        }
-    }
-    Image::new((w, h), rgba)
-}
-
-/// The gutter's shadow over the page as it curves down into the fold: clear, then deepening
-/// slowly and more steeply toward the crease, eased at both ends as a curve's falling light is.
-fn gutter() -> Result<Image, String> {
-    let w = 128u32;
-    let mut rgba = Vec::with_capacity((w * 4 * 4) as usize);
-    for _ in 0..4 {
-        for x in 0..w {
-            let t = f64::from(x) / f64::from(w - 1);
-            let shade = 0.96 * engine_core::math::pow(ramp(t), 1.4);
-            rgba.extend([10, 12, 22, (shade * 255.0).round() as u8]);
-        }
-    }
-    Image::new((w, 4), rgba)
-}
+// The book's pictures (grain, page edge, gutter, facing page) are the engine's
+// (`engine_popup::book`, AgenticEngine track F step 4), moved from here unchanged.
 
 /// How wide the facing page shows past the fold, and its paper's colour in the dusk (dimmer than
 /// the painted page's cream, unpainted).
 const FACING_WIDTH: f64 = 900.0;
 fn facing_paper() -> [f64; 3] {
     [118.0, 110.0, 92.0]
-}
-
-/// The facing page past the fold: rising out of the crease's dark, its paper catching the light as
-/// it curves up, then lying flat and plain (the next spread, unpainted).
-fn facing() -> Result<Image, String> {
-    let w = 128u32;
-    let dark = [10.0, 12.0, 22.0];
-    let paper = facing_paper();
-    let mut rgba = Vec::with_capacity((w * 4 * 4) as usize);
-    for _ in 0..4 {
-        for x in 0..w {
-            let t = f64::from(x) / f64::from(w - 1);
-            // Out of the crease over the first eighth, a soft highlight where it turns, then flat.
-            let rise = ramp(t / 0.12);
-            let turn = 0.12 * (1.0 - ((t - 0.16) / 0.1).abs()).max(0.0);
-            for c in 0..3 {
-                let v = dark[c] + (paper[c] - dark[c]) * rise + 255.0 * turn * rise;
-                rgba.push(v.round().clamp(0.0, 255.0) as u8);
-            }
-            rgba.push(255);
-        }
-    }
-    Image::new((w, 4), rgba)
 }
 
 /// The book's edge at the level's start: past the page, the dark of the table; at the page's
@@ -2541,10 +2443,10 @@ pub fn load(gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
         atlas.add(id, image);
     }
     atlas.add(WHITE, Image::new((4, 4), vec![255; 64])?);
-    atlas.add(GRAIN, grain()?);
-    atlas.add(PAGES, pages()?);
-    atlas.add(GUTTER, gutter()?);
-    atlas.add(FACING, facing()?);
+    atlas.add(GRAIN, engine_popup::book::grain(GRAIN_SIZE)?);
+    atlas.add(PAGES, engine_popup::book::pages(PAGE_EDGE as u32)?);
+    atlas.add(GUTTER, engine_popup::book::gutter()?);
+    atlas.add(FACING, engine_popup::book::facing(facing_paper())?);
     renderer.load_atlas(gpu, &atlas)?;
     renderer.set_groups(groups())?;
     Ok(())
