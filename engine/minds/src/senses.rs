@@ -215,6 +215,9 @@ pub struct Census {
     /// How beliefs change with time, as the game's feelings document has it. Nothing fades and
     /// nothing is put right until [`believe`](crate::beliefs::believe) has run.
     belief_rates: BeliefRates,
+    /// Each thing that holds a stock, with its stock, in entity order (Nov 30, "A stock that
+    /// regrows").
+    stocks: Vec<(Entity, crate::stocks::Stock)>,
     /// Whether a villager may plan a gathering now (routines build 8a, "One a game-week"), as
     /// [`keep_gatherings`](crate::gatherings::keep_gatherings) last found.
     planning_open: bool,
@@ -568,6 +571,14 @@ impl Census {
         self.belief_rates
     }
 
+    /// What a thing holds of its stock at game time `now`, if it holds one (Nov 30).
+    pub fn stock(&self, entity: Entity, now: f64) -> Option<f32> {
+        self.stocks
+            .iter()
+            .find(|(held, _)| *held == entity)
+            .map(|(_, stock)| stock.left(now))
+    }
+
     /// Whether a villager may plan a gathering now (routines build 8a): what `decide` offers
     /// planning by.
     pub fn planning_open(&self) -> bool {
@@ -675,6 +686,7 @@ type Counted<'a> = (
         Option<&'a Standing>,
         Option<&'a DoorOf>,
         Option<&'a crate::sleep::Sleep>,
+        Option<&'a crate::stocks::Stock>,
     ),
 );
 
@@ -687,8 +699,21 @@ pub fn take_census(mut census: ResMut<Census>, mut things: Query<Counted<'_>>) {
     census.stands.clear();
     census.doors.clear();
     census.sleepers.clear();
+    census.stocks.clear();
     things.for_each(
-        |(entity, whereabouts, number, kind, player, asleep, gossips, (standing, door, sleep))| {
+        |(
+            entity,
+            whereabouts,
+            number,
+            kind,
+            player,
+            asleep,
+            gossips,
+            (standing, door, sleep, stock),
+        )| {
+            if let Some(stock) = stock {
+                census.stocks.push((entity, *stock));
+            }
             let sleeping = sleep.is_some_and(crate::sleep::Sleep::asleep);
             if sleeping {
                 census.sleepers.push(entity);

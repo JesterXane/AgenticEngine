@@ -47,6 +47,7 @@ pub mod setup;
 pub mod sleep;
 pub mod standing;
 pub mod start;
+pub mod stocks;
 pub mod temperament;
 pub mod tiers;
 pub mod trace;

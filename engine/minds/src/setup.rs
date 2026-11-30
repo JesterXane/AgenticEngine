@@ -556,6 +556,13 @@ impl Loaded {
                     if let Some(standing) = standing(name) {
                         world.insert(entity, standing);
                     }
+                    // Its stock, full (Nov 30, "A stock that regrows").
+                    if let Some((most, regrows)) = kind.stock {
+                        world.insert(
+                            entity,
+                            crate::stocks::Stock::full(most, f64::from(regrows), 0.0),
+                        );
+                    }
                     things.push((name.clone(), entity));
                 }
             }
@@ -798,7 +805,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 38] = [
+pub const SYSTEMS: [&str; 39] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -824,6 +831,7 @@ pub const SYSTEMS: [&str; 38] = [
     "tell_news",
     "act",
     "keep_habits",
+    "take_stocks",
     "plan_gatherings",
     "settle_contests",
     "keep_gatherings",
@@ -939,7 +947,13 @@ pub fn add_systems(schedule: &mut Schedule) {
     // Gatherings ended go and the calendar's are posted ahead (routines build 8a), every step:
     // no tick rates.
     // The gatherings villagers finished planning are set (routines build 8a), every step.
-    schedule.add(plan_gatherings.in_set(decisions).after("keep_habits"));
+    // Stocks taken from by the acts done (Nov 30, "A stock that regrows"), every step.
+    schedule.add(
+        crate::stocks::take_stocks
+            .in_set(decisions)
+            .after("keep_habits"),
+    );
+    schedule.add(plan_gatherings.in_set(decisions).after("take_stocks"));
     // Contests are decided as they end, before they are dropped (routines build 8c).
     schedule.add(settle_contests.in_set(decisions).after("plan_gatherings"));
     schedule.add(keep_gatherings.in_set(decisions).after("settle_contests"));

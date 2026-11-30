@@ -227,6 +227,9 @@ pub struct Kind {
     pub name: String,
     /// The most entities of this kind the world can hold.
     pub max: u32,
+    /// The stock each of its things holds, if it holds one (Nov 30, "A stock that regrows"): the
+    /// most it holds, and the game seconds a unit takes to regrow.
+    pub stock: Option<(u32, u32)>,
 }
 
 /// The world schema: a game's entity kinds, and how many of each its world can hold.
@@ -329,7 +332,35 @@ fn read_kind(
     taken: &mut Vec<(String, String)>,
 ) -> Option<Kind> {
     let members = report.object(path, item)?;
-    report.keys(path, members, &["name", "max"]);
+    report.keys(path, members, &["name", "max", "stock"]);
+    let stock = match member(members, "stock") {
+        None => Some(None),
+        Some(value) => {
+            let at = join(path, "stock");
+            report.object(&at, value).and_then(|section| {
+                report.keys(&at, section, &["most", "regrows_seconds"]);
+                let mut whole = |key: &str| -> Option<u32> {
+                    let value = report.required(&at, section, key)?;
+                    let given = match value {
+                        Json::Number(text) => text.parse::<u32>().ok().filter(|&n| n >= 1),
+                        _ => None,
+                    };
+                    if given.is_none() {
+                        report.error(
+                            join(&at, key),
+                            format!(
+                                "has to be a whole number, 1 or more, and is {}",
+                                value.to_text()
+                            ),
+                        );
+                    }
+                    given
+                };
+                let (most, regrows) = (whole("most"), whole("regrows_seconds"));
+                Some(Some((most?, regrows?)))
+            })
+        }
+    };
     let name = report
         .required(path, members, "name")
         .and_then(|value| report.name(join(path, "name"), value, taken));
@@ -353,6 +384,7 @@ fn read_kind(
     Some(Kind {
         name: name?,
         max: max?,
+        stock: stock?,
     })
 }
 

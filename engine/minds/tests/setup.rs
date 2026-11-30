@@ -524,7 +524,8 @@ fn the_systems_are_listed_in_the_order_they_run() {
     // thirty-seven with `lead_parades` after `keep_gatherings` (8d).
     // Thirty-eight since Nov 30, with `hold_lacks` after `show_doings` ("The class says what it
     // has").
-    assert_eq!(SYSTEMS.len(), 38);
+    // Thirty-nine with `take_stocks` after `keep_habits` ("A stock that regrows").
+    assert_eq!(SYSTEMS.len(), 39);
     assert_eq!(SYSTEMS[0], "advance_entropy");
     assert_eq!(SYSTEMS[2], "hold");
     assert_eq!(SYSTEMS[3], "walk");
@@ -541,18 +542,19 @@ fn the_systems_are_listed_in_the_order_they_run() {
     assert_eq!(SYSTEMS[21], "tell_gatherings");
     assert_eq!(SYSTEMS[22], "tell_news");
     assert_eq!(SYSTEMS[24], "keep_habits");
-    assert_eq!(SYSTEMS[25], "plan_gatherings");
-    assert_eq!(SYSTEMS[26], "settle_contests");
-    assert_eq!(SYSTEMS[27], "keep_gatherings");
-    assert_eq!(SYSTEMS[28], "lead_parades");
-    assert_eq!(SYSTEMS[29], "attend_gatherings");
-    assert_eq!(SYSTEMS[30], "land_acts");
-    assert_eq!(SYSTEMS[31], "onlook");
-    assert_eq!(SYSTEMS[32], "remember_acts");
-    assert_eq!(SYSTEMS[33], "show_doings");
-    assert_eq!(SYSTEMS[34], "hold_lacks");
-    assert_eq!(SYSTEMS[35], "decide");
-    assert_eq!(SYSTEMS[37], "survey_place_feelings");
+    assert_eq!(SYSTEMS[25], "take_stocks");
+    assert_eq!(SYSTEMS[26], "plan_gatherings");
+    assert_eq!(SYSTEMS[27], "settle_contests");
+    assert_eq!(SYSTEMS[28], "keep_gatherings");
+    assert_eq!(SYSTEMS[29], "lead_parades");
+    assert_eq!(SYSTEMS[30], "attend_gatherings");
+    assert_eq!(SYSTEMS[31], "land_acts");
+    assert_eq!(SYSTEMS[32], "onlook");
+    assert_eq!(SYSTEMS[33], "remember_acts");
+    assert_eq!(SYSTEMS[34], "show_doings");
+    assert_eq!(SYSTEMS[35], "hold_lacks");
+    assert_eq!(SYSTEMS[36], "decide");
+    assert_eq!(SYSTEMS[38], "survey_place_feelings");
     let mut schedule = Schedule::new();
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);

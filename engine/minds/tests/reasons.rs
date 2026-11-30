@@ -215,6 +215,7 @@ fn knowing(shown: Shown, memories: &[(EventKindId, f32)]) -> Knowledge {
     Knowledge {
         door_open: None,
         target_doing: None,
+        target_stock: None,
         shown: Some(shown),
         memories: memories.to_vec(),
         anyone: memories.to_vec(),

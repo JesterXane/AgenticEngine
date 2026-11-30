@@ -246,6 +246,9 @@ pub struct Affordance {
     /// The kinds of mind that do it (Nov 30, "The class says what it has"); empty, any kind
     /// that has every drive it serves.
     pub by: Vec<KindId>,
+    /// How much of its target's stock it takes (Nov 30, "A stock that regrows"); 0 for none.
+    /// It is possible only while the target holds that much.
+    pub takes: u32,
     /// The action `while_they` names, until [`Affordances::parse`] finds it.
     pub(crate) while_they_action: Option<String>,
     /// What doing it is counted as, for joining: the first affordance in the document with
@@ -538,6 +541,14 @@ impl Affordance {
         // Sleep is offered by `decide` alone, at the sleeper's own bed (routines build 4), and
         // planning a gathering, to the planner itself (routines build 8a).
         if self.sleep.is_some() || self.gathering.is_some() || self.during.is_some() {
+            return false;
+        }
+        // Taking from a stock only while the target holds that much (Nov 30).
+        if self.takes > 0
+            && known
+                .target_stock
+                .is_none_or(|left| left + 1.0e-6 < self.takes as f32)
+        {
             return false;
         }
         // Done to someone only while they are doing an act (routines build 8b).
@@ -914,6 +925,7 @@ fn read_affordance(
             "during",
             "while_they",
             "by",
+            "takes",
         ],
     );
     let action = report.required(path, entry, "action").and_then(|value| {
@@ -1049,6 +1061,26 @@ fn read_affordance(
             flag
         }
     };
+    let takes = match member(entry, "takes") {
+        None => Some(0),
+        Some(value) => {
+            let given = number(value)
+                .filter(|units| {
+                    units.fract() == 0.0 && *units >= 1.0 && *units <= f64::from(u32::MAX)
+                })
+                .map(|units| units as u32);
+            if given.is_none() {
+                report.error(
+                    join(path, "takes"),
+                    format!(
+                        "has to be a whole number, 1 or more, and is {}",
+                        value.to_text()
+                    ),
+                );
+            }
+            given
+        }
+    };
     let by = match member(entry, "by") {
         None => Some(Vec::new()),
         Some(value) => match value.as_array() {
@@ -1139,6 +1171,7 @@ fn read_affordance(
         during: during?,
         while_they: None,
         by: by?,
+        takes: takes?,
         while_they_action: while_they_action?,
         // `Affordances::parse` finds it, once it has the affordances before this one.
         counted_as: AffordanceId(0),

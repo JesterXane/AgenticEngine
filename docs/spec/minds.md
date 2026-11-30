@@ -3189,6 +3189,16 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/kinds.rs` (2, written first and seen failing to build): the class's `has` read and refused for an unknown drive, an unknown part and a range for a lacked drive, and `by` refused for an unknown kind; a wolf of a class lacking company and cheer keeps company met and cheer at nothing, never eats at the villagers' stall or talks, never chats, gnaws at the bones, and its panel shows neither lacked one; the villagers are not held. One expectation of mine corrected before it passed: the villagers' company rises in talk rather than fading. `tests/setup.rs` counts thirty-eight systems; `tests/decisions_routes.rs` and `tests/requires.rs` give their travellers `open: None`.
 
+## A stock that regrows (`stocks`, `data`, `affordances`, `senses`, `intent`, `routes`, `setup`)
+
+**Decided** Nov 30 (`DECISIONS.md`, "the wolf as a mind: third round": "A stock that regrows"), for the wolf's game.
+
+- **A world kind may hold a stock:** `"stock": { "most": 6, "regrows_seconds": 7200 }`, both whole numbers, 1 or more. `Kind::stock: Option<(most, regrows_seconds)>`. Each thing of that kind gets a `Stock`, full at the start.
+- **`Stock`:** what it holds regrows continuously, a unit every `regrows_seconds`, up to its most, worked out when read (mine); `left(now)`, `take(units, now)`.
+- **An affordance may take from its target's stock:** `"takes": 1`. It is possible only while the target holds that much (`Knowledge::target_stock`, which `decide` fills from `Census::stock(entity, now)`), and a trip is hoped for only by such an act whose target holds enough (`Traveller::open` now also sees the target). Done, `act` sends `Took`, and **`take_stocks`**, a new system after `keep_habits`, every step, takes it (mine: a system of its own, so hand-built schedules that leave it out need no new order between `take_census` and `act`). Thirty-nine systems.
+
+**Tests:** `tests/stocks.rs` (3, written before the code and run after it): the kind's stock and the act's `takes` read, refused for a stock of none and one with no regrowing time; possible only with enough known; a stock regrowing a unit at a time up to its most; hunting taking from the deer's stock, the census knowing what is left, and it regrowing. A first build had `act` take from the stock itself, which left six older tests' hand-built schedules ambiguous; hence `take_stocks`. `tests/setup.rs` counts thirty-nine systems; `tests/mediate.rs` and `tests/reasons.rs` give their `Knowledge` `target_stock: None`.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

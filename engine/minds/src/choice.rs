@@ -142,6 +142,8 @@ pub struct Knowledge {
     /// What the target is doing, as the act it is counted as, if it is a mind doing one
     /// (routines build 8b): for an act done only while they are doing another.
     pub target_doing: Option<AffordanceId>,
+    /// What the target holds of its stock, if it holds one (Nov 30, "A stock that regrows").
+    pub target_stock: Option<f32>,
 }
 
 /// [`score_seeing`], with what the doer remembers of the target added: for each kind of memory

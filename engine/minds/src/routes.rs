@@ -140,7 +140,7 @@ pub struct Traveller<'a> {
     pub habit: Option<&'a dyn Fn(AffordanceId, Entity) -> f32>,
     /// Whether an act is open to it, for a mind of a kind that lacks some things (Nov 30, "The
     /// class says what it has"): a trip is hoped for only by acts it may do. Nothing, every act.
-    pub open: Option<&'a dyn Fn(&crate::affordances::Affordance) -> bool>,
+    pub open: Option<&'a dyn Fn(&crate::affordances::Affordance, Option<Entity>) -> bool>,
 }
 
 /// The best score the NPC would get in `region` now, among the affordances offered by named
@@ -169,7 +169,7 @@ fn hope(
             if !affordance.requires.is_empty() || affordance.sleep.is_some() {
                 continue;
             }
-            if traveller.open.is_some_and(|open| !open(affordance)) {
+            if traveller.open.is_some_and(|open| !open(affordance, target)) {
                 continue;
             }
             // Its habit of doing it with them, at this time of day.

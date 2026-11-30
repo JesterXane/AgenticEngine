@@ -389,7 +389,13 @@ pub fn decide(
         |((intent, stream, whereabouts, percepts, trace, standing), feelings, others, bed)| {
             let (me, home, sleep, turned_away, habits, known_gatherings, lacks, kind) = bed;
             let kind = kind.map(|kind| kind.0);
-            let open = |act: &crate::affordances::Affordance| act.open_to(kind, lacks);
+            let open = |act: &crate::affordances::Affordance, target: Option<Entity>| {
+                act.open_to(kind, lacks)
+                    && (act.takes == 0
+                        || target
+                            .and_then(|target| census.stock(target, now))
+                            .is_some_and(|left| left + 1.0e-6 >= act.takes as f32))
+            };
             // The pull of its habit of an act with a thing (at a place, for an act done by
             // itself) in this part of the day.
             let habit_pull = |act: AffordanceId, with: Entity, place: Option<RegionId>| -> f32 {
@@ -512,6 +518,7 @@ pub fn decide(
                 door_open: census.door_open(percept.entity),
                 // What it is doing, for an act done only while they do another (routines
                 // build 8b).
+                target_stock: census.stock(percept.entity, now),
                 target_doing: match census.activity(percept.entity) {
                     Some(crate::senses::Activity::Doing(act)) => Some(act),
                     _ => None,
@@ -706,7 +713,7 @@ pub fn decide(
                     walks: (ground.is_some() && standing.is_some())
                         .then_some(&walks as &dyn Fn(RegionId) -> Option<f32>),
                     habit: Some(&|act: AffordanceId, with: Entity| habit_pull(act, with, None)),
-                    open: lacks.is_some().then_some(&open as &dyn Fn(&crate::affordances::Affordance) -> bool),
+                    open: Some(&open as &dyn Fn(&crate::affordances::Affordance, Option<Entity>) -> bool),
                 };
                 let mut ways = journeys(&traveller, &doer, &surroundings, &entity_of, &settings);
                 // Setting off is joined as an act is: every way out of here gains the pull of
@@ -1089,7 +1096,7 @@ pub fn act(
     alive: Query<(Entity, Has<Asleep>)>,
     mut acted: MessageWriter<Acted>,
     mut planned: MessageWriter<Planned>,
-    mut npcs: Query<Actor<'_>>,
+    (mut npcs, mut took): (Query<Actor<'_>>, MessageWriter<crate::stocks::Took>),
 ) {
     let now = time.seconds;
     if now.is_nan() {
@@ -1146,6 +1153,15 @@ pub fn act(
                                     .filter(|_| target == entity)
                                     .map(|whereabouts| whereabouts.0);
                                 habits.did_at(done.counted_as, target, part, place, rules);
+                            }
+                            // Taken from the target's stock (Nov 30, "A stock that regrows").
+                            if let Some(done) = affordances.get(affordance)
+                                && done.takes > 0
+                            {
+                                took.send(crate::stocks::Took {
+                                    target,
+                                    units: done.takes,
+                                });
                             }
                             // A gathering planned, for `plan_gatherings` to set (routines
                             // build 8a).
