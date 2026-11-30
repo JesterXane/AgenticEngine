@@ -35,8 +35,27 @@ Every problem is named at its line: the key's own, or its table's. Inputs and sh
 
 Tests: `tests/script.rs`, 2, native and wasm.
 
+## Step 5b: the runner
+
+`run(script, game, capture)` runs a script over a `Playable`. The game says the actions, conditions and events it knows (`actions`, `conditions`, `events`), whether a condition holds now (`condition`), and steps with the held and pressed actions by name, giving that step's events (`step`).
+
+**Before it runs,** every name the script uses is checked against the game's. Unknown ones are all reported at their lines, with the names the game has, and nothing steps.
+
+**Each step:**
+1. The inputs whose step it is fire, and so do those whose condition has just become true (false or unread before).
+2. Each input holds its action for its steps, or to the end. It is pressed on the step its hold begins.
+3. The game steps.
+4. Shots are captured after their step, or after their event (the first time, or every time).
+
+**The log** records each input fired (by what it does: "hold" to the end, or "press" for a time), each event and each shot. `capture(game, step, why)` gets the game, to draw the frame (5c).
+
+**Mine, not asked:** the `Playable` trait's shape, the order within a step, and the log's wording.
+
+Tests: `tests/run.rs`, 2, native and wasm, with a stand-in game:
+- a run's inputs, events, shots and log;
+- unknown names refused before running.
+
 ## Still to build
 
-- **5b:** the runner, over a `Playable` trait: inputs at steps or on conditions, events, shots, and the event log.
 - **5c:** frames on WARP with the optional debug view, contact sheets, and the files written.
 - **5d:** lanternfold's `play` binary and the done-when run.
