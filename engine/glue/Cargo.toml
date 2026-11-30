@@ -12,6 +12,9 @@ debug-view = ["engine-render/debug-view"]
 # The tuning file reloading while running, desktop dev builds only (track C step 4; `DECISIONS.md`,
 # 2026-11-18, "Track C step 4, the tuning file reloading").
 dev-reload = ["engine-platformer/dev-reload"]
+# The running game's agent tools (track D+Q step 6b; `DECISIONS.md`, 2026-11-30, "Track D+Q step 6, the
+# agent tools and the rough report"): standard operations on engine-ecs-agent's service.
+agent = ["dep:engine-ecs-agent", "dep:engine-reach", "dep:engine-rooms"]
 
 # Path dependencies on engine crates only (`DECISIONS.md`, 2026-11-13, "Track G, the ECS glue crate", Q1).
 [dependencies]
@@ -27,6 +30,10 @@ engine-map = { path = "../map" }
 engine-physics = { path = "../physics" }
 # The platformer controller's glue (track C step 2; `DECISIONS.md`, 2026-11-18).
 engine-platformer = { path = "../platformer" }
+# The agent tools, behind the `agent` feature (track D+Q step 6b).
+engine-ecs-agent = { path = "../ecs-agent", optional = true }
+engine-reach = { path = "../reach", optional = true }
+engine-rooms = { path = "../rooms", optional = true }
 # For the first-person view helper; without runtime text, as engine-extract has it.
 engine-render = { path = "../render", default-features = false }
 

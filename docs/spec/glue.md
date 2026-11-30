@@ -593,3 +593,29 @@ Run 2026-11-13 after step 1: natively 12 passed; on WebAssembly in Node 10 passe
 ### The view following the player (map build 6)
 
 `view_following(at, view, map)` gives the top-left corner, in tiles, of a view of `view` tiles that follows someone at `at` on a map of `map` cells: centred on them and kept within the map's edges, or, on a map smaller than the view (an inside), the map centred in it (decided Nov 15, "Close in following the player character that you are moving"; 480 by 270 art pixels is 15 tiles by 8.4375 at 32-pixel tiles). Tested in `tests/maps.rs` (4): the middle, the corners, and a small map.
+
+## The running game's agent tools (track D+Q step 6b)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track D+Q step 6, the agent tools and the rough report"): engine operations plus game hooks.
+
+Behind the `agent` feature, `agent::register_game_tools(service, tools)` registers six operations on engine-ecs-agent's service:
+
+| Operation | Scope | Arguments | Answer |
+| --- | --- | --- | --- |
+| `rooms.list` | read | none | the rooms and the current one |
+| `player.teleport` | write | `x`, `y` | ok |
+| `powers.get` | read | none | each power, held or not |
+| `powers.set` | write | `powers`: names to true or false | ok |
+| `debug.view` | write | `on` | ok |
+| `reach.check` | read | none | engine-reach's printed report |
+
+`debug.view` sets the `DebugView` resource, which the game reads each frame. The rest call the game's `GameTools`: its rooms, a teleport, its powers and their setter, and what to check (a `CheckInput`: the room, its `Pieces`, the tuning, the body and the bounds).
+
+Bad arguments are refused, naming the argument. A refusal from the game is the operation's error, saying why.
+
+**Mine, not asked:** the operations' names, arguments and answers.
+
+Tests: `tests/agent.rs`, 2, with the feature:
+- reads answer at once;
+- writes change the game once approved;
+- bad arguments and the game's refusals are errors.
