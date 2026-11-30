@@ -111,7 +111,7 @@ fn the_gatherings_script_reaches_each_still_its_caption_describes() {
     play_to(&mut showcase, &mut keys, 1);
     assert_eq!(showcase.opened(), Some("mabel"));
     let rows = panel(&mut showcase);
-    assert!(has(&rows, "doing: eat with bakery"));
+    assert!(has(&rows, "doing: eat with bakery, since 82.0 s (reported failed)"));
     assert!(rows.contains(&"gatherings: market at market, 10783 to 11700 s".to_owned()));
     let village = showcase.village();
     let knowing = village

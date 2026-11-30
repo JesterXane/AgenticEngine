@@ -34,7 +34,7 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "02-word",
-        caption: "Forty-six game seconds later: Mabel's mind opened, eating at the bakery, the panel listing Ralph's market, at the market from 10,783 to 11,700 game seconds, three game-days on. Word of it passes in chats: four villagers know of it now, and all fifty by 838 game seconds.",
+        caption: "Forty-six game seconds later: Mabel's mind opened, the panel saying a meal at the bakery was just reported failed and listing Ralph's market, at the market from 10,783 to 11,700 game seconds, three game-days on. Word of it passes in chats: four villagers know of it now, and all fifty by 838 game seconds.",
         parts: &[
             Part {
                 acts: &[MapAct::Press(Control::Close)],
