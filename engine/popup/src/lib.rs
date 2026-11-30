@@ -13,6 +13,8 @@ use engine_agent::doc::{self, Entry, Item, Table};
 use engine_core::math::sin;
 use engine_core::transform::Transform;
 
+pub mod art;
+
 /// How far up a piece is drawn for how far up it is (both 0 to 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {

@@ -7,11 +7,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 # A new crate of the engine's own (`DECISIONS.md`, 2026-11-30, "Track F, the paper and pop-up kit":
-# a new engine-popup crate on engine-render and engine-cutout). Step 1 needs only core and the
-# TOML reader; render and cutout come with the paper art (F2 on).
+# a new engine-popup crate on engine-render and engine-cutout). Step 1 needed only core and the
+# TOML reader; render came with the paper art (step 2).
 [dependencies]
 engine-agent = { path = "../agent" }
 engine-core = { path = "../core" }
+# Pictures for the paper art (step 2).
+engine-render = { path = "../render", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

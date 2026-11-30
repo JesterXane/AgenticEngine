@@ -493,6 +493,7 @@ dependencies = [
  "engine-cutout",
  "engine-host",
  "engine-platform",
+ "engine-popup",
  "engine-render",
 ]
 
@@ -3152,6 +3153,7 @@ version = "0.1.0"
 dependencies = [
  "engine-agent",
  "engine-core",
+ "engine-render",
  "wasm-bindgen-test",
 ]
 

@@ -32,3 +32,21 @@ Tests: `tests/piece.rs`, 6:
 - each motion's pose equals lanternfold's;
 - the tremble;
 - the TOML entry and its errors.
+
+## Paper art made at load (step 2)
+
+`engine_popup::art`, moved unchanged out of bar-test's and lanternfold's `cutout.rs`:
+- `paper(image, r)`: the picture painted on cream paper (`PAPER`), cut round its silhouette grown by `r` pixels;
+- `rim(image, r)`: that grown silhouette in white, to be tinted and drawn behind the picture;
+- `shadow(image)`: a soft white silhouette at half size, blurred, to be tinted dark.
+
+The silhouette is the paint at least half opaque (`SILHOUETTE`). It is grown round by true distance, using Felzenszwalb and Huttenlocher's distance transform.
+
+Each game keeps the code that adds the art to its atlas, by number in bar-test and by name in lanternfold.
+
+Tests: `tests/art.rs`, 4:
+- a rim is grown round;
+- paper is paint on cream, cut away beyond the rim;
+- a shadow is half size and soft;
+- the bytes of all three against a golden.
+bar-test's stills are byte-identical before and after the move.

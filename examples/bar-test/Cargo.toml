@@ -29,3 +29,5 @@ engine-render = { path = "../../engine/render", default-features = false }
 # The rigs, read from their rig files and the parts' logs (DECISIONS.md, 2026-11-16, "Track G, the
 # engine's cut-out rig: the details").
 engine-cutout = { path = "../../engine/cutout" }
+# The paper art (track F step 2).
+engine-popup = { path = "../../engine/popup" }
