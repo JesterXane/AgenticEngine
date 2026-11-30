@@ -1424,13 +1424,10 @@ impl Vignette {
             }
             let x = VIEW.0 * 0.5 + (card.hinge.0 - cx) * card.card;
             let up = standing_at(x, card.half * card.card);
-            let mut at = placed(card.hinge, card.scale, card.mirror);
-            at.scale.1 *= up;
+            let at = fold::card_pose(card.hinge, card.scale, card.mirror, up);
             set(scene, card.node, at);
             if let Some(shadow) = card.shadow {
-                at.translation.0 += CARD_SHADOW.0 / card.card;
-                at.translation.1 += CARD_SHADOW.1 / card.card;
-                set(scene, shadow, at);
+                set(scene, shadow, fold::shadow_of(at, CARD_SHADOW, card.card));
             }
         }
     }
@@ -2148,12 +2145,14 @@ fn book(scene: &mut Scene) {
 /// book's edge as the camera starts.
 const FERN_START: f64 = 700.0;
 
+use engine_popup::fold;
+
 /// How far up (0 flat, 1 standing) a piece hinged at screen x `x`, `half` screen pixels wide each
 /// way, stands: up as it comes `FOLD_BAND` in from either side of the screen (its own half width
 /// counted), down again as it leaves.
 fn standing_at(x: f64, half: f64) -> f64 {
-    let shown = ((x + half) / (half + FOLD_BAND)).min((VIEW.0 + half - x) / (half + FOLD_BAND));
-    ramp(shown).max(FOLD_FLAT)
+    // The engine's fold-up (AgenticEngine track F step 3), moved from here unchanged.
+    fold::FoldUp::new(VIEW.0).standing_at(x, half)
 }
 
 /// [`standing_at`] for something on the playfield at world x `x` with the view centred on `cx`.
@@ -2164,11 +2163,6 @@ fn standing(x: f64, half: f64, cx: f64) -> f64 {
 /// The beetle's and the giant's half widths on screen, for their folding.
 const BEETLE_HALF: f64 = 80.0;
 const GIANT_HALF: f64 = 330.0;
-
-/// How far in from a screen edge a piece of scenery takes to fold up (screen pixels), and how
-/// flat it lies before (a sliver, so it never vanishes outright).
-const FOLD_BAND: f64 = 300.0;
-const FOLD_FLAT: f64 = 0.02;
 
 /// The trunks' size on screen against their pictures': the mid card's, and the distant card's.
 const TREE_SIZE: f64 = 0.62;
@@ -2261,8 +2255,7 @@ const RIMS: [u32; 3] = [14, 12, 5];
 /// A shadow's tint, and how far down and right it falls on screen: the scenery's and the
 /// characters'.
 const SHADOW: (f32, f32) = (0.02, 0.65);
-const CARD_SHADOW: (f64, f64) = (26.0, 18.0);
-const FIGURE_SHADOW: (f64, f64) = (12.0, 8.0);
+use engine_popup::fold::{CARD_SHADOW, FIGURE_SHADOW};
 
 /// The characters' rims: a muted cream, unlit, that sits in the dusk.
 fn rim_tint() -> Color {

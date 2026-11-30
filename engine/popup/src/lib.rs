@@ -14,6 +14,7 @@ use engine_core::math::sin;
 use engine_core::transform::Transform;
 
 pub mod art;
+pub mod fold;
 
 /// How far up a piece is drawn for how far up it is (both 0 to 1).
 #[derive(Clone, Copy, Debug, PartialEq)]

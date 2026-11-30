@@ -50,3 +50,14 @@ Tests: `tests/art.rs`, 4:
 - a shadow is half size and soft;
 - the bytes of all three against a golden.
 bar-test's stills are byte-identical before and after the move.
+
+## Fold-up cards (step 3)
+
+`engine_popup::fold`, moved unchanged out of both games' `vignette.rs`:
+- **`FoldUp::new(view_width)`** sets a band of 300 screen pixels and a sliver of 0.02.
+  - `standing_at(x, half)` says how far up a piece hinged at screen x stands. It rises over the band in from either edge, with its own half width counted, eased by `Curve::Smooth`, and is never flatter than the sliver.
+  - `standing(x, half, cx)` does the same for a world x against the view's middle.
+- **`card_pose(at, scale, mirror, up)`** gives a card's transform.
+- **`shadow_of(at, offset, card)`** gives its shadow's transform, moved by `CARD_SHADOW` (26, 18) or `FIGURE_SHADOW` (12, 8) screen pixels.
+
+Tests: `tests/fold.rs`, 2: standing and the poses, bit for bit against the games' arithmetic. bar-test's stills are byte-identical, and lanternfold's parity and pixel tests pass.
