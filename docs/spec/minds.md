@@ -3199,6 +3199,12 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/stocks.rs` (3, written before the code and run after it): the kind's stock and the act's `takes` read, refused for a stock of none and one with no regrowing time; possible only with enough known; a stock regrowing a unit at a time up to its most; hunting taking from the deer's stock, the census knowing what is left, and it regrowing. A first build had `act` take from the stock itself, which left six older tests' hand-built schedules ambiguous; hence `take_stocks`. `tests/setup.rs` counts thirty-nine systems; `tests/mediate.rs` and `tests/reasons.rs` give their `Knowledge` `target_stock: None`.
 
+## A home may be a den (`start`, `setup`)
+
+**Decided** Nov 30 (`DECISIONS.md`, the wolf as a mind: "A den in the wood"). A person's `house` in the start document may name any thing named there; `Loaded::parse` then keeps it to a house, or to a thing of a kind some act of sleeping is offered by, such as a den (mine: the rule that keeps a stall from being a home, Nov 18, stands), and refuses a mind ("… is a mind, and a home has to be a thing").
+
+**Tests:** `tests/kinds.rs` gains one (written first and seen failing): the wolf's home a den slept in, and a villager's home another villager refused. A first, wider rule (any thing) broke `tests/homes.rs`'s refusal of the bakery as a home, which stands unchanged.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.

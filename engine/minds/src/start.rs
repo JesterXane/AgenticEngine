@@ -293,13 +293,15 @@ fn read_people(
         if let Some(house) = member(entry, "house") {
             match house {
                 Json::Null => person.house = Some(None),
-                Json::Str(house) if kind_of(house) == Some(HOUSE_KIND) => {
+                // Any named thing, a house or a den (Nov 30, "A den in the wood"); that it is no
+                // mind is checked with the personalities (`Loaded::parse`).
+                Json::Str(house) if kind_of(house).is_some() => {
                     person.house = Some(Some(house.clone()));
                 }
                 other => report.error(
                     join(&path, "house"),
                     format!(
-                        "has to be a {HOUSE_KIND} named in the start document, or null, and is {}",
+                        "has to be something named in the start document, or null, and is {}",
                         other.to_text()
                     ),
                 ),

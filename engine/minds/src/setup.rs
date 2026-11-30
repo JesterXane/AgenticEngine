@@ -267,6 +267,46 @@ impl Loaded {
                 }
             }
         }
+        // A home is a house, or a thing some act of sleeping is offered by, such as a den (Nov
+        // 30, "A den in the wood"); never a mind.
+        if let (Some(world), Some(personalities), Some(start), Some(affordances)) =
+            (&world, &personalities, &start, &affordances)
+        {
+            let minds = minded(world, personalities);
+            for (name, person) in start.people() {
+                let Some(Some(house)) = &person.house else {
+                    continue;
+                };
+                let kind = world
+                    .kinds()
+                    .iter()
+                    .find(|kind| start.entities(&kind.name).iter().any(|held| held == house));
+                let Some(kind) = kind else {
+                    continue;
+                };
+                let problem = if minds.contains(&kind.name.as_str()) {
+                    Some(format!("{house} is a mind, and a home has to be a thing"))
+                } else if kind.name != crate::start::HOUSE_KIND
+                    && !affordances.all().iter().any(|act| {
+                        act.sleep.is_some() && world.kind_id(&kind.name) == Some(act.offered_by)
+                    })
+                {
+                    Some(format!(
+                        "{house} is a {}, and a home has to be a house or something slept in",
+                        kind.name
+                    ))
+                } else {
+                    None
+                };
+                if let Some(message) = problem {
+                    errors.push(DataError {
+                        document: "start",
+                        path: format!("people.{name}.house"),
+                        message,
+                    });
+                }
+            }
+        }
         // A mind is spawned at its home, so each needs one.
         if let (Some(world), Some(personalities), Some(start)) = (&world, &personalities, &start) {
             for kind in minded(world, personalities) {

@@ -196,3 +196,58 @@ fn a_mind_keeps_to_what_its_class_has() {
     assert!(view.moods.iter().any(|(name, _)| name == "angry"));
     assert!(world.get::<KnownGatherings>(wolf).is_none());
 }
+
+/// A home may be a thing slept in, not only a house: the wolf's den (the wolf as a mind, Nov 30,
+/// "A den in the wood"). A mind is no home.
+#[test]
+fn a_home_may_be_any_thing_but_a_mind() {
+    let mut written = documents(PERSONALITIES);
+    // The den is slept in.
+    written.feelings = r#"{
+            "drives": [ { "name": "fed", "half_life_seconds": 1440 },
+                        { "name": "company", "half_life_seconds": 300 } ],
+            "moods": [ { "name": "afraid", "half_life_seconds": 120 },
+                       { "name": "cheerful", "half_life_seconds": 240 },
+                       { "name": "angry", "half_life_seconds": 240 } ],
+            "traits": ["bold"],
+            "sleep": { "build_seconds": 2730, "drain_seconds": 630, "sleep_at": 0.6,
+                       "wake_at": 0.17, "light_moves": 0.1, "too_tired": 0.8 }
+        }"#;
+    written.affordances = r#"{ "affordances": [
+            { "action": "sleep", "offered_by": "den", "sleep": { "pull": 3 } } ] }"#;
+    written.world = r#"{ "kinds": [ { "name": "villager", "max": 4 }, { "name": "beast", "max": 2 },
+            { "name": "stall", "max": 2 }, { "name": "den", "max": 1 } ] }"#;
+    written.start = r#"{ "entities": { "villager": ["alice", "agnes"], "beast": ["wolf"],
+            "stall": ["bones"], "den": ["den"] },
+        "homes": { "alice": "green", "agnes": "green", "wolf": "green", "bones": "green", "den": "green" },
+        "knows": { "villager": ["green", "bones"], "beast": ["green", "bones", "den"] },
+        "people": { "wolf": { "house": "den" } } }"#;
+    let Built { world, minds } = Loaded::parse(&written)
+        .unwrap_or_else(|errors| panic!("{errors:#?}"))
+        .build(FixedEntropy::new(1), &WorldSettings::default())
+        .unwrap();
+    let wolf = minds
+        .iter()
+        .find(|mind| mind.name == "wolf")
+        .unwrap()
+        .entity;
+    assert!(
+        world
+            .get::<engine_minds::homes::Home>(wolf)
+            .unwrap()
+            .0
+            .is_some()
+    );
+    written.start = r#"{ "entities": { "villager": ["alice", "agnes"], "beast": ["wolf"],
+            "stall": ["bones"], "den": ["den"] },
+        "homes": { "alice": "green", "agnes": "green", "wolf": "green", "bones": "green", "den": "green" },
+        "knows": { "villager": ["green", "bones"] },
+        "people": { "agnes": { "house": "alice" } } }"#;
+    let errors = Loaded::parse(&written).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.path == "people.agnes.house" && error.message.contains("a mind")),
+        "{errors:#?}"
+    );
+}
