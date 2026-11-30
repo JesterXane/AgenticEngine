@@ -32,6 +32,8 @@ mod pack;
 mod pack_names;
 mod parts;
 mod pixel_art;
+// `reach`: room ways proved by engine-reach (track D step 4).
+mod reach;
 mod safari;
 // SHA-256 lives in engine-core (DECISIONS.md, 2026-11-12, "Track G, M15 where the code-drawn asset
 // helper lives"), so the tools and the asset helper share one copy.
@@ -82,6 +84,9 @@ struct Step {
 #[derive(Debug, PartialEq, Eq)]
 enum Task {
     Check,
+    /// Rooms' ways proved and reported (track D step 4; `DECISIONS.md`, 2026-11-30, "Track D step
+    /// 4, the reach report").
+    Reach(reach::Args),
     /// [`ecs_steps`]: the checks for a commit on the ECS track (`DECISIONS.md`, "ECS track scope").
     CheckEcs,
     /// The ECS crate's tests under Miri, which run at the end of a phase (`DECISIONS.md`, "ECS safety
@@ -295,6 +300,7 @@ fn parse_task(args: &[String]) -> Result<Task, String> {
         [task, rest @ ..] if task == "bench-ecs-web" => {
             web_threads::BenchWeb::parse(rest).map(Task::BenchEcsWeb)
         }
+        [task, rest @ ..] if task == "reach" => reach::parse(rest).map(Task::Reach),
         [task] if task == "fetch-tools" => Ok(Task::FetchTools),
         [task] if task == "bake-font" => Ok(Task::BakeFont {
             font: font::NOTO_SANS.into(),
@@ -791,6 +797,14 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_task(&args) {
         Ok(Task::Check) => run(&check_steps()),
+        Ok(Task::Reach(args)) => match reach::run(&args) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(error) => {
+                eprintln!("FAILED: reach: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(Task::Test(args)) => {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             match test_runner::run(&cargo, &root(), &args) {
@@ -1302,6 +1316,20 @@ mod tests {
     fn the_tasks_are_check_fetch_tools_and_bake_font() {
         assert_eq!(parse_task(&["check".into()]), Ok(Task::Check));
         assert_eq!(parse_task(&["fetch-tools".into()]), Ok(Task::FetchTools));
+        assert!(matches!(
+            parse_task(
+                &[
+                    "reach",
+                    "--tuning",
+                    "t.toml",
+                    "--body",
+                    "56x120",
+                    "r.room.toml"
+                ]
+                .map(String::from)
+            ),
+            Ok(Task::Reach(_))
+        ));
         assert!(parse_task(&[]).is_err());
         assert!(parse_task(&["deploy".into()]).is_err());
     }

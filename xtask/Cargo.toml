@@ -26,6 +26,11 @@ engine-testkit = { path = "../engine/testkit" }
 engine-agent = { path = "../engine/agent" }
 # The FLAC and WAV readers, for sound variants and masters in the asset commands.
 engine-audio-decode = { path = "../engine/audio-decode" }
+# `reach`: room ways proved and reported (track D step 4; `DECISIONS.md`, 2026-11-30, "Track D step
+# 4, the reach report").
+engine-platformer = { path = "../engine/platformer" }
+engine-reach = { path = "../engine/reach" }
+engine-rooms = { path = "../engine/rooms" }
 png = "=0.18.1"
 # Texture compression for packed atlases, xtask only: BC7 (bc7enc-rdo) and ASTC (astcenc),
 # built with a C++ compiler (DECISIONS.md, "Texture compression").
