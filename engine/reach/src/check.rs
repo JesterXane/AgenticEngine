@@ -194,6 +194,26 @@ pub fn check_room_bounds(
     bounds: (f64, f64, f64, f64),
     budget: u64,
 ) -> Vec<Problem> {
+    check(room, pieces, tuning, body, bounds, budget).problems
+}
+
+/// A room's check: its problems, and the steps its searches used of its budget.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomCheck {
+    pub problems: Vec<Problem>,
+    pub steps: u64,
+    pub budget: u64,
+}
+
+/// [`check_room_bounds`], with the steps used (track D step 4, for the report).
+pub fn check(
+    room: &Room,
+    pieces: &dyn Pieces,
+    tuning: &Tuning,
+    body: (f64, f64),
+    bounds: (f64, f64, f64, f64),
+    budget: u64,
+) -> RoomCheck {
     let mut problems = Vec::new();
     // The budget is pooled: each search gets what is left over the searches still to run, so one
     // that ends early or never runs leaves its share to the rest.
@@ -338,5 +358,108 @@ pub fn check_room_bounds(
     if capped > 0 {
         problems.push(Problem::Capped { steps: capped });
     }
-    problems
+    RoomCheck {
+        problems,
+        steps: budget - left,
+        budget,
+    }
+}
+
+/// A room's check printed (track D step 4; `DECISIONS.md`, 2026-11-30, "Track D step 4, the reach
+/// report"): a line for the room, then each way with its result (proved, or each problem), then the
+/// escapes and the steps used of the budget.
+pub fn report(room: &Room, c: &RoomCheck) -> String {
+    let list = |v: &[String]| {
+        if v.is_empty() {
+            "nothing".to_string()
+        } else {
+            v.join(", ")
+        }
+    };
+    let mut lines = Vec::new();
+    let mut with_problems = 0;
+    for way in &room.ways {
+        let to = match &way.to {
+            WayEnd::Area(a) => a.clone(),
+            WayEnd::Exit(r) => format!("exit:{r}"),
+        };
+        let mut head = format!(
+            "  line {}, {} -> {to}, needs {}",
+            way.line,
+            way.from,
+            list(&way.needs)
+        );
+        if !way.with.is_empty() {
+            head += &format!(", with {}", list(&way.with));
+        }
+        let found: Vec<String> = c
+            .problems
+            .iter()
+            .filter_map(|p| match p {
+                Problem::Softlock { line, .. } if *line == way.line => {
+                    Some("can't be crossed with what it needs (a softlock)".to_string())
+                }
+                Problem::HeldOnly { line, .. } if *line == way.line => {
+                    Some("only a held jump crosses it (held-only)".to_string())
+                }
+                Problem::Break { line, without, .. } if *line == way.line => {
+                    Some(format!("crossed without {without} (a sequence break)"))
+                }
+                Problem::UnknownMove { line, name } if *line == way.line => {
+                    Some(format!("no move named {name}"))
+                }
+                Problem::NoStart { line, area } if *line == way.line => {
+                    Some(format!("no standing spot in {area} to start from"))
+                }
+                _ => None,
+            })
+            .collect();
+        if found.is_empty() {
+            lines.push(format!("{head}: proved"));
+        } else {
+            with_problems += 1;
+            lines.push(format!("{head}:"));
+            lines.extend(found.iter().map(|f| format!("    - {f}")));
+        }
+    }
+    let mut out = vec![format!(
+        "{}: {} ways, {with_problems} with problems",
+        room.name.as_str(),
+        room.ways.len()
+    )];
+    out.extend(lines);
+    let escapes: Vec<String> = c
+        .problems
+        .iter()
+        .filter_map(|p| match p {
+            Problem::Escape { at, side } => Some(format!(
+                "  - out by the {} at ({:.0}, {:.0})",
+                format!("{side:?}").to_lowercase(),
+                at.0,
+                at.1
+            )),
+            _ => None,
+        })
+        .collect();
+    if escapes.is_empty() {
+        out.push("escapes: none".into());
+    } else {
+        out.push(format!("escapes: {}", escapes.len()));
+        out.extend(escapes);
+    }
+    let capped = c
+        .problems
+        .iter()
+        .any(|p| matches!(p, Problem::Capped { .. }));
+    out.push(format!(
+        "steps: {} of {}{}",
+        c.steps,
+        c.budget,
+        if capped { " (a search ran out)" } else { "" }
+    ));
+    out.join(
+        "
+",
+    ) + "
+"
 }

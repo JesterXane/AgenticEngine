@@ -16,7 +16,7 @@
 //! at the sides for a body pressed into a wall at the edge).
 
 mod check;
-pub use check::{Pieces, Problem, check_room, check_room_bounds};
+pub use check::{Pieces, Problem, RoomCheck, check, check_room, check_room_bounds, report};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
