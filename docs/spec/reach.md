@@ -99,7 +99,9 @@ lanternfold's room 1 checks (`tests/reach.rs`, 3) took 47.3 s before these chang
 
 ## Still to build
 
-- **Step 3 in lanternfold:** `map.rs` reads `file` and checks built-to-built ways. Room 1's try-out checks are done (lanternfold `tests/reach.rs`).
+- Step 3 is done:
+    - lanternfold 5b5aa36 proves room 1's try-out, both Nov 17 cases found;
+    - lanternfold b1eca43 reads a map room's `file` and reports any way between built rooms until how one is crossed is decided (none exist yet).
 - **Step 4:** the xtask reach report.
 - **Step 5:** Q's play tool.
 - **Step 6:** the MCP tools and the say-what's-rough report.
