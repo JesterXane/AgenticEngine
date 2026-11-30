@@ -411,7 +411,8 @@ pub(crate) async fn shots(
     panel.rect((300.0, FLOOR as f64), (200.0, 14.0), rgba(THORNS), 1);
     // The figure red on the steps it touched them.
     for &s in &touched {
-        if s % 3 == 0 {
+        // At the trail's own spacing (every 10 steps), so the figures don't seem to slow on the thorns.
+        if (s + 1) % 10 == 0 {
             panel.figure(walk.feet[s + 1], RED, 0.5, 5);
         }
     }
