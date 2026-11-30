@@ -176,6 +176,14 @@ pub trait Game: 'static {
         false
     }
 
+    /// Whether the game asks for the debug overlay, as an agent's `debug.view` does (track D+Q step
+    /// 6c; `DECISIONS.md`, 2026-11-30, "Track D+Q step 6, the agent tools and the rough report"): with
+    /// the host's `debug-view` feature, the overlay shows when F3 has it on or the game asks. False,
+    /// the default, leaves it to F3.
+    fn debug_view(&self) -> bool {
+        false
+    }
+
     /// The color behind the scene (linear, premultiplied).
     fn clear_color(&self) -> Color {
         Color::BLACK

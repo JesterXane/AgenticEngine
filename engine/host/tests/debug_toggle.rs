@@ -243,3 +243,34 @@ fn f7_flips_the_arc_preview_and_the_game_never_hears_it() {
     assert!(r.game().events.is_empty(), "{:?}", r.game().events);
     assert!(!r.debug_shown(), "F7 leaves the overlay as it was");
 }
+
+/// Track D+Q step 6c (`DECISIONS.md`, 2026-11-30, "Track D+Q step 6, the agent tools and the rough
+/// report"): a game can ask for the overlay (an agent's `debug.view`), shown with F3 or without it.
+struct Wants(bool);
+
+impl Game for Wants {
+    type Action = ();
+
+    fn config(&self) -> Config {
+        Heard::default().config()
+    }
+
+    fn bind(&self, _: &mut ActionMap<()>) {}
+
+    fn step(&mut self, _: &InputFrame<()>) {}
+
+    fn draw(&mut self, _: f64, _: &Viewport) {}
+
+    fn focus_changed(&mut self, _: bool) {}
+
+    fn debug_view(&self) -> bool {
+        self.0
+    }
+}
+
+#[test]
+fn a_game_can_ask_for_the_overlay() {
+    let shown = |wants| Runner::new(Wants(wants), FakeClock::new(0), 1280, 720).debug_shown();
+    assert!(shown(true), "asked for, it shows without F3");
+    assert!(!shown(false), "not asked for, it waits for F3");
+}

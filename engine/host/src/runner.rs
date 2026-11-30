@@ -73,10 +73,11 @@ impl<G: Game, C: Clock> Runner<G, C> {
     }
 
     /// Whether the debug overlay is shown: F3 flips it (`DECISIONS.md`, 2026-11-17, "Track A:
-    /// the host catches F3"), and the window host hands it to the renderer each frame.
+    /// the host catches F3"), or the game asks for it ([`Game::debug_view`], track D+Q step 6c);
+    /// the window host hands it to the renderer each frame.
     #[cfg(feature = "debug-view")]
     pub fn debug_shown(&self) -> bool {
-        self.debug.shown
+        self.debug.shown || self.game.debug_view()
     }
 
     /// Whether F7 has the arc preview shown (track C step 5): the game draws its controllers' arcs
