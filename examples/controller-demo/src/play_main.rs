@@ -5,18 +5,19 @@
 //! 540 and written, with a contact sheet and the log, to the out folder (`target/play/<script's
 //! name>` if not given); the log and where the body ended are printed. The script's room must be
 //! left out (there is one course), and `debug` off (this example draws no debug shapes; mine).
+//!
+//! Native only: on wasm32 (built when the example's browser tests are) it does nothing.
 
-use std::path::PathBuf;
-use std::process::ExitCode;
-
-use controller_demo::SIZE;
-use controller_demo::play::Course;
-use engine_play::{Script, draw, run, write};
-use engine_render::image::Image;
-use engine_render::renderer::Renderer;
-use engine_testkit::pixels::{Rasterizer, block_on, gpu};
-
+#[cfg(not(target_arch = "wasm32"))]
 fn go() -> Result<(), String> {
+    use controller_demo::SIZE;
+    use controller_demo::play::Course;
+    use engine_play::{Script, draw, run, write};
+    use engine_render::image::Image;
+    use engine_render::renderer::Renderer;
+    use engine_testkit::pixels::{Rasterizer, block_on, gpu};
+    use std::path::PathBuf;
+
     let mut args = std::env::args().skip(1);
     let path = args
         .next()
@@ -69,7 +70,9 @@ fn go() -> Result<(), String> {
     Ok(())
 }
 
-fn main() -> ExitCode {
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> std::process::ExitCode {
+    use std::process::ExitCode;
     match go() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -78,3 +81,6 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
