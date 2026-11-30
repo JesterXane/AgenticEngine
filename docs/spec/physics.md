@@ -410,3 +410,26 @@ Tests: `tests/one_way.rs`, 6:
 - one-way tiles;
 - a reused slot is two-way;
 - a replay of a jump onto the ledge and a drop to the floor, against its golden.
+
+## Moving solids (track B3a)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan"): riders are carried by position delta, and a squish is a callback for the game to decide.
+
+`Solids::move_solid(handle, by, actors) -> Vec<Squish>` follows Thorson's model. The box moves by whole units, along x and then along y, and blocks nothing while it moves. For each actor, in the order given:
+- **Pushed:** an actor the box's new place overlaps is pushed clear, through its own collision. If a solid stops the push, a `Squish { actor, solid }` is returned and the actor is left overlapping, for the game to decide.
+- **Carried:** an actor standing on the box (its feet on the top, across it, colliding with its layer) is a rider. It is carried the same amount, through its own collision. A rider stopped by a wall stays against it and is not squished.
+- **One-way boxes** carry riders and lift what was above their top, but push nothing sideways or down.
+- A disabled box moves alone. A stale handle moves nothing (a panic in debug builds).
+
+**Mine, not asked:**
+- x before y, and actors in the order given;
+- the one-way rule;
+- a fractional move left to the caller.
+
+Tests: `tests/moving.rs`, 6:
+- a rider is carried;
+- an actor in the way is pushed, and others are left;
+- one pushed into a wall is squished;
+- a rider carried into a wall stays against it;
+- a one-way box carries but doesn't push sideways;
+- a replay of a lift with a rider pushing a floating actor, against its golden.

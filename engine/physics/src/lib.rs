@@ -19,6 +19,7 @@ mod aim_bend;
 mod aim_cover;
 mod cast;
 mod hurt;
+mod moving;
 mod projectile;
 mod slope;
 mod solids;
@@ -42,6 +43,7 @@ pub use hurt::{
 };
 pub use projectile::{Projectile, ProjectileHit, ProjectileKind};
 pub use slope::{GroundLine, SlopeTile, walkable};
+pub use moving::Squish;
 pub use solids::{HeightSpan, SolidBox, SolidHandle, SolidId, SolidRef, Solids, TileMap};
 pub use spread::{Spread, aim_axes};
 pub use sweep::{Box3, sweep_box, sweep_sphere};
