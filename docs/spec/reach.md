@@ -114,8 +114,11 @@ lanternfold's room 1 checks (`tests/reach.rs`, 3) took 47.3 s before these chang
 
 Tests: `tests/report.rs` (1) and xtask's reach tests (2, plus the task's parse).
 
+## Step 5: Q's play tool
+
+In `engine-play`; see `docs/spec/play.md`. Track Q's done-when run is lanternfold's `data/play/first-step.play.toml`.
+
 ## Still to build
 
-- **Step 5:** Q's play tool.
 - **Step 6:** the MCP tools and the say-what's-rough report.
 - **Step 7:** the demo.

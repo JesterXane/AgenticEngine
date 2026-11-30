@@ -70,6 +70,18 @@ Tests, native and wasm except the drawing and the files, which are native only:
 - `tests/frames.rs`, 2: the sheet and the files;
 - `tests/draw.rs`, 2 with or without the feature: an empty scene is its clear colour, to two levels, since the renderer's output varies it a little; and the debug box drawn with the feature, refused without it.
 
+## Step 5d: lanternfold, and track Q's done-when
+
+lanternfold 090431b: `src/play.rs` implements `Playable`, and `src/bin/play.rs` runs a script:
+
+    cargo run --release --features play --bin play -- <script> [out]
+
+It draws on WARP, and its `play` feature turns on the overlay for that binary alone.
+
+**The done-when run** is `data/play/first-step.play.toml`, on today's try-out: hold right, tap jump when blocked. The log shows the first step cleared: blocked at step 58, one tap, landed on it at step 75. The frame at 75 shows, in the debug view, the wanderer's box on the step's solid.
+
+**Found on the way:** the controller reports `Landed` every step the body stands, so lanternfold's `landed` is its own touch-down (on the ground after being in the air).
+
 ## Still to build
 
-- **5d:** lanternfold's `play` binary and the done-when run.
+- **`cargo xtask play`** for the engine's own examples (decided with step 5): it needs an example implementing `Playable`.
