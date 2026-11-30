@@ -296,6 +296,7 @@ impl Mind {
             believed: None,
             walks,
             habit: None,
+            open: None,
         };
         let doer = Doer {
             drives: Some(&self.drives),
@@ -456,6 +457,7 @@ fn the_place_and_travel_weights_scale_their_terms() {
         believed: None,
         walks: None,
         habit: None,
+        open: None,
     };
     let doer = Doer {
         drives: Some(&mind.drives),

@@ -40,7 +40,7 @@ use crate::pace::Pace;
 use crate::places::{PlaceFeelings, Whereabouts};
 use crate::relationships::{Regard, Relationships};
 use crate::routes::{Surroundings, Traveller, journeys};
-use crate::senses::{Activity, Census, Doings, Percept, Percepts, Shown};
+use crate::senses::{Activity, Census, Doings, Kind, Percept, Percepts, Shown};
 use crate::sleep::Sleep;
 use crate::standing::Standing;
 use crate::temperament::{self, Rate, Temperament};
@@ -279,6 +279,9 @@ type Decider<'a> = (
         Option<&'a Habits>,
         // The gatherings it knows of (routines build 8a).
         Option<&'a KnownGatherings>,
+        // What its class lacks, and its kind (Nov 30, "The class says what it has").
+        Option<&'a crate::kinds::Lacks>,
+        Option<&'a Kind>,
     ),
 );
 
@@ -384,7 +387,9 @@ pub fn decide(
 
     npcs.for_each(
         |((intent, stream, whereabouts, percepts, trace, standing), feelings, others, bed)| {
-            let (me, home, sleep, turned_away, habits, known_gatherings) = bed;
+            let (me, home, sleep, turned_away, habits, known_gatherings, lacks, kind) = bed;
+            let kind = kind.map(|kind| kind.0);
+            let open = |act: &crate::affordances::Affordance| act.open_to(kind, lacks);
             // The pull of its habit of an act with a thing (at a place, for an act done by
             // itself) in this part of the day.
             let habit_pull = |act: AffordanceId, with: Entity, place: Option<RegionId>| -> f32 {
@@ -665,7 +670,7 @@ pub fn decide(
             }
             // Planning a gathering, while one may be planned (routines build 8a, "An act it
             // chooses"): to itself, scored as any act is.
-            if census.planning_open() {
+            if census.planning_open() && !lacks.is_some_and(|lacks| lacks.planning) {
                 for (id, plan) in affordances.plan_acts() {
                     let knowing = Knowledge {
                         anyone: anyone.clone(),
@@ -701,6 +706,7 @@ pub fn decide(
                     walks: (ground.is_some() && standing.is_some())
                         .then_some(&walks as &dyn Fn(RegionId) -> Option<f32>),
                     habit: Some(&|act: AffordanceId, with: Entity| habit_pull(act, with, None)),
+                    open: lacks.is_some().then_some(&open as &dyn Fn(&crate::affordances::Affordance) -> bool),
                 };
                 let mut ways = journeys(&traveller, &doer, &surroundings, &entity_of, &settings);
                 // Setting off is joined as an act is: every way out of here gains the pull of
@@ -808,6 +814,15 @@ pub fn decide(
                     candidate.score +=
                         habit_pull(affordance, target, (target == me).then_some(here));
                 }
+            }
+            // An act its kind may not do is no choice (Nov 30, "The class says what it has").
+            if lacks.is_some() || kind.is_some() {
+                candidates.retain(|candidate| match candidate.choice {
+                    Choice::Do { affordance, .. } => affordances
+                        .get(affordance)
+                        .is_none_or(|act| act.open_to(kind, lacks)),
+                    _ => true,
+                });
             }
             // What it was turned away from a moment ago is no choice for a while (decided Nov
             // 18, "Turn away a while").

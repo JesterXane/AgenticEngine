@@ -522,7 +522,9 @@ fn the_systems_are_listed_in_the_order_they_run() {
     // `plan_gatherings` after `keep_habits`; thirty-five with `attend_gatherings` after
     // `keep_gatherings`; thirty-six with `settle_contests` after `plan_gatherings` (8c);
     // thirty-seven with `lead_parades` after `keep_gatherings` (8d).
-    assert_eq!(SYSTEMS.len(), 37);
+    // Thirty-eight since Nov 30, with `hold_lacks` after `show_doings` ("The class says what it
+    // has").
+    assert_eq!(SYSTEMS.len(), 38);
     assert_eq!(SYSTEMS[0], "advance_entropy");
     assert_eq!(SYSTEMS[2], "hold");
     assert_eq!(SYSTEMS[3], "walk");
@@ -548,7 +550,9 @@ fn the_systems_are_listed_in_the_order_they_run() {
     assert_eq!(SYSTEMS[31], "onlook");
     assert_eq!(SYSTEMS[32], "remember_acts");
     assert_eq!(SYSTEMS[33], "show_doings");
-    assert_eq!(SYSTEMS[36], "survey_place_feelings");
+    assert_eq!(SYSTEMS[34], "hold_lacks");
+    assert_eq!(SYSTEMS[35], "decide");
+    assert_eq!(SYSTEMS[37], "survey_place_feelings");
     let mut schedule = Schedule::new();
     add_systems(&mut schedule);
     let Built { mut world, .. } = built(1);

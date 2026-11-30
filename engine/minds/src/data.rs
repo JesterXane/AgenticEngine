@@ -914,8 +914,95 @@ pub struct PersonalityClass {
     /// The lowest and highest value of each trait, in the feelings document's trait order.
     pub traits: Vec<(f32, f32)>,
     /// The lowest and highest starting level of each drive, in the feelings document's drive
-    /// order.
+    /// order. A drive the class lacks starts, and stays, met: (1, 1).
     pub drives: Vec<(f32, f32)>,
+    /// What the class has, if it says (Nov 30, "The class says what it has"); nothing means
+    /// everything.
+    pub has: Option<Has>,
+}
+
+/// What a class of mind has: which drives and moods, in the feelings document's order, and
+/// which parts. A lacked drive stays met and a lacked mood at nothing, neither shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Has {
+    pub drives: Vec<bool>,
+    pub moods: Vec<bool>,
+    /// Whether it chats (gossip).
+    pub chats: bool,
+    /// Whether it knows of and goes to gatherings.
+    pub gatherings: bool,
+    /// Whether it plans gatherings.
+    pub planning: bool,
+    /// Whether it has a home.
+    pub home: bool,
+}
+
+/// The parts a class may have, as the personalities document names them.
+const PARTS: [&str; 4] = ["chats", "gatherings", "planning", "home"];
+
+fn read_has(
+    report: &mut Report,
+    path: &str,
+    value: &Json,
+    feelings: &FeelingsSchema,
+) -> Option<Has> {
+    let written = report.object(path, value)?;
+    report.keys(path, written, &["drives", "moods", "parts"]);
+    let mut names = |key: &str, what: &str, known: &[&str]| -> Option<Vec<bool>> {
+        let items = report.array(path, written, key)?;
+        let mut had = vec![false; known.len()];
+        let mut good = true;
+        for (index, item) in items.iter().enumerate() {
+            let at = format!("{path}.{key}[{index}]");
+            match item
+                .as_str()
+                .and_then(|name| known.iter().position(|held| *held == name))
+            {
+                Some(place) => had[place] = true,
+                None => {
+                    report.error(
+                        at,
+                        format!("{} isn't a {what} in the feelings document", item.to_text()),
+                    );
+                    good = false;
+                }
+            }
+        }
+        good.then_some(had)
+    };
+    let drive_names = feelings.drive_names();
+    let mood_names = feelings.mood_names();
+    let drives = names("drives", "drive", &drive_names);
+    let moods = names("moods", "mood", &mood_names);
+    let parts = report.array(path, written, "parts").and_then(|items| {
+        let mut had = [false; PARTS.len()];
+        let mut good = true;
+        for (index, item) in items.iter().enumerate() {
+            match item
+                .as_str()
+                .and_then(|name| PARTS.iter().position(|part| *part == name))
+            {
+                Some(place) => had[place] = true,
+                None => {
+                    report.error(
+                        format!("{path}.parts[{index}]"),
+                        "has to be one of chats, gatherings, planning and home",
+                    );
+                    good = false;
+                }
+            }
+        }
+        good.then_some(had)
+    });
+    let parts = parts?;
+    Some(Has {
+        drives: drives?,
+        moods: moods?,
+        chats: parts[0],
+        gatherings: parts[1],
+        planning: parts[2],
+        home: parts[3],
+    })
 }
 
 /// The personalities document: for each class of NPC, a uniform range per trait and per drive's
@@ -980,7 +1067,11 @@ fn read_class(
     taken: &mut Vec<(String, String)>,
 ) -> Option<PersonalityClass> {
     let members = report.object(path, item)?;
-    report.keys(path, members, &["name", "traits", "drives"]);
+    report.keys(path, members, &["name", "traits", "drives", "has"]);
+    let has = match member(members, "has") {
+        None => Some(None),
+        Some(value) => read_has(report, &join(path, "has"), value, feelings).map(Some),
+    };
     let written_name = member(members, "name").and_then(Json::as_str).unwrap_or("");
     let name = report
         .required(path, members, "name")
@@ -998,12 +1089,74 @@ fn read_class(
         members,
     };
     let traits = read_ranges(report, &section, "traits", "trait", &trait_names);
-    let drives = read_ranges(report, &section, "drives", "drive", &drive_names);
+    let has = has?;
+    let drives = match &has {
+        None => read_ranges(report, &section, "drives", "drive", &drive_names),
+        Some(has) => read_had_ranges(report, &section, &drive_names, &has.drives),
+    };
     Some(PersonalityClass {
         name: name?,
         traits: traits?,
         drives: drives?,
+        has,
     })
+}
+
+/// A class's drive ranges when it says which drives it has: a range for each it has, none for
+/// one it lacks, which starts met.
+fn read_had_ranges(
+    report: &mut Report,
+    section: &Section<'_>,
+    names: &[&str],
+    had: &[bool],
+) -> Option<Vec<(f32, f32)>> {
+    let path = join(section.class_path, "drives");
+    let written = report
+        .required(section.class_path, section.members, "drives")
+        .and_then(|value| report.object(&path, value))?;
+    let mut ranges: Vec<Option<(f32, f32)>> = had
+        .iter()
+        .map(|&has| if has { None } else { Some((1.0, 1.0)) })
+        .collect();
+    let mut good = true;
+    for (index, (name, value)) in written.iter().enumerate() {
+        let range_path = join(&path, name);
+        if written[..index].iter().any(|(earlier, _)| earlier == name) {
+            report.error(range_path, "is written twice");
+            good = false;
+            continue;
+        }
+        let Some(place) = names.iter().position(|known| known == name) else {
+            report.error(range_path, "isn't a drive in the feelings document");
+            good = false;
+            continue;
+        };
+        if !had[place] {
+            report.error(
+                range_path,
+                format!("class \"{}\" lacks this drive", section.class_name),
+            );
+            good = false;
+            continue;
+        }
+        ranges[place] = read_range(report, range_path, value);
+    }
+    for (place, range) in ranges.iter().enumerate() {
+        if range.is_none() && had[place] {
+            report.error(
+                path.clone(),
+                format!(
+                    "class \"{}\" gives no range for the drive \"{}\"",
+                    section.class_name, names[place]
+                ),
+            );
+            good = false;
+        }
+    }
+    if !good {
+        return None;
+    }
+    ranges.into_iter().collect()
 }
 
 /// The class a section of ranges is read from.

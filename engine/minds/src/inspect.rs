@@ -303,6 +303,19 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
         if let Some(held) = held_moods {
             moods = named(schema.moods(), held.values());
         }
+        // What its class lacks is not shown (Nov 30, "The class says what it has").
+        if let Some(lacks) = world.get::<crate::kinds::Lacks>(npc) {
+            let mut at = 0;
+            drives.retain(|_| {
+                at += 1;
+                !lacks.drives[at - 1]
+            });
+            let mut at = 0;
+            moods.retain(|_| {
+                at += 1;
+                !lacks.moods[at - 1]
+            });
+        }
         if let Some(held) = world.get::<Traits>(npc) {
             traits = schema
                 .traits()

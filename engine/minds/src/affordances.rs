@@ -243,6 +243,9 @@ pub struct Affordance {
     /// For an act on someone possible only while they are doing an act (routines build 8b,
     /// buying from one keeping a stall): that act, as the first affordance with its action.
     pub while_they: Option<AffordanceId>,
+    /// The kinds of mind that do it (Nov 30, "The class says what it has"); empty, any kind
+    /// that has every drive it serves.
+    pub by: Vec<KindId>,
     /// The action `while_they` names, until [`Affordances::parse`] finds it.
     pub(crate) while_they_action: Option<String>,
     /// What doing it is counted as, for joining: the first affordance in the document with
@@ -517,6 +520,20 @@ impl Affordance {
     /// Whether a doer who knows this of the one it would be done to can do it at all: always,
     /// for an act that requires nothing, and otherwise only while it holds one of the memories
     /// the act requires, of that one, not faded to nothing.
+    /// Whether a mind of `kind`, lacking what `lacks` says, may do it at all (Nov 30): a kind it
+    /// names, or, naming none, a mind that has every drive it serves.
+    pub fn open_to(&self, kind: Option<KindId>, lacks: Option<&crate::kinds::Lacks>) -> bool {
+        if !self.by.is_empty() {
+            return kind.is_some_and(|kind| self.by.contains(&kind));
+        }
+        lacks.is_none_or(|lacks| {
+            self.drives
+                .iter()
+                .zip(lacks.drives)
+                .all(|(change, lacked)| *change == 0.0 || !lacked)
+        })
+    }
+
     pub fn possible(&self, known: &Knowledge) -> bool {
         // Sleep is offered by `decide` alone, at the sleeper's own bed (routines build 4), and
         // planning a gathering, to the planner itself (routines build 8a).
@@ -896,6 +913,7 @@ fn read_affordance(
             "gathering",
             "during",
             "while_they",
+            "by",
         ],
     );
     let action = report.required(path, entry, "action").and_then(|value| {
@@ -1031,6 +1049,35 @@ fn read_affordance(
             flag
         }
     };
+    let by = match member(entry, "by") {
+        None => Some(Vec::new()),
+        Some(value) => match value.as_array() {
+            None => {
+                report.error(
+                    join(path, "by"),
+                    format!("has to be an array of kinds, and is {}", value.kind()),
+                );
+                None
+            }
+            Some(items) => {
+                let mut kinds = Vec::new();
+                let mut good = true;
+                for (index, item) in items.iter().enumerate() {
+                    match item.as_str().and_then(|name| world.kind_id(name)) {
+                        Some(kind) => kinds.push(kind),
+                        None => {
+                            report.error(
+                                format!("{path}.by[{index}]"),
+                                format!("{} isn't a kind in the world document", item.to_text()),
+                            );
+                            good = false;
+                        }
+                    }
+                }
+                good.then_some(kinds)
+            }
+        },
+    };
     let door = match member(entry, "door") {
         None => Some(None),
         Some(value) => match value.as_str() {
@@ -1091,6 +1138,7 @@ fn read_affordance(
         gathering: gathering?,
         during: during?,
         while_they: None,
+        by: by?,
         while_they_action: while_they_action?,
         // `Affordances::parse` finds it, once it has the affordances before this one.
         counted_as: AffordanceId(0),

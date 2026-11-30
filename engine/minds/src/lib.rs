@@ -34,6 +34,7 @@ pub mod habits;
 pub mod homes;
 pub mod inspect;
 mod intent;
+pub mod kinds;
 pub mod known;
 pub mod pace;
 mod part;

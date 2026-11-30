@@ -138,6 +138,9 @@ pub struct Traveller<'a> {
     /// if it keeps habits (routines build 7, "It pulls trips too"): added to what a trip is
     /// hoped to be worth.
     pub habit: Option<&'a dyn Fn(AffordanceId, Entity) -> f32>,
+    /// Whether an act is open to it, for a mind of a kind that lacks some things (Nov 30, "The
+    /// class says what it has"): a trip is hoped for only by acts it may do. Nothing, every act.
+    pub open: Option<&'a dyn Fn(&crate::affordances::Affordance) -> bool>,
 }
 
 /// The best score the NPC would get in `region` now, among the affordances offered by named
@@ -164,6 +167,9 @@ fn hope(
             // An act that requires a memory of them is weighed only for someone in sight; sleep
             // is weighed by `decide` alone (routines build 4).
             if !affordance.requires.is_empty() || affordance.sleep.is_some() {
+                continue;
+            }
+            if traveller.open.is_some_and(|open| !open(affordance)) {
                 continue;
             }
             // Its habit of doing it with them, at this time of day.

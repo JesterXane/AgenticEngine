@@ -593,7 +593,15 @@ impl Loaded {
                 ));
                 // A spawn takes twelve parts at most; the rest are added one by one.
                 world.insert(entity, PlaceFeelings::default());
-                world.insert(entity, ChattedAt(0.0));
+                // What its class lacks (Nov 30, "The class says what it has"); without chatting
+                // it gets no chat clock.
+                let lacks = class.has.as_ref().map(crate::kinds::Lacks::of);
+                if let Some(lacks) = lacks {
+                    world.insert(entity, lacks);
+                }
+                if !lacks.is_some_and(|lacks| lacks.chats) {
+                    world.insert(entity, ChattedAt(0.0));
+                }
                 world.insert(entity, MindTier::default());
                 world.insert(entity, Episodes::default());
                 world.insert(entity, ChoiceTrace::default());
@@ -616,7 +624,9 @@ impl Loaded {
                     world.insert(entity, Habits::default());
                 }
                 // The gatherings it knows of, where the world has gatherings (routines build 8a).
-                if self.events.gatherings().is_some() {
+                if self.events.gatherings().is_some()
+                    && !lacks.is_some_and(|lacks| lacks.gatherings)
+                {
                     world.insert(entity, KnownGatherings::default());
                 }
                 minds.push(Mind {
@@ -788,7 +798,7 @@ fn minded<'a>(world: &'a WorldSchema, personalities: &Personalities) -> Vec<&'a 
 }
 
 /// The systems [`add_systems`] adds, in the order they run.
-pub const SYSTEMS: [&str; 37] = [
+pub const SYSTEMS: [&str; 38] = [
     "advance_entropy",
     "tally_traits",
     "hold",
@@ -823,6 +833,7 @@ pub const SYSTEMS: [&str; 37] = [
     "onlook",
     "remember_acts",
     "show_doings",
+    "hold_lacks",
     "decide",
     "forget_the_despawned",
     "survey_place_feelings",
@@ -947,10 +958,16 @@ pub fn add_systems(schedule: &mut Schedule) {
     );
     // What everyone is doing, for those about to choose who may join in.
     schedule.add(show_doings.in_set(decisions).after("remember_acts"));
+    // What a mind's class lacks is held where it stays (Nov 30), every step.
+    schedule.add(
+        crate::kinds::hold_lacks
+            .in_set(decisions)
+            .after("show_doings"),
+    );
     schedule.add(
         decide
             .in_set(decisions)
-            .after("show_doings")
+            .after("hold_lacks")
             .tick_rates(mind_rates()),
     );
     schedule.add(

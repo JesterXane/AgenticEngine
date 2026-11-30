@@ -317,6 +317,7 @@ fn nobody_sets_off_in_the_hope_of_an_act_that_requires_a_memory() {
             believed: None,
             walks: None,
             habit: None,
+            open: None,
         };
         let entity_of = |number: EntityNumber| (number == HUGH).then_some(fond.other);
         let ways = journeys(

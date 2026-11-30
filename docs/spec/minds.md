@@ -3179,6 +3179,16 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/gatherings.rs` gains one (written first and seen failing): the host's row says "hosting", an invited guest's "invited", in the long and brief forms and the JSON, and one who knows of none has no row. `tests/inspect.rs`'s full `MindView` gains `gatherings: Vec::new()`.
 
+## Kinds of mind in one engine (`data`, `kinds`, `affordances`, `intent`, `routes`, `setup`, `inspect`)
+
+**Decided** Nov 30 (`DECISIONS.md`, "different kinds of mind in one engine": "The class says what it has"), for the wolf as a mind ("Its own build, before 9 goes on").
+
+- **A personality class may say what it has:** `"has": { "drives": ["fed", "rested"], "moods": ["afraid", "angry"], "parts": [] }`, the parts among `chats`, `gatherings`, `planning` and `home`. A class that says nothing has everything (mine), so the villagers are unchanged. Such a class gives drive ranges only for the drives it has; a range for one it lacks is refused, and a lacked drive starts met. `PersonalityClass::has: Option<Has>`.
+- **`Lacks`**, a component on each mind of such a class. **`hold_lacks`**, a new system in the decisions set just before `decide`, every step, holds each lacked drive met and each lacked mood at nothing (mine: once a step, so a mood added by an event to a mind lacking it lasts until then). The panel shows neither. Without chatting a mind gets no chat clock, so it never gossips; without gatherings it gets no `KnownGatherings`; without planning `decide` offers it no planning. (Without a home: read; what it means waits for the wolf's data.) Thirty-eight systems.
+- **An affordance may name the kinds that do it**, `"by": ["beast"]`; refused for a kind the world lacks. `Affordance::open_to(kind, lacks)`: a kind it names, or, naming none, a mind that has every drive it changes. `decide` drops the acts not open to the mind, and a trip is hoped for only by acts open to it (`Traveller::open`).
+
+**Tests:** `tests/kinds.rs` (2, written first and seen failing to build): the class's `has` read and refused for an unknown drive, an unknown part and a range for a lacked drive, and `by` refused for an unknown kind; a wolf of a class lacking company and cheer keeps company met and cheer at nothing, never eats at the villagers' stall or talks, never chats, gnaws at the bones, and its panel shows neither lacked one; the villagers are not held. One expectation of mine corrected before it passed: the villagers' company rises in talk rather than fading. `tests/setup.rs` counts thirty-eight systems; `tests/decisions_routes.rs` and `tests/requires.rs` give their travellers `open: None`.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
