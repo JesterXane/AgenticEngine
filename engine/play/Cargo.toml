@@ -9,8 +9,19 @@ publish.workspace = true
 # A new crate of the engine's own (`DECISIONS.md`, 2026-11-30, "Track D+Q step 5, the play tool"):
 # the script format, the runner, frames, contact sheets and the event log, over a trait a game
 # implements. Scripts are TOML read with engine-agent's reader.
+[features]
+# The debug overlay in frames (`DECISIONS.md`, 2026-11-30, "Track D+Q step 5c, the play tool's debug
+# view"): off by default, as engine-render's is (track A); a game's play binary turns it on.
+debug-view = ["engine-render/debug-view"]
+
 [dependencies]
 engine-agent = { path = "../agent" }
+# Frames drawn, contact sheets composed (track D+Q step 5c).
+engine-render = { path = "../render", default-features = false }
+
+[dev-dependencies]
+# Frames drawn on WARP in the tests.
+engine-testkit = { path = "../testkit" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

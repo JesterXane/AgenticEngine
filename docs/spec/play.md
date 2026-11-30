@@ -55,7 +55,21 @@ Tests: `tests/run.rs`, 2, native and wasm, with a stand-in game:
 - a run's inputs, events, shots and log;
 - unknown names refused before running.
 
+## Step 5c: frames, contact sheets and files
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track D+Q step 5, the play tool" and "Track D+Q step 5c, the play tool's debug view").
+- **`draw(gpu, renderer, scene, size, clear, debug)`** renders a game's scene at a size on the GPU it is given (a game's play binary gives WARP).
+    - With the crate's `debug-view` feature, the debug overlay's shapes are drawn over it, and the renderer is told to show them.
+    - Without the feature, a request for them is refused, naming the feature. The feature passes through to engine-render's, off by default as track A keeps it.
+- **`contact_sheet(frames, across, shrink)`** sets frames in a grid. Each is shrunk by a whole factor (a pixel the mean of its block) over a white strip with its step in 3-by-5 block digits.
+- **`write(dir, name, frames, log)`** saves `<name>-step<NNNNN>.png` for each frame, `<name>-sheet.png` (4 across, a quarter size) and `<name>-log.txt`.
+
+**Mine, not asked:** the sheet's layout, colours and digits, and its 4 across at a quarter size.
+
+Tests, native and wasm except the drawing and the files, which are native only:
+- `tests/frames.rs`, 2: the sheet and the files;
+- `tests/draw.rs`, 2 with or without the feature: an empty scene is its clear colour, to two levels, since the renderer's output varies it a little; and the debug box drawn with the feature, refused without it.
+
 ## Still to build
 
-- **5c:** frames on WARP with the optional debug view, contact sheets, and the files written.
 - **5d:** lanternfold's `play` binary and the done-when run.

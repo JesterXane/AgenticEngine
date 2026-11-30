@@ -3137,6 +3137,8 @@ name = "engine-play"
 version = "0.1.0"
 dependencies = [
  "engine-agent",
+ "engine-render",
+ "engine-testkit",
  "wasm-bindgen-test",
 ]
 
