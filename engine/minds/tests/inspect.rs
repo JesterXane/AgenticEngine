@@ -969,6 +969,7 @@ fn a_full_mind() -> engine_minds::inspect::MindView {
                 candidates: 12,
             },
         ],
+        gatherings: Vec::new(),
     }
 }
 

@@ -970,3 +970,60 @@ fn the_pull_of_a_gathering_adds_its_parts() {
     cold.base = -5.0;
     assert_eq!(cold.of(None, None, 0.0, false, 0.0), 0.0);
 }
+
+/// The panel lists the gatherings a mind knows of (build 8's demo, Nov 19, "One per kind, plus
+/// word": "a panel showing it known"): kind, place and time, and whether it hosts it or was
+/// invited; in the long form, the brief one and the JSON. A mind that knows of none has no row.
+#[test]
+fn the_panel_lists_the_gatherings_a_mind_knows_of() {
+    use engine_minds::inspect::inspect;
+    let (mut world, _, [alice, agnes, barnaby, _]) = hamlet_of_four();
+    let id = world.resource_mut::<Gatherings>().unwrap().schedule(
+        0,
+        RegionId(1),
+        alice,
+        false,
+        (20_000.0, 21_000.0),
+        vec![agnes],
+    );
+    world
+        .get_mut::<KnownGatherings>(alice)
+        .unwrap()
+        .learn(id, 20_000.0, false);
+    world
+        .get_mut::<KnownGatherings>(agnes)
+        .unwrap()
+        .learn(id, 20_000.0, true);
+    let host = inspect(&world, alice).unwrap();
+    let row = "gatherings: celebration at green, 20000 to 21000 s, hosting";
+    assert!(
+        host.lines().iter().any(|line| line == row),
+        "{:#?}",
+        host.lines()
+    );
+    assert!(
+        host.brief().iter().any(|line| line == row),
+        "{:#?}",
+        host.brief()
+    );
+    assert!(
+        host.to_json()
+            .contains("celebration at green, 20000 to 21000 s, hosting")
+    );
+    let guest = inspect(&world, agnes).unwrap();
+    assert!(
+        guest
+            .lines()
+            .iter()
+            .any(|line| line == "gatherings: celebration at green, 20000 to 21000 s, invited"),
+        "{:#?}",
+        guest.lines()
+    );
+    let other = inspect(&world, barnaby).unwrap();
+    assert!(
+        !other
+            .lines()
+            .iter()
+            .any(|line| line.starts_with("gatherings"))
+    );
+}

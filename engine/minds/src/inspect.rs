@@ -142,6 +142,9 @@ pub struct MindView {
     pub perceives: Vec<String>,
     /// Its last choices, newest first.
     pub choices: Vec<ChoiceView>,
+    /// The gatherings it knows of, each as words (routines build 8, for the demo's "a panel
+    /// showing it known"): its kind, where and when, and whether it hosts it or was invited.
+    pub gatherings: Vec<String>,
 }
 
 /// The documents a view takes its names from, whichever of them the world holds.
@@ -463,7 +466,38 @@ pub fn inspect(world: &World, npc: Entity) -> Option<MindView> {
             })
             .unwrap_or_default(),
         choices,
+        gatherings: known_gatherings(world, npc),
     })
+}
+
+/// The gatherings a mind knows of, in words: "market at market, 10783 to 11700 s", with
+/// ", hosting" or ", invited" (mine: the wording).
+fn known_gatherings(world: &World, npc: Entity) -> Vec<String> {
+    let (Some(known), Some(gatherings), Some(geography)) = (
+        world.get::<crate::gatherings::KnownGatherings>(npc),
+        world.resource::<crate::gatherings::Gatherings>(),
+        world.resource::<Geography>(),
+    ) else {
+        return Vec::new();
+    };
+    known
+        .iter()
+        .filter_map(|knowing| {
+            let gathering = gatherings.get(knowing.id)?;
+            let kind = &gatherings.kinds().get(gathering.kind)?.name;
+            let place = &geography.get(gathering.region)?.name;
+            let mut words = format!(
+                "{kind} at {place}, {:.0} to {:.0} s",
+                gathering.starts, gathering.ends
+            );
+            if gathering.host == Some(npc) {
+                words.push_str(", hosting");
+            } else if knowing.invited {
+                words.push_str(", invited");
+            }
+            Some(words)
+        })
+        .collect()
 }
 
 fn tier_name(tier: Tier) -> &'static str {
@@ -651,6 +685,9 @@ impl MindView {
         if !self.perceives.is_empty() {
             lines.push(format!("perceives: {}", self.perceives.join(", ")));
         }
+        if !self.gatherings.is_empty() {
+            lines.push(format!("gatherings: {}", self.gatherings.join("; ")));
+        }
         if !self.choices.is_empty() {
             lines.push("choices:".to_owned());
             for choice in &self.choices {
@@ -825,6 +862,9 @@ impl MindView {
             None if !self.perceives.is_empty() => rows.push(perceived),
             None => {}
         }
+        if !self.gatherings.is_empty() {
+            rows.push(format!("gatherings: {}", self.gatherings.join("; ")));
+        }
         // The trace lists the newest choice first.
         if let Some(choice) = self.choices.first() {
             rows.push(format!(
@@ -958,6 +998,10 @@ impl MindView {
                 Json::Array(self.perceives.iter().map(|name| text(name)).collect()),
             ),
             ("choices", Json::Array(choices)),
+            (
+                "gatherings",
+                Json::Array(self.gatherings.iter().map(|words| text(words)).collect()),
+            ),
         ])
         .to_text()
     }

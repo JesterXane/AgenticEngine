@@ -3171,6 +3171,14 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Tests:** `tests/parades.rs` gains one (written first and seen failing: she stayed on the green): with weighing every 5 seconds, a mind marching on the green when the parade moves on reaches the ford.
 
+## Build 8's demo, first step: the panel lists the gatherings a mind knows of (`inspect`)
+
+**Decided** Nov 19 (`DECISIONS.md`, "build 8's demo document": "One per kind, plus word", whose second still is "word of it in a chat (a panel showing it known)"). The panel showed nothing of gatherings.
+
+- **`MindView::gatherings`**: each gathering the mind knows of (`KnownGatherings`), in words: "market at market, 10783 to 11700 s", with ", hosting" for its host or ", invited" for one invited (mine: the wording). `lines()` and `brief()` add the row "gatherings: …", the gatherings joined by "; ", after what it knows and perceives; `to_json()` adds `"gatherings"`, an array of the same words. A mind that knows of none has no row.
+
+**Tests:** `tests/gatherings.rs` gains one (written first and seen failing): the host's row says "hosting", an invited guest's "invited", in the long and brief forms and the JSON, and one who knows of none has no row. `tests/inspect.rs`'s full `MindView` gains `gatherings: Vec::new()`.
+
 ## Open
 
 - **The GPU device:** which adapter Burn uses, and sharing the renderer's device and queue (`WgpuSetup`). Steps 13 and 14.
