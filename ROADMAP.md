@@ -180,6 +180,13 @@ From the AAA 2D/2.5D research (`DECISIONS.md`, "AAA 2D/2.5D research checkpoint"
   - The running game's agent tools: the glue's operations behind an `agent` feature, `Game::debug_view` in the host, and lanternfold's tools with an in-game approval card (step 6).
   - `cargo xtask rough` reports what is still rough in a game.
   - Demo document: [AgenticEngine Track D+Q: reach, play and the agent](https://claude.ai/artifact/PNNBwRxRyw8FtR1gJnmX7a). It is native only, by the owner's choice (`DECISIONS.md`, 2026-11-30, "Track D+Q's demo, native only"), and was reviewed by an independent agent against `docs/demo-checklist.md`. Its findings are recorded as known limits.
+- **Track B2, B3 and B5, one-way platforms, moving solids, assists and surfaces: done Nov 30.**
+  - One-way boxes and tiles, with a drop through on down plus jump, and `one_way` and `=` in room files (B2).
+  - Moving solids in Thorson's model: riders carried by position delta, actors pushed, squishes reported for the game. In the ECS, `MovingSolid` targets and `SolidPath` waypoints (B3).
+  - Corner correction and the ledge climb-up, each a tuning value off by default (B5a).
+  - The no-cling, slippery and hazard surface tags, and a minimum cling height (B5b).
+  - lanternfold's folds and door already used B1's runtime solids.
+  - The demo scenes are controller-demo's c11 to c18. Demo document: [AgenticEngine Track B2, B3, B5](https://claude.ai/artifact/GebiSU7gdkP7FkiFBvw3Dn), with native (GPU, WARP) and web (WebGPU, WebGL2) renders. An independent agent reviewed them against `docs/demo-checklist.md`; one finding was fixed and the rest are recorded as known limits.
 
 ## Phase 4: Physics and behavior
 
