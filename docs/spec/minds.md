@@ -3175,7 +3175,7 @@ Nothing chooses by habit yet (build 7). **Mine, not asked:** a person counts as 
 
 **Decided** Nov 19 (`DECISIONS.md`, "build 8's demo document": "One per kind, plus word", whose second still is "word of it in a chat (a panel showing it known)"). The panel showed nothing of gatherings.
 
-- **`MindView::gatherings`**: each gathering the mind knows of (`KnownGatherings`), in words: "market at market, 10783 to 11700 s", with ", hosting" for its host or ", invited" for one invited (mine: the wording). `lines()` and `brief()` add the row "gatherings: …", the gatherings joined by "; ", after what it knows and perceives; `to_json()` adds `"gatherings"`, an array of the same words. A mind that knows of none has no row.
+- **`MindView::gatherings`**: each gathering the mind knows of (`KnownGatherings`), in words: "market at market, 10783 to 11700 s", with ", hosting" for its host or ", invited" for one invited (mine: the wording). `lines()` adds the row "gatherings: …", the gatherings joined by "; ", after what it knows and perceives, and `brief()`, the panel, just under its doing row (Nov 30, "All in the plan view"); `to_json()` adds `"gatherings"`, an array of the same words. A mind that knows of none has no row.
 
 **Tests:** `tests/gatherings.rs` gains one (written first and seen failing): the host's row says "hosting", an invited guest's "invited", in the long and brief forms and the JSON, and one who knows of none has no row. `tests/inspect.rs`'s full `MindView` gains `gatherings: Vec::new()`.
 

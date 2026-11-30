@@ -1001,10 +1001,16 @@ fn the_panel_lists_the_gatherings_a_mind_knows_of() {
         "{:#?}",
         host.lines()
     );
-    assert!(
-        host.brief().iter().any(|line| line == row),
-        "{:#?}",
-        host.brief()
+    // In the brief panel, just under what it is doing ("All in the plan view", Nov 30).
+    let brief = host.brief();
+    let doing = brief
+        .iter()
+        .position(|line| line.starts_with("doing"))
+        .unwrap();
+    assert_eq!(
+        brief.get(doing + 1).map(String::as_str),
+        Some(row),
+        "{brief:#?}"
     );
     assert!(
         host.to_json()

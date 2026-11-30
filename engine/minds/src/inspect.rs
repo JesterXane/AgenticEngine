@@ -734,6 +734,12 @@ impl MindView {
         // The first rows are the long form's: who and where, what it is doing, its pace.
         let head = 1 + usize::from(self.doing.is_some()) + usize::from(self.pace.is_some());
         let mut rows: Vec<String> = self.lines().into_iter().take(head).collect();
+        // The gatherings it knows of, just under what it is doing (build 8's demo, Nov 30, "All
+        // in the plan view").
+        if !self.gatherings.is_empty() {
+            let at = 1 + usize::from(self.doing.is_some());
+            rows.insert(at, format!("gatherings: {}", self.gatherings.join("; ")));
+        }
         match &self.temperament {
             Some((name, group)) => {
                 let mut row = if group.is_empty() {
@@ -861,9 +867,6 @@ impl MindView {
             }
             None if !self.perceives.is_empty() => rows.push(perceived),
             None => {}
-        }
-        if !self.gatherings.is_empty() {
-            rows.push(format!("gatherings: {}", self.gatherings.join("; ")));
         }
         // The trace lists the newest choice first.
         if let Some(choice) = self.choices.first() {
