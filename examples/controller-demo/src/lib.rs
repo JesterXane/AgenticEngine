@@ -9,8 +9,11 @@
 //! - **c8:** the F7 arc preview over a room: held, tap and double, stopped by a wall.
 //! - **c9:** a takeover move in a water zone (the demo's own float move, not an engine one).
 //! - **c10:** one tuning's preview before and after a change to its jump.
+//! - **c11 to c18:** track B2, B3 and B5 (`track_b`): one-way ledges, lifts and squishes, corner
+//!   correction, the ledge climb-up, no-cling walls, ice and thorns.
 
 pub mod play;
+mod track_b;
 
 use engine_core::vec::IVec2;
 use engine_physics::{Aabb, Actor, GroundLine, SolidBox, Solids, TriggerShape};
@@ -411,7 +414,7 @@ impl Move for Float {
 }
 
 /// Every shot's name, in order.
-pub const SHOTS: [&str; 10] = [
+pub const SHOTS: [&str; 18] = [
     "c1-run-jump",
     "c2-tap-held",
     "c3-double",
@@ -422,6 +425,14 @@ pub const SHOTS: [&str; 10] = [
     "c8-preview",
     "c9-water",
     "c10-reload",
+    "c11-one-way",
+    "c12-lift",
+    "c13-squish",
+    "c14-corner",
+    "c15-climb",
+    "c16-no-cling",
+    "c17-slippery",
+    "c18-hazard",
 ];
 
 const TEAL: (f32, f32, f32) = (0.12, 0.42, 0.5);
@@ -753,6 +764,7 @@ pub async fn shots(
     panel.arcs(&[raised]);
     panel.figure(feet_of(&a), TEAL, 1.0, 6);
     each("c10-reload".into(), draw(gpu, &mut renderer, panel).await?)?;
+    track_b::shots(gpu, &mut renderer, &mut each, &mut notice).await?;
     Ok(())
 }
 

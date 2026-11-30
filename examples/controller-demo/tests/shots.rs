@@ -52,4 +52,27 @@ fn every_shot_is_drawn_and_the_controller_does_what_the_panels_show() {
         find("reload: "),
         "reload: the held jump rose 257.6 before and 362.6 after"
     );
+    // Track B2, B3 and B5 (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan").
+    assert_eq!(
+        find("one-way: "),
+        "one-way: rose through and stood on it at 840; dropped through to 1000"
+    );
+    let lift = find("lift: ");
+    assert!(
+        lift.contains("the rider still riding") && lift.contains("the crate pushed"),
+        "{lift}"
+    );
+    assert!(find("squish: ").contains("the crate squished at step"));
+    assert_eq!(
+        find("corner: "),
+        "corner: off, the head stopped at 760; on, nudged 4 and rose past"
+    );
+    assert_eq!(
+        find("climb: "),
+        "climb: off, back on the floor; on, climbed onto the ledge at 730"
+    );
+    assert_eq!(find("no-cling: "), "no-cling: clung to the plain wall only");
+    let slip = find("slippery: ");
+    assert!(slip.contains("slower to speed on the ice"), "{slip}");
+    assert!(find("hazard: ").contains("touched the thorns from step"));
 }
