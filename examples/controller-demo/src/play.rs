@@ -223,7 +223,8 @@ impl Playable for Course {
                 Event::WallJumped(_) => Some("wall-jumped"),
                 Event::Dashed => Some("dashed"),
                 Event::Clung(_) => Some("clung"),
-                Event::Landed(_) => None,
+                // The course has no hazards (track B5b).
+                Event::Landed(_) | Event::Hazard(_) => None,
             })
             .map(String::from)
             .collect();

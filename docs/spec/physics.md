@@ -433,3 +433,18 @@ Tests: `tests/moving.rs`, 6:
 - a rider carried into a wall stays against it;
 - a one-way box carries but doesn't push sideways;
 - a replay of a lift with a rider pushing a floating actor, against its golden.
+
+## Surface tags (track B5b)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan").
+
+`Surface` is a bit set with `NO_CLING`, `SLIPPERY` and `HAZARD`, combined with `|`.
+- **Setting tags:** `Solids::set_surface(handle, tags)` for a box, `TileMap::set_surface(col, row, tags)` for a tile.
+  - A box added in a reused slot has no tags.
+  - Setting a tile again, or making it a slope, clears its tags.
+- **Reading tags:** `Solids::surface_at(SolidRef)` reads them for whatever a query or move met.
+- **Helpers:** `Solids::aabb_of(SolidRef)` gives a box's or a whole tile's box. `Solids::has_surfaces()` lets the controller skip all of this when nothing was ever tagged.
+
+**Mine, not asked:** the bit set, setting tags by handle and tile, and the never-tagged shortcut.
+
+Tests: `tests/surfaces.rs`, 2: a box's tags, and a tile's.

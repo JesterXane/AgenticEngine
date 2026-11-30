@@ -15,7 +15,7 @@
 use engine_agent::doc::{self, Item};
 use engine_core::math::sqrt;
 use engine_core::vec::IVec2;
-use engine_physics::{Actor, Solids};
+use engine_physics::{Actor, Solids, Surface};
 
 mod moves;
 pub use moves::{Move, MoveStep, MoveZone, Moves};
@@ -58,6 +58,12 @@ pub struct Tuning {
     /// The ledge climb-up (track B5a): the most units the feet may be below a ledge's top for a body
     /// in the air, pressing toward it, to climb on; 0 is off.
     pub ledge_climb: f64,
+    /// The least of the body's height, in units, a wall beside it must cover to be clung to (track
+    /// B5b); 0 is any.
+    pub cling_min_height: f64,
+    /// The share of `ground_accel` kept on ground that is all slippery (track B5b); 1, the default,
+    /// is no change.
+    pub slippery_grip: f64,
 }
 
 impl Tuning {
@@ -103,9 +109,14 @@ const KEYS: [&str; 22] = [
     "slide_max",
 ];
 
-/// The tuning keys that may be left out, each 0 then: the movement assists (track B5;
-/// `DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5": each off by default).
-pub const OPTIONAL: [&str; 2] = ["corner_correction", "ledge_climb"];
+/// The tuning keys that may be left out, with their values then: the movement assists and surfaces
+/// (track B5; `DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5": each off by default).
+pub const OPTIONAL: [(&str, f64); 4] = [
+    ("corner_correction", 0.0),
+    ("ledge_climb", 0.0),
+    ("cling_min_height", 0.0),
+    ("slippery_grip", 1.0),
+];
 
 /// Reads a tuning from its TOML: every key of [`Tuning`] at the top level. A missing, unknown or
 /// non-numeric key is an error naming it.
@@ -113,7 +124,7 @@ pub fn read_tuning(text: &str) -> Result<Tuning, String> {
     let root = doc::parse(text).map_err(|e| format!("movement: {e}"))?;
     if let Some((key, entry)) = root
         .iter()
-        .find(|(k, _)| !KEYS.contains(k) && !OPTIONAL.contains(k))
+        .find(|(k, _)| !KEYS.contains(k) && !OPTIONAL.iter().any(|(o, _)| o == k))
     {
         return Err(format!(
             "movement: line {}: no key `{key}` in a tuning",
@@ -125,8 +136,10 @@ pub fn read_tuning(text: &str) -> Result<Tuning, String> {
             Some(Item::Float(v)) => Ok(*v),
             Some(Item::Int(v)) => Ok(*v as f64),
             Some(_) => Err(format!("movement: {key} must be a number")),
-            None if OPTIONAL.contains(&key) => Ok(0.0),
-            None => Err(format!("movement: missing {key}")),
+            None => match OPTIONAL.iter().find(|(o, _)| *o == key) {
+                Some((_, v)) => Ok(*v),
+                None => Err(format!("movement: missing {key}")),
+            },
         }
     };
     Ok(Tuning {
@@ -154,6 +167,8 @@ pub fn read_tuning(text: &str) -> Result<Tuning, String> {
         slide_max: f("slide_max")?,
         corner_correction: f("corner_correction")?,
         ledge_climb: f("ledge_climb")?,
+        cling_min_height: f("cling_min_height")?,
+        slippery_grip: f("slippery_grip")?,
     })
 }
 
@@ -204,6 +219,8 @@ pub enum Event {
     Landed(f64),
     /// Took hold of a wall on this side.
     Clung(f64),
+    /// Touched a hazard (track B5b): every step it touches one, on any side, for the game to hurt.
+    Hazard(engine_physics::SolidRef),
 }
 
 /// The controller's state: everything but the actor, which it steps wherever it is held (track C
@@ -250,6 +267,60 @@ pub fn against_wall(actor: &Actor, side: f64, solids: &Solids) -> bool {
         && met
             .iter()
             .all(|&s| solids.slope(s).is_none_or(|d| !engine_physics::walkable(d)))
+}
+
+/// Whether the wall on `side` may be clung to (track B5b): no solid of it tagged no-cling, and it
+/// covers at least `Tuning::cling_min_height` units of the body's height (the rows its boxes and
+/// whole tiles fill beside the body; mine).
+fn can_cling(actor: &Actor, side: f64, t: &Tuning, solids: &Solids) -> bool {
+    if !solids.has_surfaces() && t.cling_min_height <= 0.0 {
+        return true;
+    }
+    let met = solids.query(
+        &actor.aabb().shifted(IVec2::new(side as i32, 0)),
+        actor.mask,
+    );
+    if met
+        .iter()
+        .any(|&s| solids.surface_at(s).has(Surface::NO_CLING))
+    {
+        return false;
+    }
+    if t.cling_min_height <= 0.0 {
+        return true;
+    }
+    let (y0, y1) = (actor.pos.y, actor.pos.y + actor.size.y);
+    let mut rows: Vec<(i32, i32)> = met
+        .iter()
+        .filter_map(|&s| solids.aabb_of(s))
+        .map(|b| (b.pos.y.max(y0), (b.pos.y + b.size.y).min(y1)))
+        .filter(|(a, b)| a < b)
+        .collect();
+    rows.sort_unstable();
+    let (mut covered, mut reach) = (0, i32::MIN);
+    for (a, b) in rows {
+        let a = a.max(reach);
+        if b > a {
+            covered += b - a;
+        }
+        reach = reach.max(b);
+    }
+    f64::from(covered) >= t.cling_min_height
+}
+
+/// The hazard-tagged solids touching `actor` on any side (track B5b), sorted.
+fn hazards(actor: &Actor, solids: &Solids) -> Vec<engine_physics::SolidRef> {
+    if !solids.has_surfaces() {
+        return Vec::new();
+    }
+    let mut found: Vec<_> = [(0, 1), (0, -1), (1, 0), (-1, 0)]
+        .iter()
+        .flat_map(|&(x, y)| solids.query(&actor.aabb().shifted(IVec2::new(x, y)), actor.mask))
+        .filter(|&s| solids.surface_at(s).has(Surface::HAZARD))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// Whether `actor`'s box, moved by `by`, overlaps nothing it collides with.
@@ -388,6 +459,7 @@ impl Motion {
             && self.vel.1 >= 0.0
             && self.dashing <= 0.0
             && against_wall(actor, side, solids)
+            && can_cling(actor, side, t, solids)
         {
             side
         } else {
@@ -469,7 +541,16 @@ impl Motion {
                 self.facing = side;
             }
             let top = if self.gliding { t.glide_run } else { t.run };
-            let accel = if standing {
+            // Ground that is all slippery keeps only its grip (track B5b).
+            let slippery = solids.has_surfaces()
+                && ground.as_ref().is_some_and(|g| {
+                    g.solids
+                        .iter()
+                        .all(|&s| solids.surface_at(s).has(Surface::SLIPPERY))
+                });
+            let accel = if standing && slippery {
+                t.ground_accel * t.slippery_grip
+            } else if standing {
                 t.ground_accel
             } else {
                 t.air_accel
@@ -575,6 +656,7 @@ impl Motion {
             && actor
                 .ground(solids)
                 .is_some_and(|g| g.steep.is_none() && self.vel.1 >= 0.0);
+        events.extend(hazards(actor, solids).into_iter().map(Event::Hazard));
         events
     }
 }

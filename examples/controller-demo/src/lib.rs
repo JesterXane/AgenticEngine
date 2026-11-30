@@ -165,6 +165,7 @@ fn named(trail: &Trail) -> String {
                 Event::Dashed => "dashed".to_string(),
                 Event::Landed(_) => "landed".to_string(),
                 Event::Clung(_) => "clung".to_string(),
+                Event::Hazard(_) => "touched a hazard".to_string(),
             };
             format!("{what} at {step}")
         })

@@ -183,3 +183,30 @@ Tests: `tests/assists.rs`, 7:
 - a jump 12 short of a ledge climbs on;
 - not pressing toward the ledge doesn't climb;
 - a replay of both assists, against its golden.
+
+## Surfaces in the controller, and the cling height (track B5b)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5"): a hazard is an event and the game hurts; the minimum cling height defaults to 0.
+
+- **Optional tuning keys** (`OPTIONAL` now pairs each optional key with its value when left out):
+  - `cling_min_height`, 0 by default;
+  - `slippery_grip`, 1 by default, which leaves slippery ground unchanged until a game sets it.
+- **Clinging:** a wall can be clung to only if none of its solids is tagged no-cling, and it covers at least `cling_min_height` of the body's height. The cover counts the rows its boxes and whole tiles fill beside the body.
+- **Slippery ground:** on ground that is all slippery, the ground acceleration is multiplied by `slippery_grip`.
+- **Hazards:** `Event::Hazard(solid)` comes every step the body touches a hazard-tagged solid on any side, sorted, for the game to hurt. lanternfold and controller-demo ignore it for now.
+- When nothing is tagged and there is no minimum cling height, none of this is looked at. Without that shortcut, lanternfold's reach tests went from 2.4 s to 6.6 s.
+
+**Mine, not asked:**
+- the grip as a multiplier, defaulting to 1;
+- all ground slippery, not any;
+- hazard events every step, on all four sides;
+- how the cover is measured.
+
+Room-file keys for surfaces are not built yet.
+
+Tests: `tests/surfaces.rs`, 5:
+- no-cling;
+- the minimum height;
+- the grip;
+- a hazard named;
+- a replay across a slippery floor with a cling on one wall and none on a no-cling wall, against its golden.

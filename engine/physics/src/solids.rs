@@ -36,6 +36,8 @@ struct Slot {
     enabled: bool,
     /// Solid from above only (track B2a).
     one_way: bool,
+    /// Its surface tags (track B5b).
+    surface: Surface,
 }
 
 /// Which solid a query or a move met. Results sort in this order: tiles by row, then column (a
@@ -95,6 +97,10 @@ pub struct TileMap {
     slopes: Vec<Option<SlopeTile>>,
     /// Whether each solid tile is one-way (track B2a; see [`Solids::set_one_way`]).
     one_way: Vec<bool>,
+    /// Each tile's surface tags (track B5b).
+    surfaces: Vec<Surface>,
+    /// Whether any tile has ever had surface tags set.
+    tagged: bool,
     /// The layers every tile (and the outside) is on.
     pub layer: u32,
     /// Whether everything outside the map's bounds counts as solid.
@@ -118,6 +124,8 @@ impl TileMap {
             solid: vec![false; cols as usize * rows as usize],
             slopes: vec![None; cols as usize * rows as usize],
             one_way: vec![false; cols as usize * rows as usize],
+            surfaces: vec![Surface::NONE; cols as usize * rows as usize],
+            tagged: false,
             layer,
             outside_solid: false,
             height: None,
@@ -167,6 +175,7 @@ impl TileMap {
         self.solid[i] = solid;
         self.slopes[i] = None;
         self.one_way[i] = false;
+        self.surfaces[i] = Surface::NONE;
     }
 
     /// Makes one tile a slope tile (not solid whole). Panics outside the map.
@@ -177,6 +186,7 @@ impl TileMap {
         self.solid[i] = false;
         self.slopes[i] = Some(slope);
         self.one_way[i] = false;
+        self.surfaces[i] = Surface::NONE;
     }
 
     /// Makes one solid tile one-way, or two-way again (track B2a; see [`Solids::set_one_way`]). Setting
@@ -186,6 +196,22 @@ impl TileMap {
             .index(col, row)
             .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
         self.one_way[i] = one_way;
+    }
+
+    /// Sets one tile's surface tags (track B5b; see [`Surface`]). Setting the tile again, or making it
+    /// a slope, clears them. Panics outside the map.
+    pub fn set_surface(&mut self, col: i32, row: i32, surface: Surface) {
+        let i = self
+            .index(col, row)
+            .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
+        self.surfaces[i] = surface;
+        self.tagged |= surface != Surface::NONE;
+    }
+
+    /// One tile's surface tags; none outside the map.
+    pub fn surface(&self, col: i32, row: i32) -> Surface {
+        self.index(col, row)
+            .map_or(Surface::NONE, |i| self.surfaces[i])
     }
 
     /// Whether a tile is a one-way solid tile.
@@ -427,6 +453,8 @@ pub struct Solids {
     pub(crate) lines: Vec<GroundLine>,
     /// The grid's cell size.
     cell: i32,
+    /// Whether any box has ever had surface tags set (track B5b): a quick no for the controller.
+    tagged: bool,
 }
 
 impl Solids {
@@ -440,6 +468,7 @@ impl Solids {
             live: true,
             enabled: true,
             one_way: false,
+            surface: Surface::NONE,
         };
         Solids {
             slots: vec![slot; boxes.len()],
@@ -448,6 +477,7 @@ impl Solids {
             grid,
             lines: Vec::new(),
             cell,
+            tagged: false,
         }
     }
 
@@ -494,6 +524,7 @@ impl Solids {
                 slot.live = true;
                 slot.enabled = true;
                 slot.one_way = false;
+                slot.surface = Surface::NONE;
                 i as u32
             }
             None => {
@@ -503,6 +534,7 @@ impl Solids {
                     live: true,
                     enabled: true,
                     one_way: false,
+                    surface: Surface::NONE,
                 });
                 self.boxes.len() as u32 - 1
             }
@@ -567,6 +599,55 @@ impl Solids {
     pub fn set_one_way(&mut self, handle: SolidHandle, one_way: bool) {
         if self.check(handle) {
             self.slots[handle.id.0 as usize].one_way = one_way;
+        }
+    }
+
+    /// The box a solid a query or move met fills: a box's or a whole tile's; none for slope tiles,
+    /// ground lines and the outside (track B5b, for the controller's cling height).
+    pub fn aabb_of(&self, solid: SolidRef) -> Option<Aabb> {
+        match solid {
+            SolidRef::Box(id) => self
+                .slots
+                .get(id.0 as usize)
+                .filter(|s| s.live)
+                .map(|_| self.boxes[id.0 as usize].aabb),
+            SolidRef::Tile { row, col } => self
+                .tiles
+                .as_ref()
+                .filter(|m| m.is_solid(col, row))
+                .map(|m| m.tile_box(col, row)),
+            _ => None,
+        }
+    }
+
+    /// Sets a box's surface tags (track B5b; see [`Surface`]). A box added in a reused slot has none.
+    pub fn set_surface(&mut self, handle: SolidHandle, surface: Surface) {
+        if self.check(handle) {
+            self.tagged |= surface != Surface::NONE;
+            self.slots[handle.id.0 as usize].surface = surface;
+        }
+    }
+
+    /// Whether any box or tile may have surface tags (track B5b): false means none has, so the
+    /// controller can skip looking.
+    pub fn has_surfaces(&self) -> bool {
+        self.tagged || self.tiles.as_ref().is_some_and(|m| m.tagged)
+    }
+
+    /// The surface tags of a solid a query or move met: a box's or a tile's; none for ground lines
+    /// and the outside.
+    pub fn surface_at(&self, solid: SolidRef) -> Surface {
+        match solid {
+            SolidRef::Box(id) => self
+                .slots
+                .get(id.0 as usize)
+                .filter(|s| s.live)
+                .map_or(Surface::NONE, |s| s.surface),
+            SolidRef::Tile { row, col } => self
+                .tiles
+                .as_ref()
+                .map_or(Surface::NONE, |m| m.surface(col, row)),
+            _ => Surface::NONE,
         }
     }
 
@@ -827,4 +908,31 @@ fn on_top(s: &Span, solid: &Span) -> bool {
 /// Whether a move meets a one-way solid: down, from feet at or above its top, not dropping through.
 fn from_above(s: &Span, solid: &Span, axis: usize, sign: i64, drop_through: bool) -> bool {
     !drop_through && axis == 1 && sign > 0 && s.y1 <= solid.y0
+}
+
+/// A solid's surface tags (track B5b; `DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5"), a bit
+/// set: the controller reads them. Combine with `|`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Surface(pub u8);
+
+impl Surface {
+    pub const NONE: Surface = Surface(0);
+    /// Can't be clung to.
+    pub const NO_CLING: Surface = Surface(1);
+    /// Ground that keeps only the tuning's `slippery_grip` of the ground acceleration.
+    pub const SLIPPERY: Surface = Surface(2);
+    /// Touching it gives the controller a `Hazard` event, for the game to hurt.
+    pub const HAZARD: Surface = Surface(4);
+
+    /// Whether every tag in `tags` is set.
+    pub fn has(self, tags: Surface) -> bool {
+        self.0 & tags.0 == tags.0
+    }
+}
+
+impl std::ops::BitOr for Surface {
+    type Output = Surface;
+    fn bitor(self, other: Surface) -> Surface {
+        Surface(self.0 | other.0)
+    }
 }
