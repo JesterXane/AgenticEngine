@@ -307,3 +307,43 @@ fn an_area_inside_a_solid_has_no_start() {
         "{found:#?}"
     );
 }
+
+#[test]
+fn a_search_that_doesnt_run_leaves_its_budget_to_the_next() {
+    let way = "[[way]]\nfrom = \"floor\"\nto = \"ledge\"\nneeds = [\"double-jump\"]\nheld = true\n";
+    // The smallest of these budgets the double jump's way needs alone.
+    let alone = room(mid(), way);
+    let s = solids(&alone, (0, 0));
+    let enough = [100_000_u64, 200_000, 400_000, 800_000, 1_600_000, 3_200_000]
+        .into_iter()
+        .find(|&b| {
+            !check_room(&alone, &s, &tuning(), (56.0, 120.0), b)
+                .iter()
+                .any(|p| matches!(p, Problem::Capped { .. }))
+        })
+        .unwrap();
+    // A way before it from an area inside the ledge's block: its searches never run. Split evenly,
+    // its two would take 2/5 of the budget; pooled, the double jump's way keeps all of it.
+    let mut r = alone.clone();
+    r.areas.push(engine_rooms::Area {
+        name: "inside".into(),
+        rect: (1850.0, 700.0, 300.0, 250.0),
+        line: 0,
+    });
+    r.ways.insert(
+        0,
+        engine_rooms::Way {
+            from: "inside".into(),
+            to: engine_rooms::WayEnd::Area("ledge".into()),
+            needs: Vec::new(),
+            with: Vec::new(),
+            held: true,
+            line: 0,
+        },
+    );
+    let found = check_room(&r, &s, &tuning(), (56.0, 120.0), enough);
+    assert!(
+        !found.iter().any(|p| matches!(p, Problem::Capped { .. })),
+        "{found:#?}"
+    );
+}

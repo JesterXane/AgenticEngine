@@ -13,8 +13,9 @@
 //! [`Pieces::solids`] for the game's moves it holds. The crossings' searches also report where the
 //! body leaves the room's bounds other than by an exit's span ([`Problem::Escape`]). A move
 //! neither knows, a from-area with no standing spot, and a room whose searches ran out of budget
-//! are reported too. The budget is the room's, shared evenly between its searches; the seed is the
-//! room's name's hash, so a room always checks the same.
+//! are reported too. The budget is the room's, pooled: each search gets what is left of it over
+//! the searches still to run, so one that ends early or never runs leaves its share to the rest.
+//! The seed is the room's name's hash, so a room always checks the same.
 
 use engine_physics::Solids;
 use engine_platformer::{Powers, Tuning};
@@ -188,12 +189,16 @@ pub fn check_room_bounds(
     budget: u64,
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
-    let searches: usize = room.ways.iter().map(|w| 2 + w.needs.len()).sum();
-    let share = budget / searches.max(1) as u64;
+    // The budget is pooled: each search gets what is left over the searches still to run, so one
+    // that ends early or never runs leaves its share to the rest.
+    let mut later: usize = room.ways.iter().map(|w| 2 + w.needs.len()).sum();
+    let mut left = budget;
     let seed = seed_of(room.name.as_str());
     let mut escapes: Vec<Escape> = Vec::new();
     let mut capped = 0;
     for way in &room.ways {
+        let mut pending = 2 + way.needs.len();
+        later -= pending;
         let unknown: Vec<&String> = way
             .with
             .iter()
@@ -228,6 +233,8 @@ pub fn check_room_bounds(
         };
         // One search: with `moves` held, tapped only or not.
         let mut look = |moves: &[&String], taps: bool| -> Option<Reach> {
+            let share = left / (later + pending).max(1) as u64;
+            pending = pending.saturating_sub(1);
             let (powers, own) = split(moves);
             let solids = pieces.solids(&own);
             let setup = Setup {
@@ -245,6 +252,7 @@ pub fn check_room_bounds(
                 return None;
             }
             let reach = search(&setup, &starts);
+            left = left.saturating_sub(reach.steps);
             capped += u64::from(reach.capped) * reach.steps;
             Some(reach)
         };

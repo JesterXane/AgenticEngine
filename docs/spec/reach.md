@@ -56,14 +56,14 @@ Tests: `tests/search.rs`, 5, native and wasm:
 
 **How a way is crossed.** Starts are the standing spots a body settles on, dropped every cell along the from-area's top, with the whole body inside the area's width. The way is crossed when a reached spot stands inside the to-area, or when the body leaves by the exit's span on its edge.
 
-**Budget and seed.** The room's budget is shared evenly between its searches. The seed is the room name's hash.
+**Budget and seed.** The room's budget is pooled: each search gets what is left of it over the searches still to run, so one that ends early or never runs leaves its share to the rest (it was split evenly until 2026-11-30). The seed is the room name's hash.
 
 **The search records escapes per side,** so a crossing by an exit isn't hidden behind an earlier escape out of the top. Above or below counts only within the room's width; beyond it, the body has already left by a side.
 
 **Mine, not asked:**
 - dropping starts along the area's top;
 - one report per cell and side;
-- the even budget split;
+- the pooled budget;
 - the seed;
 - escapes counted only within the room's width.
 
