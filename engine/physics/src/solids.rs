@@ -605,12 +605,9 @@ impl Solids {
     pub(crate) fn ramp(&self, solid: SolidRef) -> Option<Ramp> {
         match solid {
             SolidRef::Tile { row, col } => self.tiles.as_ref()?.ramp(col as i64, row as i64),
-            SolidRef::Line { line, segment } => self
-                .lines
-                .get(line as usize)?
-                .ramps()
-                .nth(segment as usize)
-                .map(|(_, r)| r),
+            SolidRef::Line { line, segment } => {
+                self.lines.get(line as usize)?.ramp_at(segment as usize)
+            }
             _ => None,
         }
     }
@@ -659,7 +656,7 @@ impl Solids {
             if ground.layer & mask == 0 {
                 continue;
             }
-            for (segment, ramp) in ground.ramps() {
+            for (segment, ramp) in ground.ramps_near(s.x0, s.x1) {
                 if ramp.overlaps(&s) {
                     out.push(SolidRef::Line {
                         line: line as u32,
@@ -739,7 +736,7 @@ impl Solids {
             if ground.layer & mask == 0 {
                 continue;
             }
-            for (segment, ramp) in ground.ramps() {
+            for (segment, ramp) in ground.ramps_near(swept.x0, swept.x1) {
                 offer(
                     ramp.first_overlap(s, axis, sign, n),
                     SolidRef::Line {

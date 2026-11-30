@@ -41,20 +41,49 @@ impl GroundLine {
         &self.points
     }
 
-    /// Its segments as ramps, solid all the way down.
+    /// Its segments as ramps, solid all the way down: the full scan, the tests' reference for
+    /// [`GroundLine::ramps_near`].
+    #[cfg(test)]
     pub(crate) fn ramps(&self) -> impl Iterator<Item = (u32, Ramp)> + '_ {
-        self.points.windows(2).enumerate().map(|(i, w)| {
-            (
-                i as u32,
-                Ramp {
-                    x0: w[0].x as i64,
-                    x1: w[1].x as i64,
-                    ya2: 2 * w[0].y as i64,
-                    yb2: 2 * w[1].y as i64,
-                    bottom: crate::aabb::FAR,
-                },
-            )
-        })
+        self.ramps_from(0)
+    }
+
+    fn ramp_of(a: IVec2, b: IVec2) -> Ramp {
+        Ramp {
+            x0: a.x as i64,
+            x1: b.x as i64,
+            ya2: 2 * a.y as i64,
+            yb2: 2 * b.y as i64,
+            bottom: crate::aabb::FAR,
+        }
+    }
+
+    /// Its segments from `first` on, as ramps.
+    fn ramps_from(&self, first: usize) -> impl Iterator<Item = (u32, Ramp)> + '_ {
+        self.points[first.min(self.points.len() - 1)..]
+            .windows(2)
+            .enumerate()
+            .map(move |(i, w)| ((first + i) as u32, Self::ramp_of(w[0], w[1])))
+    }
+
+    /// Its segments whose x range meets `x0` to `x1` (with a unit's slack), in order: found by
+    /// a binary search of its points, which run left to right, so a long line costs a body only the
+    /// few segments under it (track D, `DECISIONS.md`, 2026-11-30, "Track D, the checker's
+    /// speed"). A segment outside the range can't meet a span or a sweep within it.
+    pub(crate) fn ramps_near(&self, x0: i64, x1: i64) -> impl Iterator<Item = (u32, Ramp)> + '_ {
+        let first = self
+            .points
+            .partition_point(|p| (p.x as i64) < x0 - 1)
+            .saturating_sub(1);
+        self.ramps_from(first)
+            .take_while(move |(_, r)| r.x0 <= x1 + 1)
+    }
+
+    /// Segment `segment` as a ramp, if the line has it.
+    pub(crate) fn ramp_at(&self, segment: usize) -> Option<Ramp> {
+        let a = *self.points.get(segment)?;
+        let b = *self.points.get(segment + 1)?;
+        Some(Self::ramp_of(a, b))
     }
 }
 
@@ -169,4 +198,68 @@ fn gcd(a: i64, b: i64) -> i64 {
 pub fn walkable(dir: IVec2) -> bool {
     let (dx, dy) = (dir.x as i64, dir.y as i64);
     3 * dy * dy <= dx * dx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aabb::Span;
+
+    /// A long ground line like a room's floor traced every 8 units, with bumps.
+    fn line() -> GroundLine {
+        let points = (0..700)
+            .map(|i| IVec2::new(i * 8 - 400, 900 - (i * 37) % 23))
+            .collect();
+        GroundLine::new(points, 1)
+    }
+
+    /// The track D speed-up (`DECISIONS.md`, 2026-11-30, "Track D, the checker's speed"): the
+    /// segments `ramps_near` gives that a span meets, or a sweep of it hits, are exactly those
+    /// the full scan finds, in the same order.
+    #[test]
+    fn segments_near_a_span_are_the_ones_the_full_scan_finds() {
+        let g = line();
+        for k in 0..400_i64 {
+            let x0 = -600 + k * 17;
+            let w = 20 + (k * 13) % 90;
+            let y0 = 760 + (k * 7) % 150;
+            let s = Span {
+                x0,
+                y0,
+                x1: x0 + w,
+                y1: y0 + 120,
+            };
+            let near: Vec<u32> = g
+                .ramps_near(s.x0, s.x1)
+                .filter(|(_, r)| r.overlaps(&s))
+                .map(|(i, _)| i)
+                .collect();
+            let all: Vec<u32> = g
+                .ramps()
+                .filter(|(_, r)| r.overlaps(&s))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(near, all, "span {k}");
+            for (axis, n) in [(0, 40_i64), (1, 40)] {
+                for sign in [-1, 1] {
+                    let swept = s.union(&s.shifted(axis, sign * n));
+                    let near: Vec<(u32, Option<i64>)> = g
+                        .ramps_near(swept.x0, swept.x1)
+                        .map(|(i, r)| (i, r.first_overlap(&s, axis, sign, n)))
+                        .filter(|(_, o)| o.is_some())
+                        .collect();
+                    let all: Vec<(u32, Option<i64>)> = g
+                        .ramps()
+                        .map(|(i, r)| (i, r.first_overlap(&s, axis, sign, n)))
+                        .filter(|(_, o)| o.is_some())
+                        .collect();
+                    assert_eq!(near, all, "sweep {k} axis {axis} sign {sign}");
+                }
+            }
+            for i in [0_usize, 5, 698] {
+                assert_eq!(g.ramp_at(i), g.ramps().nth(i).map(|(_, r)| r));
+            }
+            assert_eq!(g.ramp_at(699), None);
+        }
+    }
 }
