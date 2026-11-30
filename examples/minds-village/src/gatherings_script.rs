@@ -62,10 +62,10 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
     },
     MapStage {
         name: "04-the-plan",
-        caption: "Two game seconds later, with nobody open: the plan drawn to the market, where 27 of the 50 are.",
+        caption: "Four game seconds later, with nobody open: the plan drawn to the market, where 27 of the 50 are.",
         parts: &[Part {
             acts: &[MapAct::Press(Control::Close)],
-            steps: 1,
+            steps: 2,
         }],
     },
     MapStage {
@@ -73,7 +73,7 @@ pub const GATHERINGS_STAGES: [MapStage; 8] = [
         caption: "Day 10's evening: the celebration on the village's calendar, every 30 game-days from day 10, on the green, with 34 villagers there.",
         parts: &[Part {
             acts: &[],
-            steps: 13718,
+            steps: 13717,
         }],
     },
     MapStage {
