@@ -389,3 +389,24 @@ Tests (run 2026-11-12, with step 5's): `tests/aim_bend.rs` (step 6: a dropping a
 
 - **Demo** (design step 7): a debug view of boxes, grid and contacts, native and web. It needs runs and real renders, so it waits until tests may run.
 - **M9's demo** (its design's step 15): debug views of arcs and cards, native and web; the same wait.
+
+## One-way solids (track B2a)
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track B2, B3 and B5" and "the plan"): boxes and tiles, not ground lines.
+
+- `Solids::set_one_way(handle, bool)` and `TileMap::set_one_way(col, row, bool)` mark a solid one-way. `is_one_way` reads the mark back.
+  - A box added in a reused slot is two-way.
+  - Setting a tile again, or making it a slope, clears the mark.
+- **In a move,** a one-way solid stops only a downward move whose feet start at or above its top. Moving up, sideways, or down from below its top, the mover passes through.
+- **In a query,** a one-way solid counts only where the queried box's lowest row is the solid's top row. So `collides` one unit down sees it as ground, and a body passing up through it isn't inside a wall.
+- `Actor::drop_through`, false from `Actor::new`, makes an actor's moves ignore one-way solids. It is not part of the actor's state hash. The controller sets it while dropping (B2b).
+
+**Mine, not asked:** the mark set by handle or tile rather than as a `SolidBox` field (which would break every box literal), the top-row rule for queries, and keeping `drop_through` out of the hash.
+
+Tests: `tests/one_way.rs`, 6:
+- a fall stops on top;
+- up and sideways pass, and so does a fall from below the top;
+- a dropping actor falls through;
+- one-way tiles;
+- a reused slot is two-way;
+- a replay of a jump onto the ledge and a drop to the floor, against its golden.

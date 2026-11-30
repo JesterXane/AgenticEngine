@@ -263,6 +263,7 @@ mirrored!(
         remainder: from_v2(m.remainder),
         layer: m.layer,
         mask: m.mask,
+        drop_through: false,
     })
 );
 

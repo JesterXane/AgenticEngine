@@ -54,6 +54,9 @@ pub struct Actor {
     pub layer: u32,
     /// The solid layers that block this actor.
     pub mask: u32,
+    /// Whether its moves pass through one-way solids (track B2a; `Solids::set_one_way`), as a
+    /// drop through a one-way platform does. False from [`Actor::new`]; not part of its state hash.
+    pub drop_through: bool,
 }
 
 impl Actor {
@@ -66,6 +69,7 @@ impl Actor {
             remainder: Vec2::ZERO,
             layer,
             mask,
+            drop_through: false,
         }
     }
 
@@ -131,17 +135,18 @@ impl Actor {
         if touch == Touch::Hits && units == 0.0 && amount != 0.0 {
             let sign = if amount > 0.0 { 1 } else { -1 };
             return solids
-                .first_block(&span, axis, sign, 1, self.mask)
+                .first_block(&span, axis, sign, 1, self.mask, self.drop_through)
                 .map(|(_, solid)| Hit { solid });
         }
         if n == 0 {
             return None;
         }
         let sign = n.signum();
-        let (moved, hit) = match solids.first_block(&span, axis, sign, n.abs(), self.mask) {
-            Some((k, solid)) => ((k - 1) * sign, Some(Hit { solid })),
-            None => (n, None),
-        };
+        let (moved, hit) =
+            match solids.first_block(&span, axis, sign, n.abs(), self.mask, self.drop_through) {
+                Some((k, solid)) => ((k - 1) * sign, Some(Hit { solid })),
+                None => (n, None),
+            };
         let to = (pos + moved) as i32;
         if axis == 0 {
             self.pos.x = to;

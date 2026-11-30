@@ -34,6 +34,8 @@ struct Slot {
     generation: u32,
     live: bool,
     enabled: bool,
+    /// Solid from above only (track B2a).
+    one_way: bool,
 }
 
 /// Which solid a query or a move met. Results sort in this order: tiles by row, then column (a
@@ -91,6 +93,8 @@ pub struct TileMap {
     solid: Vec<bool>,
     /// Each tile's slope, if it has one (a slope tile is not solid whole).
     slopes: Vec<Option<SlopeTile>>,
+    /// Whether each solid tile is one-way (track B2a; see [`Solids::set_one_way`]).
+    one_way: Vec<bool>,
     /// The layers every tile (and the outside) is on.
     pub layer: u32,
     /// Whether everything outside the map's bounds counts as solid.
@@ -113,6 +117,7 @@ impl TileMap {
             rows,
             solid: vec![false; cols as usize * rows as usize],
             slopes: vec![None; cols as usize * rows as usize],
+            one_way: vec![false; cols as usize * rows as usize],
             layer,
             outside_solid: false,
             height: None,
@@ -161,6 +166,7 @@ impl TileMap {
             .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
         self.solid[i] = solid;
         self.slopes[i] = None;
+        self.one_way[i] = false;
     }
 
     /// Makes one tile a slope tile (not solid whole). Panics outside the map.
@@ -170,6 +176,22 @@ impl TileMap {
             .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
         self.solid[i] = false;
         self.slopes[i] = Some(slope);
+        self.one_way[i] = false;
+    }
+
+    /// Makes one solid tile one-way, or two-way again (track B2a; see [`Solids::set_one_way`]). Setting
+    /// the tile again, or making it a slope, makes it two-way. Panics outside the map.
+    pub fn set_one_way(&mut self, col: i32, row: i32, one_way: bool) {
+        let i = self
+            .index(col, row)
+            .unwrap_or_else(|| panic!("tile ({col}, {row}) is outside the map"));
+        self.one_way[i] = one_way;
+    }
+
+    /// Whether a tile is a one-way solid tile.
+    pub fn is_one_way(&self, col: i32, row: i32) -> bool {
+        self.index(col, row)
+            .is_some_and(|i| self.solid[i] && self.one_way[i])
     }
 
     /// A tile's slope, if it is a slope tile.
@@ -417,6 +439,7 @@ impl Solids {
             generation: 0,
             live: true,
             enabled: true,
+            one_way: false,
         };
         Solids {
             slots: vec![slot; boxes.len()],
@@ -470,6 +493,7 @@ impl Solids {
                 slot.generation = slot.generation.wrapping_add(1);
                 slot.live = true;
                 slot.enabled = true;
+                slot.one_way = false;
                 i as u32
             }
             None => {
@@ -478,6 +502,7 @@ impl Solids {
                     generation: 0,
                     live: true,
                     enabled: true,
+                    one_way: false,
                 });
                 self.boxes.len() as u32 - 1
             }
@@ -533,6 +558,21 @@ impl Solids {
         if gridded {
             self.grid_put(handle.id.0);
         }
+    }
+
+    /// Makes a box one-way, or two-way again (track B2a; `DECISIONS.md`, 2026-11-30, "Track B2, B3 and
+    /// B5"): one-way, it stops a move only downward, and only when the mover's feet were at or above
+    /// its top; a query counts it only where the box's lowest row is the solid's top row, so standing
+    /// on it is ground and passing up through it is not a wall. A box added in a reused slot is two-way.
+    pub fn set_one_way(&mut self, handle: SolidHandle, one_way: bool) {
+        if self.check(handle) {
+            self.slots[handle.id.0 as usize].one_way = one_way;
+        }
+    }
+
+    /// Whether `handle` names a live one-way box.
+    pub fn is_one_way(&self, handle: SolidHandle) -> bool {
+        self.is_live(handle) && self.slots[handle.id.0 as usize].one_way
     }
 
     /// Whether `handle` names a box that hasn't been removed.
@@ -631,8 +671,10 @@ impl Solids {
             let (c0, c1, r0, r1) = map.covered(&s);
             for row in r0..=r1 {
                 for col in c0..=c1 {
-                    let hit = map.is_solid(col as i32, row as i32)
-                        || map.ramp(col, row).is_some_and(|r| r.overlaps(&s));
+                    let solid = map.is_solid(col as i32, row as i32)
+                        && (!map.is_one_way(col as i32, row as i32)
+                            || on_top(&s, &map.tile_span(col, row)));
+                    let hit = solid || map.ramp(col, row).is_some_and(|r| r.overlaps(&s));
                     if hit {
                         out.push(SolidRef::Tile {
                             row: row as i32,
@@ -648,7 +690,9 @@ impl Solids {
         ids.dedup();
         for id in ids {
             let b = &self.boxes[id as usize];
-            if b.layer & mask != 0 && Span::of(&b.aabb).overlaps(&s) {
+            let span = Span::of(&b.aabb);
+            let counts = !self.slots[id as usize].one_way || on_top(&s, &span);
+            if b.layer & mask != 0 && span.overlaps(&s) && counts {
                 out.push(SolidRef::Box(SolidId(id)));
             }
         }
@@ -680,7 +724,8 @@ impl Solids {
     }
 
     /// The first unit `k` in `1..=n` at which `s`, moved `k * sign` along `axis`, overlaps a
-    /// solid on a layer in `mask`, with the smallest such solid.
+    /// solid on a layer in `mask`, with the smallest such solid. A one-way solid counts only for a move
+    /// down from at or above its top, and not at all with `drop_through`.
     pub(crate) fn first_block(
         &self,
         s: &Span,
@@ -688,6 +733,7 @@ impl Solids {
         sign: i64,
         n: i64,
         mask: u32,
+        drop_through: bool,
     ) -> Option<(i64, SolidRef)> {
         let swept = s.union(&s.shifted(axis, sign * n));
         let mut best: Option<(i64, SolidRef)> = None;
@@ -709,7 +755,11 @@ impl Solids {
                     };
                     if map.is_solid(col as i32, row as i32) {
                         let tile = map.tile_span(col, row);
-                        offer(s.first_overlap(&tile, axis, sign, n), at);
+                        if !map.is_one_way(col as i32, row as i32)
+                            || from_above(s, &tile, axis, sign, drop_through)
+                        {
+                            offer(s.first_overlap(&tile, axis, sign, n), at);
+                        }
                     } else if let Some(ramp) = map.ramp(col, row) {
                         offer(ramp.first_overlap(s, axis, sign, n), at);
                     }
@@ -725,9 +775,12 @@ impl Solids {
         self.grid.candidates(&swept, &mut ids);
         for id in ids {
             let b = &self.boxes[id as usize];
-            if b.layer & mask != 0 {
+            let span = Span::of(&b.aabb);
+            let blocks =
+                !self.slots[id as usize].one_way || from_above(s, &span, axis, sign, drop_through);
+            if b.layer & mask != 0 && blocks {
                 offer(
-                    s.first_overlap(&Span::of(&b.aabb), axis, sign, n),
+                    s.first_overlap(&span, axis, sign, n),
                     SolidRef::Box(SolidId(id)),
                 );
             }
@@ -748,4 +801,15 @@ impl Solids {
         }
         best
     }
+}
+
+/// Whether a query's span counts a one-way solid: its lowest row is the solid's top row (track
+/// B2a), so standing on the solid (a query one unit down) is ground and nothing else meets it.
+fn on_top(s: &Span, solid: &Span) -> bool {
+    s.y1 - 1 == solid.y0
+}
+
+/// Whether a move meets a one-way solid: down, from feet at or above its top, not dropping through.
+fn from_above(s: &Span, solid: &Span, axis: usize, sign: i64, drop_through: bool) -> bool {
+    !drop_through && axis == 1 && sign > 0 && s.y1 <= solid.y0
 }
