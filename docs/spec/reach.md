@@ -89,9 +89,17 @@ Tests: `tests/check.rs`, now 9:
 - **The 150-high step:** with lanternfold's tuning before Nov 17 it is held-only. With today's tuning and today's 120-high step it is clean. Marked `held = true`, it is accepted.
 - **No start:** an area inside a solid has none.
 
+## The checker's speed
+
+**Decided** (`DECISIONS.md`, 2026-11-30, "Track D, the checker's speed"). The 6-million-step budget (about 2 s) was measured on a flat test room. In lanternfold's room 1, whose ground line has 723 points, the controller ran 18 times slower per step: 189,000 steps a second against 3.5 million with a flat floor. Two changes:
+- **engine-physics finds a ground line's segments by search** (`GroundLine::ramps_near`, a binary search of its x-sorted points; `ramp_at`), with the same results step for step. lanternfold's replay goldens are unchanged.
+- **A crossing search stops when it crosses** (`search_until`, with `Found::Spot` or `Found::Escape`), as does the tapped one. Only the break searches explore everything, so escapes are found only as far as a crossing search got.
+
+lanternfold's room 1 checks (`tests/reach.rs`, 3) took 47.3 s before these changes and 2.4 s after.
+
 ## Still to build
 
-- **Step 3 in lanternfold:** its room 1 checks and `map.rs`.
+- **Step 3 in lanternfold:** `map.rs` reads `file` and checks built-to-built ways. Room 1's try-out checks are done (lanternfold `tests/reach.rs`).
 - **Step 4:** the xtask reach report.
 - **Step 5:** Q's play tool.
 - **Step 6:** the MCP tools and the say-what's-rough report.

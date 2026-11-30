@@ -5,7 +5,7 @@
 use engine_core::vec::IVec2;
 use engine_physics::{Aabb, SolidBox, Solids};
 use engine_platformer::{Powers, Tuning, reach, read_tuning};
-use engine_reach::{Setup, Side, Spot, search};
+use engine_reach::{Found, Setup, Side, Spot, search, search_until};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -159,4 +159,30 @@ fn reach_out_of_bounds_is_reported() {
         "{:?}",
         r.escaped
     );
+}
+
+/// Track D, a crossing search stops when it crosses (`DECISIONS.md`, 2026-11-30, "Track D, the
+/// checker's speed").
+#[test]
+fn a_search_can_stop_at_what_it_looks_for() {
+    let t = tuning();
+    let solids = room(0);
+    let s = setup(&solids, &t, Powers::ALL);
+    let start = [(300.0, FLOOR as f64)];
+    let full = search(&s, &start);
+    let far = |f: Found| matches!(f, Found::Spot(Spot { x, .. }) if x > 1200);
+    let stopped = search_until(&s, &start, &far);
+    assert!(
+        stopped.steps < full.steps / 2,
+        "{} of {}",
+        stopped.steps,
+        full.steps
+    );
+    assert!(
+        stopped.spots.iter().any(|s| s.x > 1200),
+        "it reached what it looked for"
+    );
+    assert!(!stopped.capped);
+    // The same stop, the same search.
+    assert_eq!(search_until(&s, &start, &far), stopped);
 }

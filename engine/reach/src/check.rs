@@ -2,7 +2,9 @@
 //! and ways" and "Track D step 3, lanternfold's checks"). For each `[[way]]`:
 //! - **the crossing:** searched with the moves it is reached with (`with`) and the ones it needs
 //!   (`needs`), from every standing spot in its from-area; it must reach a standing spot in its
-//!   to-area, or leave by its exit's span, else it is a [`Problem::Softlock`];
+//!   to-area, or leave by its exit's span, else it is a [`Problem::Softlock`]; it stops as soon as
+//!   it crosses (`DECISIONS.md`, 2026-11-30, "Track D, the checker's speed"), as the tapped one
+//!   does; only the break searches explore everything;
 //! - **tapped:** searched again with tapped jumps only; if only held jumps cross it, it is
 //!   [`Problem::HeldOnly`], unless the way says `held = true`;
 //! - **each need:** searched again without that one; reaching the other side is a
@@ -21,7 +23,7 @@ use engine_physics::Solids;
 use engine_platformer::{Powers, Tuning};
 use engine_rooms::{Edge, Room, WayEnd};
 
-use crate::{CELL, Escape, Reach, Sequence, Setup, Side, run, search};
+use crate::{CELL, Escape, Found, Reach, Sequence, Setup, Side, Spot, run, search, search_until};
 
 /// A room's pieces as the game's own moves leave them (track D step 3): lanternfold's flare opens
 /// its light-sealed doors, its paper power unfolds its folds.
@@ -147,12 +149,16 @@ fn starts_in(setup: &Setup, rect: (f64, f64, f64, f64)) -> Vec<(f64, f64)> {
     out
 }
 
-fn inside(rect: (f64, f64, f64, f64), reach: &Reach) -> bool {
+/// Whether standing spot `s` is in `rect`: its column meets the rect's width, its ground within its
+/// height.
+fn spot_in(rect: (f64, f64, f64, f64), s: Spot) -> bool {
     let (x, y, w, h) = rect;
-    reach.spots.iter().any(|s| {
-        let (sx, sy) = (f64::from(s.x), f64::from(s.y));
-        sx + CELL as f64 > x && sx < x + w && sy >= y && sy <= y + h
-    })
+    let (sx, sy) = (f64::from(s.x), f64::from(s.y));
+    sx + CELL as f64 > x && sx < x + w && sy >= y && sy <= y + h
+}
+
+fn inside(rect: (f64, f64, f64, f64), reach: &Reach) -> bool {
+    reach.spots.iter().any(|&s| spot_in(rect, s))
 }
 
 /// Whether `e` is the body leaving by an exit's `span` on its `edge`.
@@ -231,8 +237,24 @@ pub fn check_room_bounds(
                 .filter(|x| x.to.as_str() == to)
                 .any(|x| reach.escaped.iter().any(|e| by_exit(e, x.edge, x.span))),
         };
-        // One search: with `moves` held, tapped only or not.
-        let mut look = |moves: &[&String], taps: bool| -> Option<Reach> {
+        // Whether something a search found is the way crossed: a spot in the to-area, or leaving by
+        // the exit.
+        let hits = |found: Found| match (found, &way.to) {
+            (Found::Spot(s), WayEnd::Area(name)) => room
+                .areas
+                .iter()
+                .find(|a| &a.name == name)
+                .is_some_and(|a| spot_in(a.rect, s)),
+            (Found::Escape(e), WayEnd::Exit(to)) => room
+                .exits
+                .iter()
+                .filter(|x| x.to.as_str() == to)
+                .any(|x| by_exit(&e, x.edge, x.span)),
+            _ => false,
+        };
+        // One search: with `moves` held, tapped only or not; a crossing search (`until`) stops
+        // when it crosses.
+        let mut look = |moves: &[&String], taps: bool, until: bool| -> Option<Reach> {
             let share = left / (later + pending).max(1) as u64;
             pending = pending.saturating_sub(1);
             let (powers, own) = split(moves);
@@ -251,13 +273,17 @@ pub fn check_room_bounds(
             if starts.is_empty() {
                 return None;
             }
-            let reach = search(&setup, &starts);
+            let reach = if until {
+                search_until(&setup, &starts, &hits)
+            } else {
+                search(&setup, &starts)
+            };
             left = left.saturating_sub(reach.steps);
             capped += u64::from(reach.capped) * reach.steps;
             Some(reach)
         };
         let all: Vec<&String> = way.with.iter().chain(&way.needs).collect();
-        let Some(reach) = look(&all, false) else {
+        let Some(reach) = look(&all, false, true) else {
             problems.push(Problem::NoStart {
                 line: way.line,
                 area: way.from.clone(),
@@ -271,7 +297,7 @@ pub fn check_room_bounds(
                 from: way.from.clone(),
                 to: to_name.clone(),
             });
-        } else if !way.held && !look(&all, true).is_some_and(|r| crossed(&r)) {
+        } else if !way.held && !look(&all, true, true).is_some_and(|r| crossed(&r)) {
             problems.push(Problem::HeldOnly {
                 line: way.line,
                 from: way.from.clone(),
@@ -281,7 +307,7 @@ pub fn check_room_bounds(
         // Without each need in turn (a need also held already can't be taken away).
         for need in way.needs.iter().filter(|n| !way.with.contains(n)) {
             let fewer: Vec<&String> = all.iter().copied().filter(|m| *m != need).collect();
-            if look(&fewer, false).is_some_and(|r| crossed(&r)) {
+            if look(&fewer, false, false).is_some_and(|r| crossed(&r)) {
                 problems.push(Problem::Break {
                     line: way.line,
                     from: way.from.clone(),

@@ -303,9 +303,23 @@ fn spot_of((x, y): (f64, f64)) -> Spot {
     }
 }
 
+/// Something a search found: a new standing spot, or the body leaving the bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Found {
+    Spot(Spot),
+    Escape(Escape),
+}
+
 /// The standing spots `setup` lets a body reach from `starts` (feet positions): see the module's
 /// notes.
 pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
+    search_until(setup, starts, &|_| false)
+}
+
+/// [`search`], stopped as soon as `stop` says so of something it found (track D, `DECISIONS.md`,
+/// 2026-11-30, "Track D, the checker's speed": a crossing search ends when it crosses). What it
+/// found by then is kept; a stopped search isn't capped.
+pub fn search_until(setup: &Setup, starts: &[(f64, f64)], stop: &dyn Fn(Found) -> bool) -> Reach {
     let grid = grid(setup.powers, setup.taps);
     let mut at: BTreeMap<Spot, (f64, f64)> = BTreeMap::new();
     let mut order: Vec<Spot> = Vec::new();
@@ -331,11 +345,14 @@ pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
                    at: &mut BTreeMap<Spot, (f64, f64)>,
                    order: &mut Vec<Spot>,
                    from: Spot,
-                   ran: Ran| {
+                   ran: Ran|
+     -> bool {
+        let mut done = false;
         reach.steps += u64::from(ran.steps);
         for e in ran.escaped {
             if escaped_from.insert((from, e.side)) {
                 reach.escaped.push(e);
+                done |= stop(Found::Escape(e));
             }
         }
         if let Some(feet) = ran.landed {
@@ -344,16 +361,25 @@ pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
                 e.insert(feet);
                 order.push(spot);
                 queue.push_back(spot);
+                done |= stop(Found::Spot(spot));
             }
         }
+        done
     };
-    for &s in starts {
-        let ran = run(setup, s, &still);
-        add(&mut reach, &mut queue, &mut at, &mut order, spot_of(s), ran);
-    }
     let mut rng = Rng::new(setup.seed);
     let mut sampled = 0;
+    let mut stopped = false;
+    for &s in starts {
+        let ran = run(setup, s, &still);
+        if add(&mut reach, &mut queue, &mut at, &mut order, spot_of(s), ran) {
+            stopped = true;
+            break;
+        }
+    }
     'search: loop {
+        if stopped {
+            break;
+        }
         // The grid over every spot waiting for it.
         while let Some(spot) = queue.pop_front() {
             let from = at[&spot];
@@ -363,7 +389,9 @@ pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
                     break 'search;
                 }
                 let ran = run(setup, from, seq);
-                add(&mut reach, &mut queue, &mut at, &mut order, spot, ran);
+                if add(&mut reach, &mut queue, &mut at, &mut order, spot, ran) {
+                    break 'search;
+                }
             }
         }
         // Then the samples, spot by spot in the order reached; a new spot goes back to the grid.
@@ -380,7 +408,9 @@ pub fn search(setup: &Setup, starts: &[(f64, f64)]) -> Reach {
             }
             let seq = sample(&mut rng, setup.powers, setup.taps);
             let ran = run(setup, from, &seq);
-            add(&mut reach, &mut queue, &mut at, &mut order, spot, ran);
+            if add(&mut reach, &mut queue, &mut at, &mut order, spot, ran) {
+                break 'search;
+            }
         }
     }
     reach.spots = order;
